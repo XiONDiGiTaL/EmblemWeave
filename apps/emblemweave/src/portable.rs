@@ -622,6 +622,47 @@ pub fn carried(piece: &Piece) -> bool {
     dir().is_some_and(|tools| carried_in(&tools, piece))
 }
 
+/// The carried piece with this key (`python`, `clang`, ...), for callers that need one piece rather than the set.
+pub fn piece(key: &str) -> Option<&'static Piece> {
+    PIECES.iter().find(|p| p.key == key)
+}
+
+/// Ensure one carried piece is in place. When another toolchain operation is running, wait for it and check the piece
+/// again instead of failing: the background first-run fetch may already be downloading it.
+pub fn ensure_piece(
+    piece: &'static Piece,
+    progress: &dyn Fn(f32, String),
+    canceled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if carried(piece) {
+        return Ok(());
+    }
+    let started = std::time::Instant::now();
+    let wait_limit = std::time::Duration::from_secs(30 * 60);
+    loop {
+        if canceled() {
+            return Err("canceled".into());
+        }
+        match install(piece, progress) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.contains("another toolchain operation is running") => {
+                if started.elapsed() > wait_limit {
+                    return Err(e);
+                }
+                progress(
+                    0.0,
+                    format!(
+                        "Waiting for the running build-tool download to reach {}…",
+                        piece.name
+                    ),
+                );
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// One carried piece whose files are partly gone: enough to report on Overview and repair with one press.
 #[derive(Debug, Clone)]
 pub struct Damage {

@@ -54,9 +54,9 @@ adapted into it. That project's repository has since been removed; its final rel
 | FFmpeg 8.1 shared libraries | GPL-2.0-or-later | optional movie decoder: `avcodec-62.dll`, `avutil-60.dll` and `swresample-6.dll` ship in `upscalers/ffmpeg`; they are loaded at run time, not linked. The folder carries the GPLv3 text, SHA-256 hashes, build/source links and upstream notices |
 | Unicorn | GPL-2.0 | development-only CPU oracle (`tools/oracle_lockstep.py`), used from Python as a separate process; not linked, not shipped |
 | `zstandard`, Pillow | BSD-3-Clause / HPND | development-only helpers for checking assets and generating the icon; not shipped |
-| `zbic` (kinnay/zbic) | **GPL-2.0** | development-only ZBIC bridge, invoked as a separate process by `tools/zbic_extract.py`; not linked, not vendored, not shipped |
+| `zbic` (kinnay/zbic) | **GPL-2.0** | ZBIC bridge, invoked as a separate process by `tools/zbic_extract.py` from a launcher-managed Python environment; Windows downloads the pinned wheel at run time and Linux packages may carry the wheel for offline first start; not linked and not vendored in the source tree |
 
-`zbic` is used out-of-process and is not a dependency of any shipped binary. Because it is GPL-2.0, an in-tree port must be written from the format description rather than copied, and the resulting licensing decision recorded before any port lands.
+`zbic` is used out-of-process and is not a dependency of any shipped binary. Its wheel is downloaded into the user's data folder or carried as a separate wheel in the Linux package, never compiled into the launcher or the engine. Because it is GPL-2.0, an in-tree port must be written from the format description rather than copied, and the resulting licensing decision recorded before any port lands.
 
 The complete Rust/runtime inventory, the Intel XeSS and FFmpeg redistribution terms, and the remaining notice gaps are
 in [DEPENDENCY_LICENSE_AUDIT.md](DEPENDENCY_LICENSE_AUDIT.md). That page is a distribution audit, not a replacement for

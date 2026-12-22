@@ -838,39 +838,24 @@ fn install_decoded_dir(staged: &Path, out: &Path, final_dir: &Path) -> Result<()
     }
 }
 
-/// Platform-specific dependency instructions. Linux never shows a `winget` or
-/// `py -3` command; the launcher builds its own environment instead.
+/// Dependency instructions. The launcher prepares its own Python and ZBIC environment, so this only points at the
+/// automatic recovery step and the log; it never asks the player to install Python, pip or `zbic` by hand.
 fn decode_dependency_hint() -> &'static str {
-    #[cfg(windows)]
-    {
-        "Decoding needs Python 3 with the `zbic` package: `winget install Python.Python.3.12`, then `py -3 -m pip install zbic`."
-    }
-    #[cfg(not(windows))]
-    {
-        "The launcher creates its own Python environment and uses the packaged wheels. If that fails, install Python 3 and its venv module (Arch: `sudo pacman -S python`; Debian/Ubuntu: `sudo apt install python3 python3-venv`), then decode again."
-    }
+    "The launcher prepares its own Python and ZBIC environment automatically. Check the network connection, then press Decode main module again. Details are in the dependency log (logs/dependencies.log)."
 }
 
-/// The interpreter that runs the decode bridge. On Linux it uses the same
-/// managed environment as the build, so a clean package can decode without a
-/// system-wide `zbic` install.
+/// The interpreter that runs the decode bridge, from the launcher-managed provisioner (which reuses an existing valid
+/// environment, or creates and verifies one from packaged or pinned verified wheels).
 fn decode_interpreter(ctx: &Ctx) -> Result<Vec<String>, String> {
-    #[cfg(target_os = "linux")]
-    {
-        crate::linux::decode_python(ctx).map(|python| vec![python.to_string_lossy().into_owned()])
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = ctx;
-        Ok(interpreter())
-    }
+    crate::provision::ensure_decode_python(ctx)
+        .map(|python| vec![python.to_string_lossy().into_owned()])
 }
 
 pub fn decode(exefs: PathBuf, replace: bool) -> Job {
     spawn(
         JobKind::Decode,
         &[
-            "Find the ZBIC bridge",
+            "Prepare the ZBIC decoder",
             "Decode text, rodata and data",
             "Check sizes",
         ],
@@ -883,7 +868,7 @@ pub fn decode(exefs: PathBuf, replace: bool) -> Job {
                     ctx.end(
                         0,
                         StageStatus::Failed,
-                        "no Python environment for the decoder",
+                        "the ZBIC decoder environment could not be prepared",
                     );
                     return Err(e);
                 }

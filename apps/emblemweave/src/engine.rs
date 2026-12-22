@@ -5730,7 +5730,7 @@ fn build_steps(
                 event_emitter.stage_failed("python_env", &why).ok();
                 ctx.end(0, StageStatus::Failed, why.clone());
                 return Err(format!(
-                    "{why}. Run EmblemWeave.exe --fetch-tools (or Repair on Overview) to carry the release's Python, or install Python 3.12 with `winget install Python.Python.3.12`, then press Build the game again."
+                    "{why}. Run EmblemWeave.exe --fetch-tools (or press Repair on Overview) to restore the carried Python 3.12; the launcher downloads it automatically, then press Build the game again."
                 ));
             };
             let base_path = base.program.display().to_string();
@@ -5740,7 +5740,7 @@ fn build_steps(
                 )),
                 Err(why) => {
                     let detail = format!(
-                        "the Python at {base_path} cannot create tools\\.venv: {why}. Run EmblemWeave.exe --fetch-tools (or Repair on Overview) to replace the carried Python, or install Python 3.12 with `winget install Python.Python.3.12`, then press Build the game again."
+                        "the Python at {base_path} cannot create tools\\.venv: {why}. Run EmblemWeave.exe --fetch-tools (or press Repair on Overview) to replace the carried Python 3.12; the launcher downloads it automatically, then press Build the game again."
                     );
                     event_emitter.stage_failed("python_env", &detail).ok();
                     ctx.end(0, StageStatus::Failed, detail.clone());

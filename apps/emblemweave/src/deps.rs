@@ -74,12 +74,17 @@ pub enum Install {
     Command(&'static str),
     /// Wording only: the fix needs a person in a GUI.
     Manual(&'static str),
+    /// Installed by the launcher's built-in dependency provisioner on a background thread, with no console window.
+    Provisioned(&'static str),
 }
 
 impl Install {
     pub fn line(self) -> &'static str {
         match self {
-            Install::Winget(l) | Install::Command(l) | Install::Manual(l) => l,
+            Install::Winget(l)
+            | Install::Command(l)
+            | Install::Manual(l)
+            | Install::Provisioned(l) => l,
         }
     }
     /// Whether the installer script may run it unattended.
@@ -272,25 +277,27 @@ pub static DEPS: &[Dep] = &[
         min: Some("3.9"),
         min_parts: &[3, 9],
         detect: Detect::Python,
-        install: Some(Install::Winget("winget install --id Python.Python.3.12 --exact --source winget --accept-package-agreements --accept-source-agreements")),
+        install: Some(Install::Provisioned(
+            "The launcher downloads and installs its own Python 3.12 automatically when needed; no separate Python install is required.",
+        )),
         need: Need::Always,
         stages: &[Stage::Decode, Stage::Build],
-        note: "Makes tools\\.venv and runs the ZBIC bridge and the lifter. The release carries a full Python 3.12 with venv, ensurepip and pip; the winget line is only a fallback if the carried copy is removed.",
+        note: "Makes tools\\.venv and runs the ZBIC bridge and the lifter. The launcher carries a full Python 3.12 with venv, ensurepip and pip and fetches it automatically; Repair restores it if a file is missing.",
     },
     Dep {
         key: "zbic",
         name: "zbic (Python package)",
-        min: None,
-        min_parts: &[],
+        min: Some("1.0.1"),
+        min_parts: &[1, 0, 1],
         detect: Detect::Zbic,
-        // The build installs this into the venv from recomp\requirements-player.txt. A `py -m pip install zbic` line
-        // would install into a system Python the build does not use (or fail when there is no system Python at all).
-        install: Some(Install::Manual(
-            "Press Build the game: it installs zbic from recomp\\requirements-player.txt into tools\\.venv. To repair that environment, run tools\\.venv\\Scripts\\python.exe -m pip install -r recomp\\requirements-player.txt.",
+        // Installed by provision.rs into the launcher-managed environment, from the package's verified wheels or the
+        // pinned wheel with its SHA-256 checked. Never a system `py -m pip install` that the launcher does not use.
+        install: Some(Install::Provisioned(
+            "The launcher downloads and installs zbic automatically into its managed Python environment, verifies the wheel's SHA-256, and tests a compress/decompress roundtrip.",
         )),
         need: Need::Always,
         stages: &[Stage::Decode, Stage::Build],
-        note: "Decompresses ZBIC segments in the interpreter the build uses: tools\\.venv\\Scripts\\python.exe when it exists, otherwise the Python that would create it.",
+        note: "Decompresses ZBIC segments in the launcher-managed Python environment; created automatically on first start or when you press Decode main module.",
     },
     Dep {
         key: "cc",
@@ -364,7 +371,7 @@ pub static LINUX_DEPS: &[Dep] = &[
         install: Some(Install::Manual(LINUX_TOOLS_HINT)),
         need: Need::Always,
         stages: &[Stage::Build, Stage::Decode],
-        note: "Prepares the ExeFS and runs the lifter that produces the native game modules.",
+        note: "Prepares the ExeFS and runs the lifter that produces the native game modules. The launcher's provisioner supplies its own Python runtime when the system has no usable Python 3.10+ with venv.",
     },
     Dep {
         key: "python-reqs",
@@ -372,13 +379,12 @@ pub static LINUX_DEPS: &[Dep] = &[
         min: None,
         min_parts: &[],
         detect: Detect::PythonReqs,
-        install: Some(Install::Manual(
-            "From the engine folder: python3 -m venv tools/.venv && tools/.venv/bin/python -m pip install -r \
-             recomp/requirements-player.txt (install python3-venv first on Debian/Ubuntu). Then press Check again.",
+        install: Some(Install::Provisioned(
+            "The launcher creates its managed Python environment automatically on first start, Decode main module or Play, from the package's verified wheels or its pinned verified downloads.",
         )),
         need: Need::Always,
         stages: &[Stage::Build, Stage::Decode],
-        note: "capstone, lz4, zbic and zstandard are imported by the lifter and the dump preparation scripts. unicorn and pyelftools are test-only and stay in recomp/requirements.txt.",
+        note: "capstone, lz4, zbic and zstandard are imported by the lifter and the dump preparation scripts. The launcher installs them into its managed environment automatically; unicorn and pyelftools are test-only and stay in recomp/requirements.txt.",
     },
     Dep {
         key: "dav1d",
@@ -1217,9 +1223,9 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                             why: format!(
                                 "{why}. {}",
                                 if cfg!(windows) {
-                                    "Install Python 3.12 with the venv and pip options (`winget install Python.Python.3.12`), or run EmblemWeave.exe --fetch-tools to use the carried Python"
+                                    "Run EmblemWeave.exe --fetch-tools (or press Repair on Overview) to restore the carried Python 3.12; the launcher downloads it automatically"
                                 } else {
-                                    "Install Python 3 with the venv and pip modules (on Debian/Ubuntu install python3-venv), then press Check again"
+                                    "The launcher downloads its own Python runtime when no system Python can create a virtual environment; press Decode main module or run EmblemWeave --provision-zbic to provision it"
                                 }
                             ),
                         });
@@ -1229,39 +1235,18 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
             problem.unwrap_or(Status::Missing)
         }
         Detect::Zbic => {
-            // The build invokes `tools/.venv/Scripts/python.exe` whenever it exists, so that is the only interpreter
-            // whose zbic matters. Before the first build the venv is absent; then the interpreter the build would use
-            // to make it is checked, never an unrelated system Python that happens to have the package.
-            let zbic = "import zbic;print(getattr(zbic, '__version__', 'installed'))";
-            let venv = crate::engine::root()
-                .map(|r| {
-                    r.join("tools")
-                        .join(".venv")
-                        .join("Scripts")
-                        .join("python.exe")
-                })
-                .filter(|p| p.is_file());
-            let result = if let Some(path) = venv {
-                run(&path, &["-c", zbic]).map(|text| (text, path))
-            } else {
-                build_python().and_then(|p| {
-                    let mut args = p.leading;
-                    args.extend(["-c", zbic]);
-                    run(&p.program, &args).map(|text| (text, p.program))
-                })
-            };
-            match result {
-                Some((text, path)) => {
-                    let version = text.trim().to_string();
-                    Status::Ready {
-                        version: if version.is_empty() {
-                            "installed".into()
-                        } else {
-                            version
-                        },
-                        path: Some(path),
-                    }
-                }
+            // Ask the dependency provisioner: it knows every interpreter the launcher and the build use, checks the
+            // package version and the ZBIC roundtrip, and reports an existing but broken or outdated environment.
+            match crate::provision::zbic_detect() {
+                Some(Ok((version, path))) => Status::Ready {
+                    version,
+                    path: Some(path),
+                },
+                Some(Err(why)) => Status::Incomplete {
+                    found: "the launcher-managed Python environment".into(),
+                    path: None,
+                    why,
+                },
                 None => Status::Missing,
             }
         }
@@ -1453,6 +1438,7 @@ pub fn manual_fixes(rows: &[Row]) -> Vec<String> {
         .into_iter()
         .filter_map(|r| match r.dep.install {
             Some(Install::Manual(text)) => Some(text.to_string()),
+            Some(Install::Provisioned(_)) => None,
             None => Some(format!("{}: {}", r.dep.name, r.dep.note)),
             _ => None,
         })
@@ -2054,16 +2040,20 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
         ];
         let lines = install_lines(&rows);
         assert!(lines.iter().any(|l| l.contains("LLVM.LLVM")), "{lines:?}");
-        // zbic is installed by the build into its own venv, never with a system `py` that the build does not use.
+        // zbic is installed by the launcher's provisioner, never with a system `py` that the launcher does not use.
         assert!(
             !lines.iter().any(|l| l.contains("pip install zbic")),
             "{lines:?}"
         );
         assert!(
-            manual_fixes(&rows)
+            matches!(dep("zbic").install, Some(Install::Provisioned(_))),
+            "the zbic row is installed by the launcher's provisioner"
+        );
+        assert!(
+            !manual_fixes(&rows)
                 .iter()
-                .any(|m| m.contains("requirements-player")),
-            "the zbic row names the build's own environment: {:?}",
+                .any(|m| m.to_lowercase().contains("zbic")),
+            "the zbic row is not a manual step: {:?}",
             manual_fixes(&rows)
         );
         assert!(

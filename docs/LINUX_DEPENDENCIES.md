@@ -93,8 +93,8 @@ dialog.
 
 | Dependency | Classification | Needed for | How the launcher handles it |
 | --- | --- | --- | --- |
-| Python 3.10+ with `venv`/`ensurepip` | Required | Launcher's shader and game-preparation tools; source builds | Detected on PATH. Installed from the distribution's package manager when missing (Debian/Ubuntu also need `python3-venv`). |
-| Python packages: capstone, lz4, zbic, zstandard | Required | Decoding the game, shader preparation, source builds | Installed into a launcher-managed environment at `{data}/tools/pyenv`. Bundled wheels are verified against `SHA256SUMS`; if they do not fit the installed Python, pip installs from PyPI over HTTPS. A system Python that already imports all four is reused. |
+| Python 3.10+ with `venv`/`ensurepip` | Required as a base when available; supplied by the launcher when missing | Launcher's shader and game-preparation tools; source builds | A system Python 3.10+ with `venv`, `ensurepip` and `ssl` is used as the base when present. When it is missing or incomplete, the launcher downloads the pinned python-build-standalone CPython 3.12.16 runtime over HTTPS, verifies its SHA-256, extracts it into `{data}/tools/python`, and probes it; the system Python is never changed. `--deps-install python` still offers the distribution package for system use. |
+| Python packages: capstone, lz4, zbic, zstandard | Required | Decoding the game, shader preparation, source builds | Installed automatically into a launcher-managed environment at `{data}/tools/pyenv`. Bundled wheels are verified against `SHA256SUMS`; `zbic` falls back to the pinned wheel from `files.pythonhosted.org` (size and SHA-256 verified, cached in `{data}/cache/deps/wheels`); the other packages use PyPI over HTTPS. The environment is built in a hidden staging folder, health-checked (imports plus a ZBIC compress/decompress roundtrip), then swapped in by rename. A system Python that already imports all four is reused. |
 | `curl` | Required | HTTPS downloads for updates, mods, managed tools and the Vulkan layer | Detected on PATH. Most desktop systems ship it; when missing, the Requirements row explains it and **Install** uses the distribution package manager (package `curl`). The inventory row and download errors name `curl` when a download cannot start. |
 | `spirv-val` (SPIRV-Tools, minimum 1.4.290 or 2023.1+) | Required | Shader validation before the engine loads shaders | Accepted from `SPIRV_VAL`, `NXRT_SPIRV_VAL`, `VULKAN_SDK`, `{data}/tools/spirv-tools` or PATH. Install downloads the official Arch Linux `spirv-tools` package, verifies its signature with `pacman-key --verify`, extracts only `spirv-val` and `libSPIRV-Tools`, checks the staged binary, then swaps it in. On distributions without `pacman-key`, the system package is offered instead. A broken `SPIRV_VAL`/`NXRT_SPIRV_VAL` override is reported, but a working launcher-managed or PATH validator is still used, so a bad override never blocks **Install All Required**. |
 | Shader translator (`spirv_harness`) | Required | Translating the game's shaders to SPIR-V | Bundled in the package at `engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness`. No download; a missing copy means an incomplete package. |
@@ -115,8 +115,19 @@ dialog.
 ## Downloads, integrity and rollback
 
 - **Bundled wheels:** `tools/package_linux.py` writes `engine/fefw-recomp/wheels/SHA256SUMS` beside the wheels. The
-  launcher verifies every wheel against it before running pip; a missing or mismatched hash stops the install. When
-  the wheels do not fit the installed Python, pip installs from PyPI over HTTPS (TLS) and the record says so.
+  launcher verifies every wheel against it before running pip; a missing or mismatched hash, or an unlisted wheel,
+  stops the bundled install and the launcher uses its verified downloads instead.
+- **Pinned `zbic` wheel and cache:** when the packaged wheels do not apply, the launcher downloads
+  `zbic==1.0.1.post1` from `files.pythonhosted.org` over HTTPS, checks the published size and the SHA-256 pinned in
+  `apps/emblemweave/src/provision.rs` for this Python tag and CPU architecture, and only then hands the wheel to pip
+  (`--no-index --no-deps`). The verified wheel stays in `{data}/cache/deps/wheels`, so a later repair works offline.
+  An interrupted or tampered download never reaches the cache. Python 3.9 and 3.15 are not in the pinned table; pip
+  installs the exact version from PyPI over HTTPS (TLS) and the health check still verifies the result.
+- **Standalone Python runtime (Linux):** when no system Python 3.10+ with `venv`, `ensurepip` and `ssl` is usable,
+  the launcher downloads `cpython-3.12.16+20261215-*-unknown-linux-gnu-install_only_stripped.tar.gz` from the
+  `astral-sh/python-build-standalone` release over HTTPS, checks its pinned SHA-256 and size, extracts it in a hidden
+  staging folder (the tar reader refuses entries outside the folder), verifies `venv`/`ensurepip`/`ssl`, and swaps it
+  into `{data}/tools/python`. The archive stays in `{data}/cache/deps/python`. The system Python is never modified.
 - **spirv-tools:** the launcher reads the package name, version, size and file name from the official Arch package
   API (`archlinux.org/packages/extra/x86_64/spirv-tools/json/`), downloads the package and its `.sig` from the
   official Arch mirror over HTTPS, checks the expected size, and verifies the package signature with
@@ -127,11 +138,12 @@ dialog.
   folder, and leaves existing system files unchanged.
 - **System packages:** the package manager checks repository signatures itself; the launcher passes
   non-interactive arguments and never pipes a script to a shell.
-- **Staging and rollback:** Python environments and spirv-tools are built in hidden staging folders under
-  `{data}/tools`, verified by running the staged interpreter/validator (including the spirv-val minimum version),
-  and only then swapped in by rename. The old copy is kept until the new one is in place, restored if the rename
-  fails, and for spirv-tools restored if the installed validator does not verify after the swap. Every early return
-  removes its staging folder, so a failed install leaves no half-built tool and the previous working copy untouched.
+- **Staging and rollback:** Python environments, the standalone Python runtime and spirv-tools are built in hidden
+  staging folders under `{data}/tools`, verified by running the staged interpreter/validator (including the
+  `zbic` compress/decompress roundtrip and the spirv-val minimum version), and only then swapped in by rename. The
+  old copy is kept until the new one is in place and restored if the rename or the final health check fails. Every
+  early return removes its staging folder, so a failed install leaves no half-built tool and the previous working
+  copy untouched.
 - **Verification before success:** after every install the launcher re-detects the dependency. A package manager
   that exits successfully but leaves the tool missing is reported as a failure, not as installed.
 - **Records:** installed versions, source and path are recorded in `{data}/tools/dependencies.json`; every command,
@@ -162,6 +174,9 @@ agent or `pkexec` is available, the launcher prints the exact command to run and
 - The dependency operation runs on a background thread. The window stays responsive and can be used on other pages.
   At most one dependency operation runs at a time: `{data}/tools/.install.lock` refuses a second operation from
   another window or a CLI run while one is running, and a lock whose owning process is gone is removed automatically.
+  Python environment provisioning uses its own operating-system file lock, `{data}/tools/.provision.lock`; a second
+  caller (for example Decode main module pressed while the startup check is still running) waits for it, then reuses
+  the environment if the first caller succeeded. The lock is released automatically when its process exits.
 - Child processes are waited for; a process that runs past its time limit is killed and its pipes are closed.
 - Logs: `{data}/logs/dependencies.log` (dependency operations), `{data}/logs/update.log` (launcher updates), and the
   engine log under `{data}/play/fefw.log`.
@@ -180,6 +195,8 @@ EmblemWeave --deps-check [--json]               # exit 0 when all required depen
 EmblemWeave --deps-install required             # Install All Required
 EmblemWeave --deps-install optional             # install missing optional components
 EmblemWeave --deps-install spirv-tools          # install or repair one dependency
+EmblemWeave --provision-status                  # print the managed Python/ZBIC state, log and record paths; exit 0 when ready
+EmblemWeave --provision-zbic                    # prepare and verify the ZBIC decoder environment now
 EmblemWeave --version                           # print the launcher version
 ```
 

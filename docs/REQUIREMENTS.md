@@ -20,8 +20,16 @@ detected instruction sets and the target the next build will use.
 On Windows, EmblemWeave downloads and verifies LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives
 when the PC has no usable copy. Visual Studio C++ Build Tools and the Windows SDK remain external requirements. The
 dependency table below is the Windows detection matrix; it does not apply to Linux. On Linux, the Requirements page
-checks the native clang/CMake/Ninja/Python toolchain and manages supported user-local and system dependencies through
-the distribution package manager. See [Linux build requirements](LINUX_BUILD.md).
+checks the native clang/CMake/Ninja toolchain, the launcher provisions Python automatically, and the page manages
+supported user-local and system dependencies through the distribution package manager. See
+[Linux build requirements](LINUX_BUILD.md).
+
+The launcher prepares its ZBIC decoder and other Python packages automatically on both platforms: it creates a
+managed environment at `{data}/tools/pyenv` from the package's `SHA256SUMS`-verified wheels or from the pinned
+`zbic` wheel (size and SHA-256 checked), tests imports and a ZBIC compress/decompress roundtrip in a staging folder,
+then swaps it in. On Linux, if no system Python 3.10+ with `venv` is usable, it downloads a pinned
+python-build-standalone CPython 3.12.16 runtime to `{data}/tools/python`. No manual Python, pip or `zbic` install is
+needed; `EmblemWeave --provision-status` and `logs/dependencies.log` show the state and the details.
 
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
@@ -38,8 +46,8 @@ the distribution package manager. See [Linux build requirements](LINUX_BUILD.md)
 | .NET 10 SDK | Build the game (only without the bundled translator) | 10 | `winget install --id Microsoft.DotNet.SDK.10 --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | .NET runtime | Shaders (optional) | 10 | Only runs a translator that was built here without being published as one executable. The bundled one carries its own runtime. |
 | Shader translator | Shaders | any | Turns the game's shaders into SPIR-V. The release zip carries it, published with its own .NET runtime. |
-| Python | Decode, Build the game | 3.9 | `winget install --id Python.Python.3.12 --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| zbic (Python package) | Decode, Build the game | any | `Press Build the game: it installs zbic from recomp\requirements-player.txt into tools\.venv. To repair that environment, run tools\.venv\Scripts\python.exe -m pip install -r recomp\requirements-player.txt.` |
+| Python | Decode, Build the game | 3.9 | `The launcher downloads and installs its own Python 3.12 automatically when needed; no separate Python install is required.` |
+| zbic (Python package) | Decode, Build the game | 1.0.1 | `The launcher downloads and installs zbic automatically into its managed Python environment, verifies the wheel's SHA-256, and tests a compress/decompress roundtrip.` |
 | C compiler | Recompilation (optional) | any | `Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build compiles with clang-cl. Install zig or clang only to run that pipeline.` |
 <!-- requirements:end -->
 

@@ -29,12 +29,11 @@ pub const LAUNCHER_APP_NAME: &str = "EmblemWeave Launcher";
 /// here keeps the launcher from offering a build that would fail at the first
 /// `cmake` call; the reason names what is missing.
 pub fn native_toolchain_available() -> bool {
+    // Python is not checked here: the launcher's provisioner supplies its managed environment, and its own runtime
+    // when the system has no Python 3.10+ with venv.
     ["clang", "clang++", "cmake", "ninja", "bash"]
         .iter()
         .all(|t| find_on_path(t).is_some())
-        && find_on_path("python3")
-            .or_else(|| find_on_path("python"))
-            .is_some()
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -60,307 +59,40 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
         .find(|p| is_executable_file(p))
 }
 
-fn python_for(root: &Path) -> Result<PathBuf, String> {
-    // The lifter has its own dependencies (lz4, capstone). Prefer the venv the
-    // documented setup creates; a system python without them fails during the
-    // first lift, long after the build looked healthy.
-    for candidate in ["tools/.venv/bin/python", "recomp/.venv/bin/python"] {
-        let p = root.join(candidate);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    find_on_path("python3")
-        .or_else(|| find_on_path("python"))
-        .ok_or_else(|| "Python 3 is not on PATH; install it and try again.".into())
-}
-
-/// Why the first build cannot make the Python environment the lifter needs, or `None` when it can. The build
-/// makes that environment and installs the packages; the toolchain check reads the same answer, so it never
-/// names a problem the build handles, and it still names a real one before the build starts.
+/// Why the first build cannot make the Python environment the lifter needs, or `None` when it can. The launcher's
+/// provisioner creates the managed environment from a system Python or its pinned runtime, so only a missing engine
+/// folder or data folder stops preparation before it starts.
 pub fn lifter_setup_problem() -> Option<String> {
-    let Some(root) = crate::engine::root() else {
+    if crate::engine::root().is_none() {
         return Some(
             "the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole".into(),
         );
-    };
-    let base = match python_for(&root) {
-        Ok(base) => base,
-        Err(e) => return Some(e),
-    };
+    }
     if crate::config::Config::dir().is_none() {
         return Some(crate::platform::NO_DATA_DIR.into());
     }
-    // `python -m venv` without ensurepip makes an environment with no pip, and the package install then fails.
-    let can = Command::new(&base)
-        .args(["-c", "import venv, ensurepip"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if can {
-        None
-    } else {
-        Some(format!(
-            "{} cannot make a Python environment: install python3-venv and try again",
-            base.display()
-        ))
-    }
+    None
 }
 
-/// The folder of Python wheels a package can carry, so the first build installs them with no network. `None`
-/// when the archive ships none; the install then asks the package index, as before.
-fn lifter_wheels_dir(root: &Path) -> Option<PathBuf> {
-    let dir = root.join("wheels");
-    dir.is_dir().then_some(dir)
-}
-
-/// The pip command that installs the player requirements into `python`. `offline` names a wheel folder: pip then
-/// reads only that folder, so a wheel built for another Python version fails there instead of using the network.
-fn pip_install_command(
-    python: &Path,
-    requirements: &Path,
-    fallback: &[&str],
-    offline: Option<&Path>,
-) -> Command {
-    let mut cmd = Command::new(python);
-    cmd.args([
-        "-m",
-        "pip",
-        "install",
-        "--quiet",
-        "--disable-pip-version-check",
-    ]);
-    if let Some(dir) = offline {
-        cmd.arg("--no-index").arg("--find-links").arg(dir);
-    }
-    if requirements.is_file() {
-        cmd.arg("-r").arg(requirements);
-    } else {
-        cmd.args(fallback);
-    }
-    cmd
-}
-
-/// Install the packages the lifter and the shader tools import. A package that carries wheels installs them with
-/// no network. When those wheels do not fit this Python (a wheel is built for one Python version), the install
-/// falls back to the package index, so the build still runs on a machine that has network.
-fn install_player_packages(
-    ctx: &crate::jobs::Ctx,
-    root: &Path,
-    python: &Path,
-    fallback: &[&str],
-    label: &str,
-) -> Result<(), String> {
-    let requirements = root.join("recomp/requirements-player.txt");
-    if let Some(wheels) = lifter_wheels_dir(root) {
-        ctx.log(format!(
-            "installing the build's Python packages from the wheels in {}",
-            wheels.display()
-        ));
-        let mut cmd = pip_install_command(python, &requirements, fallback, Some(&wheels));
-        match run_logged(ctx, label, &mut cmd) {
-            Ok(()) => return Ok(()),
-            Err(error) if error == "canceled" || ctx.canceled() => return Err("canceled".into()),
-            Err(error) => ctx.log(format!(
-                "{error}; the package's wheels do not fit this Python, so the install uses the package index"
-            )),
-        }
-    }
-    let mut cmd = pip_install_command(python, &requirements, fallback, None);
-    run_logged(ctx, label, &mut cmd)
-}
-
-/// A Python the lifter can run. A package carries the build sources and `recomp/requirements-player.txt`
-/// but no environment, so this makes one in the launcher's data folder and installs the four packages the
-/// lifter imports (capstone, lz4, zbic, zstandard) on the first build. The same environment serves the
-/// shader tools, so a clean extraction of a package can build the game with no setup step.
+/// A Python the lifter can run. The launcher's provisioner creates the managed environment in the data folder from
+/// the package's SHA-256-verified wheels (or the pinned verified downloads), checks capstone, lz4, zbic and
+/// zstandard, and downloads its own Python runtime when no system Python can create a virtual environment.
 fn lifter_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String> {
-    const IMPORTS: &str = "import capstone, lz4, zbic, zstandard";
-    fn usable(python: &Path) -> bool {
-        Command::new(python)
-            .args(["-I", "-c", IMPORTS])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
-    if let Ok(documented) = python_for(root) {
-        if usable(&documented) {
-            return Ok(documented);
-        }
-    }
-    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
-    let env = data.join("tools/pyenv");
-    let python = env.join("bin/python");
-    if usable(&python) {
-        return Ok(python);
-    }
-    let base = python_for(root)?;
-    if !python.is_file() {
-        ctx.log(format!(
-            "making the Python environment the build needs: {}",
-            env.display()
-        ));
-        let mut cmd = Command::new(&base);
-        cmd.arg("-m").arg("venv").arg(&env);
-        run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
-            if e == "canceled" {
-                e
-            } else {
-                format!(
-                    "{e}. The build needs a Python environment it can fill; install python3-venv and try again"
-                )
-            }
-        })?;
-    }
-    install_player_packages(
+    crate::provision::ensure_packages_for_ctx(
         ctx,
-        root,
-        &python,
-        &["capstone", "lz4", "zbic", "zstandard"],
-        "install the build's Python packages",
-    )?;
-    if !usable(&python) {
-        return Err(format!(
-            "{} cannot import capstone, lz4, zbic and zstandard after the install; the lifter needs all four",
-            python.display()
-        ));
-    }
-    Ok(python)
+        Some(root.to_path_buf()),
+        crate::provision::PLAYER_PACKAGES,
+    )
 }
 
-/// A Python the decode bridge can run. The bridge only needs `zbic`; the
-/// launcher uses its managed environment in the data folder, installing the
-/// packaged wheels when present, so decoding works on a clean Linux package.
-pub(crate) fn decode_python(ctx: &crate::jobs::Ctx) -> Result<PathBuf, String> {
-    const IMPORTS: &str = "import zbic";
-    fn usable(python: &Path) -> bool {
-        Command::new(python)
-            .args(["-I", "-c", IMPORTS])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
-    let root = crate::engine::root().ok_or_else(|| {
-        "the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole".to_string()
-    })?;
-    if let Ok(documented) = python_for(&root) {
-        if usable(&documented) {
-            return Ok(documented);
-        }
-    }
-    let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
-    let env = data.join("tools/pyenv");
-    let python = env.join("bin/python");
-    if usable(&python) {
-        return Ok(python);
-    }
-    let base = python_for(&root)?;
-    if !python.is_file() {
-        ctx.log(format!(
-            "making the Python environment the decoder needs: {}",
-            env.display()
-        ));
-        let mut cmd = Command::new(&base);
-        cmd.arg("-m").arg("venv").arg(&env);
-        run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
-            if e == "canceled" {
-                e
-            } else {
-                format!(
-                    "{e}. The decoder needs a Python environment it can fill; install python3-venv and try again"
-                )
-            }
-        })?;
-    }
-    install_player_packages(
-        ctx,
-        &root,
-        &python,
-        &["zbic"],
-        "install the decoder's Python package",
-    )?;
-    if !usable(&python) {
-        return Err(format!(
-            "{} cannot import zbic after the install; the decoder needs the zbic package",
-            python.display()
-        ));
-    }
-    Ok(python)
-}
-
-/// Shader preparation also runs prepare_exefs.py, which needs zbic to decompress main before
-/// extracting shaders. The launcher's managed environment is preferred over a system Python:
-/// it is the one the launcher fills itself, even when Python is not on PATH.
-const SHADER_PYTHON_IMPORTS: &str = "import lz4.block, zstandard, zbic";
-const SHADER_PYTHON_PACKAGES: [&str; 3] = ["lz4", "zstandard", "zbic"];
-
-fn shader_python_usable(python: &Path) -> bool {
-    Command::new(python)
-        .args(["-I", "-c", SHADER_PYTHON_IMPORTS])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-fn managed_shader_python(env: Option<&Path>) -> Option<PathBuf> {
-    let python = env?.join("bin/python");
-    shader_python_usable(&python).then_some(python)
-}
-
-/// A Python the shader extractor can run. It imports `lz4.block`, `zstandard` and `zbic`;
-/// a bare `python3` has none of them. The managed environment in the launcher's data folder
-/// is used when complete; otherwise the documented Python is tried, and a managed environment
-/// is made and filled with the player requirements so a packaged install can read the shaders.
+/// A Python the shader extractor can run. It imports `lz4.block`, `zstandard` and `zbic`; the provisioner supplies
+/// all three in the launcher-managed environment, so shader preparation works on a clean packaged install.
 fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String> {
-    let env = crate::config::Config::dir().map(|data| data.join("tools/pyenv"));
-    if let Some(python) = managed_shader_python(env.as_deref()) {
-        return Ok(python);
-    }
-    let documented = python_for(root)?;
-    if shader_python_usable(&documented) {
-        return Ok(documented);
-    }
-    let env = env.ok_or(crate::platform::NO_DATA_DIR)?;
-    let python = env.join("bin/python");
-    if !python.is_file() {
-        ctx.log(format!(
-            "making a Python environment for the shader tools: {}",
-            env.display()
-        ));
-        let mut cmd = Command::new(&documented);
-        cmd.arg("-m").arg("venv").arg(&env);
-        run_logged(ctx, "python venv", &mut cmd).map_err(|e| {
-            if e == "canceled" {
-                e
-            } else {
-                format!(
-                    "{e}. Shader preparation needs lz4, zstandard and zbic; install python3-venv and try again"
-                )
-            }
-        })?;
-    }
-    install_player_packages(
+    crate::provision::ensure_packages_for_ctx(
         ctx,
-        root,
-        &python,
-        &SHADER_PYTHON_PACKAGES,
-        "install the shader tools' Python packages",
-    )?;
-    if !shader_python_usable(&python) {
-        return Err(format!(
-            "{} cannot import lz4, zstandard and zbic after installation",
-            python.display()
-        ));
-    }
-    Ok(python)
+        Some(root.to_path_buf()),
+        crate::provision::SHADER_PACKAGES,
+    )
 }
 
 /// Where the native build leaves its executable. Kept under the launcher's data
@@ -593,7 +325,11 @@ pub(crate) fn apply_managed_tool_env(cmd: &mut Command) {
 /// `spirv-val` and Python environment are put first on PATH, so a verified user-local install is found
 /// without system changes; an explicit `SPIRV_VAL` / `NXRT_SPIRV_VAL` / `VULKAN_SDK` still wins.
 pub(crate) fn check_shader_validator(root: &Path) -> Result<PathBuf, String> {
-    let mut cmd = Command::new(python_for(root)?);
+    let python = crate::provision::ensure_packages_now(
+        Some(root.to_path_buf()),
+        crate::provision::SHADER_PACKAGES,
+    )?;
+    let mut cmd = Command::new(python);
     apply_managed_tool_env(&mut cmd);
     let output = cmd
         .current_dir(root)
@@ -2981,41 +2717,6 @@ mod tests {
     }
 
     #[test]
-    fn a_package_with_wheels_installs_them_with_no_network() {
-        let root = tempfile::tempdir().unwrap();
-        let requirements = root.path().join("recomp/requirements-player.txt");
-        std::fs::create_dir_all(requirements.parent().unwrap()).unwrap();
-        std::fs::write(&requirements, "capstone\nlz4\n").unwrap();
-        let python = Path::new("/usr/bin/python3");
-        let args = |cmd: &Command| -> Vec<String> {
-            cmd.get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect()
-        };
-
-        // No wheel folder: the install asks the package index, as before.
-        assert!(lifter_wheels_dir(root.path()).is_none());
-        let online = pip_install_command(python, &requirements, &["lz4"], None);
-        let online = args(&online);
-        assert!(!online.iter().any(|a| a == "--no-index"), "{online:?}");
-        assert!(online.iter().any(|a| a == "-r"), "{online:?}");
-
-        // A wheel folder: pip reads only that folder, so the build needs no network.
-        let wheels = root.path().join("wheels");
-        std::fs::create_dir_all(&wheels).unwrap();
-        std::fs::write(wheels.join("capstone-5.0.9-py3-none-any.whl"), b"").unwrap();
-        assert_eq!(lifter_wheels_dir(root.path()), Some(wheels.clone()));
-        let offline = pip_install_command(python, &requirements, &["lz4"], Some(&wheels));
-        let offline = args(&offline);
-        assert!(offline.iter().any(|a| a == "--no-index"), "{offline:?}");
-        let at = offline
-            .iter()
-            .position(|a| a == "--find-links")
-            .expect("find-links");
-        assert_eq!(offline[at + 1], wheels.to_string_lossy(), "{offline:?}");
-    }
-
-    #[test]
     fn the_proton_prefix_follows_the_launcher_and_keeps_the_old_location_otherwise() {
         let launcher = proton_prefix_from(
             Some(PathBuf::from("/games/Emblem Weave/recompdata")),
@@ -3226,52 +2927,6 @@ mod tests {
             needs_prepared_main(root, &exefs),
             "a prepared copy from another ExeFS is stale"
         );
-    }
-
-    #[cfg(unix)]
-    fn fake_python(path: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_path_buf()
-    }
-
-    /// PR #171: the managed environment wins over a system Python, and every candidate must
-    /// import zbic as well as lz4 and zstandard. A system Python with only lz4/zstandard is the
-    /// failure reported for shader preparation and must not be selected.
-    #[cfg(unix)]
-    #[test]
-    fn shader_python_prefers_the_managed_environment_and_requires_zbic() {
-        let dir = tempfile::tempdir().unwrap();
-        let env = dir.path().join("data/tools/pyenv");
-        std::fs::create_dir_all(env.join("bin")).unwrap();
-        let full = "case \"$3\" in *lz4.block*zstandard*zbic*) exit 0;; *) exit 1;; esac";
-        let old =
-            "case \"$3\" in *zbic*) exit 1;; *lz4.block*zstandard*) exit 0;; *) exit 1;; esac";
-        let managed = fake_python(&env.join("bin/python"), full);
-        assert!(shader_python_usable(&managed));
-        assert_eq!(managed_shader_python(Some(&env)), Some(managed));
-
-        let partial = fake_python(&dir.path().join("system-python"), old);
-        assert!(
-            !shader_python_usable(&partial),
-            "lz4 and zstandard without zbic must be rejected"
-        );
-        assert!(shader_python_usable(&fake_python(
-            &dir.path().join("full-system-python"),
-            full
-        )));
-
-        // An incomplete managed environment is skipped, never treated as usable.
-        let incomplete = dir.path().join("incomplete/tools/pyenv");
-        std::fs::create_dir_all(incomplete.join("bin")).unwrap();
-        fake_python(&incomplete.join("bin/python"), old);
-        assert_eq!(managed_shader_python(Some(&incomplete)), None);
-        assert_eq!(managed_shader_python(None), None);
-
-        // The fallback package list repairs an environment created without player requirements.
-        assert_eq!(SHADER_PYTHON_IMPORTS, "import lz4.block, zstandard, zbic");
-        assert!(SHADER_PYTHON_PACKAGES.contains(&"zbic"));
     }
 
     /// PR #172: native Game Setup accepts the same RomFS folders and .nup/.nx game packages as

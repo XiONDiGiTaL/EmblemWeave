@@ -621,11 +621,26 @@ fn log_output(log: &mut dyn FnMut(&str), label: &str, out: &CmdOut) {
 // ---------------------------------------------------------------------------
 
 fn python_base() -> Option<(PathBuf, String, (u32, u32, u32))> {
-    let mut seen = Vec::new();
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    // The launcher-managed standalone runtime is preferred when it exists: it is what provisioning uses
+    // when the host has no suitable system Python.
+    if let Some(data) = data_dir().ok() {
+        let managed = data
+            .join("tools")
+            .join("python")
+            .join("bin")
+            .join("python3");
+        if managed.is_file() {
+            candidates.push(managed);
+        }
+    }
     for name in ["python3", "python"] {
-        let Some(path) = find_program(name) else {
-            continue;
-        };
+        if let Some(path) = find_program(name) {
+            candidates.push(path);
+        }
+    }
+    let mut seen = Vec::new();
+    for path in candidates {
         if seen.contains(&path) {
             continue;
         }
@@ -761,8 +776,8 @@ fn detect_python() -> Status {
             version: None,
             meets_min: None,
             update: "—".into(),
-            detail: "No Python 3 interpreter was found on PATH or in the standard system folders.".into(),
-            why: "Install Python 3.10 or newer; the launcher's Python packages and shader tools run on it.".into(),
+            detail: "No Python 3 interpreter was found on PATH, in the standard system folders or in the launcher's tools folder.".into(),
+            why: "Press Install, or let the launcher prepare its ZBIC environment (Decode main module or EmblemWeave --provision-zbic). On Linux the launcher downloads its own pinned Python runtime when no suitable system Python exists; installing Python 3.10+ is optional.".into(),
             path: None,
         };
     };
@@ -793,13 +808,25 @@ fn detect_python() -> Status {
             path: Some(path),
         };
     }
+    let managed = data_dir()
+        .ok()
+        .is_some_and(|d| path.starts_with(d.join("tools")));
     Status {
         state: State::Ready,
         installed: true,
         version: Some(display.clone()),
         meets_min: Some(true),
-        update: "System managed".into(),
-        detail: format!("Python {display} at {}", path.display()),
+        update: if managed {
+            "Managed by the launcher"
+        } else {
+            "System managed"
+        }
+        .into(),
+        detail: format!(
+            "{}Python {display} at {}",
+            if managed { "Launcher-managed " } else { "" },
+            path.display()
+        ),
         why: String::new(),
         path: Some(path),
     }
@@ -863,8 +890,8 @@ fn detect_python_packages() -> Status {
             version: None,
             meets_min: None,
             update: "—".into(),
-            detail: "Python 3 is needed before these packages can be installed.".into(),
-            why: "Install Python 3 first (its row above), then install the Python packages.".into(),
+            detail: "The launcher's Python runtime is not prepared yet.".into(),
+            why: "Press Install or Decode main module: the launcher prepares Python and these packages automatically, with no manual Python or pip install.".into(),
             path: None,
         };
     }

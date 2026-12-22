@@ -26,7 +26,7 @@ rather than implying it was tried.
 | Two copies side by side | Supported | Sibling-discovery tests; a portable copy keeps its own settings, saves and build |
 | A non-ASCII install or game path (for example a CJK user folder) | Not verified | The code uses Windows UTF-16 paths throughout, but no test or release run exercises one. Not claimed either way |
 | Linux launcher with Windows engine through Proton | Experimental compatibility path | This is separate from native Linux gameplay. Proton/Wine play validation remains unverified; see [PROTON_VALIDATION.md](PROTON_VALIDATION.md). The Windows game engine must be built separately. |
-| Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Prerelease beta; official Linux format | AppImage layout, mounted/unpacked `AppRun` isolation and symlink runs are checked by `tools/tests/test_package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.35+ (Ubuntu 22.04 or newer), a Vulkan 1.3 driver and loader, Python 3.10+ and `curl`, and FUSE or the `--appimage-extract-and-run`/unpacked fallback. The first window launch registers the desktop entry and icons. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
+| Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Prerelease beta; official Linux format | AppImage layout, mounted/unpacked `AppRun` isolation and symlink runs are checked by `tools/tests/test_package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.35+ (Ubuntu 22.04 or newer), a Vulkan 1.3 driver and loader, and `curl` (Python is not required; the launcher supplies its own runtime when the system has none), and FUSE or the `--appimage-extract-and-run`/unpacked fallback. The first window launch registers the desktop entry and icons. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
 | Linux native package: launcher **and** native engine, no Proton, no Wine | Experimental, gameplay verified on desktop | 0.1.47 includes the native Linux engine. Arch Linux gameplay reached the opening cutscenes, character creator and tutorial battle, with audio and save round-trip evidence. This is not Steam Deck or broad cross-distribution validation. Windows-only code-mod DLLs do not load. See [Linux status](LINUX_PORT_STATUS.md). |
 | Linux launcher-only CI artifact (not a published game package) | CI-only | Used for launcher/package checks. It is not the stable Linux download and does not include the native game engine. |
 | Steam shortcut and Game Mode | Implemented, not verified | `shortcuts.vdf` parser/writer, backup and atomic replace, **Add to Steam**; no Steam Deck hardware run |
@@ -86,7 +86,8 @@ inside an AppDir.
 
 The AppImage bundles the launcher and native engine plus the X11 keyboard libraries winit needs. It still relies on
 the host for glibc 2.35+ (Ubuntu 22.04 or newer), the Vulkan loader and a Vulkan 1.3 graphics driver, SDL3/Wayland/
-X11/audio libraries, Python 3.10+, and `curl` for downloads; **Requirements** can install missing `curl`, Python,
+X11/audio libraries, and `curl` for downloads. Its Python packages are provisioned automatically, and a pinned
+Python runtime is downloaded when the host has no usable Python 3.10+; **Requirements** can install missing `curl`,
 SPIRV-Tools and other packages for you. You also supply your own legally obtained game dump. Choose it on
 **Game Setup**, then press **Play**; the package carries the native engine, so there is no build step. See
 [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) for the inventory and troubleshooting.
@@ -309,10 +310,12 @@ individually. A retail NSP stays encrypted with the console's own keys, which
 EmblemWeave neither has nor asks for, so only plaintext repacks are unpacked.
 
 The game's `main` module is compressed with ZBIC, a Zstandard variant. Decode it
-once with **Decode main module** on Game Setup. The launcher carries the bridge
-and uses its managed Python environment and the `zbic` package; on Linux it
-creates that environment from the packaged wheels, so no manual `pip install`
-is needed. Even if `main` is already uncompressed, the launcher still needs the
+once with **Decode main module** on Game Setup. The launcher carries the bridge,
+creates its managed Python environment at `{data}/tools/pyenv` automatically
+(on Linux it downloads a pinned Python runtime when the system has none),
+verifies every wheel against `SHA256SUMS` or the pinned SHA-256 of the `zbic`
+wheel, and tests a compress/decompress roundtrip before decoding. No manual
+Python or `pip install` is needed. Even if `main` is already uncompressed, the launcher still needs the
 three segment files (`text.bin`, `rodata.bin`, `data.bin`), and **Decode main
 module** extracts them.
 

@@ -164,6 +164,60 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    let provision_job = crate::provision::job();
+    if provision_job.running {
+        widgets::section(ui, &p, "Preparing the decoder environment", |ui| {
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Neutral,
+                "Automatic dependency setup",
+                &provision_job.line,
+            );
+            ui.add_space(4.0);
+            widgets::progress_bar(ui, &p, Some(provision_job.fraction));
+            ui.label(
+                crate::i18n::text("The launcher is preparing its own Python and ZBIC environment. This happens once; later starts reuse the verified environment.")
+                    .size(11.0)
+                    .color(p.muted),
+            );
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        });
+    } else if provision_job.done && !provision_job.ok && !provision_job.summary.is_empty() {
+        widgets::section(ui, &p, "Preparing the decoder environment", |ui| {
+            widgets::error_note(
+                ui,
+                &p,
+                &format!(
+                    "The automatic dependency setup did not finish: {}",
+                    provision_job.summary
+                ),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &p, "Retry", true).clicked() {
+                    let key = if cfg!(target_os = "linux") {
+                        "python"
+                    } else {
+                        "zbic"
+                    };
+                    match crate::provision::start_install_for(key) {
+                        Ok(()) => {
+                            app.notify("Retrying the decoder environment setup.", Tone::Neutral)
+                        }
+                        Err(e) => app.notify(e, Tone::Bad),
+                    }
+                }
+                ui.label(
+                    crate::i18n::text(
+                        "Every download, check and error is saved in logs/dependencies.log.",
+                    )
+                    .size(11.0)
+                    .color(p.muted),
+                );
+            });
+        });
+    }
+
     // Readiness, in one sentence and with the next action beside it.
     widgets::section(ui, &p, "Readiness", |ui| {
         ui.horizontal_top(|ui| {
@@ -497,23 +551,45 @@ fn row_view(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette, row: &Row) {
         if !status.ok() {
             if let Some(install) = row.dep.install {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if install.runnable() {
-                        if widgets::button(ui, p, "Install", true)
-                            .on_hover_text(format!("Runs in a new window:\n{}", install.line()))
-                            .clicked()
-                        {
-                            match crate::engine::start_install_lines(&[install.line().to_string()]) {
-                                Ok(_) => app.notify("Installing in a new window. Accept the permission prompt, then press Check again.", Tone::Ok),
-                                Err(e) => app.notify(e, Tone::Bad),
+                    match install {
+                        deps::Install::Provisioned(_) => {
+                            let job = crate::provision::job();
+                            if job.running {
+                                ui.add(egui::Spinner::new().size(12.0).color(p.accent));
+                                ui.label(crate::i18n::text("Preparing…").size(10.5).color(p.muted));
+                                ui.ctx().request_repaint_after(Duration::from_millis(250));
+                            } else if widgets::button(ui, p, "Install", true)
+                                .on_hover_text(install.line())
+                                .clicked()
+                            {
+                                match crate::provision::start_install_for(row.dep.key) {
+                                    Ok(()) => app.notify(
+                                        "Preparing this dependency in the background. The check updates when it finishes.",
+                                        Tone::Neutral,
+                                    ),
+                                    Err(e) => app.notify(e, Tone::Bad),
+                                }
                             }
                         }
-                    } else {
-                        ui.vertical(|ui| {
-                            ui.label(crate::i18n::text("Manual step").size(10.0).color(p.warn)).on_hover_text(install.line());
-                            if row.dep.key == "sdk" {
-                                ui.hyperlink_to(crate::i18n::text("Download page"), deps::WINDOWS_SDK_URL);
+                        _ if install.runnable() => {
+                            if widgets::button(ui, p, "Install", true)
+                                .on_hover_text(format!("Runs in a new window:\n{}", install.line()))
+                                .clicked()
+                            {
+                                match crate::engine::start_install_lines(&[install.line().to_string()]) {
+                                    Ok(_) => app.notify("Installing in a new window. Accept the permission prompt, then press Check again.", Tone::Ok),
+                                    Err(e) => app.notify(e, Tone::Bad),
+                                }
                             }
-                        });
+                        }
+                        _ => {
+                            ui.vertical(|ui| {
+                                ui.label(crate::i18n::text("Manual step").size(10.0).color(p.warn)).on_hover_text(install.line());
+                                if row.dep.key == "sdk" {
+                                    ui.hyperlink_to(crate::i18n::text("Download page"), deps::WINDOWS_SDK_URL);
+                                }
+                            });
+                        }
                     }
                 });
             }

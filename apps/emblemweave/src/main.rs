@@ -69,6 +69,7 @@ mod playtest;
 mod portable;
 mod portraits;
 mod process;
+mod provision;
 mod report;
 mod retranslation;
 mod reweaver;
@@ -3722,6 +3723,23 @@ fn main() -> eframe::Result<()> {
     }
     // Before anything reads the settings: a fresh copy keeps its data beside the program, so the first run writes its config there.
     platform::adopt_portable_on_first_run();
+    // Automatic dependency provisioning from a console: status (exit 0 when the ZBIC decoder is ready) and a foreground install.
+    if args.iter().any(|a| a == "--provision-status") {
+        print!("{}", provision::status_text());
+        std::process::exit(if provision::status_ok() { 0 } else { 1 });
+    }
+    if args.iter().any(|a| a == "--provision-zbic") {
+        match provision::cli_ensure_zbic() {
+            Ok(line) => {
+                println!("{line}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("provision-zbic: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // Linux dependency management from a console: inventory, checks and the same installs the Requirements page runs.
     #[cfg(target_os = "linux")]
     if args.iter().any(|a| {
@@ -3995,6 +4013,9 @@ fn main() -> eframe::Result<()> {
     }
     // A folder install has no package manager to place a menu entry, so the launcher writes its own
     // entry and icons for this user before the window opens. It is a no-op when they are current.
+    // Check the launcher-managed Python environment in the background once the window opens; nothing is downloaded when
+    // an existing verified environment is already ready.
+    provision::auto_start();
     desktop_entry::ensure_installed();
     eframe::run_native(
         "EmblemWeave",
