@@ -142,12 +142,16 @@ ELF static archives, then builds and links the native `fefw` executable. It is
 the POSIX counterpart of `build_game.cmd`; it does not call `vcvars64.bat`,
 PowerShell, clang-cl, Wine or Proton.
 
-Install the lifter dependencies once in the repository's ignored tools venv:
+The launcher prepares the lifter's Python packages automatically in its managed environment at
+`{data}/tools/pyenv` (capstone, lz4, zbic and zstandard from SHA-256-verified wheels; when the host has no
+usable Python 3.10+ the launcher downloads its pinned Python 3.12 runtime). No manual Python, pip or
+`python3-venv` setup is required. For a manual build outside the launcher, point `NX_PYTHON` at an interpreter
+that has `recomp/requirements-player.txt` installed (creating a local venv with `python3-venv` is one option):
 
 ```bash
-sudo apt install -y python3-venv
 python3 -m venv engine/fefw-recomp/tools/.venv
-engine/fefw-recomp/tools/.venv/bin/pip install -r engine/fefw-recomp/recomp/requirements.txt
+engine/fefw-recomp/tools/.venv/bin/pip install -r engine/fefw-recomp/recomp/requirements-player.txt
+export NX_PYTHON="$PWD/engine/fefw-recomp/tools/.venv/bin/python"
 ```
 
 With the user's dump at `engine/fefw-recomp/game/dump/exefs/{main,sdk,subsdk0,subsdk1,subsdk2,rtld}`:
@@ -165,11 +169,11 @@ libraries, `--no-game` for the libraries and link check, or set `NX_PYTHON`,
 override the defaults.
 
 The launcher uses this same script. On Linux, **Build the game** detects clang,
-CMake, Ninja and Python; it runs the script and then writes a native run
-configuration with real Linux paths. It prefers `tools/.venv/bin/python` so the
-lifter's `lz4` and `capstone` dependencies come from the documented venv. With
-no such venv it falls back to `python3` on `PATH`, which must already have
-`recomp/requirements.txt` installed. Without a dump the build cannot start; CI
+CMake and Ninja; it provisions the Python packages automatically (reusing an
+existing `tools/.venv` or the launcher-managed `{data}/tools/pyenv` that passes
+the health check, or creating and verifying the managed environment), sets
+`NX_PYTHON` to that interpreter, runs the script and then writes a native run
+configuration with real Linux paths. Without a dump the build cannot start; CI
 exercises the executable link and `--list-gpus` with empty fixture archives.
 
 After the executable links, the same job builds the shader cache. It uses
@@ -221,12 +225,12 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish tools/shaders/harness/SpirvHarness.
   -p:EnableCompressionInSingleFile=true -p:DebugType=None \
   -o tools/shaders/prebuilt/linux-x64
 
-tools/.venv/bin/python -I tools/shaders/ampere/extract_corpus.py \
+${XDG_CONFIG_HOME:-$HOME/.config}/EmblemWeave/tools/pyenv/bin/python -I tools/shaders/ampere/extract_corpus.py \
   --romfs /path/to/romfs --main game/dump/exefs/main --exefs game/dump/exefs \
   --out work/shaders/corpus --jobs 4 --programs-bin work/shaders/programs.bin
 tools/shaders/prebuilt/linux-x64/spirv_harness --batch work/shaders/corpus \
   --out work/shaders/spirv --jobs 4 --no-val
-tools/.venv/bin/python -I tools/shaders/scripts/validate_cache.py \
+${XDG_CONFIG_HOME:-$HOME/.config}/EmblemWeave/tools/pyenv/bin/python -I tools/shaders/scripts/validate_cache.py \
   --cache work/shaders/spirv --jobs 4
 ```
 
@@ -409,7 +413,7 @@ Notes:
 | `cargo check` fails on a system library | Install the desktop `-dev` packages above; check `pkg-config --modversion xkbcommon` |
 | Proton prefix hangs | Expected outside Steam; use a real Steam installation |
 | CMake reports Windows-only flags | Use `recomp/scripts/build_game.sh` or the launcher's native build; the game CMake selects ELF archives and Linux link flags when `WIN32` is false |
-| Native build stops on `No module named 'lz4'` | Create `engine/fefw-recomp/tools/.venv` and install `recomp/requirements.txt` (section 3.2), or install the requirements for the `python3` on `PATH` |
+| Native build stops on `No module named 'lz4'` | Press Repair on Requirements (or run `EmblemWeave --provision-zbic`) so the launcher rebuilds its verified Python environment; for a manual build outside the launcher, set `NX_PYTHON` to an interpreter with `recomp/requirements-player.txt` installed (section 3.2) |
 
 ## 8. What is deliberately not here
 

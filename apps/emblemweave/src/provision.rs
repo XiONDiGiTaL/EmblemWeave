@@ -34,7 +34,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const ZBIC_VERSION: &str = "1.0.1.post1";
 /// The minimum Python the managed environment accepts.
 pub const PYTHON_MIN: (u32, u32) = (3, 10);
-const ZBIC_MIN: &str = "1.0.1";
 const STANDALONE_PYTHON_VERSION: &str = "3.12.16";
 
 /// One pinned package in a managed environment.
@@ -352,16 +351,19 @@ impl Manager {
                 return Some((python, report));
             }
         }
-        for cmd in system_candidates() {
-            if !fs::metadata(&cmd.program)
-                .map(|m| m.is_file())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let report = check_env(&cmd.program, packages);
-            if report.state == EnvState::Ready {
-                return Some((cmd.program, report));
+        // A forced base keeps tests hermetic: never reuse a system interpreter that happens to have the packages.
+        if self.forced_base.is_none() {
+            for cmd in system_candidates() {
+                if !fs::metadata(&cmd.program)
+                    .map(|m| m.is_file())
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                let report = check_env(&cmd.program, packages);
+                if report.state == EnvState::Ready {
+                    return Some((cmd.program, report));
+                }
             }
         }
         None
@@ -726,48 +728,83 @@ fn run_cmd(cmd: &mut Command, timeout: Duration, canceled: &dyn Fn() -> bool) ->
             }
         }
     };
+    // Drain both pipes on reader threads before polling, so a verbose child can never block on a full pipe while
+    // this loop waits for it to exit (and can still be canceled or timed out).
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_reader = stdout_pipe.map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_reader = stderr_pipe.map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let mut status = None;
+    let mut spawn_error = None;
     let start = Instant::now();
     let mut timed_out = false;
     let mut was_canceled = false;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(done)) => {
+                status = Some(done);
+                break;
+            }
             Ok(None) => {
                 if canceled() {
                     was_canceled = true;
+                    crate::engine::kill_tree(child.id(), &mut |_| {});
                     let _ = child.kill();
                     let _ = child.wait();
                     break;
                 }
                 if start.elapsed() > timeout {
                     timed_out = true;
+                    crate::engine::kill_tree(child.id(), &mut |_| {});
                     let _ = child.kill();
                     let _ = child.wait();
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
-            Err(_) => {
+            Err(e) => {
+                spawn_error = Some(format!("waiting for the process: {e}"));
                 let _ = child.kill();
+                let _ = child.wait();
                 break;
             }
         }
     }
-    match child.wait_with_output() {
-        Ok(output) => CmdOut {
-            success: output.status.success(),
-            code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    let stdout = stdout_reader
+        .and_then(|t| t.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_reader
+        .and_then(|t| t.join().ok())
+        .unwrap_or_default();
+    match spawn_error {
+        Some(e) => CmdOut {
+            spawn_error: Some(e),
+            timed_out,
+            canceled: was_canceled,
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            ..Default::default()
+        },
+        None => CmdOut {
+            success: status.map(|s| s.success()).unwrap_or(false),
+            code: status.and_then(|s| s.code()),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
             timed_out,
             canceled: was_canceled,
             spawn_error: None,
-        },
-        Err(e) => CmdOut {
-            spawn_error: Some(format!("waiting for the process: {e}")),
-            timed_out,
-            canceled: was_canceled,
-            ..Default::default()
         },
     }
 }
@@ -789,7 +826,6 @@ fn log_output(log: &mut dyn FnMut(&str), label: &str, out: &CmdOut) {
     }
 }
 
-/// First line of output that looks like an interpreter path (`#!/bin/sh` syntax helper for tests is not used here).
 fn last_line(text: &str) -> String {
     text.lines()
         .rev()
@@ -1587,13 +1623,11 @@ impl Manager {
             Ok(info) => info,
             Err(why) => {
                 rollback_staged_dir(&target, &backup, had_old, log);
-                guard.keep();
                 return Err(format!(
                     "the extracted Python {STANDALONE_PYTHON_VERSION} runtime failed its health check: {why}"
                 ));
             }
         };
-        guard.keep();
         finish_staged_dir(&backup, had_old, log);
         self.record_install(
             "python-runtime",
@@ -2391,16 +2425,31 @@ pub fn zbic_detect() -> Option<Result<(String, PathBuf), String>> {
     None
 }
 
+/// The package set the launcher needs ready on this platform: ZBIC on Windows, the full player set on Linux.
+pub fn required_packages() -> &'static [Package] {
+    if cfg!(target_os = "linux") {
+        PLAYER_PACKAGES
+    } else {
+        DECODE_PACKAGES
+    }
+}
+
 /// Human-readable diagnostics for `--provision-status` and support reports.
 pub fn status_text() -> String {
     let Ok(manager) = Manager::for_app() else {
         return format!("dependency status: {}\n", crate::platform::NO_DATA_DIR);
     };
-    let report = manager.managed_report(DECODE_PACKAGES);
-    let located = manager.locate(DECODE_PACKAGES);
+    let packages = required_packages();
+    let report = manager.managed_report(packages);
+    let located = manager.locate(packages);
     let mut out = String::new();
     out.push_str(&format!(
-        "ZBIC decoder: {}\n",
+        "{}: {}\n",
+        if cfg!(target_os = "linux") {
+            "Launcher Python environment"
+        } else {
+            "ZBIC decoder"
+        },
         match (&located, report.state) {
             (Some((python, found)), _) => format!(
                 "ready at {} ({})",
@@ -2439,15 +2488,15 @@ pub fn status_text() -> String {
     out
 }
 
-/// Whether the ZBIC decoder environment is ready, for `--provision-status`'s exit code.
+/// Whether the launcher's required Python environment is ready, for `--provision-status`'s exit code.
 pub fn status_ok() -> bool {
     Manager::for_app()
         .ok()
-        .and_then(|m| m.locate(DECODE_PACKAGES))
+        .and_then(|m| m.locate(required_packages()))
         .is_some()
 }
 
-/// Ensure the ZBIC decoder environment from a console (`--provision-zbic`).
+/// Ensure the launcher's required Python environment from a console (`--provision-zbic`).
 pub fn cli_ensure_zbic() -> Result<String, String> {
     let manager = Manager::for_app()?;
     let mut last = String::new();
@@ -2458,9 +2507,15 @@ pub fn cli_ensure_zbic() -> Result<String, String> {
         }
     };
     let mut log = |_line: &str| {};
-    let python = manager.ensure(DECODE_PACKAGES, &mut progress, &mut log)?;
+    let packages = required_packages();
+    let python = manager.ensure(packages, &mut progress, &mut log)?;
     Ok(format!(
-        "ZBIC decoder ready: {} (log: {})",
+        "{} ready: {} (log: {})",
+        if cfg!(target_os = "linux") {
+            "Launcher Python environment"
+        } else {
+            "ZBIC decoder"
+        },
         python.display(),
         manager.log_file().display()
     ))
@@ -2633,11 +2688,7 @@ pub fn auto_start() {
     let Ok(manager) = Manager::for_app() else {
         return;
     };
-    let packages: &'static [Package] = if cfg!(target_os = "linux") {
-        PLAYER_PACKAGES
-    } else {
-        DECODE_PACKAGES
-    };
+    let packages = required_packages();
     if manager.locate(packages).is_some() {
         manager.log_line(&format!(
             "dependency check: existing verified environment is ready for {}",

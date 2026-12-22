@@ -19,8 +19,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use sha2::{Digest, Sha256};
-
 const SPIRV_MIN: (u32, u32, u32) = (1, 4, 290);
 const SPIRV_MIN_LABEL: &str = "1.4.290 (or 2023.1+)";
 const PYTHON_MIN: (u32, u32, u32) = (3, 10, 0);
@@ -171,9 +169,9 @@ fn dep_def(id: &str) -> Option<Dep> {
             "Python 3 runtime",
             "Runs EmblemWeave's shader and game-preparation tools.",
             Need::Required,
-            "Needed for shader preparation and native builds.",
+            "Prepared automatically by the launcher when needed.",
             Some("3.10"),
-            InstallKind::System,
+            InstallKind::Managed,
         ),
         "python-packages" => (
             "Python packages (capstone, lz4, zbic, zstandard)",
@@ -625,13 +623,16 @@ fn python_base() -> Option<(PathBuf, String, (u32, u32, u32))> {
     // The launcher-managed standalone runtime is preferred when it exists: it is what provisioning uses
     // when the host has no suitable system Python.
     if let Some(data) = data_dir().ok() {
-        let managed = data
-            .join("tools")
-            .join("python")
-            .join("bin")
-            .join("python3");
-        if managed.is_file() {
-            candidates.push(managed);
+        for managed in [
+            data.join("tools")
+                .join("python")
+                .join("bin")
+                .join("python3"),
+            data.join("tools").join("pyenv").join("bin").join("python"),
+        ] {
+            if managed.is_file() {
+                candidates.push(managed);
+            }
         }
     }
     for name in ["python3", "python"] {
@@ -928,309 +929,40 @@ fn detect_python_packages() -> Status {
     }
 }
 
-/// Check the SHA-256 of every wheel in a bundled wheels folder against its `SHA256SUMS`.
-fn verify_bundled_wheels(wheels: &Path) -> Result<usize, String> {
-    let sums_path = wheels.join("SHA256SUMS");
-    let text = fs::read_to_string(&sums_path).map_err(|e| {
-        format!(
-            "the bundled wheels in {} have no readable SHA256SUMS ({e}); refusing to install unverified bundled packages",
-            wheels.display()
-        )
-    })?;
-    let mut pinned: BTreeMap<String, String> = BTreeMap::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let (Some(hash), Some(name)) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        let name = name.trim_start_matches('*');
-        if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            pinned.insert(name.to_string(), hash.to_ascii_lowercase());
-        }
-    }
-    let mut verified = 0;
-    for entry in fs::read_dir(wheels).map_err(|e| io_err("reading bundled wheels", e))? {
-        let entry = entry.map_err(|e| io_err("reading bundled wheels", e))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".whl") {
-            continue;
-        }
-        let Some(expected) = pinned.get(&name) else {
-            return Err(format!(
-                "the bundled wheel {name} is not listed in SHA256SUMS, so it cannot be verified"
-            ));
-        };
-        let got = sha256_file(&entry.path())?;
-        if &got != expected {
-            return Err(format!(
-                "the bundled wheel {name} does not match its pinned SHA-256 (got {got}, expected {expected})"
-            ));
-        }
-        verified += 1;
-    }
-    Ok(verified)
-}
-
-fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file =
-        fs::File::open(path).map_err(|e| io_err(&format!("reading {}", path.display()), e))?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 1 << 16];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| io_err(&format!("reading {}", path.display()), e))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>())
-}
-
 fn install_python_packages(
     progress: &mut dyn FnMut(&str, Option<f32>),
     log: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
-    let Some((base, base_display, base_version)) = python_base() else {
-        return Err("Python 3 was not found. Install Python 3 first, then retry.".into());
+    // Single owner: the launcher provisioner creates, verifies and swaps the managed environment (pinned runtime
+    // when needed, SHA-256-verified wheels, ZBIC roundtrip) under its own lock, and keeps the previous copy on failure.
+    let data = data_dir()?;
+    let manager = crate::provision::Manager::new(data, crate::engine::root());
+    let packages = crate::provision::PLAYER_PACKAGES;
+    let mut on_progress = |fraction: f32, line: String| {
+        progress(&line, Some(fraction.clamp(0.0, 1.0)));
     };
-    if !meets(base_version, PYTHON_MIN) {
-        return Err(format!(
-            "Python {base_display} is older than 3.10. Install a newer Python 3 first."
-        ));
-    }
-    if !venv_ready(&base) {
-        return Err(format!(
-            "Python {base_display} at {} cannot create virtual environments (venv/ensurepip is missing). Install the python3-venv package, then retry.",
-            base.display()
-        ));
-    }
-    let tools = tools_dir()?;
-    let stamp = format!("{}-{}", std::process::id(), now_secs());
-    let staging = tools.join(format!(".pyenv-staging-{stamp}"));
-    let target = tools.join("pyenv");
-    let backup = tools.join(format!(".pyenv-old-{stamp}"));
-    let _ = fs::remove_dir_all(&staging);
-    let _cleanup = CleanupDir(staging.clone());
-    progress(
-        "Creating the launcher's managed Python environment…",
-        Some(0.05),
-    );
-    log(&format!(
-        "python venv: {} -m venv {}",
-        base.display(),
-        staging.display()
-    ));
-    let venv = run_program(
-        &base,
-        &[os("-m"), os("venv"), os_path(&staging)],
-        &[("PYTHONNOUSERSITE", "1")],
-        None,
-        Duration::from_secs(180),
-    )?;
-    log_output(log, "python venv", &venv);
-    if !venv.success {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!(
-            "Python could not create the managed environment: {}",
-            venv.tail(4)
-        ));
-    }
-    let python = staging.join("bin").join("python");
-    if !executable_file(&python) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err("Python's venv command finished without producing bin/python.".into());
-    }
-    let pip_args = [os("-m"), os("pip"), os("--version")];
-    let mut pip_ok = run_program(&python, &pip_args, &[], None, Duration::from_secs(30))
-        .map(|o| o.success)
-        .unwrap_or(false);
-    if !pip_ok {
-        log("pip is missing in the new environment; trying ensurepip");
-        let out = run_program(
-            &python,
-            &[os("-m"), os("ensurepip"), os("--upgrade")],
-            &[("PYTHONNOUSERSITE", "1")],
-            None,
-            Duration::from_secs(120),
-        )?;
-        log_output(log, "ensurepip", &out);
-        pip_ok = run_program(&python, &pip_args, &[], None, Duration::from_secs(30))
-            .map(|o| o.success)
-            .unwrap_or(false);
-    }
-    if !pip_ok {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!(
-            "The Python environment at {} has no pip or ensurepip. Install the python3-venv package for this Python, then retry.",
-            base.display()
-        ));
-    }
-
-    let pip_env = [
-        ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
-        ("PYTHONNOUSERSITE", "1"),
-        ("PIP_NO_INPUT", "1"),
-    ];
-    let packages: Vec<OsString> = PY_PACKAGES.iter().map(|p| os(p)).collect();
-    let mut installed_from_wheels = false;
-    let mut wheel_count = 0usize;
-    if let Some(wheels) = wheels_dir() {
-        if wheels.join("SHA256SUMS").is_file() {
-            progress("Checking the bundled Python wheels…", Some(0.12));
-            let verified = verify_bundled_wheels(&wheels)?;
-            wheel_count = verified;
-            log(&format!(
-                "bundled wheels: {verified} file(s) verified against SHA256SUMS in {}",
-                wheels.display()
-            ));
-            progress(
-                "Installing Python packages from the bundled wheels…",
-                Some(0.2),
-            );
-            let mut args = vec![
-                os("-m"),
-                os("pip"),
-                os("install"),
-                os("--no-index"),
-                os("--find-links"),
-                os_path(&wheels),
-                os("--only-binary=:all:"),
-                os("--no-input"),
-                os("--disable-pip-version-check"),
-            ];
-            args.extend(packages.iter().cloned());
-            log(&format!(
-                "pip install (bundled wheels): {} -m pip install --no-index --find-links {} --only-binary=:all: {}",
-                python.display(),
-                wheels.display(),
-                PY_PACKAGES.join(" ")
-            ));
-            let out = run_program(&python, &args, &pip_env, None, Duration::from_secs(600))?;
-            log_output(log, "pip install bundled", &out);
-            installed_from_wheels = out.success;
-            if !installed_from_wheels {
-                log("the bundled wheels do not fit this Python (or failed to install); trying the package index over HTTPS");
-            }
-        } else if bundled_wheel_versions(&wheels).is_empty() {
-            // no wheels at all
-        } else {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!(
-                "The bundled wheels in {} have no SHA256SUMS, so they cannot be verified. Reinstall this EmblemWeave package, or remove the wheels folder to install from PyPI over HTTPS.",
-                wheels.display()
-            ));
-        }
-    }
-    if !installed_from_wheels {
-        progress(
-            "Installing Python packages from PyPI over HTTPS…",
-            Some(0.25),
-        );
-        let mut args = vec![
-            os("-m"),
-            os("pip"),
-            os("install"),
-            os("--no-input"),
-            os("--disable-pip-version-check"),
-            os("--retries"),
-            os("3"),
-        ];
-        args.extend(packages.iter().cloned());
-        log(&format!(
-            "pip install (package index): {} -m pip install {}",
-            python.display(),
-            PY_PACKAGES.join(" ")
-        ));
-        let out = run_program(&python, &args, &pip_env, None, Duration::from_secs(900))?;
-        log_output(log, "pip install index", &out);
-        if !out.success {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!(
-                "pip could not install capstone, lz4, zbic and zstandard: {}",
-                out.tail(5)
-            ));
-        }
-    }
-    progress("Checking the new Python environment…", Some(0.92));
-    let Some(versions) = python_import_versions(&python) else {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(
-            "The Python packages were installed, but the new environment still cannot import capstone, lz4, zbic and zstandard. The existing environment was not replaced."
-                .into(),
-        );
-    };
-    log(&format!(
-        "staged environment imports: {}",
-        versions_line(&versions)
-    ));
-
-    // Swap only after the staging environment is verified; keep the old environment until the new one is in place.
-    let had_old = target.exists();
-    if had_old {
-        if backup.exists() {
-            let _ = fs::remove_dir_all(&backup);
-        }
-        fs::rename(&target, &backup).map_err(|e| {
-            let _ = fs::remove_dir_all(&staging);
-            format!(
-                "could not move the existing environment {} out of the way: {e}",
-                target.display()
-            )
-        })?;
-    }
-    if let Err(e) = fs::rename(&staging, &target) {
-        if had_old {
-            let _ = fs::rename(&backup, &target);
-        }
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!(
-            "could not put the new environment at {}: {e}; the previous environment was kept",
-            target.display()
-        ));
-    }
-    if had_old {
-        if let Err(e) = fs::remove_dir_all(&backup) {
-            log(&format!(
-                "the previous environment could not be removed from {}: {e}",
-                backup.display()
-            ));
-        }
-    }
-    let final_python = target.join("bin").join("python");
-    let Some(final_versions) = python_import_versions(&final_python) else {
-        return Err(format!(
-            "{} was installed but does not import all four packages; run Repair again",
-            final_python.display()
-        ));
-    };
-    let source = if installed_from_wheels {
-        format!("bundled wheels ({wheel_count} file(s), SHA-256 verified)")
-    } else {
-        "PyPI over HTTPS (TLS)".to_string()
-    };
+    let mut on_log = |line: &str| log(line);
+    let python = manager.ensure(packages, &mut on_progress, &mut on_log)?;
+    let report = manager.managed_report(packages);
+    let versions = report
+        .versions
+        .iter()
+        .map(|(name, version)| format!("{name} {version}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     record_install(
         "python-packages",
         serde_json::json!({
-            "version": versions_line(&final_versions),
-            "path": final_python,
-            "source": source,
+            "version": versions.clone(),
+            "path": python.clone(),
+            "source": "launcher-managed environment (verified wheels)",
             "installed_at": now_secs(),
         }),
     );
     progress("Python packages installed and verified.", Some(1.0));
     Ok(format!(
-        "Python packages ({})",
-        versions_line(&final_versions)
+        "Python packages ({versions}) at {}",
+        python.display()
     ))
 }
 
@@ -3252,7 +2984,7 @@ fn install_dep(
     };
     log(&format!("=== installing {} ({id}) ===", dep.name));
     let summary = match id {
-        "python-packages" => install_python_packages(progress, log)?,
+        "python" | "python-packages" => install_python_packages(progress, log)?,
         "spirv-tools" => {
             if find_program("pacman-key").is_some() {
                 match install_spirv_tools(progress, log) {

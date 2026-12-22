@@ -93,7 +93,7 @@ dialog.
 
 | Dependency | Classification | Needed for | How the launcher handles it |
 | --- | --- | --- | --- |
-| Python 3.10+ with `venv`/`ensurepip` | Required as a base when available; supplied by the launcher when missing | Launcher's shader and game-preparation tools; source builds | A system Python 3.10+ with `venv`, `ensurepip` and `ssl` is used as the base when present. When it is missing or incomplete, the launcher downloads the pinned python-build-standalone CPython 3.12.16 runtime over HTTPS, verifies its SHA-256, extracts it into `{data}/tools/python`, and probes it; the system Python is never changed. `--deps-install python` still offers the distribution package for system use. |
+| Python 3.10+ with `venv`/`ensurepip` | Required as a base when available; supplied by the launcher when missing | Launcher's shader and game-preparation tools; source builds | A system Python 3.10+ with `venv`, `ensurepip` and `ssl` is used as the base when present. When it is missing or incomplete, the launcher downloads the pinned python-build-standalone CPython 3.12.16 runtime over HTTPS, verifies its SHA-256, extracts it into `{data}/tools/python`, and probes it; the system Python is never changed. `--deps-install python` and the Requirements Python row prepare the same launcher-managed environment through this provisioner. |
 | Python packages: capstone, lz4, zbic, zstandard | Required | Decoding the game, shader preparation, source builds | Installed automatically into a launcher-managed environment at `{data}/tools/pyenv`. Bundled wheels are verified against `SHA256SUMS`; `zbic` falls back to the pinned wheel from `files.pythonhosted.org` (size and SHA-256 verified, cached in `{data}/cache/deps/wheels`); the other packages use PyPI over HTTPS. The environment is built in a hidden staging folder, health-checked (imports plus a ZBIC compress/decompress roundtrip), then swapped in by rename. A system Python that already imports all four is reused. |
 | `curl` | Required | HTTPS downloads for updates, mods, managed tools and the Vulkan layer | Detected on PATH. Most desktop systems ship it; when missing, the Requirements row explains it and **Install** uses the distribution package manager (package `curl`). The inventory row and download errors name `curl` when a download cannot start. |
 | `spirv-val` (SPIRV-Tools, minimum 1.4.290 or 2023.1+) | Required | Shader validation before the engine loads shaders | Accepted from `SPIRV_VAL`, `NXRT_SPIRV_VAL`, `VULKAN_SDK`, `{data}/tools/spirv-tools` or PATH. Install downloads the official Arch Linux `spirv-tools` package, verifies its signature with `pacman-key --verify`, extracts only `spirv-val` and `libSPIRV-Tools`, checks the staged binary, then swaps it in. On distributions without `pacman-key`, the system package is offered instead. A broken `SPIRV_VAL`/`NXRT_SPIRV_VAL` override is reported, but a working launcher-managed or PATH validator is still used, so a bad override never blocks **Install All Required**. |
@@ -156,12 +156,12 @@ dialog.
 
 | Distribution family | Package manager command (non-interactive) | Examples |
 | --- | --- | --- |
-| Arch and derivatives | `pacman -S --needed --noconfirm` | python, vulkan-icd-loader, spirv-tools, clang, cmake, ninja, bash, dav1d |
-| Debian/Ubuntu and derivatives | `env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends` | python3 + python3-venv, libvulkan1, spirv-tools, clang, cmake, ninja-build, bash, libdav1d-dev (dav1d 1.x; Ubuntu 22.04's package is 0.9.2 / `libdav1d.so.5`, so build dav1d 1.x there) |
-| Fedora and derivatives | `dnf install -y` | python3, vulkan-loader, spirv-tools, clang, cmake, ninja-build, bash, dav1d-devel |
-| openSUSE | `zypper --non-interactive install` | python3, libvulkan1, spirv-tools, clang, cmake, ninja, bash, libdav1d-devel |
-| Void Linux | `xbps-install -Sy` | python3, vulkan-loader, SPIRV-Tools, clang, cmake, ninja, bash, dav1d-devel |
-| Alpine | `apk add` | python3, vulkan-loader, spirv-tools, clang, cmake, ninja, bash, dav1d-dev |
+| Arch and derivatives | `pacman -S --needed --noconfirm` | vulkan-icd-loader, spirv-tools, clang, cmake, ninja, bash, dav1d |
+| Debian/Ubuntu and derivatives | `env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends` | libvulkan1, spirv-tools, clang, cmake, ninja-build, bash, libdav1d-dev (dav1d 1.x; Ubuntu 22.04's package is 0.9.2 / `libdav1d.so.5`, so build dav1d 1.x there) |
+| Fedora and derivatives | `dnf install -y` | vulkan-loader, spirv-tools, clang, cmake, ninja-build, bash, dav1d-devel |
+| openSUSE | `zypper --non-interactive install` | libvulkan1, spirv-tools, clang, cmake, ninja, bash, libdav1d-devel |
+| Void Linux | `xbps-install -Sy` | vulkan-loader, SPIRV-Tools, clang, cmake, ninja, bash, dav1d-devel |
+| Alpine | `apk add` | vulkan-loader, spirv-tools, clang, cmake, ninja, bash, dav1d-dev |
 
 When the user is not root, the package manager is started through polkit's `pkexec`, which opens the desktop's own
 authorization dialog. If authorization is canceled, the launcher reports that nothing was installed. If no polkit
@@ -195,8 +195,8 @@ EmblemWeave --deps-check [--json]               # exit 0 when all required depen
 EmblemWeave --deps-install required             # Install All Required
 EmblemWeave --deps-install optional             # install missing optional components
 EmblemWeave --deps-install spirv-tools          # install or repair one dependency
-EmblemWeave --provision-status                  # print the managed Python/ZBIC state, log and record paths; exit 0 when ready
-EmblemWeave --provision-zbic                    # prepare and verify the ZBIC decoder environment now
+EmblemWeave --provision-status                  # print the managed Python environment state, log and record paths; exit 0 when ready
+EmblemWeave --provision-zbic                    # prepare and verify the launcher's Python and ZBIC environment now
 EmblemWeave --version                           # print the launcher version
 ```
 

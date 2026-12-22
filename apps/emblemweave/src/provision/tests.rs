@@ -901,3 +901,34 @@ fn live_pinned_wheel_install_from_pypi_verifies_and_runs_the_zbic_roundtrip() {
     );
     eprintln!("live zbic provisioned at {}", python.display());
 }
+
+#[test]
+fn run_cmd_drains_large_output_and_times_out_cleanly() {
+    let Some(base) = host_base() else {
+        eprintln!("skipping: no capable host Python");
+        return;
+    };
+    let mut cmd = Command::new(&base);
+    cmd.args([
+        "-I",
+        "-c",
+        "import sys; sys.stdout.write('x' * 200000); sys.stderr.write('y' * 100000)",
+    ]);
+    prepare_python_env(&mut cmd, false);
+    let out = run_cmd(&mut cmd, Duration::from_secs(30), &|| false);
+    assert!(out.success, "{}", out.tail(4));
+    assert_eq!(out.stdout.len(), 200_000);
+    assert_eq!(out.stderr.len(), 100_000);
+
+    let mut slow = Command::new(&base);
+    slow.args(["-I", "-c", "import time; time.sleep(30)"]);
+    prepare_python_env(&mut slow, false);
+    let start = Instant::now();
+    let out = run_cmd(&mut slow, Duration::from_millis(300), &|| false);
+    assert!(out.timed_out, "a child past its deadline must be stopped");
+    assert!(!out.success);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "the timeout must stop the child promptly"
+    );
+}

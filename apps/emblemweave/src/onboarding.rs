@@ -96,6 +96,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         ChooseFolder,
         SetupPage,
         Install,
+        Provision,
         PickEngine,
         UseEnginePath,
         Recheck,
@@ -290,6 +291,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             let blocking_rows = crate::deps::blocking(rows);
                             let install_lines = crate::deps::install_lines(rows);
                             let manual = crate::deps::manual_fixes(rows);
+                            let has_provisioned = blocking_rows.iter().any(|r| {
+                                matches!(r.dep.install, Some(crate::deps::Install::Provisioned(_)))
+                            });
+                            let provisioned_only = has_provisioned && install_lines.is_empty();
                             if blocking_rows.is_empty() {
                                 widgets::status_line(
                                     ui,
@@ -347,16 +352,26 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                     );
                                 }
                             }
+                            if provisioned_only {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    crate::i18n::text("The launcher prepares Python and the ZBIC decoder automatically. Press Install missing tools to start that setup in the background, then press Check again.")
+                                        .size(11.0)
+                                        .color(p.muted),
+                                );
+                            }
                             ui.add_space(9.0);
                             let can_install = cfg!(windows)
                                 && !fetch.running
-                                && !install_lines.is_empty()
-                                && crate::engine::have_winget();
+                                && ((!install_lines.is_empty() && crate::engine::have_winget())
+                                    || provisioned_only);
                             ui.horizontal_wrapped(|ui| {
                             if cfg!(windows) {
                                 if widgets::primary_button(ui, &p, "Install missing tools", can_install)
                                     .on_hover_text(if fetch.running {
                                         "The launcher is already downloading the tools it can carry. Wait for that to finish.".to_string()
+                                    } else if provisioned_only {
+                                        "Starts the launcher's automatic Python and ZBIC environment setup in the background.".to_string()
                                     } else if install_lines.is_empty() {
                                         "The remaining tool needs the manual step above.".to_string()
                                     } else {
@@ -364,7 +379,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                     })
                                     .clicked()
                                 {
-                                    action.set(Some(Action::Install));
+                                    action.set(Some(if provisioned_only { Action::Provision } else { Action::Install }));
                                 }
                             }
                             if widgets::button(ui, &p, "Check again", true).clicked() {
@@ -766,6 +781,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             Ok(_) => app.notify("Installing build tools in a new window. Accept the Windows prompt, then press Check again.", Tone::Ok),
             Err(e) => app.notify(e, Tone::Bad),
         },
+        Action::Provision => {
+            let key = if cfg!(target_os = "linux") { "python" } else { "zbic" };
+            match crate::provision::start_install_for(key) {
+                Ok(()) => app.notify("Preparing the launcher's Python and ZBIC environment in the background. Press Check again when it finishes.", Tone::Neutral),
+                Err(e) => app.notify(e, Tone::Bad),
+            }
+        }
         Action::PickEngine => match rfd::FileDialog::new()
             .set_title("Choose the engine folder (engine/fefw-recomp or an older EmblemWeave copy)")
             .pick_folder()
