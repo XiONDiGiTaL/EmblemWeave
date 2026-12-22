@@ -55,11 +55,11 @@ pull_requests:
     priority: [nvidia]
     fallback: []
     fallback_behavior: fail
-    timeout_ms: 240000
+    timeout_ms: 300000
     max_retries: 2
     max_retry_delay_ms: 5000
     structured_retries: 1
-    max_output_tokens: 16000
+    max_output_tokens: 32000
     max_context_chars: 90000
     providers:
       nvidia:
@@ -68,6 +68,8 @@ pull_requests:
     operations:
       review:
         enabled: true
+        # Fast, low-variance PR review model. The primary nemotron model handles triage and other operations.
+        model: poolside/laguna-xs-2.1
       triage:
         enabled: true
       issues:

@@ -40,7 +40,7 @@ CONFIG_PATH = ROOT / ".github" / "protocol.yml"
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol.yml"
 PUSH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "protocol-push.yml"
 DOC_PATH = ROOT / "docs" / "PROTOCOL.md"
-PINNED_SHA = "50467b0405a9417ff4ddef1524339cff2cc83edc"
+PINNED_SHA = "791860f47b150535356b46fa9f244a76db6f348c"
 SUPPORTED_REVIEW_ACTIONS = (
     "opened",
     "reopened",
@@ -768,8 +768,9 @@ class ProtocolIntegrationTests(unittest.TestCase):
         self.assertEqual(ai["priority"], ["nvidia"])
         self.assertEqual(ai["fallback"], [])
         self.assertEqual(ai["fallback_behavior"], "fail")
-        self.assertEqual(ai["timeout_ms"], 240000)
-        self.assertEqual(ai["max_output_tokens"], 16000)
+        self.assertEqual(ai["timeout_ms"], 300000)
+        self.assertEqual(ai["max_output_tokens"], 32000)
+        self.assertEqual(ai["operations"]["review"]["model"], "poolside/laguna-xs-2.1")
         self.assertEqual(ai["max_context_chars"], 90000)
         self.assertIs(ai["providers"]["nvidia"]["enabled"], True)
         self.assertEqual(
@@ -872,6 +873,7 @@ class ProtocolIntegrationTests(unittest.TestCase):
             "read-only issue triage",
             "NVIDIA_API_KEY",
             "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "poolside/laguna-xs-2.1",
             "completed with no findings",
             "repository_guidance",
             "gh workflow run protocol.yml",
