@@ -973,6 +973,37 @@ fn plan_backup_path(save_dir: &Path, stamp: &str) -> Result<PathBuf, String> {
     unreachable!("a free backup suffix always exists")
 }
 
+/// A path under `backups/` for `name` under `stamp` that does not exist yet.
+/// Existing backups are never replaced: `rename` and `copy` overwrite an
+/// existing destination on both Windows and Linux, so a same-second repeat or
+/// a name that collides with older history would otherwise destroy it. A
+/// numeric stamp advances to the next free second so `<stamp>-<name>` names
+/// keep their meaning; any other prefix gets a `-2`, `-3`, ... suffix.
+fn free_backup_path(dir: &Path, stamp: &str, name: &str) -> PathBuf {
+    let first = dir.join(format!("{stamp}-{name}"));
+    if !first.exists() {
+        return first;
+    }
+    if !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(mut n) = stamp.parse::<u64>() {
+            while let Some(next) = n.checked_add(1) {
+                n = next;
+                let candidate = dir.join(format!("{n:0>width$}-{name}", width = stamp.len()));
+                if !candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    for k in 2u32.. {
+        let candidate = dir.join(format!("{stamp}-{k}-{name}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unreachable!("a free backup suffix always exists")
+}
+
 /// Hash every source file and compare it with the copy in `stage`. The returned
 /// manifest lets a later launch verify the stage after the source is gone.
 fn verify_stage(from: &Path, flat: bool, stage: &Path) -> Result<Vec<StagedFile>, String> {
@@ -3128,11 +3159,9 @@ pub fn backup_slot(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "slot".into());
-    let to = save_dir
-        .join("backups")
-        .join(format!("{stamp}-{}-{name}", profile.name));
-    std::fs::create_dir_all(save_dir.join("backups"))
-        .map_err(|e| format!("creating the backups folder: {e}"))?;
+    let dir = save_dir.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating the backups folder: {e}"))?;
+    let to = free_backup_path(&dir, stamp, &format!("{}-{name}", profile.name));
     std::fs::copy(slot, &to)
         .map_err(|e| format!("copying {} to {}: {e}", slot.display(), to.display()))?;
     Ok(to)
@@ -3232,10 +3261,9 @@ pub fn restore_slot_backup(slot: &Path) -> Result<(PathBuf, PathBuf), String> {
 
 /// Move a profile to the backups folder.
 pub fn remove_profile(save_dir: &Path, p: &Profile, stamp: &str) -> Result<PathBuf, String> {
-    let b = save_dir
-        .join("backups")
-        .join(format!("{stamp}-profile-{}", p.name));
-    std::fs::create_dir_all(save_dir.join("backups")).map_err(|e| e.to_string())?;
+    let dir = save_dir.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let b = free_backup_path(&dir, stamp, &format!("profile-{}", p.name));
     std::fs::rename(&p.path, &b).map_err(|e| e.to_string())?;
     Ok(b)
 }
@@ -3308,7 +3336,22 @@ impl SlotVerdict {
     /// The verdict for one slot file as it is now, without moving anything.
     fn inspect(path: &Path) -> Option<Self> {
         let file = path.file_name()?.to_string_lossy().into_owned();
-        let (ok, detail) = match crate::savefile::Slot::open(path) {
+        let raw = match std::fs::read(path) {
+            Ok(raw) => raw,
+            // The file vanished between the folder listing and this read (for
+            // example a sync tool or the player removed it): there is nothing
+            // to judge or move, so it is not reported as a damaged save.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                return Some(Self {
+                    file: file.clone(),
+                    ok: false,
+                    detail: format!("reading {file}: {e}"),
+                    kept: None,
+                })
+            }
+        };
+        let (ok, detail) = match crate::savefile::Slot::from_bytes(path, raw) {
             Ok(parsed) => {
                 let problems = slot_problems(&parsed);
                 if problems.is_empty() {
@@ -3323,8 +3366,6 @@ impl SlotVerdict {
                     (false, problems.join("; "))
                 }
             }
-            // `Slot::open` names the file it could not read. The bundle keeps
-            // relative labels, so keep the file name and drop the local path.
             Err(e) => (false, e.replace(&path.display().to_string(), &file)),
         };
         Some(Self {
@@ -3339,10 +3380,16 @@ impl SlotVerdict {
 /// The files in `account/<user>/000` the game opens as save slots: `Auto`, the
 /// manual chapter saves and `Route_*`. A launcher-stamped copy, `Global` (global
 /// data with a different header) and unrelated files are not slots.
-fn game_slot_paths(save_dir: &Path) -> Vec<PathBuf> {
+fn game_slot_paths(save_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let dir = account_dir(save_dir).join("000");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            // A missing folder is a fresh save. Any other failure means the
+            // guard cannot see the slots and must not treat that as "none".
+            return Err(format!("reading the save folder {}: {e}", dir.display()));
+        }
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
@@ -3357,7 +3404,7 @@ fn game_slot_paths(save_dir: &Path) -> Vec<PathBuf> {
         })
         .collect();
     paths.sort();
-    paths
+    Ok(paths)
 }
 
 /// Check every slot the game opens before Play starts it. A damaged zstd frame
@@ -3373,12 +3420,15 @@ pub fn check_and_quarantine_slots(
     stamp: &str,
 ) -> Result<Vec<SlotVerdict>, String> {
     let mut out = Vec::new();
-    for slot in game_slot_paths(save_dir) {
+    for slot in game_slot_paths(save_dir)? {
         let Some(mut verdict) = SlotVerdict::inspect(&slot) else {
             continue;
         };
         if verdict.ok {
             out.push(verdict);
+            continue;
+        }
+        if !slot.is_file() {
             continue;
         }
         // Keep the historical autosave name (`-damaged-autosave-Auto`) and give
@@ -3435,7 +3485,10 @@ pub fn last_save_check() -> Option<SaveCheck> {
 /// `<stamp>-<slot>` backup copy is not a name the game opens; recovery promotes
 /// it before the launch continues, and the stored check inspects the promoted slot.
 pub fn slot_verdicts(save_dir: &Path) -> Vec<SlotVerdict> {
-    game_slot_paths(save_dir)
+    let Ok(paths) = game_slot_paths(save_dir) else {
+        return Vec::new();
+    };
+    paths
         .into_iter()
         .filter_map(|path| SlotVerdict::inspect(&path))
         .collect()
@@ -3522,14 +3575,19 @@ pub fn save_health_text(save_dir: &Path, title_id: u64) -> String {
 
     let mut slots_with_backups = 0usize;
     let mut slot_backup_files = 0usize;
-    for slot in game_slot_paths(save_dir) {
-        let list = slot_backups(&slot);
-        if !list.is_empty() {
-            slots_with_backups += 1;
-            slot_backup_files += list.len();
-            let name = slot.file_name().unwrap_or_default().to_string_lossy();
-            s.push_str(&format!("slot backups for {name}: {}\n", list.len()));
+    match game_slot_paths(save_dir) {
+        Ok(paths) => {
+            for slot in paths {
+                let list = slot_backups(&slot);
+                if !list.is_empty() {
+                    slots_with_backups += 1;
+                    slot_backup_files += list.len();
+                    let name = slot.file_name().unwrap_or_default().to_string_lossy();
+                    s.push_str(&format!("slot backups for {name}: {}\n", list.len()));
+                }
+            }
         }
+        Err(e) => s.push_str(&format!("\nslot files could not be listed: {e}\n")),
     }
     s.push_str(&format!(
         "\nslots with a backup file beside them: {slots_with_backups} ({slot_backup_files} backup file(s))\n"
@@ -3818,7 +3876,8 @@ pub fn slots_with_sizes(save_dir: &Path) -> Vec<(PathBuf, Option<std::time::Syst
 }
 
 /// Move one slot file into `<save folder>/backups/<stamp>-<file>`: the game offers a new game there
-/// again, and the old slot is still on disk if it was the wrong one.
+/// again, and the old slot is still on disk if it was the wrong one. A name that already exists is
+/// never overwritten: the stamp moves to the next free second (or gets a suffix for a text prefix).
 pub fn archive_slot(save_dir: &Path, slot: &Path, stamp: &str) -> Result<PathBuf, String> {
     let name = slot
         .file_name()
@@ -3830,9 +3889,9 @@ pub fn archive_slot(save_dir: &Path, slot: &Path, stamp: &str) -> Result<PathBuf
     if !slot.is_file() {
         return Err(format!("{} is not there any more", slot.display()));
     }
-    let to = save_dir.join("backups").join(format!("{stamp}-{name}"));
-    std::fs::create_dir_all(save_dir.join("backups"))
-        .map_err(|e| format!("creating the backups folder: {e}"))?;
+    let dir = save_dir.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating the backups folder: {e}"))?;
+    let to = free_backup_path(&dir, stamp, &name);
     std::fs::rename(slot, &to)
         .map_err(|e| format!("moving {} to {}: {e}", slot.display(), to.display()))?;
     Ok(to)
@@ -6319,6 +6378,436 @@ mod tests {
         assert!(check.slots[0].ok);
         assert_eq!(check.slots[0].file, "Chapter_1_1");
         assert!(check.slots[0].kept.is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn empty_truncated_and_malformed_slots_are_quarantined_with_reasons() {
+        let root = temp("bad-slot-kinds");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let mut bad_magic = vec![0u8; 0x124];
+        bad_magic[..4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        let mut no_frame = vec![0u8; 0x124];
+        no_frame[..4].copy_from_slice(&0xCDEF_BCDDu32.to_le_bytes());
+        let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+            ("Auto", Vec::new(), "the save file is empty"),
+            (
+                "Chapter_Short",
+                vec![0u8; 40],
+                "40 bytes, shorter than the 292-byte",
+            ),
+            (
+                "Manual_WrongMagic",
+                bad_magic,
+                "not a Fortune's Weave save slot (header magic 0x12345678)",
+            ),
+            ("Save_NoFrame", no_frame, "the slot holds no zstd frame"),
+        ];
+        write_bytes(&dir.join("Global"), b"global data, different format");
+        write_bytes(&dir.join("notes"), b"not a save slot");
+        for (name, bytes, _) in &cases {
+            write_bytes(&dir.join(name), bytes);
+        }
+
+        let slots = check_and_quarantine_slots(&save, "900").unwrap();
+        let by_file = |name: &str| {
+            slots
+                .iter()
+                .find(|v| v.file == name)
+                .unwrap_or_else(|| panic!("no verdict for {name}: {slots:?}"))
+        };
+        assert_eq!(slots.len(), cases.len(), "{slots:?}");
+        for (name, bytes, expected) in &cases {
+            let verdict = by_file(name);
+            assert!(!verdict.ok, "{name}");
+            assert!(
+                verdict.detail.contains(expected),
+                "{name}: {}",
+                verdict.detail
+            );
+            let kept = verdict.kept.as_deref().expect("a damaged slot is moved");
+            assert_eq!(
+                std::fs::read(save.join(kept)).unwrap(),
+                bytes.as_slice(),
+                "{name} is kept byte for byte"
+            );
+            assert!(
+                save.join(kept).with_extension("why.txt").is_file(),
+                "{name} has its reason beside it"
+            );
+            assert!(!dir.join(name).exists(), "{name} left the account folder");
+        }
+        assert_eq!(
+            by_file("Auto").kept.as_deref(),
+            Some("backups/900-damaged-autosave-Auto")
+        );
+        assert_eq!(
+            by_file("Chapter_Short").kept.as_deref(),
+            Some("backups/900-damaged-slot-Chapter_Short")
+        );
+        assert_eq!(
+            std::fs::read(dir.join("Global")).unwrap(),
+            b"global data, different format",
+            "Global is not a slot and is left alone"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("notes")).unwrap(),
+            b"not a save slot",
+            "an unrelated file is left alone"
+        );
+        assert!(
+            check_and_quarantine_slots(&save, "901").unwrap().is_empty(),
+            "a second check finds no damaged slot left"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn frames_with_a_wrong_declared_decompressed_size_are_quarantined() {
+        let root = temp("decompressed-size");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let payload = b"payload whose decompressed size in the frame header is wrong";
+        let frame = raw_zstd_frame(payload);
+        let declared = u32::from_le_bytes(frame[5..9].try_into().unwrap());
+        assert_eq!(declared as usize, payload.len());
+
+        // More bytes declared than the frame holds: ruzstd still returns the
+        // payload, and native zstd refuses the size the game would pass.
+        let mut bigger = frame.clone();
+        bigger[5..9].copy_from_slice(&(declared + 5).to_le_bytes());
+        let auto = slot_with_frame(payload, bigger);
+        write_bytes(&dir.join("Auto"), &auto);
+
+        // Fewer bytes declared than the frame expands to: the launcher's
+        // decoder refuses it before the native check runs.
+        let mut smaller = frame;
+        smaller[5..9].copy_from_slice(&(declared - 5).to_le_bytes());
+        let chapter = slot_with_frame(payload, smaller);
+        write_bytes(&dir.join("Chapter_BadSize"), &chapter);
+
+        let slots = check_and_quarantine_slots(&save, "910").unwrap();
+        let auto_verdict = slots.iter().find(|v| v.file == "Auto").unwrap();
+        assert!(!auto_verdict.ok);
+        assert!(
+            auto_verdict.detail.contains("native zstd"),
+            "{}",
+            auto_verdict.detail
+        );
+        let auto_kept = auto_verdict.kept.as_deref().expect("Auto moved");
+        assert_eq!(std::fs::read(save.join(auto_kept)).unwrap(), auto);
+
+        let chapter_verdict = slots.iter().find(|v| v.file == "Chapter_BadSize").unwrap();
+        assert!(!chapter_verdict.ok);
+        assert!(
+            chapter_verdict.detail.contains("decompressing"),
+            "{}",
+            chapter_verdict.detail
+        );
+        let chapter_kept = chapter_verdict.kept.as_deref().expect("Chapter moved");
+        assert_eq!(std::fs::read(save.join(chapter_kept)).unwrap(), chapter);
+        assert!(!dir.join("Auto").exists() && !dir.join("Chapter_BadSize").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn damaged_frame_lengths_are_quarantined_unchanged() {
+        let root = temp("declared-frame-lengths");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let payload = b"payload whose declared frame length is damaged";
+
+        let mut zero = valid_slot(payload);
+        zero[0x108..0x10C].copy_from_slice(&0u32.to_le_bytes());
+        write_bytes(&dir.join("Auto"), &zero);
+
+        let mut past_end = valid_slot(payload);
+        let remaining = (past_end.len() - 0x124) as u32;
+        past_end[0x108..0x10C].copy_from_slice(&(remaining + 10).to_le_bytes());
+        write_bytes(&dir.join("Chapter_PastEnd"), &past_end);
+
+        let mut trailing = valid_slot(payload);
+        let declared = u32::from_le_bytes(trailing[0x108..0x10C].try_into().unwrap());
+        trailing.push(0);
+        trailing[0x108..0x10C].copy_from_slice(&(declared + 1).to_le_bytes());
+        write_bytes(&dir.join("Chapter_Trailing"), &trailing);
+
+        let slots = check_and_quarantine_slots(&save, "920").unwrap();
+        let detail = |name: &str| {
+            slots
+                .iter()
+                .find(|v| v.file == name)
+                .unwrap_or_else(|| panic!("no verdict for {name}: {slots:?}"))
+                .detail
+                .clone()
+        };
+        let kept = |name: &str| slots.iter().find(|v| v.file == name).unwrap().kept.clone();
+        assert!(
+            detail("Auto").contains("frame length is zero"),
+            "{}",
+            detail("Auto")
+        );
+        assert!(
+            detail("Chapter_PastEnd").contains("bytes follow the frame start"),
+            "{}",
+            detail("Chapter_PastEnd")
+        );
+        let trailing_detail = detail("Chapter_Trailing");
+        assert!(
+            trailing_detail.contains("native zstd") && trailing_detail.contains("frame length"),
+            "{trailing_detail}"
+        );
+        for (name, raw) in [
+            ("Auto", &zero),
+            ("Chapter_PastEnd", &past_end),
+            ("Chapter_Trailing", &trailing),
+        ] {
+            let k = kept(name).unwrap_or_else(|| panic!("{name} was not moved"));
+            assert_eq!(std::fs::read(save.join(&k)).unwrap(), *raw, "{name}");
+            assert!(!dir.join(name).exists(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn valid_slots_including_an_empty_payload_survive_a_mixed_scan() {
+        let root = temp("mixed-slots");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let good_auto = slot_with_frame(b"", raw_zstd_frame(b""));
+        let good_chapter = valid_slot(b"chapter one");
+        let bad_route = b"not a slot, just bytes that start Route".to_vec();
+        let mut bad_save = vec![0u8; 0x124];
+        bad_save[..4].copy_from_slice(&0xCDEF_BCDDu32.to_le_bytes());
+        write_bytes(&dir.join("Auto"), &good_auto);
+        write_bytes(&dir.join("Chapter_Led_1_1"), &good_chapter);
+        write_bytes(&dir.join("Route_Ism"), &bad_route);
+        write_bytes(&dir.join("Save_Broken"), &bad_save);
+
+        let slots = check_and_quarantine_slots(&save, "930").unwrap();
+        assert_eq!(slots.len(), 4, "{slots:?}");
+        let by = |name: &str| slots.iter().find(|v| v.file == name).unwrap();
+        assert!(
+            by("Auto").ok && by("Auto").kept.is_none(),
+            "a valid empty-payload save is accepted: {:?}",
+            by("Auto")
+        );
+        assert!(by("Chapter_Led_1_1").ok && by("Chapter_Led_1_1").kept.is_none());
+        assert!(!by("Route_Ism").ok);
+        assert!(
+            by("Route_Ism").detail.contains("shorter than the 292-byte"),
+            "{}",
+            by("Route_Ism").detail
+        );
+        assert!(!by("Save_Broken").ok);
+        assert!(
+            by("Save_Broken").detail.contains("no zstd frame"),
+            "{}",
+            by("Save_Broken").detail
+        );
+        assert_eq!(std::fs::read(dir.join("Auto")).unwrap(), good_auto);
+        assert_eq!(
+            std::fs::read(dir.join("Chapter_Led_1_1")).unwrap(),
+            good_chapter
+        );
+        assert!(!dir.join("Route_Ism").exists());
+        assert!(!dir.join("Save_Broken").exists());
+
+        let again = check_and_quarantine_slots(&save, "931").unwrap();
+        assert_eq!(again.len(), 2, "{again:?}");
+        assert!(again.iter().all(|v| v.ok && v.kept.is_none()));
+        assert!(dir.join("Auto").is_file() && dir.join("Chapter_Led_1_1").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn repeated_preflight_with_the_same_stamp_keeps_every_quarantined_copy() {
+        let _lock = reset_save_check();
+        let root = temp("quarantine-repeat");
+        let save = root.join("save");
+        let auto = account_dir(&save).join("000/Auto");
+        let first = valid_slot(b"first damaged autosave");
+        write_bytes(&auto, &first[..first.len() - 3]);
+        let first_bytes = std::fs::read(&auto).unwrap();
+
+        let one = preflight_saves(&save, "777");
+        assert!(one.stop.is_some());
+        let check = last_save_check().unwrap();
+        let kept_one = check
+            .slots
+            .iter()
+            .find(|v| v.file == "Auto")
+            .unwrap()
+            .kept
+            .clone()
+            .unwrap();
+        assert_eq!(kept_one, "backups/777-damaged-autosave-Auto");
+        assert_eq!(std::fs::read(save.join(&kept_one)).unwrap(), first_bytes);
+
+        // Another damaged Auto with different bytes appears in the same
+        // second: the second move must not overwrite the first backup.
+        let second = valid_slot(b"second damaged autosave");
+        write_bytes(&auto, &second[..second.len() - 5]);
+        let second_bytes = std::fs::read(&auto).unwrap();
+        assert_ne!(first_bytes, second_bytes);
+        let two = preflight_saves(&save, "777");
+        assert!(two.stop.is_some());
+        let check = last_save_check().unwrap();
+        let kept_two = check
+            .slots
+            .iter()
+            .find(|v| v.file == "Auto")
+            .unwrap()
+            .kept
+            .clone()
+            .unwrap();
+        assert_eq!(kept_two, "backups/777-damaged-autosave-2-Auto");
+        assert_eq!(std::fs::read(save.join(&kept_two)).unwrap(), second_bytes);
+        assert_eq!(
+            std::fs::read(save.join(&kept_one)).unwrap(),
+            first_bytes,
+            "the first quarantined copy is untouched"
+        );
+        assert!(!auto.exists());
+
+        // A third Play finds nothing to quarantine and is not stopped, and the
+        // quarantined bytes stay as they were.
+        let three = preflight_saves(&save, "778");
+        assert!(three.stop.is_none(), "{:?}", three.stop);
+        assert!(three.repaired.is_empty());
+        assert_eq!(std::fs::read(save.join(&kept_one)).unwrap(), first_bytes);
+        assert_eq!(std::fs::read(save.join(&kept_two)).unwrap(), second_bytes);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn slot_and_profile_backups_never_overwrite_an_existing_name() {
+        let root = temp("backup-collisions");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+
+        // Moving the same slot twice in one second keeps both copies.
+        let auto = dir.join("Auto");
+        write(&auto, "first copy");
+        let first = archive_slot(&save, &auto, "1795325701").unwrap();
+        assert_eq!(first, save.join("backups/1795325701-Auto"));
+        write(&auto, "second copy");
+        let second = archive_slot(&save, &auto, "1795325701").unwrap();
+        assert_eq!(second, save.join("backups/1795325702-Auto"));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "first copy");
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "second copy");
+
+        // A text prefix gets a suffix instead of replacing the earlier file.
+        write(&auto, "third copy");
+        let third = archive_slot(&save, &auto, "1795325701-damaged-autosave").unwrap();
+        write(&auto, "fourth copy");
+        let fourth = archive_slot(&save, &auto, "1795325701-damaged-autosave").unwrap();
+        assert_eq!(third, save.join("backups/1795325701-damaged-autosave-Auto"));
+        assert_eq!(
+            fourth,
+            save.join("backups/1795325701-damaged-autosave-2-Auto")
+        );
+        assert_eq!(std::fs::read_to_string(&third).unwrap(), "third copy");
+        assert_eq!(std::fs::read_to_string(&fourth).unwrap(), "fourth copy");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "first copy");
+
+        // Copying a profile slot twice under the same stamp keeps both copies.
+        write(&auto, "profile slot");
+        let p = Profile {
+            name: "Run A".into(),
+            path: save.join("profiles/Run A"),
+            files: 1,
+            modified: None,
+        };
+        let copied = backup_slot(&save, &p, &auto, "1795325701").unwrap();
+        write(&auto, "profile slot changed");
+        let copied_again = backup_slot(&save, &p, &auto, "1795325701").unwrap();
+        assert_eq!(copied, save.join("backups/1795325701-Run A-Auto"));
+        assert_eq!(copied_again, save.join("backups/1795325702-Run A-Auto"));
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "profile slot");
+        assert_eq!(
+            std::fs::read_to_string(&copied_again).unwrap(),
+            "profile slot changed"
+        );
+
+        // Removing two same-named profiles with the same stamp keeps both folders.
+        let one = create_empty_profile(&save, "Run B").unwrap();
+        std::fs::write(one.path.join("Auto"), "one").unwrap();
+        let removed_one = remove_profile(&save, &one, "50").unwrap();
+        assert_eq!(removed_one, save.join("backups/50-profile-Run B"));
+        let two = create_empty_profile(&save, "Run B").unwrap();
+        std::fs::write(two.path.join("Auto"), "two").unwrap();
+        let removed_two = remove_profile(&save, &two, "50").unwrap();
+        assert_eq!(removed_two, save.join("backups/51-profile-Run B"));
+        assert_eq!(
+            std::fs::read_to_string(removed_one.join("Auto")).unwrap(),
+            "one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(removed_two.join("Auto")).unwrap(),
+            "two"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_vanished_slot_is_skipped_and_an_unreadable_folder_stops_play() {
+        let root = temp("vanish-and-unreadable");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        write_bytes(&dir.join("Auto"), &valid_slot(b"autosave"));
+        // A file that disappears between the folder listing and its read has no
+        // verdict to report and must not fail the launch.
+        assert!(SlotVerdict::inspect(&dir.join("Gone")).is_none());
+
+        // A `000` that exists but cannot be listed (here: it is a file) must
+        // stop Play with a reason instead of looking like an empty save.
+        let broken = root.join("broken");
+        let broken_dir = account_dir(&broken).join("000");
+        write_bytes(&broken_dir, b"this is a file where the folder should be");
+        let result = preflight_saves(&broken, "940");
+        let stop = result
+            .stop
+            .as_deref()
+            .expect("an unreadable save folder stops Play");
+        assert!(stop.contains("reading the save folder"), "{stop}");
+        assert!(stop.contains("nothing was deleted"), "{stop}");
+        assert_eq!(
+            std::fs::read(&broken_dir).unwrap(),
+            b"this is a file where the folder should be",
+            "the failing path is left as it was"
+        );
+        assert!(slot_verdicts(&broken).is_empty());
+        let health = save_health_text(&broken, FALLBACK_TITLE_ID);
+        assert!(health.contains("could not be listed"), "{health}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_stamped_slot_with_a_bad_container_marker_is_not_promoted() {
+        let root = temp("stamped-bad-marker");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let mut bad_marker = valid_slot(b"chapter that the engine will not open");
+        bad_marker[0x104] ^= 1;
+        write_bytes(&dir.join("1795325701-Chapter_1_1"), &bad_marker);
+        let mut zero_window = valid_slot(b"autosave that the engine will not open");
+        zero_window[4..8].copy_from_slice(&0u32.to_le_bytes());
+        write_bytes(&dir.join("1795325702-Auto"), &zero_window);
+
+        assert!(repair_backup_named_slots(&save).unwrap().is_empty());
+        assert!(!dir.join("Chapter_1_1").exists());
+        assert!(!dir.join("Auto").exists());
+        assert!(dir.join("1795325701-Chapter_1_1").is_file());
+        assert!(dir.join("1795325702-Auto").is_file());
+
+        // Play does not copy either stamped file into a name the game opens.
+        let result = preflight_saves(&save, "950");
+        assert!(result.stop.is_none(), "{:?}", result.stop);
+        assert!(result.repaired.is_empty());
+        assert!(!dir.join("Chapter_1_1").exists());
+        assert!(!dir.join("Auto").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

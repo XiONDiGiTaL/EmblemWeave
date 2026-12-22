@@ -240,6 +240,8 @@ Saves page shows **Recover** beside it, and
 original stamped file is left in place. The folder the game reads is
 `<save folder>\account\0100000000000000706d635257464546\000`.
 
+- **The game crashes at start or cannot reach the title screen.** A damaged autosave (`000\Auto`) makes the game fail every start. Before Play, the launcher decodes every slot file with the game's zstd decoder and checks its container. A damaged slot is moved unchanged to `backups\` with a `.why.txt` reason beside it, Play stops once and names the files, and the next Play starts without them. Restore older progress from **Saves** if you need it.
+
 ## A graphics change crashes or leaves a black screen
 
 The launcher now checks the selected graphics values before every launch. Values outside the engine's documented
