@@ -24,7 +24,11 @@
 #include <vector>
 
 #include "nxrt/diag.h"
+#include "nxrt/log.h"
+#include "nxrt/nup.h"
+#include "nxrt/nx.h"
 #include "nxrt/platform.h"
+#include "nxrt/write_watch.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -35,10 +39,6 @@
 #include <windows.h>
 #include <winioctl.h>
 #endif
-#include "nxrt/log.h"
-#include "nxrt/nup.h"
-#include "nxrt/nx.h"
-#include "nxrt/write_watch.h"
 
 namespace nxrt::services::fs {
 namespace {
@@ -207,13 +207,22 @@ public:
             queue_.push_back(&root);
         }
         std::vector<std::thread> threads;
-        try {
-            for (unsigned i = 1; i < workers_; i++) threads.emplace_back([this] { work(); });
-        } catch (...) {
-            // No thread could be started: the calling thread finishes the tree on its own (already queued folders included).
+        {
+            // Joins the workers on every way out of this scope: a joinable std::thread that is destroyed ends the process.
+            struct Join {
+                std::vector<std::thread>& v;
+                ~Join() {
+                    for (std::thread& t : v)
+                        if (t.joinable()) t.join();
+                }
+            } join{threads};
+            try {
+                for (unsigned i = 1; i < workers_; i++) threads.emplace_back([this] { work(); });
+            } catch (...) {
+                // No thread could be started: the calling thread finishes the tree on its own (already queued folders included).
+            }
+            work();
         }
-        work();
-        for (std::thread& t : threads) t.join();
         if (failed_) {
             msg = error_;
             return false;
@@ -249,15 +258,24 @@ private:
         Node* d = nullptr;
         while (pop(d)) {
             std::string msg;
-            bool ok = scan_children(*d, msg);
-            if (ok) {
-                for (Node& k : d->kids) {
-                    if (!k.is_dir) continue;
+            bool ok = false;
+            // Nothing may leave this block: done() has to run for every folder taken, or the other workers wait for it forever.
+            try {
+                ok = scan_children(*d, msg);
+                if (ok) {
                     std::lock_guard<std::mutex> lk(mu_);
-                    if (failed_) break;
-                    queue_.push_back(&k);
-                    cv_.notify_one();
+                    if (!failed_) {
+                        for (Node& k : d->kids)
+                            if (k.is_dir) queue_.push_back(&k);
+                        if (!queue_.empty()) cv_.notify_all();
+                    }
                 }
+            } catch (const std::exception& e) {
+                ok = false;
+                msg = std::string("cannot scan the RomFS folder tree: ") + e.what();
+            } catch (...) {
+                ok = false;
+                msg = "cannot scan the RomFS folder tree";
             }
             diag_progress();   // one folder described: the scan is moving, whatever the disk takes
             done(ok, msg);
@@ -644,7 +662,9 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
     else if (packaged)
         scanned = scan_nup(host_dir, root, msg);
     else {
-        ScanPool pool(scan_workers(host_dir));
+        const unsigned workers = scan_workers(host_dir);
+        NXLOG_I("fs", "RomFS: listing the folders of %s on %u thread(s)", host_dir.c_str(), workers);
+        ScanPool pool(workers);
         scanned = pool.run(root, msg);
     }
     if (!scanned) {
