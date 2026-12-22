@@ -20,9 +20,9 @@ import re
 TEST_REPOSITORY = "XiONDiGiTaL/EmblemWeave"
 TEST_GITHUB_TOKEN = "unit-test-github-token"
 TEST_SECRETS = {
-    "AI_API_KEY": "unit-test-ai-key",
     "OPENROUTER_API_KEY": "unit-test-openrouter-key",
     "GROQ_API_KEY": "unit-test-groq-key",
+    "NVIDIA_API_KEY": "unit-test-nvidia-key",
     "PROTOCOL_AI_API_KEY": "unit-test-protocol-key",
 }
 DEFAULT_PULL_REQUEST_TYPES = ("opened", "synchronize", "reopened")
