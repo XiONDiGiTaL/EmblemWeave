@@ -41,6 +41,11 @@ const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 /// The game's account save buffer is 64 MiB. A slot whose payload is larger
 /// than that could never load in the game, so the native check rejects it.
 const NATIVE_SAVE_CAPACITY: usize = 64 * 1024 * 1024;
+/// The container header is 0x124 bytes and the zstd frame starts there.
+const SLOT_HEADER_LEN: usize = 0x124;
+/// Largest slot file the game can write: its 64 MiB save buffer plus the header
+/// and zstd's worst-case frame overhead for that payload (well under 1 MiB).
+const MAX_SLOT_FILE_BYTES: usize = NATIVE_SAVE_CAPACITY + 4 * 1024 * 1024;
 
 pub fn fnv1a32(data: &[u8]) -> u32 {
     data.iter().fold(0x811C_9DC5u32, |h, &b| {
@@ -206,6 +211,25 @@ fn convoy_at(payload: &[u8], at: usize, end: usize, count: usize) -> Option<Conv
     (i <= end && end - i < 4).then_some(Convoy { at, count, slots })
 }
 
+/// Decode one zstd frame and stop at `limit` bytes, so a corrupt or hostile
+/// frame cannot make the launcher allocate without bound. A payload larger
+/// than the game's save buffer could never load in the game.
+fn decode_payload(frame: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    let decoder = ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(frame))
+        .map_err(|e| format!("decompressing: {e}"))?;
+    let mut limited = decoder.take(limit as u64 + 1);
+    let mut payload = Vec::new();
+    limited
+        .read_to_end(&mut payload)
+        .map_err(|e| format!("decompressing: {e}"))?;
+    if payload.len() > limit {
+        return Err(format!(
+            "the save payload is larger than the game's {limit}-byte save buffer"
+        ));
+    }
+    Ok(payload)
+}
+
 /// One decoded slot.
 #[derive(Debug, Clone)]
 pub struct Slot {
@@ -217,23 +241,49 @@ pub struct Slot {
 
 impl Slot {
     pub fn open(path: &Path) -> Result<Slot, String> {
+        let meta =
+            std::fs::metadata(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        if meta.len() > MAX_SLOT_FILE_BYTES as u64 {
+            return Err(format!(
+                "the save file is {} bytes, larger than the {MAX_SLOT_FILE_BYTES}-byte slot container the game can write",
+                meta.len()
+            ));
+        }
         let raw = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
         Self::from_bytes(path, raw)
     }
 
     pub fn from_bytes(path: &Path, raw: Vec<u8>) -> Result<Slot, String> {
-        if raw.len() < 0x124 || u32_at(&raw, 0) != Some(MAGIC) {
-            return Err("not a Fortune's Weave save slot".into());
+        if raw.is_empty() {
+            return Err("not a Fortune's Weave save slot (the save file is empty)".into());
         }
-        let zstd_at = raw
-            .windows(4)
-            .position(|w| w == ZSTD_MAGIC)
-            .ok_or("the slot holds no zstd frame")?;
-        let mut payload = Vec::new();
-        ruzstd::decoding::StreamingDecoder::new(std::io::Cursor::new(&raw[zstd_at..]))
-            .map_err(|e| e.to_string())?
-            .read_to_end(&mut payload)
-            .map_err(|e| format!("decompressing: {e}"))?;
+        if raw.len() < SLOT_HEADER_LEN {
+            return Err(format!(
+                "not a Fortune's Weave save slot (the file is {} bytes, shorter than the {SLOT_HEADER_LEN}-byte slot header)",
+                raw.len()
+            ));
+        }
+        if raw.len() > MAX_SLOT_FILE_BYTES {
+            return Err(format!(
+                "the save file is {} bytes, larger than the {MAX_SLOT_FILE_BYTES}-byte slot container the game can write",
+                raw.len()
+            ));
+        }
+        if u32_at(&raw, 0) != Some(MAGIC) {
+            return Err(format!(
+                "not a Fortune's Weave save slot (header magic 0x{:08X})",
+                u32_at(&raw, 0).unwrap_or(0)
+            ));
+        }
+        // The container header is 0x124 bytes and the zstd frame follows it.
+        // Search only after the header, as the engine's own save guard does, so
+        // header bytes that match the zstd magic cannot hide the real frame.
+        let zstd_at = SLOT_HEADER_LEN
+            + raw[SLOT_HEADER_LEN..]
+                .windows(ZSTD_MAGIC.len())
+                .position(|w| w == ZSTD_MAGIC)
+                .ok_or("the slot holds no zstd frame")?;
+        let payload = decode_payload(&raw[zstd_at..], NATIVE_SAVE_CAPACITY)?;
         Ok(Slot {
             path: path.to_path_buf(),
             raw,
@@ -276,6 +326,22 @@ impl Slot {
                 self.payload.len()
             ));
         }
+        // The game passes the header's frame length to one zstd frame; the
+        // engine's save guard requires that length to be exactly one complete
+        // frame, so trailing bytes inside the declared length are damage too.
+        match zstd::zstd_safe::find_frame_compressed_size(frame) {
+            Ok(n) if n == frame.len() => {}
+            Ok(n) => {
+                return Err(format!(
+                    "native zstd: the slot's frame length is {declared} bytes, but its zstd frame is {n} bytes"
+                ));
+            }
+            Err(_) => {
+                return Err(format!(
+                    "native zstd: the slot's {declared}-byte frame is not a complete zstd frame"
+                ));
+            }
+        }
         zstd::bulk::decompress(frame, self.payload.len().max(1))
             .map_err(|e| format!("native zstd: {e}"))
     }
@@ -294,20 +360,28 @@ impl Slot {
         Ok(())
     }
 
-    /// Problems with the slot's checksums, empty when it is intact.
+    /// Problems with the slot's checksums and container markers, empty when it
+    /// is intact. These are the same fields the engine's save guard checks, so
+    /// a slot accepted here is one the game can open.
     pub fn verify(&self) -> Vec<String> {
         let mut out = Vec::new();
-        let window = u32_at(&self.raw, 4)
-            .map(|w| w as usize)
-            .filter(|&w| w > 0)
-            .unwrap_or(HDR_FNV_LEN);
-        if self
-            .raw
-            .get(HDR_FNV_START..HDR_FNV_START + window)
-            .map(fnv1a32)
-            != u32_at(&self.raw, 8)
-        {
-            out.push("header checksum mismatch".into());
+        if u32_at(&self.raw, 0x104) != Some(MAGIC) {
+            out.push("slot marker at 0x104 mismatch".into());
+        }
+        let window = u32_at(&self.raw, 4).map(|w| w as usize).unwrap_or(0);
+        let header = if window == 0 {
+            None
+        } else {
+            HDR_FNV_START
+                .checked_add(window)
+                .and_then(|end| self.raw.get(HDR_FNV_START..end))
+        };
+        if header.map(fnv1a32) != u32_at(&self.raw, 8) {
+            out.push(if window == 0 {
+                "header checksum window is zero".into()
+            } else {
+                "header checksum mismatch".into()
+            });
         }
         if u32_at(&self.raw, 0x10C) != Some(fnv1_32(&self.payload)) {
             out.push("payload checksum mismatch".into());
@@ -337,6 +411,9 @@ impl Slot {
             .map(|w| w as usize)
             .filter(|&w| w > 0)
             .unwrap_or(HDR_FNV_LEN);
+        // A zero window is not a slot the engine's save guard accepts, so the
+        // header written back always names the window its checksum covers.
+        out[4..8].copy_from_slice(&(window as u32).to_le_bytes());
         let sum = fnv1a32(&out[HDR_FNV_START..HDR_FNV_START + window]);
         out[8..12].copy_from_slice(&sum.to_le_bytes());
         out
@@ -2626,6 +2703,22 @@ mod tests {
         slot.to_bytes()
     }
 
+    /// A slot container around an exact frame, so a test can damage the frame
+    /// without `to_bytes` compressing the payload again.
+    fn raw_slot_bytes(payload: &[u8], frame: &[u8]) -> Vec<u8> {
+        let mut raw = vec![0u8; super::SLOT_HEADER_LEN];
+        raw[..4].copy_from_slice(&super::MAGIC.to_le_bytes());
+        raw[4..8].copy_from_slice(&0xE0u32.to_le_bytes());
+        raw[0x104..0x108].copy_from_slice(&super::MAGIC.to_le_bytes());
+        raw[0x108..0x10C].copy_from_slice(&(frame.len() as u32).to_le_bytes());
+        raw[0x10C..0x110].copy_from_slice(&super::fnv1_32(payload).to_le_bytes());
+        raw[0x110..0x114].copy_from_slice(&3u32.to_le_bytes());
+        raw.extend(frame);
+        let sum = super::fnv1a32(&raw[0x1F..0x1F + 0xE0]);
+        raw[8..12].copy_from_slice(&sum.to_le_bytes());
+        raw
+    }
+
     fn temp_slot(name: &str, payload: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("ew-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3221,6 +3314,174 @@ mod tests {
         slot.payload[0] ^= 0xFF;
         let err = slot.native_check().unwrap_err();
         assert!(err.contains("native zstd decoded"), "{err}");
+    }
+
+    #[test]
+    fn from_bytes_ignores_a_zstd_magic_inside_the_header() {
+        let path = std::path::Path::new("Auto");
+        let payload = [7u8, 8, 9, 10];
+        let mut raw = slot_bytes(&payload);
+        // Bytes inside the 0x124-byte header that look like a zstd frame must
+        // not hide the real frame: the engine's save guard starts its search
+        // at 0x124.
+        raw[0x20..0x24].copy_from_slice(&super::ZSTD_MAGIC);
+        raw[0x24..0x28].copy_from_slice(&[0, 0, 0, 0]);
+        let slot = super::Slot::from_bytes(path, raw).unwrap();
+        assert_eq!(slot.payload, payload.to_vec());
+        assert_eq!(slot.zstd_at, 0x124);
+    }
+
+    #[test]
+    fn verify_requires_the_repeated_slot_magic_and_a_nonzero_header_window() {
+        let path = std::path::Path::new("Auto");
+        let good = slot_bytes(&[1, 2, 3]);
+        let mut bad_marker = good.clone();
+        bad_marker[0x104] ^= 1;
+        let slot = super::Slot::from_bytes(path, bad_marker).unwrap();
+        assert!(
+            slot.verify().iter().any(|p| p.contains("marker at 0x104")),
+            "{:?}",
+            slot.verify()
+        );
+        assert!(
+            slot.native_check().is_ok(),
+            "the payload still decodes; the container marker is the defect"
+        );
+
+        let mut zero_window = good;
+        zero_window[4..8].copy_from_slice(&0u32.to_le_bytes());
+        let mut slot = super::Slot::from_bytes(path, zero_window).unwrap();
+        assert!(
+            slot.verify().iter().any(|p| p.contains("window is zero")),
+            "{:?}",
+            slot.verify()
+        );
+        // Writing the slot back names a nonzero window and rehashes the header.
+        let rewritten = slot.to_bytes();
+        slot = super::Slot::from_bytes(path, rewritten).unwrap();
+        assert!(slot.verify().is_empty(), "{:?}", slot.verify());
+    }
+
+    #[test]
+    fn empty_truncated_and_non_slot_files_name_what_is_wrong() {
+        let path = std::path::Path::new("Auto");
+        let empty = super::Slot::from_bytes(path, Vec::new()).unwrap_err();
+        assert!(empty.contains("empty"), "{empty}");
+        let short = super::Slot::from_bytes(path, vec![0u8; 64]).unwrap_err();
+        assert!(
+            short.contains("64 bytes") && short.contains("292-byte"),
+            "{short}"
+        );
+        let mut wrong = vec![0u8; 0x124];
+        wrong[..4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        let wrong = super::Slot::from_bytes(path, wrong).unwrap_err();
+        assert!(
+            wrong.contains("not a Fortune's Weave save slot") && wrong.contains("12345678"),
+            "{wrong}"
+        );
+        let mut no_frame = vec![0u8; 0x124];
+        no_frame[..4].copy_from_slice(&super::MAGIC.to_le_bytes());
+        let no_frame = super::Slot::from_bytes(path, no_frame).unwrap_err();
+        assert!(no_frame.contains("no zstd frame"), "{no_frame}");
+    }
+
+    #[test]
+    fn a_frame_with_bytes_after_its_zstd_frame_is_rejected() {
+        let path = std::path::Path::new("Auto");
+        let payload = [4u8, 5, 6];
+        let mut raw = slot_bytes(&payload);
+        let declared = u32::from_le_bytes(raw[0x108..0x10C].try_into().unwrap());
+        raw.push(0);
+        raw[0x108..0x10C].copy_from_slice(&(declared + 1).to_le_bytes());
+        let slot = super::Slot::from_bytes(path, raw).unwrap();
+        assert!(slot.verify().is_empty(), "{:?}", slot.verify());
+        let err = slot.native_check().unwrap_err();
+        assert!(
+            err.contains("native zstd") && err.contains("frame length"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn zero_and_oversized_frame_lengths_are_rejected() {
+        let path = std::path::Path::new("Auto");
+        let payload = b"payload whose frame length can be damaged";
+        let good = slot_bytes(payload);
+
+        let mut zero = good.clone();
+        zero[0x108..0x10C].copy_from_slice(&0u32.to_le_bytes());
+        let slot = super::Slot::from_bytes(path, zero).unwrap();
+        assert!(slot.verify().is_empty(), "{:?}", slot.verify());
+        let err = slot.native_check().unwrap_err();
+        assert!(err.contains("frame length is zero"), "{err}");
+
+        let mut past_end = good;
+        let remaining = (past_end.len() - 0x124) as u32;
+        past_end[0x108..0x10C].copy_from_slice(&(remaining + 10).to_le_bytes());
+        let slot = super::Slot::from_bytes(path, past_end).unwrap();
+        let err = slot.native_check().unwrap_err();
+        assert!(err.contains("bytes follow the frame start"), "{err}");
+    }
+
+    #[test]
+    fn a_declared_decompressed_size_that_does_not_match_is_rejected() {
+        let path = std::path::Path::new("Auto");
+        let payload = b"payload with a declared decompressed size";
+        let frame = super::raw_zstd_frame(payload);
+        assert_eq!(&frame[..4], &super::ZSTD_MAGIC);
+        let at = 5; // single-segment frame: 4-byte content size follows the descriptor
+        let declared = u32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
+        assert_eq!(declared as usize, payload.len());
+
+        // A frame that declares more bytes than it holds still decodes with
+        // ruzstd, but native zstd refuses the size the game's buffer receives.
+        let mut bigger = frame.clone();
+        bigger[at..at + 4].copy_from_slice(&(declared + 5).to_le_bytes());
+        let raw = raw_slot_bytes(payload, &bigger);
+        let slot = super::Slot::from_bytes(path, raw).unwrap();
+        assert_eq!(slot.payload, payload.to_vec());
+        assert!(slot.verify().is_empty(), "{:?}", slot.verify());
+        let err = slot.native_check().unwrap_err();
+        assert!(err.contains("native zstd"), "{err}");
+
+        // A frame that declares fewer bytes than it expands to is refused by
+        // the decoder before the native check runs.
+        let mut smaller = frame;
+        smaller[at..at + 4].copy_from_slice(&(declared - 5).to_le_bytes());
+        let raw = raw_slot_bytes(payload, &smaller);
+        let err = super::Slot::from_bytes(path, raw).unwrap_err();
+        assert!(err.contains("decompressing"), "{err}");
+    }
+
+    #[test]
+    fn a_payload_larger_than_the_save_buffer_is_refused_while_decoding() {
+        let frame = super::raw_zstd_frame(b"0123456789abcdef");
+        let err = super::decode_payload(&frame, 8).unwrap_err();
+        assert!(
+            err.contains("larger than") && err.contains("8-byte"),
+            "{err}"
+        );
+        assert_eq!(
+            super::decode_payload(&frame, 16).unwrap(),
+            b"0123456789abcdef".to_vec()
+        );
+    }
+
+    #[test]
+    fn an_oversized_slot_file_is_rejected_before_it_is_read() {
+        let dir = std::env::temp_dir().join(format!("ew-slot-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Auto");
+        let f = std::fs::File::create(&file).unwrap();
+        f.set_len(super::MAX_SLOT_FILE_BYTES as u64 + 1).unwrap();
+        drop(f);
+        let err = super::Slot::open(&file).unwrap_err();
+        assert!(
+            err.contains("larger than") && err.contains("slot container"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
