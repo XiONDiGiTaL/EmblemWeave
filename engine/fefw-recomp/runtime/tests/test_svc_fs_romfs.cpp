@@ -1258,12 +1258,23 @@ std::vector<Item> wide_tree() {
     return items;
 }
 
+// True when NXRT_FS_ROMFS_THREADS is set in the environment: it wins over config_set(), so the thread count a test picks below would
+// not take effect. Such tests skip instead of comparing the same count twice.
+bool threads_env_set() {
+    nxrt::config_clear();
+    return std::string(nxrt::config_source("fs", "romfs_threads")) == "env";
+}
+
 }  // namespace
 
 // The base tree is scanned from several threads at once: a wide tree with nested folders must give the same image as a single
 // thread does (every file, folder and byte in place, tables consistent, the same bytes in both). [fs] romfs_threads fixes the
 // worker count, so the 1-worker and 8-worker images are compared on any machine.
 NXTEST(romfs_parallel_scan_wide_tree) {
+    if (threads_env_set()) {
+        nxtest::skip("NXRT_FS_ROMFS_THREADS is set in the environment");
+        return;
+    }
     TempTree t;
     const std::vector<Item> items = wide_tree();
     write_host(t.root, items);
@@ -1310,6 +1321,10 @@ NXTEST(romfs_parallel_scan_reports_deep_error) {
 // threads on any volume and CPU, and the image is the same as the automatic one. Values over 64 are held to 64; 0 or unset is the
 // automatic count.
 NXTEST(romfs_thread_count_override) {
+    if (threads_env_set()) {
+        nxtest::skip("NXRT_FS_ROMFS_THREADS is set in the environment");
+        return;
+    }
     TempTree t;
     write_host(t.root, {{"/a/one.bin", false, pattern(64, 1)}, {"/b/two.bin", false, pattern(32, 2)}});
     std::vector<std::string> auto_log, one_log, eight_log, high_log;

@@ -448,6 +448,18 @@ NXTEST(first_use_link_is_made_on_a_worker_while_frames_flow) {
         if (px2[i] == 255 && px2[i + 1] == 0 && px2[i + 2] == 255) ++magenta2;
     CHECK_EQ(magenta2, 0u);                    // the draw was skipped: the frame holds the clear colour only
 
+    // Asked again at once (its link may still be in flight or already done): the table entry holds the slot, so the key is neither
+    // queued nor linked a second time, and the frame shows either the clear colour (still skipped) or the whole triangle.
+    std::vector<uint8_t> px2b;
+    REQUIRE(draw_triangle(app, &px2b, 0, true));
+    const gpu::GplStats s1b = gpu::gpl_stats();
+    CHECK_EQ(s1b.ahead_queued, s1.ahead_queued);
+    CHECK_EQ(s1b.linked, s1.linked);
+    size_t magenta2b = 0;
+    for (size_t i = 0; i + 3 < px2b.size(); i += 4)
+        if (px2b[i] == 255 && px2b[i + 1] == 0 && px2b[i + 2] == 255) ++magenta2b;
+    CHECK(magenta2b == 0 || magenta2b == 384);
+
     const auto t0 = std::chrono::steady_clock::now();
     while (gpu::gpl_stats().ahead_linked == 0 && std::chrono::steady_clock::now() - t0 < 20s) std::this_thread::sleep_for(5ms);
     const gpu::GplStats s2 = gpu::gpl_stats();

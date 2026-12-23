@@ -1240,10 +1240,15 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
         nxrt::rp::pipeline_creation_stats().cache_hits.fetch_add(1, std::memory_order_relaxed);
         auto& hits = counters().pipeline_cache_hits;
         hits.store(hits.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-        if (e.up && e.up->state.load(std::memory_order_acquire) != 0) gpl_take_upgrade(e.second, e.alt, e.up);
+        if (e.up && e.up->state.load(std::memory_order_acquire) != 0) {
+            const bool had = e.second != VK_NULL_HANDLE;
+            gpl_take_upgrade(e.second, e.alt, e.up);
+            if (!had && e.second) ++g_pipeline_count;   // a first-use pipeline linked ahead on a worker: counted as one linked at the draw is
+        }
         if (e.up) return e.second;                   // being built or replaced on a worker: the pipeline in use (null while a first-use one is made)
         if (!e.second && !e.alt) {                   // the build ahead failed: forget the entry and build the pipeline at the draw now
             bucket.erase(bucket.begin() + static_cast<std::ptrdiff_t>(i));
+            g_gfx_keys.sub(1);
             break;
         }
         if (e.alt && gpl_ab_whole()) return e.alt;
