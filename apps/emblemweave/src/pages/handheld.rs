@@ -406,7 +406,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     Some(true) => "Writable by this user; settings, saves and extensions live here.".into(),
                     Some(false) => "The data folder is not writable by this user. Use portable mode or choose a folder this user can write.".into(),
                     None => if device.platform == Platform::Windows {
-                        "Next to the launcher in portable mode, otherwise under LOCALAPPDATA.".into()
+                        "Next to the launcher in portable mode, otherwise under %APPDATA%.".into()
                     } else {
                         "Next to the launcher in portable mode, otherwise under XDG_CONFIG_HOME or HOME.".into()
                     },

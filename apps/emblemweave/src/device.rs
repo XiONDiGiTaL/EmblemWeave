@@ -1,5 +1,7 @@
-//! Platform and device detection for Linux desktop, SteamOS, Steam Deck and
-//! other Linux handhelds.
+//! Platform and device detection for Windows, Linux desktop, SteamOS, Steam
+//! Deck and other handhelds. Windows reads `RtlGetVersion`, SMBIOS firmware
+//! tables, the power status and XInput; Linux reads os-release, DMI, sysfs and
+//! the environment.
 //!
 //! Detection reads ordinary, unprivileged system files and the process
 //! environment. The decision itself is a pure function over collected
@@ -112,17 +114,7 @@ impl Platform {
         match self {
             Platform::Linux => "Linux",
             Platform::Windows => "Windows",
-            Platform::Other => "this system",
-        }
-    }
-
-    fn from_target() -> Self {
-        if cfg!(target_os = "linux") {
-            Platform::Linux
-        } else if cfg!(target_os = "windows") {
-            Platform::Windows
-        } else {
-            Platform::Other
+            Platform::Other => "Unknown system",
         }
     }
 }
@@ -352,6 +344,14 @@ impl DeviceProfile {
     pub fn mobility_label(&self) -> String {
         if self.is_steam_deck {
             "Steam Deck detected".into()
+        } else if self.platform == Platform::Other {
+            if self.is_handheld {
+                "Handheld detected".into()
+            } else if self.is_laptop {
+                "Laptop".into()
+            } else {
+                "Desktop".into()
+            }
         } else if self.is_handheld {
             format!("{} handheld detected", self.platform.label())
         } else if self.is_laptop {
@@ -397,7 +397,8 @@ impl DeviceProfile {
         if self.controllers.is_empty() {
             return match self.platform {
                 Platform::Windows => "No XInput controller detected".into(),
-                _ => "No gamepad listed by the kernel".into(),
+                Platform::Linux => "No gamepad listed by the kernel".into(),
+                Platform::Other => "No controller detected".into(),
             };
         }
         let names = self.controllers.join(", ");
@@ -700,12 +701,14 @@ fn detect_from(s: &Signals) -> DeviceProfile {
         evidence.push(format!("SMBIOS chassis type {kind} ({name})"));
     }
     if let Some(p) = s.battery_percent {
+        // `None` means the power source is unknown: do not call it battery
+        // power when only the level was reported.
         evidence.push(format!(
             "Battery {p}% · {}",
-            if s.battery_external_power == Some(true) {
-                "on external power"
-            } else {
-                "running on battery"
+            match s.battery_external_power {
+                Some(true) => "on external power",
+                Some(false) => "running on battery",
+                None => "power source not reported",
             }
         ));
     } else if let Some(ac) = s.battery_external_power {
@@ -759,10 +762,15 @@ fn detect_from(s: &Signals) -> DeviceProfile {
                 "Windows desktop".into()
             }
         })
-    } else if is_laptop {
-        format!("{} laptop", platform.label())
     } else {
-        "Desktop Linux".into()
+        match platform {
+            Platform::Linux if is_laptop => "Linux laptop".into(),
+            Platform::Linux => "Desktop Linux".into(),
+            Platform::Windows if is_laptop => "Windows laptop".into(),
+            Platform::Windows => "Windows desktop".into(),
+            _ if is_laptop => "Laptop".into(),
+            _ => "Desktop".into(),
+        }
     };
 
     let desktop = if is_windows {
@@ -845,7 +853,8 @@ fn detect_from(s: &Signals) -> DeviceProfile {
     if s.controllers.is_empty() {
         evidence.push(match platform {
             Platform::Windows => "No XInput controller detected".into(),
-            _ => "No controller listed by the kernel input subsystem".into(),
+            Platform::Linux => "No controller listed by the kernel input subsystem".into(),
+            Platform::Other => "No controller detected".into(),
         });
     } else {
         evidence.push(format!(
@@ -864,8 +873,10 @@ fn detect_from(s: &Signals) -> DeviceProfile {
     if let Some((w, h)) = s.display_resolution {
         evidence.push(if is_windows {
             format!("Primary display: {w} × {h}")
-        } else {
+        } else if platform == Platform::Linux {
             format!("DRM connector mode: {w} × {h}")
+        } else {
+            format!("Primary display: {w} × {h}")
         });
     }
     if let Some(dir) = &s.data_root {
@@ -1172,6 +1183,16 @@ fn read_display_resolution() -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w as u32, h as u32))
 }
 
+/// Whether a `/sys/class/power_supply` entry is a system battery. Laptops and
+/// handhelds name it `bat*` (`cmb*` for a combined battery). A peripheral
+/// battery such as a wireless mouse (`hidpp_battery_0`), a keyboard or a UPS
+/// must not turn a Linux desktop into a laptop.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_system_battery(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("bat") || name.starts_with("cmb")
+}
+
 /// Battery level and external-power state from `/sys/class/power_supply/BAT*`.
 #[cfg(target_os = "linux")]
 fn linux_battery() -> (Option<u8>, Option<bool>) {
@@ -1179,8 +1200,8 @@ fn linux_battery() -> (Option<u8>, Option<bool>) {
         return (None, None);
     };
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if !(name.starts_with("bat") || name.contains("battery")) {
+        let name = entry.file_name().to_string_lossy();
+        if !is_system_battery(&name) {
             continue;
         }
         let dir = entry.path();
@@ -1765,6 +1786,45 @@ mod tests {
             .evidence
             .iter()
             .any(|e| e.contains("SMBIOS") || e.contains("Battery")));
+    }
+
+    #[test]
+    fn unknown_power_source_is_not_reported_as_running_on_battery() {
+        let p = detect_from(&Signals {
+            battery_percent: Some(55),
+            battery_external_power: None,
+            ..windows_signals()
+        });
+        assert!(p.is_laptop);
+        assert_eq!(p.battery_label().as_deref(), Some("Battery 55%"));
+        assert!(
+            p.evidence
+                .iter()
+                .any(|e| e == "Battery 55% · power source not reported"),
+            "{:?}",
+            p.evidence
+        );
+        assert!(
+            !p.evidence.iter().any(|e| e.contains("running on battery")),
+            "{:?}",
+            p.evidence
+        );
+    }
+
+    #[test]
+    fn only_system_batteries_count_as_a_laptop_battery() {
+        for name in ["BAT0", "BAT1", "bat0", "cmb0", "CMB1"] {
+            assert!(is_system_battery(name), "{name} is a system battery");
+        }
+        for name in [
+            "hidpp_battery_0",
+            "mouse_battery",
+            "AC",
+            "ADP1",
+            "ucsi-source-psy-USBC000:001",
+        ] {
+            assert!(!is_system_battery(name), "{name} is not a system battery");
+        }
     }
 
     fn smbios_struct(kind: u8, formatted: &[u8], strings: &[&str]) -> Vec<u8> {
