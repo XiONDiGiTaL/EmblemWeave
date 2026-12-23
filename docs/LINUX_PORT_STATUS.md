@@ -1,6 +1,6 @@
 # Linux compatibility and validation status
 
-**Last reviewed:** 2026-12-21  
+**Last reviewed:** 2026-12-23  
 **Release status:** Linux packages are available, but native Linux support remains experimental.  
 **Windows status:** Windows remains the primary production target.
 
@@ -19,7 +19,7 @@ This page summarizes verified support. It is not a development diary. Build succ
 | Native Linux code mods | ELF `.so` loading and loader-level integration tests implemented | Windows `.dll` code mods cannot be loaded by the native Linux runtime. Third-party ported mods have not yet been verified in a real gameplay session. |
 | RomFS mods and data patches | Supported through the native game-data path | Compatibility still depends on the individual mod and game version. |
 | SteamOS / handheld launcher mode | Detection and controller-first UI implemented | Steam Deck hardware, touch controls and Steam Game Mode have not been independently validated. |
-| Linux packaging | Stable 0.1.47 archive and 0.1.48-beta.1 AppImage/tarball published | 0.1.48-beta.1 remains a prerelease; 0.1.47 remains the latest stable release. |
+| Linux packaging | Stable 0.1.47 archive and 0.1.48-beta.1 AppImage/tarball published | 0.1.48-beta.2 is in development on `main` with the Issue #177 fixes (dav1d linkage, bundled `libdav1d.so.7`, write-watch and page-protection corrections); 0.1.48-beta.1 predates them. 0.1.47 remains the latest stable release. |
 
 ## Evidence levels
 
