@@ -263,7 +263,8 @@ jobs:
           python tools/verify_archive.py "dist/EmblemWeave-v${VERSION}-linux-x64-launcher.tar.gz" \
             --require "EmblemWeave-v${VERSION}-linux-x64/EmblemWeave" \
             --require "EmblemWeave-v${VERSION}-linux-x64/README-LINUX.txt" \
-            --require "EmblemWeave-v${VERSION}-linux-x64/LICENSE"
+            --require "EmblemWeave-v${VERSION}-linux-x64/LICENSE" \
+            --require "EmblemWeave-v${VERSION}-linux-x64/recomplauncher.json"
           (cd dist && python ../tools/release_sums.py finalize \
             --sums SHA256SUMS \
             --artifact "EmblemWeave-v${VERSION}-windows-x64.zip" \

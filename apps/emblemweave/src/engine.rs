@@ -87,6 +87,10 @@ fn root_cache() -> &'static std::sync::Mutex<(bool, Option<PathBuf>)> {
 /// AppRun points EW_ENGINE into a read-only mount that changes on every start.
 /// Keep generated files in the player's data folder, but read tools from the mount.
 /// An external engine checkout still owns its own outputs.
+///
+/// RecompLauncher replaces its install folder on every update and keeps only `{data}`, so a copy it started
+/// keeps everything it generates under `{data}/cache/engine`. Independent copies keep the historical layout
+/// inside the engine checkout.
 pub(crate) fn output_root(root: &Path) -> PathBuf {
     #[cfg(target_os = "linux")]
     if crate::updater::running_appimage()
@@ -96,7 +100,68 @@ pub(crate) fn output_root(root: &Path) -> PathBuf {
             return data.join("cache/appimage");
         }
     }
+    if let Some(data) = launcher_data_root() {
+        if root_in_launcher_install(root) {
+            return data.join("cache").join("engine");
+        }
+    }
     root.to_path_buf()
+}
+
+/// The `{data}` folder RecompLauncher started this copy with, when it did.
+fn launcher_data_root() -> Option<PathBuf> {
+    crate::platform::launcher_data_from(&|k| std::env::var(k).ok())
+}
+
+/// Whether `root` is this launcher's own engine checkout (inside the folder the running launcher was installed
+/// in) rather than an external checkout the player pointed at with `EW_ENGINE` or `engine.txt`.
+fn root_in_launcher_install(root: &Path) -> bool {
+    match std::env::current_exe() {
+        Ok(exe) => root_in_launcher_install_at(root, &exe),
+        Err(_) => false,
+    }
+}
+
+fn root_in_launcher_install_at(root: &Path, exe: &Path) -> bool {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if let Some(dir) = exe.parent() {
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if root.starts_with(&dir) {
+            return true;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(appdir) = crate::platform::appdir_root_from_launcher(exe) {
+        let appdir = std::fs::canonicalize(&appdir).unwrap_or(appdir);
+        if root.starts_with(&appdir) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where the engine's shader cache lives: `{data}/cache/shaders` under RecompLauncher (so it stays with the
+/// player's data), otherwise `work/shaders` under [`output_root`].
+pub(crate) fn shader_dir(root: &Path) -> PathBuf {
+    if let Some(data) = launcher_data_root() {
+        return data.join("cache").join("shaders");
+    }
+    output_root(root).join("work").join("shaders")
+}
+
+/// The extracted shader corpus and the translated SPIR-V cache the run configuration names.
+pub(crate) fn shader_paths(root: &Path) -> (PathBuf, PathBuf) {
+    let base = shader_dir(root);
+    (base.join("corpus"), base.join("spirv"))
+}
+
+/// Where the runtime keeps its BC7 texture cache: `{data}/cache/bc7` under RecompLauncher, otherwise
+/// `work/bc7_cache` under [`output_root`].
+pub(crate) fn bc7_cache_dir(root: &Path) -> PathBuf {
+    if let Some(data) = launcher_data_root() {
+        return data.join("cache").join("bc7");
+    }
+    output_root(root).join("work").join("bc7_cache")
 }
 
 pub(crate) fn prepared_exefs(root: &Path) -> PathBuf {
@@ -173,6 +238,10 @@ fn resolve_root() -> Option<PathBuf> {
 /// markers is removed, so an unrelated folder named `launcher` is left alone.
 /// Failures are silent: cleanup must never hold up or break startup.
 pub fn remove_legacy_launcher() {
+    // RecompLauncher owns its install folder: no cleanup deletes anything from it.
+    if crate::updater::managed_by_recomplauncher() {
+        return;
+    }
     if let Some(root) = root() {
         remove_legacy_launcher_at(&root);
     }
@@ -4177,7 +4246,7 @@ pub(crate) fn shader_romfs(
             romfs.display()
         ));
     };
-    let out = output_root(root).join("work").join("shaders").join("romfs");
+    let out = shader_dir(root).join("romfs");
     let stamp = out.join(".source");
     let want = format!(
         "{}|{} files|v{}",
@@ -4248,7 +4317,7 @@ fn shader_romfs_nx(root: &Path, romfs: &Path) -> Result<(PathBuf, Option<(usize,
         .ok_or_else(|| format!("{} holds no snapshot for this game", romfs.display()))?;
     let version = nx.snapshots()[snap].version;
     let tree = nx.tree(snap).map_err(|e| format!("{e:#}"))?;
-    let out = output_root(root).join("work").join("shaders").join("romfs");
+    let out = shader_dir(root).join("romfs");
     let stamp = out.join(".source");
     let want = format!(
         "{}|{} files|v{version}",
@@ -4355,21 +4424,18 @@ fn run_translator(
     root: &Path,
     bundled: &Option<PathBuf>,
     harness: &Path,
+    corpus: &Path,
+    spirv: &Path,
 ) -> Result<(), String> {
+    let corpus = corpus.display().to_string();
+    let spirv = spirv.display().to_string();
+    let (corpus, spirv) = (corpus.as_str(), spirv.as_str());
     match bundled {
         Some(exe) => run(
             ctx,
             root,
             &exe.display().to_string(),
-            &[
-                "--batch",
-                "work\\shaders\\corpus",
-                "--out",
-                "work\\shaders\\spirv",
-                "--jobs",
-                "4",
-                "--no-val",
-            ],
+            &["--batch", corpus, "--out", spirv, "--jobs", "4", "--no-val"],
         ),
         None => {
             let h = harness.display().to_string();
@@ -4378,14 +4444,7 @@ fn run_translator(
                 root,
                 "dotnet",
                 &[
-                    &h,
-                    "--batch",
-                    "work\\shaders\\corpus",
-                    "--out",
-                    "work\\shaders\\spirv",
-                    "--jobs",
-                    "4",
-                    "--no-val",
+                    &h, "--batch", corpus, "--out", spirv, "--jobs", "4", "--no-val",
                 ],
             )
         }
@@ -4412,12 +4471,16 @@ fn textures_fetched(root: &Path) -> bool {
 /// connection interrupted otherwise leaves `.git` behind, which is exactly what
 /// the old "is it there" test accepted before failing much later in `dotnet`.
 pub(crate) fn ensure_translator_refs(ctx: &Ctx, root: &Path) -> Result<(), String> {
-    let refs = root.join("work").join("refs").join("ryubing");
+    let refs_root = output_root(root).join("work").join("refs");
+    let refs = refs_root.join("ryubing");
     let project = Path::new("src")
         .join("Ryujinx.Graphics.Shader")
         .join("Ryujinx.Graphics.Shader.csproj");
     if refs.join(&project).is_file() {
         return Ok(());
+    }
+    if let Err(e) = std::fs::create_dir_all(&refs_root) {
+        return Err(format!("creating {}: {e}", refs_root.display()));
     }
     if refs.exists() {
         ctx.log(format!(
@@ -4426,7 +4489,7 @@ pub(crate) fn ensure_translator_refs(ctx: &Ctx, root: &Path) -> Result<(), Strin
         ));
         let _ = std::fs::remove_dir_all(&refs);
     }
-    let tmp = root.join("work").join("refs").join("ryubing.partial");
+    let tmp = refs_root.join("ryubing.partial");
     let tmp_arg = tmp.display().to_string();
     let mut last = String::new();
     for attempt in 1..=2 {
@@ -4529,16 +4592,7 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
     );
     #[cfg(not(target_os = "linux"))]
     let fatal_report = String::new();
-    #[cfg(target_os = "linux")]
-    let (shader_cache, bc7_cache) = (
-        crate::linux::shader_paths(root).1,
-        crate::linux::bc7_cache_dir(root),
-    );
-    #[cfg(not(target_os = "linux"))]
-    let (shader_cache, bc7_cache) = (
-        root.join("work").join("shaders").join("spirv"),
-        root.join("work").join("bc7_cache"),
-    );
+    let (shader_cache, bc7_cache) = (shader_paths(root).1, bc7_cache_dir(root));
     format!(
         "; Written by EmblemWeave. Every key is described in engine/fefw-recomp/runtime/docs/CONFIG.md.\n\
          [log]\npath = fefw.log\n\
@@ -4584,12 +4638,14 @@ pub fn built_by() -> Option<String> {
 /// Returns the old and new stamp when it changed the file.
 pub fn refresh_build_stamp() -> Option<(String, String)> {
     let ini = run_dir()?.join("fefw.ini");
-    let exe = root()?
-        .join("game-build")
-        .join("fefw")
-        .join("build")
-        .join("release")
-        .join("fefw.exe");
+    // The active layout's executable: a launcher-managed copy builds under `{data}/build`, an independent copy
+    // under the engine checkout's `game-build`.
+    let root = root()?;
+    let exe = if launcher_build() {
+        active_game_exe(&root)
+    } else {
+        game_exe(&root)
+    };
     let now = env!("CARGO_PKG_VERSION");
     if built_by()? == now {
         return None;
@@ -5040,24 +5096,23 @@ fn reconcile_run_paths(
         changed |= remove(&mut updated, "fs", "romfs_overlay");
     }
 
-    #[cfg(target_os = "linux")]
-    {
-        // The launcher owns both cache locations: under RecompLauncher they live in `{data}/cache`,
-        // so a game folder that already has an empty cache there is still pointed at the right one.
-        // Outside RecompLauncher a working custom cache path is kept; only a stale one is repaired.
-        let (_, shader_cache) = crate::linux::shader_paths(root);
-        let bc7_cache = crate::linux::bc7_cache_dir(root);
-        let owned = crate::platform::launcher_data_from(&|k| std::env::var(k).ok()).is_some();
-        if owned {
-            changed |= update(
-                &mut updated,
-                "nvn",
-                "shader_cache",
-                &style(&shader_cache),
-                true,
-            );
-            changed |= update(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), true);
-        } else {
+    let (_, shader_cache) = shader_paths(root);
+    let bc7_cache = bc7_cache_dir(root);
+    if launcher_data_root().is_some() {
+        // RecompLauncher keeps both caches in `{data}/cache`, never in the replaceable install folder; a game
+        // folder that already has an empty cache there is still pointed at the right one.
+        changed |= update(
+            &mut updated,
+            "nvn",
+            "shader_cache",
+            &style(&shader_cache),
+            true,
+        );
+        changed |= update(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), true);
+    } else {
+        #[cfg(target_os = "linux")]
+        {
+            // Outside RecompLauncher a working custom cache path is kept; only a stale one is repaired.
             changed |= update_path(
                 &mut updated,
                 "nvn",
@@ -5067,36 +5122,36 @@ fn reconcile_run_paths(
             );
             changed |= update_path(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), true);
         }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let root_work = root.join("work");
-        let data_work = run.parent().map(|p| p.join("work")).unwrap_or_default();
-        let cache = |rel: &[&str]| -> PathBuf {
-            let mut engine = root_work.clone();
-            let mut data = data_work.clone();
-            for part in rel {
-                engine.push(part);
-                data.push(part);
-            }
-            if engine.exists() {
-                engine
-            } else if data.exists() {
-                data
-            } else {
-                engine
-            }
-        };
-        let shader_cache = cache(&["shaders", "spirv"]);
-        let bc7_cache = cache(&["bc7_cache"]);
-        changed |= update_path(
-            &mut updated,
-            "nvn",
-            "shader_cache",
-            &style(&shader_cache),
-            false,
-        );
-        changed |= update_path(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), false);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let root_work = root.join("work");
+            let data_work = run.parent().map(|p| p.join("work")).unwrap_or_default();
+            let cache = |rel: &[&str]| -> PathBuf {
+                let mut engine = root_work.clone();
+                let mut data = data_work.clone();
+                for part in rel {
+                    engine.push(part);
+                    data.push(part);
+                }
+                if engine.exists() {
+                    engine
+                } else if data.exists() {
+                    data
+                } else {
+                    engine
+                }
+            };
+            let shader_cache = cache(&["shaders", "spirv"]);
+            let bc7_cache = cache(&["bc7_cache"]);
+            changed |= update_path(
+                &mut updated,
+                "nvn",
+                "shader_cache",
+                &style(&shader_cache),
+                false,
+            );
+            changed |= update_path(&mut updated, "nvn", "bc7_cache", &style(&bc7_cache), false);
+        }
     }
 
     let mut sdk_dirs: Vec<PathBuf> = Vec::new();
@@ -6466,7 +6521,7 @@ fn build_steps(
             .join("setup_ryujinx.ps1")
             .display()
             .to_string();
-        let refs = root
+        let refs = output_root(&root)
             .join("work")
             .join("refs")
             .join("ryubing")
@@ -6561,8 +6616,7 @@ fn build_steps(
         .stage_started("shaders", "Translate the shaders", 7, 8)
         .ok();
     ctx.start(6);
-    let corpus = root.join("work").join("shaders").join("corpus");
-    let spirv = root.join("work").join("shaders").join("spirv");
+    let (corpus, spirv) = shader_paths(&root);
     let overlay = romfs_folder_for_play(&root, &romfs, ctx)?;
     let (romfs_dir, copied) = shader_romfs(&root, &romfs)?;
     if let Some((files, bytes)) = copied {
@@ -6584,19 +6638,10 @@ fn build_steps(
             == Some(romfs_id.as_str());
     if !corpus_current {
         let rom = romfs_id.clone();
-        let main = root
-            .join("game")
-            .join("dump")
-            .join("exefs")
-            .join("main")
-            .display()
-            .to_string();
-        let dump = root
-            .join("game")
-            .join("dump")
-            .join("exefs")
-            .display()
-            .to_string();
+        let dump_path = prepared_exefs(&root);
+        let main = dump_path.join("main").display().to_string();
+        let dump = dump_path.display().to_string();
+        let corpus_arg = corpus.display().to_string();
         event_emitter
             .stage_progress("shaders", 0.1, "extracting shader corpus")
             .ok();
@@ -6614,7 +6659,7 @@ fn build_steps(
                 "--exefs",
                 &dump,
                 "--out",
-                "work\\shaders\\corpus",
+                &corpus_arg,
                 "--jobs",
                 "4",
             ],
@@ -6668,7 +6713,7 @@ fn build_steps(
                     &format!("translator attempt {}/3", attempt),
                 )
                 .ok();
-            if let Err(e) = run_translator(ctx, &root, &bundled, &harness) {
+            if let Err(e) = run_translator(ctx, &root, &bundled, &harness, &corpus, &spirv) {
                 ctx.log(format!("translator attempt {attempt} ended early: {e}"));
             }
             report = shader_report(&corpus, &spirv)?;
@@ -6723,7 +6768,7 @@ fn build_steps(
     let ini = ini_text(
         &root,
         &RunConfig {
-            exefs: root.join("game").join("dump").join("exefs"),
+            exefs: prepared_exefs(&root),
             romfs,
             dlc,
             dlc_exclude,
@@ -6748,7 +6793,7 @@ fn build_steps(
     }
     // The packed-ROMFS overlay can cost gigabytes and is rebuilt from the package when it is missing. Report what it currently
     // costs, with the folder to delete, so reclaiming that space is a deliberate choice rather than an invisible one.
-    let overlay_dir = root.join("work").join("romfs-overlay");
+    let overlay_dir = output_root(&root).join("work").join("romfs-overlay");
     let (overlay_files, overlay_bytes) = crate::gamedata::folder_disk_use(&overlay_dir);
     if overlay_files > 0 {
         ctx.log(format!(
@@ -9046,7 +9091,7 @@ fn derived_graphics_files(
         .unwrap_or("")
         .trim();
     let cache_dir = if shader_cache.is_empty() {
-        root.map(|r| r.join("work").join("shaders").join("spirv"))
+        root.map(|r| shader_paths(r).1)
     } else {
         let p = Path::new(shader_cache);
         Some(if p.is_absolute() {
@@ -10898,6 +10943,33 @@ mod tests {
             fallback, shipped,
             "without a build it still runs the shipped engine"
         );
+    }
+
+    /// A RecompLauncher-managed copy writes its generated engine folders under `{data}`; an engine checkout the
+    /// player picked elsewhere keeps its own outputs, and a sibling folder with a shared name prefix is not the
+    /// install.
+    #[test]
+    fn a_managed_copy_keeps_its_own_checkout_inside_its_data_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let install = d.path().join("install");
+        let root = install.join("engine").join("fefw-recomp");
+        std::fs::create_dir_all(&root).unwrap();
+        let exe = install.join("EmblemWeave.exe");
+        assert!(super::root_in_launcher_install_at(&root, &exe));
+        let external = d
+            .path()
+            .join("elsewhere")
+            .join("engine")
+            .join("fefw-recomp");
+        std::fs::create_dir_all(&external).unwrap();
+        assert!(!super::root_in_launcher_install_at(&external, &exe));
+        let sibling = d
+            .path()
+            .join("install-other")
+            .join("engine")
+            .join("fefw-recomp");
+        std::fs::create_dir_all(&sibling).unwrap();
+        assert!(!super::root_in_launcher_install_at(&sibling, &exe));
     }
 
     /// The lines below are from a real run with a partial cache: 60 fps and a black window.

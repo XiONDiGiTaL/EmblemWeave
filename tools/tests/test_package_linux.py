@@ -148,6 +148,12 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertFalse(any("\\" in n for n in names), names)
             self.assertTrue(all(not n.startswith("/") for n in names), names)
             self.assertTrue(modes["EmblemWeave-v9.9.9-linux-x64/EmblemWeave"] & 0o111)
+            # RecompLauncher reads the release root of the archive: it must carry the checked-in manifest byte for byte.
+            with tarfile.open(archive) as tar:
+                manifest = tar.extractfile(
+                    "EmblemWeave-v9.9.9-linux-x64/recomplauncher.json"
+                ).read()
+            self.assertEqual(manifest, (ROOT / "recomplauncher.json").read_bytes())
             # The Proton Play test ships with the engine-backed archive, exactly once and runnable: the harness's default
             # install folder is the archive root, so `./tools/proton_validation.sh` needs no arguments there.
             harness = "EmblemWeave-v9.9.9-linux-x64/tools/proton_validation.sh"

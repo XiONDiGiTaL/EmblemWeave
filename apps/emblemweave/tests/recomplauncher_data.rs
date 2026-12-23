@@ -210,3 +210,72 @@ fn recomplauncher_data_receives_written_settings_saves_mods_and_logs() {
         assert!(file.is_file(), "{name} is missing: {}", file.display());
     }
 }
+
+/// The generated engine folders a build, a play and the shader caches use stay under `{data}` when RecompLauncher
+/// started an install; the shipped engine checkout stays read only. The executable is copied into a fake install
+/// so the engine checkout beside it is the one the launcher resolves.
+#[test]
+fn recomplauncher_data_owns_the_generated_engine_folders() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let install = temp.path().join("install");
+    let root = install.join("engine").join("fefw-recomp");
+    std::fs::create_dir_all(root.join("game-build")).unwrap();
+    let exe = install.join(if cfg!(windows) {
+        "EmblemWeave.exe"
+    } else {
+        "EmblemWeave"
+    });
+    std::fs::copy(env!("CARGO_BIN_EXE_EmblemWeave"), &exe)
+        .expect("copy the launcher into the fake install");
+    let data = temp.path().join("recompdata");
+    let profile = temp.path().join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let output = Command::new(&exe)
+        .current_dir(temp.path())
+        .arg("--print-storage-paths")
+        .env("RECOMPLAUNCHER_DATA", &data)
+        .env("RECOMPLAUNCHER", "1")
+        .env("APPDATA", &profile)
+        .env("XDG_CONFIG_HOME", &profile)
+        .env("HOME", &profile)
+        .env_remove("EW_ENGINE")
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .output()
+        .expect("start EmblemWeave");
+    succeeded(&output);
+    let (stdout, fields) = report(&output);
+    assert_eq!(field(&fields, "mode"), "launcher", "{stdout}");
+    assert_eq!(path(&fields, "engine"), root, "{stdout}");
+    for (name, expected) in [
+        ("engine_output", data.join("cache").join("engine")),
+        (
+            "shader_corpus",
+            data.join("cache").join("shaders").join("corpus"),
+        ),
+        (
+            "shader_cache",
+            data.join("cache").join("shaders").join("spirv"),
+        ),
+        ("bc7_cache", data.join("cache").join("bc7")),
+    ] {
+        let resolved = path(&fields, name);
+        assert_eq!(resolved, expected, "{stdout}");
+        assert!(
+            resolved.starts_with(&data),
+            "{name} resolved to {} outside {}",
+            resolved.display(),
+            data.display()
+        );
+        assert!(
+            !resolved.starts_with(&install),
+            "{name} stayed in the install: {}",
+            resolved.display()
+        );
+    }
+    assert!(
+        !root.join("work").exists(),
+        "a generated folder appeared in the engine checkout: {}",
+        root.display()
+    );
+}

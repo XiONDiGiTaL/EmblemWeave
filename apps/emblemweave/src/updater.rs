@@ -133,6 +133,11 @@ pub fn install_supported() -> bool {
         || (cfg!(target_os = "linux") && !running_appimage() && !unpacked_appimage_layout())
 }
 
+/// What an install or rollback answers when RecompLauncher started this copy: its release files belong to
+/// RecompLauncher, which installs every update and replacement itself.
+pub const RECOMPLAUNCHER_UPDATES: &str =
+    "RecompLauncher installs EmblemWeave updates for this copy; update it from RecompLauncher.";
+
 /// What the card says where [`install_supported`] is false.
 pub const INSTALL_UNAVAILABLE: &str =
     "This copy cannot replace itself. Replace a mounted AppImage with the new AppImage file (or use an \
@@ -189,6 +194,16 @@ impl Release {
 /// folder fight.
 pub fn managed_by_recomplauncher() -> bool {
     managed_by_recomplauncher_from(&|k| std::env::var(k).ok())
+}
+
+/// The guard [`install`] and [`restore_previous`] share: a copy RecompLauncher started refuses both with the
+/// message that points at RecompLauncher. Pure over the environment lookup so tests cover it without changing
+/// the process environment.
+fn refuse_when_managed(env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+    if managed_by_recomplauncher_from(env) {
+        return Err(RECOMPLAUNCHER_UPDATES.into());
+    }
+    Ok(())
 }
 
 pub fn managed_by_recomplauncher_from(env: &dyn Fn(&str) -> Option<String>) -> bool {
@@ -1181,6 +1196,7 @@ pub fn install(
     release_tag: &str,
     capture: Option<&Path>,
 ) -> Result<(), String> {
+    refuse_when_managed(&|k| std::env::var(k).ok())?;
     if !install_supported() {
         return Err(INSTALL_UNAVAILABLE.into());
     }
@@ -1307,6 +1323,7 @@ fn next_old_version_name(old_versions: &Path) -> String {
 
 /// Put the most recent kept build back (the one with the highest version number).
 pub fn restore_previous() -> Result<(), String> {
+    refuse_when_managed(&|k| std::env::var(k).ok())?;
     let target = current_exe().ok_or("the launcher's own path is unknown")?;
     let staged = restore_staged(&target, &old_versions_dir(&target))?;
     if cfg!(windows) {
@@ -1719,6 +1736,19 @@ mod tests {
         assert!(!with(None));
         assert!(!with(Some("")));
         assert!(!with(Some("0")));
+    }
+
+    /// The guard `install` and `restore_previous` run first: a RecompLauncher copy refuses both and points at
+    /// RecompLauncher; every other copy passes the guard and reaches its normal update path.
+    #[test]
+    fn install_and_rollback_refuse_a_recomplauncher_copy() {
+        let with = |value: Option<&str>| {
+            let value = value.map(str::to_string);
+            refuse_when_managed(&move |k| (k == "RECOMPLAUNCHER").then(|| value.clone()).flatten())
+        };
+        assert_eq!(with(Some("1")), Err(RECOMPLAUNCHER_UPDATES.to_string()));
+        assert_eq!(with(None), Ok(()));
+        assert_eq!(with(Some("0")), Ok(()));
     }
 
     /// Trimmed from `https://api.github.com/repos/XiONDiGiTaL/EmblemWeave/releases/latest` on 2026-12-14, with the

@@ -26,13 +26,16 @@ import hashlib
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
 VERIFY = HERE / "verify_archive.py"
 ARCHIVE_SUFFIX = "-linux-x64.tar.gz"
 MANIFEST_NAME = "release-manifest-linux.json"
+RECOMPLAUNCHER_NAME = "recomplauncher.json"
 
 
 def fail(message: str):
@@ -72,7 +75,37 @@ def check(archive: Path, manifest: Path) -> str:
     )
     if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit.lower()):
         fail("the manifest names no 40-character commit for the launcher")
+    check_recomplauncher(archive)
     return commit
+
+
+def check_recomplauncher(archive: Path) -> None:
+    """Refuse an archive that would leave RecompLauncher without this build's manifest.
+
+    RecompLauncher reads recomplauncher.json from the release root of each build. The
+    Linux archive must carry the same file as the repository at its top folder; an
+    archive without it (as v0.1.47 shipped) makes the site's check report the Linux
+    build as unsupported.
+    """
+    version = archive.name[: -len(ARCHIVE_SUFFIX)]
+    version = version.removeprefix("EmblemWeave-v")
+    member = f"EmblemWeave-v{version}-linux-x64/{RECOMPLAUNCHER_NAME}"
+    wanted = ROOT / RECOMPLAUNCHER_NAME
+    if not wanted.is_file():
+        fail(f"{wanted} is missing")
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            try:
+                found = tar.extractfile(member)
+            except KeyError:
+                found = None
+            if found is None:
+                fail(f"{archive.name} has no {member}; RecompLauncher cannot set this Linux build up")
+            data = found.read()
+    except (tarfile.TarError, OSError) as error:
+        fail(f"reading {archive.name}: {error}")
+    if data != wanted.read_bytes():
+        fail(f"{member} in {archive.name} differs from {wanted}; rebuild the archive before publishing")
 
 
 def main(argv: list[str] | None = None) -> int:

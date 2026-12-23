@@ -456,15 +456,23 @@ impl App {
             .map(|_| ());
         // An older updater moved only the executable out of its download. Finish that release before any background
         // thread reads the engine; a release this version downloaded still has its executable and was already overlaid.
-        let repaired = crate::updater::current_exe().and_then(|exe| {
-            let install = exe.parent()?.to_path_buf();
-            let engine =
-                crate::engine::root().unwrap_or_else(|| install.join("engine").join("fefw-recomp"));
-            Some(crate::updater::finish_interrupted_update(&install, &engine))
-        });
+        // RecompLauncher owns its installs: nothing in that install folder is finished, moved or rewritten here.
+        let managed = crate::updater::managed_by_recomplauncher();
+        let repaired = if managed {
+            None
+        } else {
+            crate::updater::current_exe().and_then(|exe| {
+                let install = exe.parent()?.to_path_buf();
+                let engine = crate::engine::root()
+                    .unwrap_or_else(|| install.join("engine").join("fefw-recomp"));
+                Some(crate::updater::finish_interrupted_update(&install, &engine))
+            })
+        };
         // The previous build is kept in `backups\`; one an older version wrote beside the launcher moves in here, so
         // the install root never collects `.old` files.
-        crate::updater::migrate_legacy_backup();
+        if !managed {
+            crate::updater::migrate_legacy_backup();
+        }
         // Quiver Launcher updates by merging a release over this folder. It keeps the compiled game, but it cannot
         // write the carry marker this launcher's updater writes. Recognize its install record before the stale check
         // below (a hand overlay has no such record and keeps the warning).
@@ -3606,6 +3614,20 @@ fn print_storage_paths() -> ! {
             "{name}={}",
             path.map(|p| p.display().to_string()).unwrap_or_default()
         );
+    }
+    // The generated engine folders, when this copy has an engine checkout. They answer the storage question for a
+    // build, a play and the shader caches without starting a build.
+    if let Some(root) = engine::root() {
+        let (corpus, spirv) = engine::shader_paths(&root);
+        for (name, path) in [
+            ("engine", root.clone()),
+            ("engine_output", engine::output_root(&root)),
+            ("shader_corpus", corpus),
+            ("shader_cache", spirv),
+            ("bc7_cache", engine::bc7_cache_dir(&root)),
+        ] {
+            println!("{name}={}", path.display());
+        }
     }
     std::process::exit(0)
 }

@@ -197,34 +197,21 @@ fn run_logged(ctx: &crate::jobs::Ctx, label: &str, cmd: &mut Command) -> Result<
     }
 }
 
-/// The `{data}` folder RecompLauncher started this copy with, when it did. Launcher caches go under
-/// `{data}/cache` in that mode so they stay with the game's data and never sit in the replaceable install folder.
-fn launcher_data() -> Option<PathBuf> {
-    crate::platform::launcher_data_from(&|k| std::env::var(k).ok())
-}
-
 /// The native build writes the same two shader directories the Windows build
 /// uses: the extracted corpus and the SPIR-V cache the run configuration names.
 /// Under RecompLauncher both live in `{data}/cache/shaders`.
 pub fn shader_paths(root: &Path) -> (PathBuf, PathBuf) {
-    let base = shader_dir(root);
-    (base.join("corpus"), base.join("spirv"))
+    crate::engine::shader_paths(root)
 }
 
 pub(crate) fn shader_dir(root: &Path) -> PathBuf {
-    if let Some(data) = launcher_data() {
-        return data.join("cache/shaders");
-    }
-    crate::engine::output_root(root).join("work/shaders")
+    crate::engine::shader_dir(root)
 }
 
 /// Where the runtime keeps its BC7 texture cache: `{data}/cache/bc7` under RecompLauncher, otherwise the
 /// engine's `work/bc7_cache` folder.
 pub fn bc7_cache_dir(root: &Path) -> PathBuf {
-    if let Some(data) = launcher_data() {
-        return data.join("cache").join("bc7");
-    }
-    crate::engine::output_root(root).join("work/bc7_cache")
+    crate::engine::bc7_cache_dir(root)
 }
 
 /// The translator the native build runs. A release ships the self-contained
@@ -418,7 +405,10 @@ fn build_linux_harness(ctx: &crate::jobs::Ctx, root: &Path) -> Result<(), String
                 setup.display()
             ));
         }
-        let refs = root.join("work").join("refs").join("ryubing");
+        let refs = crate::engine::output_root(root)
+            .join("work")
+            .join("refs")
+            .join("ryubing");
         let mut stage = Command::new("bash");
         stage.current_dir(root).arg(&setup).arg(&refs);
         run_logged(ctx, "stage shader translator sources", &mut stage)?;

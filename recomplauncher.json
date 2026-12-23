@@ -14,7 +14,7 @@
     }
   ],
   "start": {
-    "program": ["EmblemWeave-x86_64.AppImage", "AppRun", "EmblemWeave", "EmblemWeave.exe"],
+    "program": ["EmblemWeave-x86_64.AppImage", "EmblemWeave", "EmblemWeave.exe"],
     "args": ["--game", "{input:game}"]
   },
   "system": {
@@ -34,7 +34,13 @@
   "saves": ["{data}/save"],
   "folders": {
     "saves": [{ "path": "{data}/save" }],
-    "logs": [{ "path": "{data}/logs" }]
+    "logs": [{ "path": "{data}/logs" }],
+    "mods": [{ "path": "{data}/play/mods" }]
+  },
+  "mods": {
+    "stores": { "gamebanana": 26274 },
+    "loader": "folder",
+    "starts_with": ["romfs", "exefs", "exefs_patches", "lib"]
   },
   "settings": [
     {
@@ -86,6 +92,7 @@
     }
   ],
   "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "help": "The folder EmblemWeave loads mods from.", "open": "mods" },
     { "id": "saves", "label": "Saves", "help": "Your save, its backups and your save profiles.", "open": "saves" },
     { "id": "logs", "label": "Logs", "help": "EmblemWeave's build and game logs, for a bug report.", "open": "logs" }
   ]
