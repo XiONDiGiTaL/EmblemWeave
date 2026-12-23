@@ -903,41 +903,18 @@ void queue_exact_locked(const std::string& key, std::function<VkPipeline()> buil
 }
 }  // namespace
 
-VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::shared_ptr<PipeUpgrade>* up, bool* pending) {
-    if (pending) *pending = false;
-    if (!gpl_active()) return VK_NULL_HANDLE;
-    // stream-out and tessellated draws, and anything without both a vertex and a fragment shader, are built whole
-    if (!key.stage[0] || !key.stage[1] || key.xfb || key.patch_control_points || key.tess[0] || key.tess[1]) return VK_NULL_HANDLE;
-    NXFT("pipe.link");
+namespace {
+// The four parts of `key` and the link that joins them: the pipeline the draw uses. `render`: called by a draw on the render thread (parts missing
+// are built there, and an upgrade job is queued when `up` is given); else on a pipeline-library thread for a draw that is skipped until the
+// pipeline is ready. Null: a part or the link failed.
+VkPipeline link_parts(const GraphicsKey& key, const ProgLayout& layout, const StageModules& sm, const RasterKey& r, bool render, std::shared_ptr<PipeUpgrade>* up) {
     const auto t0 = Clock::now();
-    StageModules sm;
-    if (!resolve_stage_modules(key, &sm)) return VK_NULL_HANDLE;
-    RasterKey r;
-    r.poly = key.polygon_mode;
-    r.clamp = key.depth_clamp;
-    r.neg = key.depth_neg_one;
-    learn_raster(r);
-    if (const std::vector<SpvIntSlot> ints = key_int_slots(key); !ints.empty()) g_pred_signed.store(ints[0].is_signed, std::memory_order_relaxed);
-    static const bool async = config_get_bool("nvn", "gpl_async", true);
-    if (async && pending && frames_flowing()) {
-        const std::string pk = pre_key(sm, layout, r), fk = fs_key(sm, layout);
-        std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_stop && !(part_done_locked(pk) && part_done_locked(fk))) {
-            const ProgLayout* pl = &layout;               // layouts live as long as the back end
-            const StageModules m = sm;
-            if (!part_done_locked(pk)) queue_exact_locked(pk, [m, pl, r] { return build_pre(m.m[0], m.m[2], *pl, r); });
-            if (!part_done_locked(fk)) queue_exact_locked(fk, [m, pl] { return build_fs(m.m[1], *pl); });
-            ++g_stats.draws_deferred;
-            *pending = true;
-            return VK_NULL_HANDLE;
-        }
-    }
     t_link_key = &key;
     VkPipeline parts[4];
-    parts[0] = get_part(vi_key(key), true, [&] { return build_vi(key); });
-    parts[1] = get_part(pre_key(sm, layout, r), true, [&] { return build_pre(sm.m[0], sm.m[2], layout, r); });
-    parts[2] = get_part(fs_key(sm, layout), true, [&] { return build_fs(sm.m[1], layout); });
-    parts[3] = get_part(fo_key(key), true, [&] { return build_fo(key); });
+    parts[0] = get_part(vi_key(key), render, [&] { return build_vi(key); });
+    parts[1] = get_part(pre_key(sm, layout, r), render, [&] { return build_pre(sm.m[0], sm.m[2], layout, r); });
+    parts[2] = get_part(fs_key(sm, layout), render, [&] { return build_fs(sm.m[1], layout); });
+    parts[3] = get_part(fo_key(key), render, [&] { return build_fo(key); });
     t_link_key = nullptr;
     bool ok = true;
     for (VkPipeline p : parts) ok = ok && p != VK_NULL_HANDLE;
@@ -973,7 +950,7 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
     g_fail_streak = 0;
     ++g_stats.linked;
     g_stats.link_ms += ms;
-    note_pipeline_created(ms, "linked pipeline");
+    note_pipeline_created(ms, render ? "linked pipeline" : "linked pipeline (ahead)");
     if (up && g_up_mode != UpMode::Off && !g_stop) {
         UpJob j;
         j.key = key;
@@ -987,6 +964,80 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
         g_up_cv.notify_one();
     }
     return pipe;
+}
+
+// g_mu held. [nvn] gpl_async: a first-use draw does not link on the render thread while frames are flowing. The link (with link-time
+// optimisation on AMD: 25 ms to 400 ms a pipeline, measured) and any part still missing are made on a pipeline-library thread; the draw is
+// skipped and a later lookup takes the pipeline from `slot` (the table entry's upgrade slot: state 1 = ready, pipe null when the link failed).
+// False when this key is already queued.
+bool queue_link_ahead_locked(const GraphicsKey& key, const ProgLayout& layout, const StageModules& sm, const RasterKey& r, const std::shared_ptr<PipeUpgrade>& slot) {
+    const std::string qk = "L" + bytes_of('K', key.hash());
+    if (!g_exact_pending.insert(qk).second) return false;
+    ++g_stats.ahead_queued;
+    g_exact_q.push_back([key, pl = &layout, sm, r, slot, qk] {      // layouts live as long as the back end
+        const auto t0 = Clock::now();
+        VkPipeline p = VK_NULL_HANDLE;
+        {
+            NXFT("pipe.link.ahead");
+            p = link_parts(key, *pl, sm, r, false, nullptr);
+        }
+        const double ms = ms_since(t0);
+        slot->pipe = p;
+        slot->state.store(1, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_exact_pending.erase(qk);
+            if (p) { ++g_stats.ahead_linked; g_stats.ahead_link_ms += ms; } else ++g_stats.ahead_failed;
+            publish_backlog_locked();
+        }
+        g_cv.notify_all();
+    });
+    publish_backlog_locked();
+    g_cv.notify_all();
+    return true;
+}
+}  // namespace
+
+VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::shared_ptr<PipeUpgrade>* up, bool* pending) {
+    if (pending) *pending = false;
+    if (!gpl_active()) return VK_NULL_HANDLE;
+    // stream-out and tessellated draws, and anything without both a vertex and a fragment shader, are built whole
+    if (!key.stage[0] || !key.stage[1] || key.xfb || key.patch_control_points || key.tess[0] || key.tess[1]) return VK_NULL_HANDLE;
+    NXFT("pipe.link");
+    StageModules sm;
+    if (!resolve_stage_modules(key, &sm)) return VK_NULL_HANDLE;
+    RasterKey r;
+    r.poly = key.polygon_mode;
+    r.clamp = key.depth_clamp;
+    r.neg = key.depth_neg_one;
+    learn_raster(r);
+    if (const std::vector<SpvIntSlot> ints = key_int_slots(key); !ints.empty()) g_pred_signed.store(ints[0].is_signed, std::memory_order_relaxed);
+    static const bool async = config_get_bool("nvn", "gpl_async", true);
+    if (async && pending && frames_flowing()) {
+        if (up) {                                  // the link goes to a pipeline-library thread; the draw is skipped until a later one takes it
+            auto slot = std::make_shared<PipeUpgrade>();
+            slot->ahead = true;
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (!g_stop && queue_link_ahead_locked(key, layout, sm, r, slot)) {
+                *up = std::move(slot);
+                ++g_stats.draws_deferred;
+                *pending = true;
+                return VK_NULL_HANDLE;
+            }
+        }
+        const std::string pk = pre_key(sm, layout, r), fk = fs_key(sm, layout);
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_stop && !(part_done_locked(pk) && part_done_locked(fk))) {
+            const ProgLayout* pl = &layout;               // layouts live as long as the back end
+            const StageModules m = sm;
+            if (!part_done_locked(pk)) queue_exact_locked(pk, [m, pl, r] { return build_pre(m.m[0], m.m[2], *pl, r); });
+            if (!part_done_locked(fk)) queue_exact_locked(fk, [m, pl] { return build_fs(m.m[1], *pl); });
+            ++g_stats.draws_deferred;
+            *pending = true;
+            return VK_NULL_HANDLE;
+        }
+    }
+    return link_parts(key, layout, sm, r, true, up);
 }
 
 namespace {
@@ -1089,15 +1140,15 @@ void gpl_take_upgrade(VkPipeline& current, VkPipeline& alt, std::shared_ptr<Pipe
     VkPipeline fresh = up->pipe;
     if (fresh) {
         up->pipe = VK_NULL_HANDLE;
-        if (config_get_int("nvn", "gpl_ab", 0) > 0) {
+        if (config_get_int("nvn", "gpl_ab", 0) > 0 && !up->ahead) {
             alt = fresh;                           // measurement: keep both and let gpl_ab_whole pick
         } else {
             const VkPipeline old = current;
             current = fresh;
-            defer_destroy([old] { vkDestroyPipeline(vkdev(), old, nullptr); });      // the frame being recorded may have bound it
+            if (old) defer_destroy([old] { vkDestroyPipeline(vkdev(), old, nullptr); });      // the frame being recorded may have bound it
         }
         std::lock_guard<std::mutex> lk(g_mu);
-        ++g_stats.upgrades_taken;
+        if (up->ahead) ++g_stats.ahead_taken; else ++g_stats.upgrades_taken;
     }
     up->state.store(2, std::memory_order_release);
     up.reset();
@@ -1109,16 +1160,18 @@ void gpl_progress_log() {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_inited || !g_enabled) return;
         s = g_stats;
-        const uint64_t sig = s.linked * 3 + s.parts_ahead * 5 + s.parts_at_draw * 7 + s.parts_waited * 11 + s.link_failed * 13 + s.upgrades_done * 17 + s.upgrades_taken * 19;
+        const uint64_t sig = s.linked * 3 + s.parts_ahead * 5 + s.parts_at_draw * 7 + s.parts_waited * 11 + s.link_failed * 13 + s.upgrades_done * 17 + s.upgrades_taken * 19 +
+                             s.ahead_linked * 23 + s.ahead_taken * 29 + s.ahead_failed * 31;
         if (sig == g_logged_sig) return;
         g_logged_sig = sig;
     }
     NXLOG_I(kTag, "libraries so far: %llu pipelines linked (%.1f ms in all), parts built ahead %llu (%.0f ms on workers), at the draw %llu (%.1f ms), "
-                  "waited for %llu (%.1f ms), ready %llu, %llu link failures; upgrades queued %llu, built %llu (%.0f ms), taken %llu, failed %llu",
+                  "waited for %llu (%.1f ms), ready %llu, %llu link failures; upgrades queued %llu, built %llu (%.0f ms), taken %llu, failed %llu; "
+                  "linked on workers ahead of a draw %llu (%.0f ms)",
             static_cast<unsigned long long>(s.linked), s.link_ms, static_cast<unsigned long long>(s.parts_ahead), s.worker_ms, static_cast<unsigned long long>(s.parts_at_draw),
             s.draw_part_ms, static_cast<unsigned long long>(s.parts_waited), s.wait_ms, static_cast<unsigned long long>(s.parts_hit), static_cast<unsigned long long>(s.link_failed),
             static_cast<unsigned long long>(s.upgrades_queued), static_cast<unsigned long long>(s.upgrades_done), s.upgrade_ms, static_cast<unsigned long long>(s.upgrades_taken),
-            static_cast<unsigned long long>(s.upgrades_failed));
+            static_cast<unsigned long long>(s.upgrades_failed), static_cast<unsigned long long>(s.ahead_linked), s.ahead_link_ms);
     const uint64_t pn = g_paced_n.load(std::memory_order_relaxed), ps = g_paced_skipped.load(std::memory_order_relaxed);
     if (pn != g_paced_logged_n || ps != g_paced_logged_skipped) {
         g_paced_logged_n = pn;
@@ -1128,12 +1181,15 @@ void gpl_progress_log() {
                 static_cast<unsigned long long>(ps));
     }
     NXLOG_I(kTag, "libraries ahead: programs set %llu (covered by the key file %llu, new %llu), bound %llu (new %llu); jobs queued %llu, run %llu, "
-                  "no layout %llu, no modules %llu; draws deferred %llu for %llu parts; single-stage programs %llu; left to their first record %llu; key-file keys queued %llu, run %llu",
+                  "no layout %llu, no modules %llu; draws deferred %llu for %llu parts; single-stage programs %llu; left to their first record %llu; key-file keys queued %llu, run %llu; "
+                  "first-use links on workers: queued %llu, linked %llu, failed %llu, taken %llu",
             static_cast<unsigned long long>(s.prog_set), static_cast<unsigned long long>(s.prog_covered), static_cast<unsigned long long>(s.prog_new),
             static_cast<unsigned long long>(s.prog_bound), static_cast<unsigned long long>(s.prog_bound_new), static_cast<unsigned long long>(s.jobs),
             static_cast<unsigned long long>(s.jobs_run), static_cast<unsigned long long>(s.jobs_no_layout), static_cast<unsigned long long>(s.jobs_no_modules),
             static_cast<unsigned long long>(s.draws_deferred), static_cast<unsigned long long>(s.parts_async), static_cast<unsigned long long>(s.prog_single),
-            static_cast<unsigned long long>(s.prog_deferred), static_cast<unsigned long long>(s.prebuild_jobs), static_cast<unsigned long long>(s.prebuild_run));
+            static_cast<unsigned long long>(s.prog_deferred), static_cast<unsigned long long>(s.prebuild_jobs), static_cast<unsigned long long>(s.prebuild_run),
+            static_cast<unsigned long long>(s.ahead_queued), static_cast<unsigned long long>(s.ahead_linked), static_cast<unsigned long long>(s.ahead_failed),
+            static_cast<unsigned long long>(s.ahead_taken));
 }
 
 void program_bound(const ShaderInfo* const stages[6]) { gpl_program_bound(stages); }

@@ -1234,20 +1234,26 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
         return fast.pipe;
     }
     auto& bucket = g_gfx[h];
-    for (auto& e : bucket)
-        if (e.first == key) {
-            nxrt::rp::pipeline_creation_stats().cache_hits.fetch_add(1, std::memory_order_relaxed);
-            auto& hits = counters().pipeline_cache_hits;
-            hits.store(hits.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-            if (e.up && e.up->state.load(std::memory_order_acquire) != 0) gpl_take_upgrade(e.second, e.alt, e.up);
-            if (e.alt && gpl_ab_whole()) return e.alt;
-            if (!e.up && !e.alt && e.second) {
-                fast.hash = h;
-                fast.key = key;
-                fast.pipe = e.second;
-            }
-            return e.second;
+    for (size_t i = 0; i < bucket.size(); ++i) {
+        GfxEntry& e = bucket[i];
+        if (!(e.first == key)) continue;
+        nxrt::rp::pipeline_creation_stats().cache_hits.fetch_add(1, std::memory_order_relaxed);
+        auto& hits = counters().pipeline_cache_hits;
+        hits.store(hits.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        if (e.up && e.up->state.load(std::memory_order_acquire) != 0) gpl_take_upgrade(e.second, e.alt, e.up);
+        if (e.up) return e.second;                   // being built or replaced on a worker: the pipeline in use (null while a first-use one is made)
+        if (!e.second && !e.alt) {                   // the build ahead failed: forget the entry and build the pipeline at the draw now
+            bucket.erase(bucket.begin() + static_cast<std::ptrdiff_t>(i));
+            break;
         }
+        if (e.alt && gpl_ab_whole()) return e.alt;
+        if (!e.alt && e.second) {
+            fast.hash = h;
+            fast.key = key;
+            fast.pipe = e.second;
+        }
+        return e.second;
+    }
     nxrt::rp::pipeline_creation_stats().cache_misses.fetch_add(1, std::memory_order_relaxed);
     prewarm_init();
     VkPipeline pipe = VK_NULL_HANDLE;
@@ -1273,7 +1279,13 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
         nxrt::rp::pipeline_creation_stats().linked_from_parts.fetch_add(1, std::memory_order_relaxed);
     }
     prewarm_record(key);                         // every key a draw asked for: the next run builds it from boot
-    if (pending && !later) return VK_NULL_HANDLE;   // its parts are compiling in the background: the draw is skipped, the next one asks again
+    if (pending && !later) {                     // its pipeline is being made on a worker: the draw is skipped, the next one asks again
+        if (up) {                                // [nvn] gpl_async: the link is being made on a worker; the entry keeps the slot the next lookup takes it from
+            g_gfx_keys.add(1);
+            bucket.push_back({key, VK_NULL_HANDLE, VK_NULL_HANDLE, up});
+        }
+        return VK_NULL_HANDLE;
+    }
     g_gfx_keys.add(1);                           // every path below adds one entry to the bucket
     if (pipe) {
         ++g_pipeline_count;

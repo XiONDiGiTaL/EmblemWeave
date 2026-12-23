@@ -266,16 +266,19 @@ bool gpl_active();                                                   // enabled 
 // gpl_lto still wins either way. Pure, so tests/gfx/test_nvn_gpl.cpp pins it without a GPU of that vendor.
 bool gpl_lto_default(uint32_t vendor_id);
 // The optimised pipeline that replaces a linked one: made by a background thread, taken by the draw side on a later lookup (state 1 = ready;
-// pipe may be null when the build failed). The linked pipeline stays in use until then.
+// pipe may be null when the build failed). The linked pipeline stays in use until then. ahead: not a replacement, the first pipeline of a key
+// that a worker links while frames are flowing ([nvn] gpl_async); the table entry holds its slot with no pipeline until then.
 struct PipeUpgrade {
     std::atomic<int> state{0};
     VkPipeline pipe = VK_NULL_HANDLE;
+    bool ahead = false;
 };
 // null: not possible for this key, build it whole. *up (when given) gets the upgrade the linked pipeline will be replaced by (null: none queued).
 VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::shared_ptr<PipeUpgrade>* up = nullptr, bool* pending = nullptr);
-// [nvn] gpl_async: a draw whose shader parts are not compiled yet gets no pipeline while frames are flowing (*pending = true: skip it and ask
-// again later); the parts compile on the background threads ahead of everything else. While the game loads (no present for 2 s) the draw
-// builds them itself as before, so one-time renders of a loading screen are never lost.
+// [nvn] gpl_async: a first-use draw gets no pipeline while frames are flowing (*pending = true: skip it and ask again later). Its shader
+// parts, and the link itself (tens to hundreds of ms on the render thread), are made on the background threads; with a *up slot the link
+// runs there and the draw takes the pipeline from the slot on a later lookup. While the game loads (no present for 2 s) the draw builds its
+// parts and links them itself as before, so one-time renders of a loading screen are never lost.
 void gpl_note_presents(uint64_t presents);   // the replay, once per submission: when presents were last seen moving
 bool gpl_ab_whole();                                                 // measurement only ([nvn] gpl_ab): true in the windows that run the optimised pipelines
 void gpl_take_upgrade(VkPipeline& current, VkPipeline& alt, std::shared_ptr<PipeUpgrade>& up);   // render thread: swaps in the finished optimised pipeline (the old one is destroyed once the GPU is done with it)
@@ -299,6 +302,8 @@ struct GplStats {
     uint64_t jobs_pending = 0;                       // shader-part jobs queued or running at this moment (0 once every job queued so far has finished)
     uint64_t prog_set = 0, prog_covered = 0, prog_new = 0, prog_bound = 0, prog_bound_new = 0, jobs_run = 0, jobs_no_layout = 0, jobs_no_modules = 0;
     uint64_t draws_deferred = 0, parts_async = 0;    // [nvn] gpl_async: draws skipped while their parts compiled, parts compiled for them
+    uint64_t ahead_queued = 0, ahead_linked = 0, ahead_failed = 0, ahead_taken = 0;   // [nvn] gpl_async: first-use links made on a worker, taken by a draw
+    double ahead_link_ms = 0;
     uint64_t prog_deferred = 0;                      // programs the game set but never drew with, left to build at their first record ([nvn] gpl_cold = false)
     uint64_t prog_single = 0;                        // programs with only one of vertex and fragment shader (Pokopia sets them apart): nothing to queue per program
     uint64_t prebuild_jobs = 0, prebuild_run = 0;    // key-file keys whose parts were queued, run

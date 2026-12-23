@@ -110,8 +110,9 @@ void print_gpl(const char* what, const gpu::GplStats& s) {
 }
 
 // The triangle of test_nvn_scene_triangle on `app`: program, vertex data, one draw, frame captured. When `parts_wait` is not 0 the draw
-// waits for that many shader parts after the program is made. False when a setup step fails.
-bool draw_triangle(App& app, std::vector<uint8_t>* px, uint64_t parts_wait) {
+// waits for that many shader parts after the program is made. `blend` enables blending of the colour target with ONE/ZERO factors: the same
+// picture, but a pipeline key of its own (its fragment output part differs). False when a setup step fails.
+bool draw_triangle(App& app, std::vector<uint8_t>* px, uint64_t parts_wait, bool blend = false) {
     App::ShaderBlob vs, fsh;
     if (!App::load_shader("a656883b0cdb8ebc", &vs)) return false;   // vertex: gl_Position.xyz = attribute 0
     if (!App::load_shader("062cfa5657f5388d", &fsh)) return false;  // fragment: colour (1, 0, 1, 1)
@@ -137,6 +138,10 @@ bool draw_triangle(App& app, std::vector<uint8_t>* px, uint64_t parts_wait) {
 
     NVNblendState bs;       api.nvnBlendStateSetDefaults(&bs);
     NVNcolorState cs;       api.nvnColorStateSetDefaults(&cs);
+    if (blend) {            // ONE/ZERO: the result is the fragment colour, as without blending
+        api.nvnBlendStateSetBlendFunc(&bs, NVN_BLEND_FUNC_ONE, NVN_BLEND_FUNC_ZERO, NVN_BLEND_FUNC_ONE, NVN_BLEND_FUNC_ZERO);
+        api.nvnColorStateSetBlendEnable(&cs, 0, 1);
+    }
     NVNchannelMaskState ms; api.nvnChannelMaskStateSetDefaults(&ms);
     NVNpolygonState ps;     api.nvnPolygonStateSetDefaults(&ps);
     NVNdepthStencilState ds; api.nvnDepthStencilStateSetDefaults(&ds);
@@ -402,5 +407,61 @@ NXTEST(no_upgrade_when_off) {
     const gpu::GplStats s = gpu::gpl_stats();
     CHECK(s.linked >= 1);
     CHECK_EQ(s.upgrades_queued, 0ull);
+    app.shutdown();
+}
+
+// gpl_async: a first-use pipeline is linked on a worker while frames are flowing, not on the render thread at the draw. The first frame of the
+// triangle presents (so the replay sees the present count move and frames flow for the next 2 s); the second frame draws it again with
+// blending enabled (a pipeline key of its own) and must be skipped: nothing is linked at the draw, the worker links it, and the third frame takes
+// it from the table entry and draws the same picture.
+NXTEST(first_use_link_is_made_on_a_worker_while_frames_flow) {
+    if (!real_data_available()) { nxtest::skip("work/shader_cache not found"); return; }
+    TempDir td;
+    const fs::path keys = td.path / "pipeline_keys.bin", cache = td.path / "pipeline_cache.bin";
+    PrewarmConfig cfg(keys, cache);
+    GplConfig gpl("1");
+    App::Opts o;
+    o.width = 64;
+    o.height = 48;
+
+    App app;
+    REQUIRE(app.init(o));
+    if (!gpu::gpl_active()) {
+        app.shutdown();
+        nxtest::skip("pipeline libraries not supported on this GPU");
+        return;
+    }
+    std::vector<uint8_t> px;
+    REQUIRE(draw_triangle(app, &px, 2));
+    check_triangle(px);
+    const gpu::GplStats s0 = gpu::gpl_stats();
+    REQUIRE(s0.ahead_queued == 0 && !gpu::gpl_frames_flowing());
+
+    std::vector<uint8_t> px2;
+    REQUIRE(draw_triangle(app, &px2, 0, true));
+    const gpu::GplStats s1 = gpu::gpl_stats();
+    print_gpl("the frame that first drew the blended triangle", s1);
+    CHECK_EQ(s1.ahead_queued, s0.ahead_queued + 1);
+    CHECK(s1.draws_deferred >= s0.draws_deferred + 1);
+    size_t magenta2 = 0;
+    for (size_t i = 0; i + 3 < px2.size(); i += 4)
+        if (px2[i] == 255 && px2[i + 1] == 0 && px2[i + 2] == 255) ++magenta2;
+    CHECK_EQ(magenta2, 0u);                    // the draw was skipped: the frame holds the clear colour only
+
+    const auto t0 = std::chrono::steady_clock::now();
+    while (gpu::gpl_stats().ahead_linked == 0 && std::chrono::steady_clock::now() - t0 < 20s) std::this_thread::sleep_for(5ms);
+    const gpu::GplStats s2 = gpu::gpl_stats();
+    print_gpl("after the worker linked it", s2);
+    CHECK_EQ(s2.ahead_linked, 1ull);
+    CHECK_EQ(s2.ahead_failed, 0ull);
+    CHECK_EQ(s2.linked, s0.linked + 1);        // one link for the new key, made on the worker
+
+    std::vector<uint8_t> px3;
+    REQUIRE(draw_triangle(app, &px3, 0, true));
+    check_triangle(px3);
+    const gpu::GplStats s3 = gpu::gpl_stats();
+    CHECK_EQ(s3.ahead_taken, 1ull);
+    CHECK_EQ(s3.linked, s2.linked);            // the third draw took the linked pipeline, it did not link again
+    CHECK_EQ(app.validation().errors, 0ull);
     app.shutdown();
 }
