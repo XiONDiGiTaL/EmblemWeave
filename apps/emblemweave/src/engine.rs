@@ -10308,6 +10308,41 @@ fn sync_dlc_ini(dir: &Path, config: &crate::config::Config) -> Result<(), String
     std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))
 }
 
+/// Copies the vendored haptics DLL into the run folder when the copy there is missing or differs from the one the
+/// launcher ships. A newer engine asks the DLL for entry points that an old file does not export and then falls back
+/// to the standard two-motor rumble. Returns true when the file was written.
+fn refresh_haptics_dll(vendor: &Path, dest: &Path) -> bool {
+    if !vendor.is_file() || same_contents(vendor, dest) {
+        return false;
+    }
+    std::fs::copy(vendor, dest).is_ok()
+}
+
+/// Whether two files hold the same bytes: sizes first, then fixed-size chunks, so a large file is never read whole.
+fn same_contents(x: &Path, y: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(mx), Ok(my)) = (std::fs::metadata(x), std::fs::metadata(y)) else {
+        return false;
+    };
+    if !mx.is_file() || !my.is_file() || mx.len() != my.len() {
+        return false;
+    }
+    let (Ok(mut fx), Ok(mut fy)) = (std::fs::File::open(x), std::fs::File::open(y)) else {
+        return false;
+    };
+    let (mut bx, mut by) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let n = match fx.read(&mut bx) {
+            Ok(0) => return true,
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if fy.read_exact(&mut by[..n]).is_err() || bx[..n] != by[..n] {
+            return false;
+        }
+    }
+}
+
 /// Start the game from the run folder. It runs on its own; the launcher
 /// stays open.
 pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), String> {
@@ -10435,16 +10470,15 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     }
     // The haptics backend is loaded from beside `fefw.exe` and is not part of a game folder that was built by an earlier
     // release, so it is put there on the way in as well as after a build: updating the launcher should not quietly drop
-    // rumble to the standard two motors (issue #10). A running game holds the file, and a copy that fails leaves the one
-    // already in place.
+    // rumble to the standard two motors (issue #10). A copy an older launcher left there is replaced too: a newer
+    // engine asks the DLL for entry points an older file does not export and then falls back to the standard two
+    // motors. A running game holds the file, and a copy that fails leaves the one already in place.
     let vendor = root
         .join("runtime")
         .join("third_party")
         .join("renhdrum")
         .join("renhdrum.dll");
-    if vendor.is_file() && !dir.join("renhdrum.dll").is_file() {
-        let _ = std::fs::copy(&vendor, dir.join("renhdrum.dll"));
-    }
+    refresh_haptics_dll(&vendor, &dir.join("renhdrum.dll"));
     // The taskbar shows the icon inside the .exe: make it EmblemWeave's.
     // Not while a copy is running (Windows cannot update a running program).
     let _ = brand_game();
@@ -10631,6 +10665,36 @@ mod tests {
         );
         c.mod_safe_mode = true;
         assert_eq!(launch_env(&c), vec![("NXRT_FS_DLL_MODS", "0")]);
+    }
+
+    /// A run folder left by an older launcher keeps an older `renhdrum.dll`; Play replaces that copy, not only a
+    /// missing one. The old DLL lacks entry points the newer engine asks for, so rumble fell back to two motors.
+    #[test]
+    fn play_replaces_an_older_haptics_dll_and_keeps_a_current_one() {
+        let d = tempfile::tempdir().unwrap();
+        let vendor = d.path().join("vendor.dll");
+        let dest = d.path().join("renhdrum.dll");
+        std::fs::write(&vendor, b"new haptics backend").unwrap();
+        std::fs::write(&dest, b"old haptics").unwrap();
+        assert!(
+            refresh_haptics_dll(&vendor, &dest),
+            "a copy with another size is replaced"
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new haptics backend");
+        std::fs::write(&dest, b"old haptics backend").unwrap();
+        assert!(
+            refresh_haptics_dll(&vendor, &dest),
+            "a copy of the same size with other bytes is replaced"
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new haptics backend");
+        assert!(
+            !refresh_haptics_dll(&vendor, &dest),
+            "a copy with the same bytes is left alone"
+        );
+        std::fs::remove_file(&dest).unwrap();
+        assert!(refresh_haptics_dll(&vendor, &dest), "a missing copy is written");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new haptics backend");
+        assert!(!refresh_haptics_dll(&d.path().join("absent.dll"), &dest));
     }
 
     /// The chip named Proton on a native Linux archive, which runs no Windows
