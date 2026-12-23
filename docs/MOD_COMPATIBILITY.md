@@ -2,7 +2,8 @@
 
 What this covers: every GameBanana mod for Fire Emblem: Fortune's Weave that mentions EmblemWeave, **what was
 actually verified**, and where the limits of that verification are. The inventory is the complete result set of the
-GameBanana search for "EmblemWeave" in game 26274 (14 mods, one page) plus the Character Loader it belongs to.
+GameBanana search for "EmblemWeave" in game 26274 (14 mods, one page) plus the Character Loader it belongs to. One
+reported mod outside that inventory, Firebird's Weave (issue #151), is recorded separately below.
 
 Last tested: **2026-12-06** · EmblemWeave **0.1.47** · bundled Trinity **0.3.0**
 (`apps/emblemweave/src/trinity_bundle.rs:13`) · game update **131072**, main build ID
@@ -12,6 +13,32 @@ Native Linux re-check: **2026-12-17**. The native Linux runtime now loads ELF `.
 (see *Native Linux* below and `docs/NATIVE_PLUGIN_ABI.md`). It still cannot load a Windows code-mod DLL, so **no Windows
 DLL mod in this table can be verified on native Linux yet**. The rows below are launcher-level results on the Windows
 runtime and still stand.
+
+Latest in-game check (Windows): **2026-12-23** · EmblemWeave **0.1.48-beta.1** (commit `9965e66c`, installed
+Windows build) · game update **131072** · Firebird's Weave **1.00.05**. That check covers Firebird's Weave only, a mod
+reported in issue #151 that is not in the 14-mod inventory; see *Firebird's Weave (issue #151)* below. No mod in the
+inventory has an in-game result yet.
+
+## Firebird's Weave (issue #151): in-game check, 2026-12-23
+
+**Incompatible as shipped: `G0.dll` fails to load with Windows error 126 because it imports `fefw_rt.dll`, which this
+build does not ship. In the test run, the mod's RomFS overlay loaded without the DLL and the game crashed at the title
+screen.**
+
+Firebird's Weave is not in the 14-mod inventory above: its GameBanana page does not mention EmblemWeave, and it was
+reported separately in issue #151 (the mod menu did not appear after a Mods menu install and rebuild).
+[Listing](https://gamebanana.com/mods/750206), author HuoLiao406 (Huoniao), package `fefw_hn406_mod_10005_recomp.zip`
+(1.00.05, MD5 `619d3e371d011a431abb15bc3b89ce49`, 24,247,909 bytes).
+
+| Property | Result |
+| --- | --- |
+| Package | Combined mod: `exefs/G0.dll` (3,376,640 bytes; exports `nxmod_early` and `nxmod_init`), `exefs/G0.sites` (5,439 sites: 640 entryhook, 4,156 inline, 643 midhook, `@nsobid db93…fe77`), and `g0-data/` (installed as `romfs/`, 158 files logged at start). |
+| Install and build | Installed through the Mods page as `fefw_hn406_mod_10005_recomp - main`; **Build the game** merged its hook sites. The built engine reported `mods: this build's hook sites: 5568 (fefw.sites)`: 5,439 from the mod plus 129 without it. |
+| DLL load | **Failed.** Log: `mods: fefw_hn406_mod_10005_recomp - main/G0.dll: cannot be loaded (Windows error 126)` at t=1.53 s. `fefw.mods.json` records `status: "failed"`, `error: "Windows error 126"`; the Mods page shows `last run: failed to load: Windows error 126`. Error 126 is `ERROR_MOD_NOT_FOUND`. `G0.dll`'s import table names `fefw_rt.dll` (one imported symbol, `call_indirect`). This build links the runtime into `fefw.exe` (`FEFW_RT_DLL=OFF`) and ships no `fefw_rt.dll`, so Windows cannot resolve that import and refuses the DLL. |
+| RomFS overlay | **Loaded without the DLL.** Log: `mods: mod 'fefw_hn406_mod_10005_recomp - main': 158 file(s) from RomFS` and `mods: 1 installed RomFS mod(s), 158 file(s) from mods`. |
+| Game run | **Crash at the title screen.** `HOST EXCEPTION 0xC0000005` at `fefw.exe+0x3be1541` (`f_710138a080+0xb1`), reading address `0x28`, at t=107.98 s, during the title-screen load (the log never reaches `nvn.replay: startup ready`). 289 frames presented in all; the launcher recorded exit code 4. |
+| Restored state | After the mod was removed and the engine, hook sites, config and mods were restored (only `TrinityCore` left): `mods: this build's hook sites: 129 (fefw.sites)`. The title screen was reached (`nvn.replay: startup ready: first frame with 64+ draws (present 857, 547 draws)`) at 60 fps, with no crash lines up to the end of the log at 291 s. The screen showed "FIRE EMBLEM FORTUNE'S WEAVE", "PRESS ANY BUTTON" and "Ver. 131072". |
+| Status | **Incompatible.** The in-game Mod menu and features cannot run, because `G0.dll` never loads. The test run, with the mod's merged hook sites and RomFS overlay present and the DLL not loaded, crashed at the title screen; the restored build did not. |
 
 ## 2026-12-17 API, Linux and audit update
 
@@ -142,14 +169,20 @@ runs, behaves correctly with other mods, or is stable in the game.
 | **Blocked** | Testing cannot proceed for a stated missing requirement. |
 | *n/a* (Trinity column only) | The mod has no Trinity or NXP dependency, so there is nothing to be compatible with. |
 
-**Live in-game verification: Blocked for every mod in this document.** The audit machine has no decoded game data and
-no engine build, and obtaining or copying a dump was out of scope. Nothing below is called Verified, no mod's gameplay
-behavior was observed, and no claim is made about runtime stability, memory, input, rendering or save data.
+**Live in-game verification: Blocked for every mod in the 14-mod inventory.** The 2026-12-04/06 audit machine had no
+decoded game data and no engine build, and obtaining or copying a dump was out of scope. No inventory mod is called
+Verified, no inventory mod's gameplay behavior was observed, and no claim is made about runtime stability, memory,
+input, rendering or save data for them.
 
 **Update 2026-12-17:** the native Linux runtime now loads native `.so` code mods, and the launcher installs `.so` packages
 and recognizes Trinity's `lib/libTrinity.so`. A Windows DLL still does not load on Linux. The runtime still has no way
 to drive the game from the title screen on the test machine (no input-injection tool), so a live mod run is not yet
 verified. See *Native Linux* below.
+
+**Update 2026-12-23:** an in-game check ran on Windows for Firebird's Weave, a mod reported in issue #151 that is not
+in the inventory. Its result is **Incompatible**: the DLL failed to load and the game crashed at the title screen with
+the overlay loaded. The restored build reached the title screen with no crash. See *Firebird's Weave (issue #151)*
+above. The inventory mods remain without an in-game result.
 
 ## Native Linux
 
@@ -452,13 +485,15 @@ What its features actually rest on, from its own log strings and the call sites 
 | Trinity `ctest -R registry_state_machine` | **1/1 passed**, including the new ABI pins |
 | Static read of #5, #8, #11 (source, headers, PE tables) | Done; nothing executed. Findings in the sections above. |
 | Static read of #2 (source + DLL cross-check), #3, #6, #9, #12 (DLL exports, imports, strings, entry prologues) | Done; nothing executed |
-| Game run, any mod | **Blocked**: no decoded data or engine build on the audit machine |
+| Game run, any inventory mod (2026-12-04/06 audit) | **Blocked**: no decoded data or engine build on the audit machine |
+| Game run, Firebird's Weave 1.00.05 (Windows, EmblemWeave 0.1.48-beta.1, 2026-12-23) | **Incompatible**: `G0.dll` failed to load (Windows error 126; imports `fefw_rt.dll`); crash at the title screen with the 158-file RomFS overlay loaded without the DLL; the restored build reaches the title screen with no crash |
 
 Package hashes used: Character Loader 1.2.0 `5aea091fcb3587306fec962e3b726746`; Claude pack (1918728)
 `b5053ceec546d8b6a8a9ddf107268cb8`; Edelgard pack (1918729) `0a6ce2e6433816057ac6522ad04e8637`; Bust Slider
 EmblemWeave file (1911859) `2223e8215ca37c9fddcd53c1025dd57c`; No More Clicking source `e83736723778d5e4277f74386091d931`;
 Carry Weight source `ccd682493104d7f45b619e90f93451ef`; Turn Control 0.3.0 `119a663375f15f1fdda4df7d2398d6fc`; Quick Save 1.0.0
-`85f67bd76f40a2d672d1a0f7d978f4fe`; Bust Slider DLL `167424` bytes inside `bustscaler-ew-1911859.zip`.
+`85f67bd76f40a2d672d1a0f7d978f4fe`; Bust Slider DLL `167424` bytes inside `bustscaler-ew-1911859.zip`; Firebird's Weave
+1.00.05 `fefw_hn406_mod_10005_recomp.zip` `619d3e371d011a431abb15bc3b89ce49`.
 
 ## Method and limits
 
@@ -466,12 +501,15 @@ Method: archives were treated as data. They were downloaded, listed and unpacked
 binary was executed outside the game. Sources were read directly where published; for Bust Slider, which ships no source,
 the DLL's export and import tables, strings and `nxmod_init` prologue were read. Launcher-level verification used the
 real packages against `mods::prepare`/`finish` and the site/build-state functions in tests, not against a live game.
+On 2026-12-23 the real Firebird's Weave package was installed through the launcher and launched in the game on Windows;
+the engine, hook sites, config and mods were restored afterwards.
 
 Limits, stated plainly:
 
-- **No in-game verification of any mod.** Functionality, menus, saves, input interference, rendering and long-session
-  stability are all unobserved. A mod marked Automated is installable and API-compatible by test; it is not known to
-  work in play.
+- **No in-game verification of any inventory mod.** Functionality, menus, saves, input interference, rendering and
+  long-session stability are all unobserved for the 14-mod inventory. A mod marked Automated is installable and
+  API-compatible by test; it is not known to work in play. The 2026-12-23 Firebird's Weave run is the only in-game
+  result; its menu and features remain unverified.
 - **No combination testing.** Conflicts above are author claims.
 - **Binary reading stops at exports, imports, strings and entry prologues.** That covers Bust Slider, Inventory 9,999,
   the wardrobe, Just Take Me There and Level-Up Reroll. What runs past those prologues (hook callbacks, patched code,
