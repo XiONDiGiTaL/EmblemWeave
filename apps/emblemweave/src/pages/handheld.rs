@@ -5,7 +5,7 @@
 //! reaches it from the bottom navigation; it is also available from the
 //! desktop rail so every control can be used with keyboard, mouse or touch.
 
-use crate::device::DeviceProfile;
+use crate::device::{DeviceProfile, Platform};
 use crate::extensions::{
     self, State, CONTROLLER_NAV, GAMESCOPE_HELPER, HANDHELD_PROFILES, STEAM_INTEGRATION,
 };
@@ -113,7 +113,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui,
         &pal,
         "Handheld",
-        "Steam Deck and Linux handheld detection, Steam and Gamescope helpers, hardware-aware profiles and lightweight extensions.",
+        "Device detection for Windows desktops, laptops, Steam Deck and Linux handhelds, Steam and Gamescope helpers, hardware-aware profiles and lightweight extensions.",
     );
     let device = app.device.clone();
 
@@ -202,29 +202,54 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             widgets::pill(
                 ui,
                 &pal,
-                if device.is_steam_deck {
-                    "Steam Deck detected"
-                } else if device.is_handheld {
-                    "Linux handheld detected"
-                } else {
-                    "Desktop Linux"
-                },
+                &device.mobility_label(),
                 if device.is_handheld {
                     Tone::Accent
+                } else if device.is_laptop {
+                    Tone::Ok
                 } else {
                     Tone::Neutral
                 },
             );
+            if let Some(battery) = device.battery_label() {
+                widgets::pill(
+                    ui,
+                    &pal,
+                    &battery,
+                    if device.battery_external_power == Some(false) {
+                        Tone::Warn
+                    } else {
+                        Tone::Neutral
+                    },
+                );
+            }
             if device.is_steamos {
                 widgets::pill(ui, &pal, "SteamOS", Tone::Accent);
             }
-            if device.gaming_mode {
-                widgets::pill(ui, &pal, "Gaming Mode", Tone::Ok);
-            } else {
-                widgets::pill(ui, &pal, "Desktop Mode", Tone::Neutral);
+            if device.platform == Platform::Linux {
+                if device.gaming_mode {
+                    widgets::pill(ui, &pal, "Gaming Mode", Tone::Ok);
+                } else {
+                    widgets::pill(ui, &pal, "Desktop Mode", Tone::Neutral);
+                }
             }
         });
         ui.add_space(8.0);
+        // A tower is not a handheld: say so once and keep the handheld-only
+        // controls off below, rather than letting a desktop user apply a
+        // battery profile or a Gamescope option that cannot work there.
+        if !device.is_handheld {
+            widgets::pending_note(
+                ui,
+                &pal,
+                if device.is_laptop {
+                    "Laptop detected: this is not a handheld. Steam Deck and Gamescope options stay off on this machine; battery-aware profiles under Handheld performance profiles apply here."
+                } else {
+                    "Desktop PC detected: this is not a handheld. Handheld-only controls (Steam Deck and Gamescope helpers, handheld and battery profiles) are disabled on this machine; graphics and performance settings stay on their own pages."
+                },
+            );
+            ui.add_space(8.0);
+        }
         let rows: Vec<(&str, String, String)> = vec![
             (
                 "Device",
@@ -240,18 +265,39 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             .unwrap_or_else(|| "refresh not reported".into())
                     )
                 } else {
-                    format!("{} {}", device.dmi_vendor, device.dmi_product)
+                    // The value above already names the machine when SMBIOS has
+                    // a real product name: do not repeat it, show the signals
+                    // that classified it (chassis, battery) beside it.
+                    let hardware = format!("{} {}", device.dmi_vendor, device.dmi_product)
                         .trim()
-                        .to_string()
+                        .to_string();
+                    let mut parts: Vec<String> = Vec::new();
+                    if !hardware.is_empty() && hardware != device.device_name {
+                        parts.push(hardware);
+                    }
+                    if let Some(kind) = device.chassis_label() {
+                        parts.push(format!(
+                            "SMBIOS chassis type {} ({kind})",
+                            device.chassis_type.unwrap_or(0)
+                        ));
+                    }
+                    if let Some(battery) = device.battery_label() {
+                        parts.push(battery);
+                    }
+                    parts.join(" · ")
                 },
             ),
             (
                 "Operating system",
                 device.os_label(),
-                if device.os_version.is_empty() {
-                    "Linux".into()
-                } else {
+                if !device.os_version.is_empty() {
                     device.os_version.clone()
+                } else {
+                    match device.platform {
+                        Platform::Windows => "Windows".into(),
+                        Platform::Other => "Version not reported".into(),
+                        Platform::Linux => "Linux".into(),
+                    }
                 },
             ),
             (
@@ -261,20 +307,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     device.session.label(),
                     device.desktop.label()
                 ),
-                format!(
-                    "Display server: {}{}",
-                    device.session_type_label(),
-                    if device.gamescope_session {
-                        " · Gamescope environment present"
-                    } else {
-                        ""
-                    }
-                ),
+                if device.platform == Platform::Windows {
+                    "A normal Windows desktop session. Gaming Mode and Gamescope are Linux-only.".into()
+                } else {
+                    format!(
+                        "Display server: {}{}",
+                        device.session_type_label(),
+                        if device.gamescope_session {
+                            " · Gamescope environment present"
+                        } else {
+                            ""
+                        }
+                    )
+                },
             ),
             (
                 "Display",
                 device.display_label(),
-                "Read from the active DRM connector when available. The launcher never changes display modes or refresh rates.".into(),
+                if device.platform == Platform::Windows {
+                    "Primary display resolution reported by Windows. The launcher never changes display modes or refresh rates.".into()
+                } else {
+                    "Read from the active DRM connector when available. The launcher never changes display modes or refresh rates.".into()
+                },
             ),
             (
                 "Steam",
@@ -307,22 +361,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 "Controller",
                 device.controller_summary(),
                 if app.controller_connected {
-                    "A live gamepad is reporting input to the launcher."
+                    "A live gamepad is reporting input to the launcher.".into()
                 } else if device.controller_available() {
-                    "The kernel lists a readable gamepad; press a button to wake its event stream."
+                    if device.platform == Platform::Windows {
+                        "XInput reports a controller; press a button to wake it.".into()
+                    } else {
+                        "The kernel lists a readable gamepad; press a button to wake its event stream.".into()
+                    }
+                } else if device.platform == Platform::Windows {
+                    "Keyboard, mouse and touch always work; XInput controllers are detected automatically.".into()
                 } else {
-                    "Keyboard, mouse and touch always work. No permission change is required to launch."
-                }
-                .into(),
+                    "Keyboard, mouse and touch always work. No permission change is required to launch.".into()
+                },
             ),
             (
                 "System partition",
                 match device.root_read_only {
                     Some(true) => "Read-only (as reported)".into(),
                     Some(false) => "Writable (as reported)".into(),
-                    None => "Not reported".into(),
+                    None => {
+                        if device.platform == Platform::Windows {
+                            "Not applicable on Windows".into()
+                        } else {
+                            "Not reported".into()
+                        }
+                    }
                 },
-                if device.is_steamos {
+                if device.platform == Platform::Windows {
+                    "Windows has no /proc/mounts. EmblemWeave stays in user space and never changes system files.".into()
+                } else if device.is_steamos {
                     "SteamOS protects its system image. EmblemWeave stays in user space and never asks you to disable read-only mode or use pacman.".into()
                 } else {
                     "Mount status comes from /proc/mounts; ordinary detection needs no elevated rights.".into()
@@ -337,8 +404,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .unwrap_or_else(|| "Unavailable".into()),
                 match device.data_writable {
                     Some(true) => "Writable by this user; settings, saves and extensions live here.".into(),
-                    Some(false) => "The data folder is not writable by this user. Choose a writable XDG_CONFIG_HOME or portable mode.".into(),
-                    None => "Next to the launcher in portable mode, otherwise under XDG_CONFIG_HOME or HOME.".into(),
+                    Some(false) => "The data folder is not writable by this user. Use portable mode or choose a folder this user can write.".into(),
+                    None => if device.platform == Platform::Windows {
+                        "Next to the launcher in portable mode, otherwise under LOCALAPPDATA.".into()
+                    } else {
+                        "Next to the launcher in portable mode, otherwise under XDG_CONFIG_HOME or HOME.".into()
+                    },
                 },
             ),
         ];
@@ -358,7 +429,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         widgets::pending_note(
             ui,
             &pal,
-            "Detection combines independent signals instead of trusting one variable: os-release, DMI, the SMBIOS chassis type, session variables, Steam paths, Gamescope, DRM mode and the kernel input list. EmblemWeave has not been validated on physical Steam Deck hardware; review these signals on your device.",
+            if device.platform == Platform::Windows {
+                "Detection reads the Windows version, SMBIOS system and chassis data, the battery and power state, and XInput controllers; Steam is looked up in its usual install folders. EmblemWeave has not been validated on every laptop or handheld model; review these signals on your device."
+            } else {
+                "Detection combines independent signals instead of trusting one variable: os-release, DMI, the SMBIOS chassis type, session variables, Steam paths, Gamescope, DRM mode and the kernel input list. EmblemWeave has not been validated on physical Steam Deck hardware; review these signals on your device."
+            },
         );
         ui.add_space(6.0);
         ui.label(
@@ -542,7 +617,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 
     // ------------------------------------------------------------- Gamescope
-    if app.extensions.is_enabled(GAMESCOPE_HELPER) {
+    if device.platform != Platform::Linux {
+        widgets::section(ui, &pal, "Gamescope and presentation", |ui| {
+            ui.label(
+                crate::i18n::text(
+                    "Gamescope is a Linux compositor. It is not available on Windows, so this section is disabled on this machine.",
+                )
+                .size(12.5)
+                .color(pal.muted),
+            );
+        });
+    } else if app.extensions.is_enabled(GAMESCOPE_HELPER) {
         let advice = crate::gamescope::advice(&device);
         widgets::section(ui, &pal, "Gamescope and presentation", |ui| {
             let (tone, label) = match &advice {
@@ -611,8 +696,37 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     // ------------------------------------------------------ Performance profiles
-    if app.extensions.is_enabled(HANDHELD_PROFILES) {
+    if !device.is_portable() {
         widgets::section(ui, &pal, "Handheld performance profiles", |ui| {
+            ui.label(
+                crate::i18n::text(
+                    "These profiles are for handhelds and laptops. This desktop PC keeps the standard settings on the Graphics and Performance pages.",
+                )
+                .size(12.5)
+                .color(pal.muted),
+            );
+            profile_restore_row(app, ui, &pal);
+        });
+    } else if app.extensions.is_enabled(HANDHELD_PROFILES) {
+        widgets::section(ui, &pal, "Handheld performance profiles", |ui| {
+            if let Some(battery) = device.battery_label() {
+                widgets::status_line(
+                    ui,
+                    &pal,
+                    if device.battery_external_power == Some(false) {
+                        Tone::Accent
+                    } else {
+                        Tone::Neutral
+                    },
+                    &battery,
+                    if device.is_laptop {
+                        "Laptop power state: Battery Efficiency keeps the lowest GPU and CPU load."
+                    } else {
+                        "Battery-aware profile: Battery Efficiency."
+                    },
+                );
+                ui.add_space(6.0);
+            }
             ui.horizontal_wrapped(|ui| {
                 let applied = app.config.handheld.applied_profile.clone();
                 widgets::pill(
@@ -660,6 +774,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             );
                             if applied_label.eq_ignore_ascii_case(spec.label()) {
                                 widgets::pill(ui, &pal, "Applied", Tone::Ok);
+                            }
+                            if spec == Profile::BatteryEfficiency && device.is_portable() {
+                                widgets::pill(
+                                    ui,
+                                    &pal,
+                                    if device.battery_external_power == Some(false) {
+                                        "On battery"
+                                    } else {
+                                        "Battery"
+                                    },
+                                    Tone::Accent,
+                                );
                             }
                             if spec == Profile::Custom {
                                 if widgets::button(ui, &pal, "Use current settings", true)

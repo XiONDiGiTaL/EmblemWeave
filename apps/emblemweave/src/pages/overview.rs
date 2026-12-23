@@ -791,7 +791,14 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                     );
                 });
                 ui.add_space(6.0);
-                widgets::pill(ui, &p, &device.device_name, Tone::Neutral);
+                // The hero chip names the machine in one short phrase; a long
+                // SMBIOS product name stays on the Handheld page.
+                let hero_device = if device.is_steam_deck || device.is_handheld {
+                    device.device_name.clone()
+                } else {
+                    device.mobility_label()
+                };
+                widgets::pill(ui, &p, &hero_device, Tone::Neutral);
                 widgets::pill(
                     ui,
                     &p,
@@ -1107,7 +1114,9 @@ struct SetupStage {
 
 /// Draws any open overview popup (Quick Help, What's New, etc.).
 pub fn popups(app: &mut App, ctx: &egui::Context) {
-    if app.screenshot.is_some() || app.tour.is_some() {
+    // Capture runs skip popups so a page is saved without an overlay; `--popup`
+    // asks for one popup on purpose so its layout can be captured too.
+    if (app.screenshot.is_some() || app.tour.is_some()) && !app.capture_popup {
         return;
     }
     let Some(kind) = app.overview_popup else {
@@ -1187,6 +1196,11 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
         // and can leave it half off-screen. The other popups keep their existing behavior.
         .movable(kind != Popup::BuildChanges);
     area.show(ctx, |ui| {
+        // Every popup gets the same inset as a page card and a fixed body
+        // width. Without a set width the footer's right-aligned button asks
+        // for the rest of the window and the popup stretches across the
+        // screen; without the inset the title and the Close button sit on the
+        // rounded border. BuildChanges keeps its 440 px total (404 + 2 x 18).
         let frame = egui::Frame::new()
             .fill(theme::alpha(p.surface, 238))
             .stroke(egui::Stroke::new(1.0_f32, p.line_strong))
@@ -1196,22 +1210,15 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                 blur: 28,
                 spread: 0,
                 color: Color32::from_black_alpha(150),
-            });
-        // The comparison has a scroll body and two footer buttons; text flush against the rounded edge reads as
-        // clipped and puts the last words under the scrollbar. Give it the same inset as the page cards. The body is
-        // 408 wide, so the frame plus 16 on each side stays at the intended 440.
-        let frame = if kind == Popup::BuildChanges {
-            frame.inner_margin(egui::Margin::symmetric(16, 14))
-        } else {
-            frame
-        };
+            })
+            .inner_margin(egui::Margin::symmetric(18, 14));
         frame
             .show(ui, |ui| {
-                if kind == Popup::BuildChanges {
-                    ui.set_width(408.0);
+                ui.set_width(if kind == Popup::BuildChanges {
+                    404.0
                 } else {
-                    ui.set_min_width(280.0);
-                }
+                    340.0
+                });
                 ui.vertical(|ui| {
                     ui.add_space(theme::SPACE_S);
                     ui.label(
@@ -1303,11 +1310,9 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                         app.overview_popup_fresh = false;
                     }
                     ui.add_space(theme::SPACE_S);
-                    if kind == Popup::BuildChanges {
-                        let rule = ui.available_rect_before_wrap();
-                        ui.painter().hline(rule.x_range(), rule.top(), egui::Stroke::new(1.0_f32, p.line));
-                        ui.add_space(theme::SPACE_XS);
-                    }
+                    let rule = ui.available_rect_before_wrap();
+                    ui.painter().hline(rule.x_range(), rule.top(), egui::Stroke::new(1.0_f32, p.line));
+                    ui.add_space(theme::SPACE_XS);
                     ui.horizontal(|ui| {
                         let close_button = widgets::button(ui, &p, "Close", true);
                         if close_button.clicked() {

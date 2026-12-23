@@ -308,6 +308,9 @@ pub struct App {
     /// beside its own row without clicking Install. It is independent of
     /// `--hover`, so a baseline frame can hold the prompt still.
     capture_confirm: Option<String>,
+    /// `--popup NAME`: a screenshot run draws that overview popup open, so its
+    /// padding, width and footer alignment can be captured without a click.
+    capture_popup: bool,
     /// The frame a capture run saves at. A package that takes a while to unpack
     /// needs more than the default.
     capture_frames: u32,
@@ -563,6 +566,7 @@ impl App {
             capture_hover: None,
             capture_enter: false,
             capture_confirm: None,
+            capture_popup: false,
             capture_frames: 90,
             capture_unit: None,
             capture_pointer: None,
@@ -738,6 +742,37 @@ impl App {
                 "--hover" => app.capture_hover = args.get(i + 1).cloned(),
                 "--hover-into-card" => app.capture_enter = true,
                 "--confirm" => app.capture_confirm = args.get(i + 1).cloned(),
+                // `--popup NAME` draws one overview popup in a capture run:
+                // quickhelp, whatsnew, gamestatus, buildstatus, buildchanges
+                // or setupguide.
+                "--popup" => {
+                    let kind = match args.get(i + 1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                        Some("quickhelp") | Some("quick-help") | Some("help") => {
+                            Some(crate::pages::overview::Popup::QuickHelp)
+                        }
+                        Some("whatsnew") | Some("whats-new") => {
+                            Some(crate::pages::overview::Popup::WhatsNew)
+                        }
+                        Some("gamestatus") | Some("game-status") => {
+                            Some(crate::pages::overview::Popup::GameStatus)
+                        }
+                        Some("buildstatus") | Some("build-status") => {
+                            Some(crate::pages::overview::Popup::BuildStatus)
+                        }
+                        Some("buildchanges") | Some("build-changes") => {
+                            Some(crate::pages::overview::Popup::BuildChanges)
+                        }
+                        Some("setupguide") | Some("setup-guide") => {
+                            Some(crate::pages::overview::Popup::SetupGuide)
+                        }
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        app.overview_popup = Some(kind);
+                        app.overview_popup_fresh = true;
+                        app.capture_popup = true;
+                    }
+                }
                 "--open-unit" => app.capture_unit = args.get(i + 1).and_then(|n| n.parse().ok()),
                 // `--screenshot-after N` saves the capture at frame N: a real
                 // archive takes longer to unpack than the 90-frame default.
@@ -2622,6 +2657,7 @@ impl App {
             capture_hover: None,
             capture_enter: false,
             capture_confirm: None,
+            capture_popup: false,
             capture_frames: 90,
             capture_unit: None,
             capture_pointer: None,

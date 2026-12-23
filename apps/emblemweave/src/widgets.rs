@@ -634,18 +634,31 @@ pub fn card_face(r: Rect, p: &Palette) -> egui::Shape {
     ])
 }
 
-/// A small rounded label: status, counts, flags.
+/// A small rounded label: status, counts, flags. The text is laid out on one
+/// line and the pill asks for its whole width, so a wrapped row moves the
+/// pill to the next row instead of squeezing the label into a stack of single
+/// letters (the "Slow DSP frames" column and other narrow chips).
 pub fn pill(ui: &mut egui::Ui, p: &Palette, text: &str, tone: Tone) -> egui::Response {
+    const PAD_X: f32 = 11.0;
+    const PAD_Y: f32 = 4.0;
     let c = tone.color(p);
-    egui::Frame::new()
-        .fill(alpha(c, 30))
-        .stroke(Stroke::new(1.0_f32, alpha(c, 90)))
-        .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(11, 4))
-        .show(ui, |ui| {
-            ui.label(crate::i18n::text(text).font(theme::semibold(12.0)).color(c))
-        })
-        .response
+    let galley = ui
+        .painter()
+        .layout_no_wrap(crate::i18n::tr(text), theme::semibold(12.0), c);
+    let size = Vec2::new(galley.size().x + 2.0 * PAD_X, galley.size().y + 2.0 * PAD_Y);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(255), alpha(c, 30));
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(255),
+            Stroke::new(1.0_f32, alpha(c, 90)),
+            StrokeKind::Inside,
+        );
+        painter.galley(rect.center() - galley.size() / 2.0, galley, c);
+    }
+    response
 }
 
 /// A colored dot followed by text, for check lists.

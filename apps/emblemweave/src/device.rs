@@ -73,6 +73,9 @@ pub enum DesktopEnv {
     Gamescope,
     Other,
     Unknown,
+    /// Windows has no XDG desktop variable; a normal windowed session is the
+    /// desktop, so the page says so instead of "Not reported".
+    Windows,
 }
 
 impl DesktopEnv {
@@ -83,8 +86,146 @@ impl DesktopEnv {
             DesktopEnv::Gamescope => "Gamescope session",
             DesktopEnv::Other => "Other desktop",
             DesktopEnv::Unknown => "Not reported",
+            DesktopEnv::Windows => "Windows desktop",
         }
     }
+}
+
+/// The operating system family the launcher is running on. Device detection
+/// started on Linux; on Windows the same profile must say "Windows" and must
+/// not report a Linux desktop, a kernel gamepad list or `/proc/mounts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Linux,
+    Windows,
+    Other,
+}
+
+impl Default for Platform {
+    fn default() -> Self {
+        Platform::Linux
+    }
+}
+
+impl Platform {
+    pub fn label(self) -> &'static str {
+        match self {
+            Platform::Linux => "Linux",
+            Platform::Windows => "Windows",
+            Platform::Other => "this system",
+        }
+    }
+
+    fn from_target() -> Self {
+        if cfg!(target_os = "linux") {
+            Platform::Linux
+        } else if cfg!(target_os = "windows") {
+            Platform::Windows
+        } else {
+            Platform::Other
+        }
+    }
+}
+
+/// The version `RtlGetVersion` reports. `GetVersionEx` lies without a manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WindowsVersion {
+    pub major: u32,
+    pub minor: u32,
+    pub build: u32,
+}
+
+impl WindowsVersion {
+    pub fn name(self) -> &'static str {
+        match (self.major, self.minor) {
+            (10, _) if self.build >= 22000 => "Windows 11",
+            (10, _) => "Windows 10",
+            (6, 3) => "Windows 8.1",
+            (6, 2) => "Windows 8",
+            (6, 1) => "Windows 7",
+            _ => "Windows",
+        }
+    }
+}
+
+/// The fields read from the SMBIOS structure table (system, baseboard and
+/// enclosure). Windows has no `/sys/class/dmi/id`, so the launcher reads the
+/// same table through `GetSystemFirmwareTable('RSMB', 0)`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SmbiosInfo {
+    pub vendor: String,
+    pub product: String,
+    pub board: String,
+    pub chassis_type: Option<u32>,
+}
+
+/// Parse the raw SMBIOS table: an 8-byte header whose last four bytes are the
+/// table length, then structures of `[type u8][length u8][handle u16]` with
+/// their formatted area and a NUL-terminated string set that ends with an
+/// empty string. Type 1 is the system, type 2 the baseboard, type 3 the
+/// enclosure whose chassis type is the low 7 bits of byte 5. Bad input stops
+/// the walk and returns what was read so far.
+pub fn parse_smbios(raw: &[u8]) -> SmbiosInfo {
+    let mut out = SmbiosInfo::default();
+    if raw.len() < 8 {
+        return out;
+    }
+    let length = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;
+    let table = &raw[8..raw.len().min(8 + length)];
+    let string_at = |strings: &[u8], index: u8| -> String {
+        if index == 0 {
+            return String::new();
+        }
+        let mut n = 1u8;
+        let mut start = 0usize;
+        while start < strings.len() {
+            let end = strings[start..]
+                .iter()
+                .position(|&b| b == 0)
+                .map(|p| start + p)
+                .unwrap_or(strings.len());
+            if n == index {
+                return String::from_utf8_lossy(&strings[start..end])
+                    .trim()
+                    .to_string();
+            }
+            n += 1;
+            start = end + 1;
+        }
+        String::new()
+    };
+    let mut at = 0usize;
+    while at + 4 <= table.len() {
+        let kind = table[at];
+        let len = table[at + 1] as usize;
+        if len < 4 || at + len > table.len() {
+            break;
+        }
+        let body = &table[at..at + len];
+        let mut end = at + len;
+        while end + 1 < table.len() && !(table[end] == 0 && table[end + 1] == 0) {
+            end += 1;
+        }
+        let strings = table.get(at + len..end).unwrap_or(&[]);
+        match kind {
+            1 if len >= 6 => {
+                out.vendor = string_at(strings, body[4]);
+                out.product = string_at(strings, body[5]);
+            }
+            2 if len >= 6 => {
+                if out.board.is_empty() {
+                    out.board = string_at(strings, body[5]);
+                }
+            }
+            3 if len >= 6 => {
+                out.chassis_type = Some((body[5] & 0x7F) as u32);
+            }
+            127 => break,
+            _ => {}
+        }
+        at = (end + 2).min(table.len());
+    }
+    out
 }
 
 /// Parsed `/etc/os-release`. Only the fields used for identification are kept.
@@ -114,6 +255,11 @@ struct Signals {
     display_resolution: Option<(u32, u32)>,
     data_root: Option<PathBuf>,
     data_writable: Option<bool>,
+    platform: Platform,
+    windows: Option<WindowsVersion>,
+    battery_percent: Option<u8>,
+    /// `true` when the machine runs on external power, `false` on battery.
+    battery_external_power: Option<bool>,
 }
 
 /// A detected view of the machine and session. Every field degrades to a
@@ -155,6 +301,16 @@ pub struct DeviceProfile {
     /// Short human-readable reasons for the classification, shown on the
     /// Handheld page so the user can see which signals were used.
     pub evidence: Vec<String>,
+    /// The OS family the profile was read on.
+    pub platform: Platform,
+    /// A laptop: a mobile chassis (SMBIOS 8/9/10/14/30/31/32) or a battery.
+    /// Handhelds are reported through `is_handheld` instead.
+    pub is_laptop: bool,
+    /// The SMBIOS enclosure type, when one was reported.
+    pub chassis_type: Option<u32>,
+    pub battery_percent: Option<u8>,
+    /// `true` on external power, `false` on battery, `None` when not reported.
+    pub battery_external_power: Option<bool>,
 }
 
 impl Default for DeviceProfile {
@@ -187,9 +343,62 @@ impl DeviceProfile {
         self.controllers_readable > 0
     }
 
+    /// A laptop or a handheld: hardware where battery-aware settings apply.
+    pub fn is_portable(&self) -> bool {
+        self.is_handheld || self.is_laptop
+    }
+
+    /// One pill for the Handheld page: what this machine was detected as.
+    pub fn mobility_label(&self) -> String {
+        if self.is_steam_deck {
+            "Steam Deck detected".into()
+        } else if self.is_handheld {
+            format!("{} handheld detected", self.platform.label())
+        } else if self.is_laptop {
+            format!("{} laptop", self.platform.label())
+        } else {
+            format!("{} desktop", self.platform.label())
+        }
+    }
+
+    /// The battery line shown on laptops and handhelds, when the machine
+    /// reported one. `None` on a desktop with no battery.
+    pub fn battery_label(&self) -> Option<String> {
+        match (self.battery_percent, self.battery_external_power) {
+            (Some(p), Some(true)) => Some(format!("Battery {p}% · plugged in")),
+            (Some(p), Some(false)) => Some(format!("Battery {p}% · on battery")),
+            (Some(p), None) => Some(format!("Battery {p}%")),
+            (None, Some(true)) => Some("Plugged in · battery level not reported".into()),
+            (None, Some(false)) => Some("Running on battery · level not reported".into()),
+            (None, None) => None,
+        }
+    }
+
+    /// The SMBIOS chassis name for a reported enclosure type.
+    pub fn chassis_label(&self) -> Option<&'static str> {
+        let kind = self.chassis_type?;
+        Some(match kind {
+            3 | 4 | 5 | 6 | 7 | 15 | 16 => "Desktop",
+            8 => "Portable",
+            9 => "Laptop",
+            10 => "Notebook",
+            11 => "Handheld",
+            14 => "Sub notebook",
+            30 => "Tablet",
+            31 => "Convertible",
+            32 => "Detachable",
+            13 => "All in one",
+            17 => "Server",
+            _ => "Other",
+        })
+    }
+
     pub fn controller_summary(&self) -> String {
         if self.controllers.is_empty() {
-            return "No gamepad listed by the kernel".into();
+            return match self.platform {
+                Platform::Windows => "No XInput controller detected".into(),
+                _ => "No gamepad listed by the kernel".into(),
+            };
         }
         let names = self.controllers.join(", ");
         if self.controllers_readable == 0 {
@@ -213,7 +422,11 @@ impl DeviceProfile {
         } else if !self.os_name.is_empty() {
             self.os_name.clone()
         } else {
-            "Linux (not reported)".into()
+            match self.platform {
+                Platform::Windows => "Windows".into(),
+                Platform::Other => "Unknown system".into(),
+                Platform::Linux => "Linux (not reported)".into(),
+            }
         }
     }
 
@@ -329,6 +542,8 @@ fn env_has_token(env: &BTreeMap<String, String>, key: &str, tokens: &[&str]) -> 
 
 /// The pure classification step. It never reads the system itself.
 fn detect_from(s: &Signals) -> DeviceProfile {
+    let platform = s.platform;
+    let is_windows = platform == Platform::Windows;
     let os = s
         .os_release
         .as_deref()
@@ -336,21 +551,52 @@ fn detect_from(s: &Signals) -> DeviceProfile {
         .unwrap_or_default();
     let mut evidence = Vec::new();
 
-    let os_steamos = os.id == "steamos"
-        || os.id_like.iter().any(|l| l == "steamos")
-        || is_one(&s.env, "SteamOS");
+    let os_steamos = platform == Platform::Linux
+        && (os.id == "steamos"
+            || os.id_like.iter().any(|l| l == "steamos")
+            || is_one(&s.env, "SteamOS"));
     if os.id == "steamos" || os.id_like.iter().any(|l| l == "steamos") {
         evidence.push(format!(
             "os-release identifies {}",
             if os.id.is_empty() { "SteamOS" } else { &os.id }
         ));
     }
-    if is_one(&s.env, "SteamOS") {
+    if is_one(&s.env, "SteamOS") && platform == Platform::Linux {
         evidence.push("environment: SteamOS=1".into());
     }
-    if !os_steamos && os.id.is_empty() && s.os_release.is_none() {
+    if platform == Platform::Linux && !os_steamos && os.id.is_empty() && s.os_release.is_none() {
         evidence.push("os-release unavailable; OS not identified".into());
     }
+    // Windows keeps no os-release: the name comes from `RtlGetVersion`. Other
+    // systems say so instead of borrowing Linux wording.
+    let (pretty_os, os_id, os_name, os_version) = match (platform, s.windows) {
+        (Platform::Windows, Some(w)) => {
+            evidence.push(format!(
+                "{} (build {}) reported by Windows",
+                w.name(),
+                w.build
+            ));
+            (
+                w.name().to_string(),
+                "windows".to_string(),
+                "Windows".to_string(),
+                format!("Build {}", w.build),
+            )
+        }
+        (Platform::Windows, None) => (
+            "Windows".to_string(),
+            "windows".to_string(),
+            "Windows".to_string(),
+            String::new(),
+        ),
+        (Platform::Other, _) => (String::new(), String::new(), String::new(), String::new()),
+        _ => (
+            os.pretty_name.clone(),
+            os.id.clone(),
+            os.name.clone(),
+            os.version_id.clone(),
+        ),
+    };
 
     let vendor = s.dmi_vendor.trim().to_string();
     let product = s.dmi_product.trim().to_string();
@@ -422,6 +668,79 @@ fn detect_from(s: &Signals) -> DeviceProfile {
     if chassis_handheld {
         evidence.push("SMBIOS chassis type 11 (handheld)".into());
     }
+    // SMBIOS enclosure types 8 (portable), 9 (laptop), 10 (notebook),
+    // 14 (sub notebook), 30 (tablet), 31 (convertible) and 32 (detachable)
+    // are mobile machines. A battery is a second, independent signal: some
+    // laptops report a generic chassis, and a desktop tower never has one.
+    let chassis_mobile = matches!(s.chassis_type, Some(8 | 9 | 10 | 14 | 30 | 31 | 32));
+    let battery_known = s.battery_percent.is_some() || s.battery_external_power.is_some();
+    let is_laptop = !is_handheld && (chassis_mobile || battery_known);
+    if chassis_mobile && !is_handheld {
+        let name = match s.chassis_type {
+            Some(9) => "Laptop",
+            Some(10) => "Notebook",
+            Some(14) => "Sub notebook",
+            Some(30) => "Tablet",
+            Some(31) => "Convertible",
+            Some(32) => "Detachable",
+            _ => "Portable",
+        };
+        evidence.push(format!(
+            "SMBIOS chassis type {} ({name})",
+            s.chassis_type.unwrap_or(0)
+        ));
+    } else if !is_handheld && !is_windows && s.chassis_type.is_some() && !chassis_handheld {
+        let kind = s.chassis_type.unwrap_or(0);
+        let name = match kind {
+            3 | 4 | 5 | 6 | 7 | 15 | 16 => "Desktop",
+            13 => "All in one",
+            17 => "Server",
+            _ => "Other",
+        };
+        evidence.push(format!("SMBIOS chassis type {kind} ({name})"));
+    }
+    if let Some(p) = s.battery_percent {
+        evidence.push(format!(
+            "Battery {p}% · {}",
+            if s.battery_external_power == Some(true) {
+                "on external power"
+            } else {
+                "running on battery"
+            }
+        ));
+    } else if let Some(ac) = s.battery_external_power {
+        evidence.push(if ac {
+            "On external power · battery level not reported".into()
+        } else {
+            "Running on battery · level not reported".into()
+        });
+    }
+    if is_windows && !battery_known && !chassis_mobile && !is_handheld {
+        evidence.push("No battery reported; SMBIOS chassis is not a laptop".into());
+    }
+    let generic_product = product.is_empty()
+        || [
+            "default string",
+            "system product name",
+            "system manufacturer",
+            "to be filled by o.e.m.",
+            "not applicable",
+            "none",
+            "oem",
+        ]
+        .iter()
+        .any(|g| product.eq_ignore_ascii_case(g));
+    let hardware_name = if generic_product {
+        None
+    } else if vendor.is_empty()
+        || product
+            .to_ascii_lowercase()
+            .contains(&vendor.to_ascii_lowercase())
+    {
+        Some(product.clone())
+    } else {
+        Some(format!("{vendor} {product}"))
+    };
     let device_name = if is_steam_deck {
         match deck_model {
             Some(DeckModel::Lcd) => DeckModel::Lcd.label().to_string(),
@@ -429,24 +748,26 @@ fn detect_from(s: &Signals) -> DeviceProfile {
             _ => DeckModel::Unknown.label().to_string(),
         }
     } else if is_handheld {
-        if !product.is_empty() && !product.eq_ignore_ascii_case("Default string") {
-            if vendor.is_empty()
-                || product
-                    .to_ascii_lowercase()
-                    .contains(&vendor.to_ascii_lowercase())
-            {
-                product.clone()
+        hardware_name.unwrap_or_else(|| format!("{} handheld", platform.label()))
+    } else if is_windows {
+        // A Windows desktop or laptop shows its real SMBIOS name when there is
+        // one; otherwise it says what kind of machine it is, never "Linux".
+        hardware_name.unwrap_or_else(|| {
+            if is_laptop {
+                "Windows laptop".into()
             } else {
-                format!("{vendor} {product}")
+                "Windows desktop".into()
             }
-        } else {
-            "Linux handheld".into()
-        }
+        })
+    } else if is_laptop {
+        format!("{} laptop", platform.label())
     } else {
         "Desktop Linux".into()
     };
 
-    let desktop = if env_has_token(&s.env, "XDG_CURRENT_DESKTOP", &["kde", "plasma"])
+    let desktop = if is_windows {
+        DesktopEnv::Windows
+    } else if env_has_token(&s.env, "XDG_CURRENT_DESKTOP", &["kde", "plasma"])
         || env_has_token(&s.env, "DESKTOP_SESSION", &["plasma", "kde"])
         || env_has_token(&s.env, "KDE_FULL_SESSION", &["true"])
     {
@@ -522,7 +843,10 @@ fn detect_from(s: &Signals) -> DeviceProfile {
         evidence.push(format!("Gamescope binary: {}", path.display()));
     }
     if s.controllers.is_empty() {
-        evidence.push("No controller listed by the kernel input subsystem".into());
+        evidence.push(match platform {
+            Platform::Windows => "No XInput controller detected".into(),
+            _ => "No controller listed by the kernel input subsystem".into(),
+        });
     } else {
         evidence.push(format!(
             "Controller(s): {} ({} readable)",
@@ -538,17 +862,21 @@ fn detect_from(s: &Signals) -> DeviceProfile {
         });
     }
     if let Some((w, h)) = s.display_resolution {
-        evidence.push(format!("DRM connector mode: {w} × {h}"));
+        evidence.push(if is_windows {
+            format!("Primary display: {w} × {h}")
+        } else {
+            format!("DRM connector mode: {w} × {h}")
+        });
     }
     if let Some(dir) = &s.data_root {
         evidence.push(format!("User data folder: {}", dir.display()));
     }
 
     DeviceProfile {
-        pretty_os: os.pretty_name.clone(),
-        os_id: os.id,
-        os_name: os.name,
-        os_version: os.version_id,
+        pretty_os,
+        os_id,
+        os_name,
+        os_version,
         os_like: os.id_like,
         is_steamos: os_steamos,
         dmi_vendor: vendor,
@@ -577,6 +905,11 @@ fn detect_from(s: &Signals) -> DeviceProfile {
         data_root: s.data_root.clone(),
         data_writable: s.data_writable,
         evidence,
+        platform,
+        is_laptop,
+        chassis_type: s.chassis_type,
+        battery_percent: s.battery_percent,
+        battery_external_power: s.battery_external_power,
     }
 }
 
@@ -701,11 +1034,171 @@ fn directory_writable_hint(path: &std::path::Path) -> Option<bool> {
         }
         None
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // A directory (or the nearest parent that exists) is writable unless
+        // Windows marks it read-only. The check never creates a file.
+        let mut current = Some(path);
+        while let Some(p) = current {
+            if let Ok(meta) = std::fs::metadata(p) {
+                return Some(meta.is_dir() && !meta.permissions().readonly());
+            }
+            current = p.parent();
+        }
+        None
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         None
     }
+}
+
+/// The SMBIOS table through `GetSystemFirmwareTable('RSMB', 0)`.
+#[cfg(target_os = "windows")]
+fn windows_smbios() -> SmbiosInfo {
+    use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+    const RSMB: u32 = 0x5253_4D42; // 'R' 'S' 'M' 'B'
+    let needed = unsafe { GetSystemFirmwareTable(RSMB, 0, std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return SmbiosInfo::default();
+    }
+    let mut raw = vec![0u8; needed as usize];
+    let written = unsafe { GetSystemFirmwareTable(RSMB, 0, raw.as_mut_ptr(), needed) };
+    if written == 0 {
+        return SmbiosInfo::default();
+    }
+    raw.truncate(written as usize);
+    parse_smbios(&raw)
+}
+
+/// The real Windows version from `RtlGetVersion` in ntdll. `GetVersionEx`
+/// reports Windows 8 for an unmanifested process; this call does not lie.
+#[cfg(target_os = "windows")]
+fn windows_version() -> Option<WindowsVersion> {
+    #[repr(C)]
+    struct OsVersionInfoW {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform_id: u32,
+        csd_version: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
+    }
+    let mut info = OsVersionInfoW {
+        size: std::mem::size_of::<OsVersionInfoW>() as u32,
+        major: 0,
+        minor: 0,
+        build: 0,
+        platform_id: 0,
+        csd_version: [0; 128],
+    };
+    // STATUS_SUCCESS is 0. A negative status or a zero major version means the
+    // call failed and the page says "Windows" without a version.
+    let status = unsafe { RtlGetVersion(&mut info) };
+    (status == 0 && info.major > 0).then_some(WindowsVersion {
+        major: info.major,
+        minor: info.minor,
+        build: info.build,
+    })
+}
+
+/// Battery level and external-power state. A machine with no system battery
+/// (BatteryFlag 128) or an unknown state (255) returns `(None, None)`, which
+/// keeps a desktop tower from looking like a laptop.
+#[cfg(target_os = "windows")]
+fn windows_battery() -> (Option<u8>, Option<bool>) {
+    use windows_sys::Win32::System::Power::GetSystemPowerStatus;
+    let mut status: windows_sys::Win32::System::Power::SYSTEM_POWER_STATUS =
+        unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+        return (None, None);
+    }
+    if status.BatteryFlag == 255 || status.BatteryFlag & 128 != 0 {
+        return (None, None);
+    }
+    let percent = (status.BatteryLifePercent <= 100).then_some(status.BatteryLifePercent);
+    let external = match status.ACLineStatus {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    (percent, external)
+}
+
+/// XInput slots 0 to 3: a connected controller answers `ERROR_SUCCESS` (0).
+#[cfg(target_os = "windows")]
+fn xinput_controllers() -> Vec<String> {
+    use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
+    let mut names = Vec::new();
+    for slot in 0..4u32 {
+        let mut state: XINPUT_STATE = unsafe { std::mem::zeroed() };
+        if unsafe { XInputGetState(slot, &mut state) } == 0 {
+            names.push(format!("XInput controller {}", slot + 1));
+        }
+    }
+    names
+}
+
+#[cfg(target_os = "windows")]
+fn find_steam_root_windows() -> Option<PathBuf> {
+    // The registry is not read; the usual install folders and Steam's own
+    // SteamPath variable cover a default install and a moved library.
+    if let Ok(path) = std::env::var("SteamPath") {
+        let candidate = PathBuf::from(path.replace('/', "\\"));
+        if candidate.join("steam.exe").is_file() {
+            return Some(candidate);
+        }
+    }
+    for key in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(base) = std::env::var_os(key) {
+            let candidate = PathBuf::from(base).join("Steam");
+            if candidate.join("steam.exe").is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn read_display_resolution() -> Option<(u32, u32)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    (w > 0 && h > 0).then_some((w as u32, h as u32))
+}
+
+/// Battery level and external-power state from `/sys/class/power_supply/BAT*`.
+#[cfg(target_os = "linux")]
+fn linux_battery() -> (Option<u8>, Option<bool>) {
+    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+        return (None, None);
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !(name.starts_with("bat") || name.contains("battery")) {
+            continue;
+        }
+        let dir = entry.path();
+        let percent = std::fs::read_to_string(dir.join("capacity"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok())
+            .filter(|p| *p <= 100);
+        let status = read_trim(&dir.join("status").to_string_lossy()).to_ascii_lowercase();
+        let external = match status.as_str() {
+            "charging" | "full" => Some(true),
+            "discharging" => Some(false),
+            _ => None,
+        };
+        if percent.is_some() || external.is_some() {
+            return (percent, external);
+        }
+    }
+    (None, None)
 }
 
 #[cfg(target_os = "linux")]
@@ -734,7 +1227,9 @@ fn gather_signals() -> Signals {
     let controllers = devices.into_iter().map(|d| d.name).collect();
     let data_root = crate::platform::data_root();
     let data_writable = data_root.as_deref().and_then(directory_writable_hint);
+    let (battery_percent, battery_external_power) = linux_battery();
     Signals {
+        platform: Platform::Linux,
         os_release: std::fs::read_to_string("/etc/os-release").ok(),
         dmi_vendor: read_trim("/sys/class/dmi/id/sys_vendor"),
         dmi_product: read_trim("/sys/class/dmi/id/product_name"),
@@ -750,20 +1245,56 @@ fn gather_signals() -> Signals {
         display_resolution: read_display_resolution(),
         data_root,
         data_writable,
+        battery_percent,
+        battery_external_power,
         env,
+        ..Default::default()
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Windows: the version comes from ntdll, SMBIOS from the firmware table,
+/// battery and external power from `GetSystemPowerStatus`, controllers from
+/// XInput and Steam from its usual folders. Nothing here reads `/etc`, `/sys`,
+/// `/proc` or the kernel input list, so Windows is never described as Linux.
+#[cfg(target_os = "windows")]
 fn gather_signals() -> Signals {
     let env = pick_env(&[
         "SteamDeck",
         "SteamOS",
         "SteamGamepadUI",
+        "SteamTenfoot",
         "SteamClientLaunch",
     ]);
+    let smbios = windows_smbios();
+    let (battery_percent, battery_external_power) = windows_battery();
+    let controllers = xinput_controllers();
+    let controllers_readable = controllers.len();
+    let data_root = crate::platform::data_root();
+    let data_writable = data_root.as_deref().and_then(directory_writable_hint);
     Signals {
+        platform: Platform::Windows,
+        windows: windows_version(),
+        dmi_vendor: smbios.vendor,
+        dmi_product: smbios.product,
+        dmi_board: smbios.board,
+        chassis_type: smbios.chassis_type,
+        battery_percent,
+        battery_external_power,
+        steam_root: find_steam_root_windows(),
+        controllers,
+        controllers_readable,
+        display_resolution: read_display_resolution(),
+        data_root,
+        data_writable,
         env,
+        ..Default::default()
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn gather_signals() -> Signals {
+    Signals {
+        platform: Platform::Other,
         ..Default::default()
     }
 }
@@ -1085,5 +1616,196 @@ mod tests {
         // Only a connected external display.
         assert_eq!(pick_display_mode(&[external_off]), Some((1920, 1080)));
         assert_eq!(pick_display_mode(&[]), None);
+    }
+
+    fn windows_signals() -> Signals {
+        Signals {
+            platform: Platform::Windows,
+            windows: Some(WindowsVersion {
+                major: 10,
+                minor: 0,
+                build: 26100,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn windows_version_names_eleven_and_ten_by_build() {
+        let eleven = WindowsVersion {
+            major: 10,
+            minor: 0,
+            build: 26100,
+        };
+        let ten = WindowsVersion {
+            major: 10,
+            minor: 0,
+            build: 19045,
+        };
+        assert_eq!(eleven.name(), "Windows 11");
+        assert_eq!(ten.name(), "Windows 10");
+    }
+
+    #[test]
+    fn windows_desktop_is_never_reported_as_linux() {
+        let p = detect_from(&Signals {
+            env: env(&[
+                ("SteamOS", "1"),
+                ("SteamDeck", "1"),
+                ("SteamClientLaunch", "1"),
+            ]),
+            dmi_vendor: "ASUS".into(),
+            dmi_product: "System Product Name".into(),
+            chassis_type: Some(3),
+            ..windows_signals()
+        });
+        assert_eq!(p.platform, Platform::Windows);
+        assert!(!p.is_steamos && !p.is_handheld && !p.is_laptop);
+        assert!(!p.handheld_ui_default());
+        assert_eq!(p.device_name, "Windows desktop");
+        assert_eq!(p.os_label(), "Windows 11");
+        assert_eq!(p.os_version, "Build 26100");
+        assert_eq!(p.desktop, DesktopEnv::Windows);
+        assert_eq!(p.mobility_label(), "Windows desktop");
+        assert!(p.battery_label().is_none());
+        assert!(p.controller_summary().contains("XInput"));
+        assert!(
+            !p.evidence
+                .iter()
+                .any(|e| e.contains("os-release") || e.contains("kernel")),
+            "no Linux signals on Windows: {:?}",
+            p.evidence
+        );
+        assert!(p
+            .evidence
+            .iter()
+            .any(|e| e.contains("Windows 11 (build 26100)")));
+    }
+
+    #[test]
+    fn windows_laptop_is_detected_from_a_notebook_chassis_or_a_battery() {
+        let by_chassis = detect_from(&Signals {
+            chassis_type: Some(10),
+            ..windows_signals()
+        });
+        assert!(by_chassis.is_laptop && !by_chassis.is_handheld);
+        assert_eq!(by_chassis.device_name, "Windows laptop");
+        assert_eq!(by_chassis.mobility_label(), "Windows laptop");
+        assert_eq!(by_chassis.battery_label(), None);
+
+        let by_battery = detect_from(&Signals {
+            battery_percent: Some(80),
+            battery_external_power: Some(false),
+            ..windows_signals()
+        });
+        assert!(by_battery.is_laptop);
+        assert_eq!(by_battery.device_name, "Windows laptop");
+        assert_eq!(by_battery.mobility_label(), "Windows laptop");
+        assert_eq!(
+            by_battery.battery_label().as_deref(),
+            Some("Battery 80% · on battery")
+        );
+        assert!(
+            by_battery
+                .evidence
+                .iter()
+                .any(|e| e.contains("Battery 80%")),
+            "{:?}",
+            by_battery.evidence
+        );
+
+        let plugged = detect_from(&Signals {
+            chassis_type: Some(9),
+            battery_percent: Some(97),
+            battery_external_power: Some(true),
+            ..windows_signals()
+        });
+        assert_eq!(
+            plugged.battery_label().as_deref(),
+            Some("Battery 97% · plugged in")
+        );
+    }
+
+    #[test]
+    fn windows_handheld_uses_smbios_chassis_or_name_and_keeps_its_own_wording() {
+        let by_chassis = detect_from(&Signals {
+            chassis_type: Some(11),
+            ..windows_signals()
+        });
+        assert!(by_chassis.is_handheld && !by_chassis.is_laptop);
+        assert!(by_chassis.handheld_ui_default());
+        assert_eq!(by_chassis.device_name, "Windows handheld");
+        assert_eq!(by_chassis.mobility_label(), "Windows handheld detected");
+
+        let by_name = detect_from(&Signals {
+            dmi_vendor: "ASUSTeK".into(),
+            dmi_product: "ROG Ally RC71L".into(),
+            ..windows_signals()
+        });
+        assert!(by_name.is_handheld);
+        assert_eq!(by_name.device_name, "ASUSTeK ROG Ally RC71L");
+    }
+
+    #[test]
+    fn linux_laptop_needs_no_chassis_when_a_battery_reports() {
+        let p = detect_from(&Signals {
+            os_release: arch_os(),
+            battery_percent: Some(55),
+            battery_external_power: Some(false),
+            ..Default::default()
+        });
+        assert!(p.is_laptop && !p.is_handheld);
+        assert_eq!(p.device_name, "Linux laptop");
+        assert_eq!(p.mobility_label(), "Linux laptop");
+        assert_eq!(
+            p.battery_label().as_deref(),
+            Some("Battery 55% · on battery")
+        );
+        assert!(p
+            .evidence
+            .iter()
+            .any(|e| e.contains("SMBIOS") || e.contains("Battery")));
+    }
+
+    fn smbios_struct(kind: u8, formatted: &[u8], strings: &[&str]) -> Vec<u8> {
+        let mut s = vec![kind, (4 + formatted.len()) as u8, 0, 0];
+        s.extend_from_slice(formatted);
+        for t in strings {
+            s.extend_from_slice(t.as_bytes());
+            s.push(0);
+        }
+        // The string set ends with an empty string: two NULs after the last
+        // string, or two NULs after the formatted area when there are none.
+        s.push(0);
+        if strings.is_empty() {
+            s.push(0);
+        }
+        s
+    }
+
+    #[test]
+    fn parse_smbios_reads_system_board_and_enclosure() {
+        let mut table = Vec::new();
+        // Type 1 (System): byte 4 = manufacturer index, byte 5 = product index.
+        table.extend(smbios_struct(1, &[1, 2, 0, 0, 0, 0], &["LENOVO", "21CB"]));
+        // Type 2 (Baseboard): byte 5 = board product index.
+        table.extend(smbios_struct(2, &[0, 1, 0, 0, 0, 0], &["LNVNB161216"]));
+        // Type 3 (Enclosure): byte 5 = chassis type; bit 7 is the lock flag.
+        table.extend(smbios_struct(3, &[0, 0x8A, 0, 0, 0, 0], &[]));
+        // End-of-table marker.
+        table.extend([127, 4, 0, 0, 0, 0]);
+        let mut raw = vec![0, 3, 2, 0];
+        raw.extend((table.len() as u32).to_le_bytes());
+        raw.extend(table);
+
+        let info = parse_smbios(&raw);
+        assert_eq!(info.vendor, "LENOVO");
+        assert_eq!(info.product, "21CB");
+        assert_eq!(info.board, "LNVNB161216");
+        assert_eq!(info.chassis_type, Some(10));
+
+        // Empty and cut-off input returns what could be read, never panics.
+        assert_eq!(parse_smbios(&[]), SmbiosInfo::default());
+        assert_eq!(parse_smbios(&raw[..10]).vendor, "");
     }
 }

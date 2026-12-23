@@ -6141,6 +6141,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// The #77 repro from the issue thread: 48 bytes overwritten at the start
+    /// of the Auto slot's zstd frame (file offset 304 = frame start 292 + 12)
+    /// made the game copy zstd's error code as a length and crash at boot. The
+    /// pre-Play guard must move that Auto to backups unchanged and report it.
+    #[test]
+    fn the_reported_auto_frame_corruption_is_quarantined_before_play() {
+        let root = temp("auto-frame-flip");
+        let save = root.join("save");
+        let auto = account_dir(&save).join("000/Auto");
+        let payload: Vec<u8> = (0..96 * 1024).map(|i| ((i / 7) % 251) as u8).collect();
+        let frame = zstd::bulk::compress(&payload, 3).unwrap();
+        let mut raw = slot_with_frame(&payload, frame);
+        let parsed = crate::savefile::Slot::from_bytes(&auto, raw.clone()).unwrap();
+        assert!(parsed.verify().is_empty(), "{:?}", parsed.verify());
+        assert!(parsed.native_check().is_ok(), "the intact autosave passes");
+
+        // The container header is 0x124 bytes, so this is byte 304 of the file.
+        let at = 0x124 + 12;
+        for b in &mut raw[at..at + 48] {
+            *b ^= 0x5A;
+        }
+        write_bytes(&auto, &raw);
+
+        let slots = check_and_quarantine_slots(&save, "127").unwrap();
+        let found = slots
+            .iter()
+            .find(|v| v.file == "Auto")
+            .expect("the damaged autosave is reported");
+        assert!(!found.ok, "the damaged Auto is not accepted");
+        assert!(!auto.exists(), "the game must not open it again");
+        assert_eq!(
+            std::fs::read(save.join(found.kept.as_deref().unwrap())).unwrap(),
+            raw,
+            "the damaged bytes are kept unchanged in backups"
+        );
+        assert_eq!(slots.iter().filter(|v| !v.ok).count(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn a_damaged_frame_length_is_rejected_before_play() {
         let root = temp("frame-length-autosave");

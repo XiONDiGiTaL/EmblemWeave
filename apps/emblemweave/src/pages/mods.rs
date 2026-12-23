@@ -3527,175 +3527,187 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let update = updates.iter().find(|(u, _, _)| u.path == m.path);
             let updating = app.mods_ui.updating(m);
             let removing = app.mods_ui.removing(m);
-            ui.horizontal(|ui| {
-                let mut on = m.enabled;
-                // The running game holds a switched-on code mod's library: its folder cannot be renamed or
-                // moved. One switched on now would only load when the game starts again.
-                let held = running && m.has_code;
-                // Trinity Core is the bundled runtime component: switching it off
-                // would break every mod that uses its bridge, so it is not an
-                // ordinary removable mod.
-                let runtime = m.kind == mods::Kind::Runtime;
-                let toggled = ui
-                    .add_enabled_ui(!updating && !removing && !held && !runtime, |ui| widgets::toggle(ui, &p, &mut on))
-                    .inner
-                    .on_disabled_hover_text(if updating {
-                        "Wait for the update to finish"
-                    } else if removing {
-                        "It is being moved to mods-removed"
-                    } else if runtime {
-                        "Trinity Core ships with EmblemWeave and stays loaded for the code mods that use it"
-                    } else if m.enabled {
-                        "Close the game first: it holds this code mod's library"
-                    } else {
-                        "Close the game first: code mods load when the game starts"
-                    })
-                    .changed();
-                if toggled && !updating && !removing && !held && !runtime {
-                    match mods::set_enabled(m, on) {
-                        Ok(_) => app.mods_ui.invalidate_scan(),
-                        Err(e) => messages.push((e, Tone::Bad)),
-                    }
-                }
-                ui.vertical(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let title = title_label(
-                            ui,
-                            RichText::new(&m.info.title)
-                                .font(theme::semibold(14.0))
-                                .color(if m.enabled { p.ink } else { p.muted }),
-                        );
-                        // A capture run can put the pointer on this title, so
-                        // its card is drawn in a screenshot without a mouse.
-                        if !app.capture_entered
-                            && app
-                                .capture_hover
-                                .as_deref()
-                                .is_some_and(|want| want.eq_ignore_ascii_case(m.info.title.trim()))
-                        {
-                            app.capture_pointer = Some(title.rect.center());
-                        }
-                        // Trinity Core is bundled; every other card is the
-                        // GameBanana page this install came from, which the
-                        // install recorded, so the panel opens without waiting
-                        // for a page read.
-                        let card = if m.is_trinity_core() {
-                            Some((0u64, None))
+            // The running game holds a switched-on code mod's library: its folder cannot be renamed or
+            // moved. One switched on now would only load when the game starts again.
+            let held = running && m.has_code;
+            // Trinity Core is the bundled runtime component: switching it off
+            // would break every mod that uses its bridge, so it is not an
+            // ordinary removable mod.
+            let runtime = m.kind == mods::Kind::Runtime;
+            // A remove click is handled after both columns are drawn: the
+            // right column must not borrow the launcher state while the left
+            // column still uses it.
+            let mut remove_now = false;
+            // The action column is laid out first; the text column is limited
+            // to what is left of the row, so long compatibility notes wrap
+            // beside the buttons instead of running under them.
+            egui::Sides::new().shrink_left().wrap().show(
+                ui,
+                |ui| {
+                    ui.horizontal_top(|ui| {
+                    let mut on = m.enabled;
+                    let toggled = ui
+                        .add_enabled_ui(!updating && !removing && !held && !runtime, |ui| widgets::toggle(ui, &p, &mut on))
+                        .inner
+                        .on_disabled_hover_text(if updating {
+                            "Wait for the update to finish"
+                        } else if removing {
+                            "It is being moved to mods-removed"
+                        } else if runtime {
+                            "Trinity Core ships with EmblemWeave and stays loaded for the code mods that use it"
+                        } else if m.enabled {
+                            "Close the game first: it holds this code mod's library"
                         } else {
-                            m.info.gamebanana_id.map(|id| (id, Some(installed_seed(m, id))))
-                        };
-                        if let Some((id, seed)) = card {
-                            if title.hovered() || title.has_focus() {
-                                aim_card(app, id, title.rect, title.id, seed, None);
+                            "Close the game first: code mods load when the game starts"
+                        })
+                        .changed();
+                    if toggled && !updating && !removing && !held && !runtime {
+                        match mods::set_enabled(m, on) {
+                            Ok(_) => app.mods_ui.invalidate_scan(),
+                            Err(e) => messages.push((e, Tone::Bad)),
+                        }
+                    }
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let title = title_label(
+                                ui,
+                                RichText::new(&m.info.title)
+                                    .font(theme::semibold(14.0))
+                                    .color(if m.enabled { p.ink } else { p.muted }),
+                            );
+                            // A capture run can put the pointer on this title, so
+                            // its card is drawn in a screenshot without a mouse.
+                            if !app.capture_entered
+                                && app
+                                    .capture_hover
+                                    .as_deref()
+                                    .is_some_and(|want| want.eq_ignore_ascii_case(m.info.title.trim()))
+                            {
+                                app.capture_pointer = Some(title.rect.center());
+                            }
+                            // Trinity Core is bundled; every other card is the
+                            // GameBanana page this install came from, which the
+                            // install recorded, so the panel opens without waiting
+                            // for a page read.
+                            let card = if m.is_trinity_core() {
+                                Some((0u64, None))
+                            } else {
+                                m.info.gamebanana_id.map(|id| (id, Some(installed_seed(m, id))))
+                            };
+                            if let Some((id, seed)) = card {
+                                if title.hovered() || title.has_focus() {
+                                    aim_card(app, id, title.rect, title.id, seed, None);
+                                }
+                            }
+                            if let Some((_, g, f)) = update {
+                                widgets::pill(ui, &p, &update_label(m, g, f), Tone::Accent).on_hover_text(format!("{}\n{}", f.name, file_meta(f)));
+                            }
+                        });
+                        let mut bits = vec![
+                            format!("{} files", m.files),
+                            if m.enabled { "enabled".into() } else { "disabled".into() },
+                        ];
+                        if !m.info.author.is_empty() {
+                            bits.push(format!("by {}", m.info.author));
+                        }
+                        if !m.info.version.is_empty() {
+                            bits.push(m.info.version.clone());
+                        }
+                        if !m.info.variant.is_empty() {
+                            bits.push(m.info.variant.clone());
+                        }
+                        if m.info.gamebanana_id.is_some() && m.installed_at > 0 {
+                            bits.push(format!("installed {}", day(m.installed_at)));
+                        }
+                        if m.info.no_updates && m.info.gamebanana_id.is_some() {
+                            bits.push("updates not checked".into());
+                        }
+                        // Trinity's answer, not the page's own guess: the class and
+                        // the reason each part gives. A missing tool is said out
+                        // loud rather than replaced by a second opinion.
+                        let build = host_build(&mut app.mods_ui);
+                        let compat = compat_line(&mut app.mods_ui, &m.path, build.as_deref());
+                        match &compat {
+                            CompatLine::Pending => bits.push("Trinity: checking…".into()),
+                            CompatLine::Failed(e) => bits.push(format!("Trinity: unavailable ({e})")),
+                            CompatLine::Ready(info) => {
+                                let CompatReady {
+                                    label,
+                                    state,
+                                    source,
+                                    host,
+                                    selected,
+                                    ..
+                                } = &**info;
+                                let on = if host.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" on {host}")
+                                };
+                                let mut line = format!(
+                                    "Trinity: {state} ({label}){on} (from the {source})"
+                                );
+                                if !selected.is_empty() {
+                                    line.push_str(&format!("  ·  {selected}"));
+                                }
+                                bits.push(line);
                             }
                         }
-                        if let Some((_, g, f)) = update {
-                            widgets::pill(ui, &p, &update_label(m, g, f), Tone::Accent).on_hover_text(format!("{}\n{}", f.name, file_meta(f)));
+                        if let Some((_, report)) = &app.mods_ui.runtime {
+                            if let Some(row) = report.mods.iter().find(|row| row.folder == m.name) {
+                                bits.push(format!("last run: {}", row.state().phrase()));
+                            }
                         }
-                    });
-                    let mut bits = vec![
-                        format!("{} files", m.files),
-                        if m.enabled { "enabled".into() } else { "disabled".into() },
-                    ];
-                    if !m.info.author.is_empty() {
-                        bits.push(format!("by {}", m.info.author));
-                    }
-                    if !m.info.version.is_empty() {
-                        bits.push(m.info.version.clone());
-                    }
-                    if !m.info.variant.is_empty() {
-                        bits.push(m.info.variant.clone());
-                    }
-                    if m.info.gamebanana_id.is_some() && m.installed_at > 0 {
-                        bits.push(format!("installed {}", day(m.installed_at)));
-                    }
-                    if m.info.no_updates && m.info.gamebanana_id.is_some() {
-                        bits.push("updates not checked".into());
-                    }
-                    // Trinity's answer, not the page's own guess: the class and
-                    // the reason each part gives. A missing tool is said out
-                    // loud rather than replaced by a second opinion.
-                    let build = host_build(&mut app.mods_ui);
-                    let compat = compat_line(&mut app.mods_ui, &m.path, build.as_deref());
-                    match &compat {
-                        CompatLine::Pending => bits.push("Trinity: checking…".into()),
-                        CompatLine::Failed(e) => bits.push(format!("Trinity: unavailable ({e})")),
-                        CompatLine::Ready(info) => {
+                        // A code mod whose hook sites the built game lacks still needs
+                        // a build: that is a build fact, not a compatibility class.
+                        let missing = missing_code
+                            .iter()
+                            .find(|(name, _)| name == &m.name)
+                            .map(|(_, n)| *n);
+                        if let Some(n) = missing {
+                            bits.push(format!(
+                                "needs Build the game ({n} hook site{})",
+                                if n == 1 { "" } else { "s" }
+                            ));
+                        }
+                        if m.has_code && !m.is_trinity_core() && m.api == mods::Api::Trinity {
+                            bits.push("Trinity / NXP".into());
+                        }
+                        ui.label(RichText::new(bits.join("  ·  ")).size(12.5).color(p.muted));
+                        if let CompatLine::Ready(info) = &compat {
                             let CompatReady {
-                                label,
-                                state,
-                                source,
-                                host,
-                                selected,
+                                reasons,
+                                unsupported,
+                                dependencies,
+                                capabilities,
+                                portability,
+                                binary_notes,
                                 ..
                             } = &**info;
-                            let on = if host.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" on {host}")
-                            };
-                            let mut line = format!(
-                                "Trinity: {state} ({label}){on} (from the {source})"
-                            );
-                            if !selected.is_empty() {
-                                line.push_str(&format!("  ·  {selected}"));
+                            let mut why: Vec<String> = reasons.clone();
+                            if !dependencies.is_empty() {
+                                why.push(format!("dependencies: {}", dependencies.join(", ")));
                             }
-                            bits.push(line);
+                            if !capabilities.is_empty() {
+                                why.push(format!("declared capabilities: {}", capabilities.join(", ")));
+                            }
+                            for line in portability {
+                                why.push(line.clone());
+                            }
+                            for line in binary_notes {
+                                why.push(line.clone());
+                            }
+                            for u in unsupported {
+                                why.push(format!("not usable: {u}"));
+                            }
+                            if !why.is_empty() {
+                                ui.label(RichText::new(why.join("  ·  ")).size(11.5).color(p.muted));
+                            }
                         }
-                    }
-                    if let Some((_, report)) = &app.mods_ui.runtime {
-                        if let Some(row) = report.mods.iter().find(|row| row.folder == m.name) {
-                            bits.push(format!("last run: {}", row.state().phrase()));
-                        }
-                    }
-                    // A code mod whose hook sites the built game lacks still needs
-                    // a build: that is a build fact, not a compatibility class.
-                    let missing = missing_code
-                        .iter()
-                        .find(|(name, _)| name == &m.name)
-                        .map(|(_, n)| *n);
-                    if let Some(n) = missing {
-                        bits.push(format!(
-                            "needs Build the game ({n} hook site{})",
-                            if n == 1 { "" } else { "s" }
-                        ));
-                    }
-                    if m.has_code && !m.is_trinity_core() && m.api == mods::Api::Trinity {
-                        bits.push("Trinity / NXP".into());
-                    }
-                    ui.label(RichText::new(bits.join("  ·  ")).size(12.5).color(p.muted));
-                    if let CompatLine::Ready(info) = &compat {
-                        let CompatReady {
-                            reasons,
-                            unsupported,
-                            dependencies,
-                            capabilities,
-                            portability,
-                            binary_notes,
-                            ..
-                        } = &**info;
-                        let mut why: Vec<String> = reasons.clone();
-                        if !dependencies.is_empty() {
-                            why.push(format!("dependencies: {}", dependencies.join(", ")));
-                        }
-                        if !capabilities.is_empty() {
-                            why.push(format!("declared capabilities: {}", capabilities.join(", ")));
-                        }
-                        for line in portability {
-                            why.push(line.clone());
-                        }
-                        for line in binary_notes {
-                            why.push(line.clone());
-                        }
-                        for u in unsupported {
-                            why.push(format!("not usable: {u}"));
-                        }
-                        if !why.is_empty() {
-                            ui.label(RichText::new(why.join("  ·  ")).size(11.5).color(p.muted));
-                        }
-                    }
+                    });
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                },
+                |ui| {
                     // A switched-off code mod is not loaded, so it can go while the game runs.
                     let locked = (held && m.enabled) || runtime;
                     let can_remove = !updating && !removing && !locked;
@@ -3715,10 +3727,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     )
                     .clicked()
                     {
-                        // A held folder is retried for a moment: never on the UI thread.
-                        let gone = m.clone();
-                        let slot = spawn(move || mods::remove(&gone));
-                        app.mods_ui.removing.push((m.name.clone(), m.info.title.clone(), slot));
+                        remove_now = true;
                     }
                     if widgets::button(ui, &p, "Folder", true).clicked() {
                         let _ = crate::platform::open_path(&m.path);
@@ -3757,8 +3766,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             do_update = Some((m.clone(), g.clone(), f.clone()));
                         }
                     }
-                });
-            });
+                },
+            );
+            if remove_now {
+                // A held folder is retried for a moment: never on the UI thread.
+                let gone = m.clone();
+                let slot = spawn(move || mods::remove(&gone));
+                app.mods_ui
+                    .removing
+                    .push((m.name.clone(), m.info.title.clone(), slot));
+            }
             ui.add_space(4.0);
         }
         if let Some((m, g, f)) = do_update {
