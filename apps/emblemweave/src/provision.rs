@@ -58,7 +58,7 @@ pub const SHADER_PACKAGES: &[Package] = &[
     },
     Package {
         name: "zstandard",
-        version: "0.26.0",
+        version: "0.25.0",
     },
     Package {
         name: "zbic",
@@ -82,7 +82,7 @@ pub const PLAYER_PACKAGES: &[Package] = &[
     },
     Package {
         name: "zstandard",
-        version: "0.26.0",
+        version: "0.25.0",
     },
 ];
 

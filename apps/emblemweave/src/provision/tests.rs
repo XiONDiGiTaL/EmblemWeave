@@ -110,7 +110,7 @@ fn write_bundled_wheels(engine_root: &Path, player: bool, zbic_version: &str) ->
         make_wheel(
             &wheels,
             "zstandard",
-            "0.26.0",
+            "0.25.0",
             &[("zstandard/__init__.py", EMPTY_MODULE)],
         );
         make_wheel(

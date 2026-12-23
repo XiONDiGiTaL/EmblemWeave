@@ -4,8 +4,8 @@ One file per release, newest first. Each file is what the release notes said, wo
 description of the current state instead of a wall of history.
 
 **0.1.47** is the current stable public release (2026-12-14), for Windows and native Linux. The Linux x86-64
-**0.1.48-beta.2** prerelease is in development and is not published yet; the Linux x86-64
-**0.1.48-beta.1** prerelease (2026-12-19) is published separately on GitHub and is not a stable release. The 0.1.47 entry covers build
+**0.1.48-beta.2** prerelease is in development and is not published yet. The Linux x86-64 **0.1.48-beta.1**
+prerelease (2026-12-19) is published separately on GitHub and is not a stable release. The 0.1.47 entry covers build
 output and caches in `{data}`, the hook-site marker fix that ends 0.1.46's repeated rebuild prompt for code mods, the
 mod-facing interface work, and the native Linux package it is published with; the 0.1.46 entry covers
 RecompLauncher-managed storage, NASM detection, the readable search-path diagnostic and the archive-only

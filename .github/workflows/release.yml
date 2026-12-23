@@ -347,8 +347,11 @@ jobs:
             echo "linux_ready=false" >> "$GITHUB_OUTPUT"
             echo "The release stays a draft until these files are attached:$missing"
             echo "Add them from the machine that built the native engine and the AppImage:"
-            echo "  python tools/publish_linux_native.py --tag ${tag} --archive <$archive> --manifest <$manifest>"
-            echo "  gh release upload ${tag} <$appimage> <$zsync>"
+            echo "  python tools/package_linux.py --native --version ${VERSION} --launcher <EmblemWeave> --engine engine/fefw-recomp --out-dir dist"
+            echo "  python tools/package_appimage.py --stage dist/EmblemWeave-v${VERSION}-linux-x64 --version ${VERSION} --runtime-libs <dir> --manifest dist/$manifest --out-dir dist"
+            echo "  python tools/publish_linux_native.py --tag ${tag} --archive dist/$archive --manifest dist/$manifest"
+            echo "  gh release upload ${tag} dist/$appimage dist/$zsync dist/$manifest --clobber"
+            echo "The AppImage step adds the appimage entry to the manifest; upload the updated manifest with it."
             echo "Then re-run this job. It publishes the draft once every file passes the manifest check."
           else
             echo "linux_ready=true" >> "$GITHUB_OUTPUT"

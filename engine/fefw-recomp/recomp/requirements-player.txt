@@ -7,4 +7,4 @@
 capstone==5.0.9       # instruction decode for the tier-2 lifter and for corpus shape names
 lz4==4.4.5            # NSO segment decompression (nxrecomp/nso.py)
 zbic==1.0.1.post1     # ZBIC-compressed NSOs (tools/nso: the console's main of some Switch 2 games); the launcher also pins this wheel's SHA-256; https://github.com/kinnay/zbic, GPLv2
-zstandard==0.26.0     # *.zst archives in the romfs (tools/shaders/ampere/extract_corpus.py)
+zstandard==0.25.0     # *.zst archives in the romfs (tools/shaders/ampere/extract_corpus.py)

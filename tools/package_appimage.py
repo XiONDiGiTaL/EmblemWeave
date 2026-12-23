@@ -12,10 +12,11 @@ mount path is used for data. Every link is relative, and the AppImage bundles th
 libraries and the engine's AV1 decoder `libdav1d.so.7` beside the host's graphics, C++ and audio drivers.
 
   python3 tools/package_linux.py --native --stage-only \\
-      --version 0.1.48-beta.1 --launcher target/release/EmblemWeave \\
+      --version 0.1.48-beta.2 --launcher target/release/EmblemWeave \\
       --engine engine/fefw-recomp --lifter-wheels /path/to/wheels --out-dir target/pkg-linux
-  python3 tools/package_appimage.py --stage target/pkg-linux/EmblemWeave-v0.1.48-beta.1-linux-x64 \\
-      --version 0.1.48-beta.1 --out-dir target/pkg-linux
+  python3 tools/package_appimage.py --stage target/pkg-linux/EmblemWeave-v0.1.48-beta.2-linux-x64 \\
+      --version 0.1.48-beta.2 --runtime-libs target/linux-runtime-libs \\
+      --manifest target/pkg-linux/release-manifest-linux.json --out-dir target/pkg-linux
 
 `appimagetool` and the type-2 runtime come from the official AppImage continuous releases. Their
 SHA-256 digests are pinned below and checked before either file runs. Pass `--appimagetool` and
