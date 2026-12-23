@@ -1200,7 +1200,7 @@ fn linux_battery() -> (Option<u8>, Option<bool>) {
         return (None, None);
     };
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy();
+        let name = entry.file_name().to_string_lossy().into_owned();
         if !is_system_battery(&name) {
             continue;
         }

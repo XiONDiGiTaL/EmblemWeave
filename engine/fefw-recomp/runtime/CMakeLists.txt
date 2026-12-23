@@ -326,7 +326,7 @@ if(NXRT_BUILD_TESTS)
     # groups drop out with them, because the group list below is read from the sources that are compiled.
     if(NOT WIN32)
         set(_nxrt_windows_only_test_sources
-            test_crash.cpp test_kernel_sync.cpp test_kernel_threads.cpp test_movie_vdec.cpp test_svc_fs_romfs.cpp
+            test_crash.cpp test_kernel_sync.cpp test_kernel_threads.cpp test_svc_fs_romfs.cpp
             test_svc_fs_volume.cpp test_svc_info.cpp test_tt_core.cpp test_watchdog.cpp
             # Windows scheduler semantics with no portable meaning: affinity masks, priority boost, per-thread times.
             test_kernel_busy_mutex.cpp test_kernel_starvation.cpp
@@ -392,6 +392,14 @@ if(NXRT_BUILD_TESTS)
         NXRT_TEST_NOTICE_MOD_PATH="$<TARGET_FILE:nxrt_test_notice_mod>"
         NXRT_TEST_EMBLEMWEAVE_MOD_PATH="$<TARGET_FILE:nxrt_test_emblemweave_mod>")
     target_compile_definitions(nxrt_tests PRIVATE NXRT_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    # test_movie_vdec.cpp runs wherever dav1d is part of the build: the vendored dav1d on Windows, the system libdav1d
+    # on POSIX (NXRT_DAV1D=ON, the game build's configuration). A build without dav1d compiles one skipped case instead.
+    if(NXRT_DAV1D)
+        target_compile_definitions(nxrt_tests PRIVATE NXRT_TEST_HAVE_DAV1D=1)
+        if(NOT WIN32 AND NXRT_DAV1D_INCLUDE_DIR)
+            target_include_directories(nxrt_tests SYSTEM PRIVATE "${NXRT_DAV1D_INCLUDE_DIR}")
+        endif()
+    endif()
     # The NXFormat conformance fixtures are shared with EmblemWeave's Rust reader; keep one copy, not two.
     set(NXRT_EW_NX_FIXTURES "${CMAKE_CURRENT_SOURCE_DIR}/../../../crates/ew-format/tests/nx-fixtures")
     if(EXISTS "${NXRT_EW_NX_FIXTURES}/minimal_valid.nx")

@@ -105,4 +105,131 @@ NXTEST(import_freeze_covers_high_heap_pages_with_and_without_table) {
     nxrt::config_set("memory", "freeze_table", "1");
 }
 
+NXTEST(region_create_refuses_outside_ranges_and_wraparound) {
+    const uint64_t base = setup_high_heap();
+    REQUIRE(base != 0);
+    const uint64_t reserved = mem::heap_reserved();
+    CHECK(ww::region_create(0, kPg, "zero page") == nullptr);
+    CHECK(ww::region_create(base, 0, "empty") == nullptr);
+    CHECK(ww::region_create(mem::kHeapBase - kPg, kPg, "below the heap") == nullptr);
+    CHECK(ww::region_create(mem::kHeapBase + reserved, kPg, "past the heap") == nullptr);
+    CHECK(ww::region_create(mem::kHeapBase + reserved - kPg, 2 * kPg, "crosses the heap end") == nullptr);
+    // Ranges whose size wraps addr + size (and the old addr + size + kPage - 1) must be refused, not rounded into a
+    // region that starts at a huge page-aligned address.
+    CHECK(ww::region_create(UINT64_MAX - 10, 64, "wraps at the top") == nullptr);
+    CHECK(ww::region_create(UINT64_MAX - kPg + 1, kPg, "wraps at a page end") == nullptr);
+    CHECK(ww::region_create(UINT64_MAX - 2 * kPg + 1, 2 * kPg, "wraps while rounding") == nullptr);
+    ww::Region* rounded = ww::region_create(base + 1, kPg, "unaligned start");
+    REQUIRE(rounded != nullptr);
+    CHECK_EQ(ww::region_base(rounded), base);
+    CHECK_EQ(ww::region_pages(rounded), 2ull);
+    ww::region_destroy(rounded);
+    ww::Region* tail = ww::region_create(mem::kHeapBase + reserved - 1, 1, "last heap byte");
+    REQUIRE(tail != nullptr);
+    CHECK_EQ(ww::region_base(tail), mem::kHeapBase + reserved - kPg);
+    CHECK_EQ(ww::region_pages(tail), 1ull);
+    ww::region_destroy(tail);
+    mem::shutdown();
+}
+
+NXTEST(page_query_maps_each_protection_transition_to_one_page_protect_value) {
+    const uint64_t base = setup_high_heap();
+    REQUIRE(base != 0);
+    using nxrt::platform::PageProtect;
+    using nxrt::platform::PageState;
+    auto query = [](uint64_t addr, PageState& state, PageProtect& protect, uint64_t& region_base, uint64_t& region_size) {
+        state = PageState::Free;
+        protect = PageProtect::NoAccess;
+        region_base = region_size = 0;
+        return nxrt::platform::page_query(addr, &state, &protect, &region_base, &region_size);
+    };
+    PageState state;
+    PageProtect protect;
+    uint64_t region_base = 0, region_size = 0;
+    REQUIRE(query(base, state, protect, region_base, region_size));
+    CHECK(state == PageState::Commit);
+    CHECK(protect == PageProtect::ReadWrite);
+    CHECK(region_base <= base && base < region_base + region_size);
+    REQUIRE(mem::protect(base, kPg, mem::Prot::R));
+    REQUIRE(query(base, state, protect, region_base, region_size));
+    CHECK(protect == PageProtect::ReadOnly);
+    CHECK_EQ(prot_of(base), kProtRead);
+    REQUIRE(mem::protect(base, kPg, mem::Prot::RX));
+    REQUIRE(query(base, state, protect, region_base, region_size));
+    CHECK(protect == PageProtect::ExecuteRead);
+    CHECK_EQ(prot_of(base), kProtRead | 0x4u);
+    REQUIRE(nxrt::platform::protect(reinterpret_cast<void*>(base), kPg, nxrt::platform::PROT_EXEC));
+    REQUIRE(query(base, state, protect, region_base, region_size));
+    CHECK(protect == PageProtect::Execute);
+    CHECK_EQ(prot_of(base), 0x4u);
+    REQUIRE(nxrt::platform::protect(reinterpret_cast<void*>(base), kPg, nxrt::platform::PROT_READ | nxrt::platform::PROT_WRITE | nxrt::platform::PROT_EXEC));
+    REQUIRE(query(base, state, protect, region_base, region_size));
+    CHECK(protect == PageProtect::ExecuteReadWrite);
+    REQUIRE(mem::protect(base, kPg, mem::Prot::None));
+    REQUIRE(query(base, state, protect, region_base, region_size));
+    CHECK(protect == PageProtect::NoAccess);
+    CHECK_EQ(prot_of(base), 0u);
+    REQUIRE(mem::protect(base, kPg, mem::Prot::RW));
+    // Unmapped addresses report failure, and an unaligned address resolves to the mapping that holds its page.
+    CHECK(!query(0, state, protect, region_base, region_size));
+    CHECK(!query(UINT64_MAX - 1, state, protect, region_base, region_size));
+    CHECK(query(base + kPg / 2, state, protect, region_base, region_size));
+    CHECK(region_base <= base + kPg / 2 && base + kPg / 2 < region_base + region_size);
+    mem::shutdown();
+}
+
+NXTEST(arm_refuses_out_of_range_uncommitted_and_read_only_pages) {
+    const uint64_t base = setup_high_heap();
+    REQUIRE(base != 0);
+    ww::Region* r = ww::region_create(base, 4 * kPg, "arm bounds");
+    REQUIRE(r != nullptr);
+    CHECK(!ww::arm(nullptr, 0, 1));
+    CHECK(!ww::arm(r, 0, 0));
+    CHECK(!ww::arm(r, 0, 5));
+    CHECK(!ww::arm(r, 4, 1));
+    CHECK(!ww::arm(r, 3, 2));
+    // Pages that were never committed cannot be armed, and the failed arm leaves them untouched.
+    ww::Region* spare = ww::region_create(base + 4 * kPg, 2 * kPg, "uncommitted pages");
+    REQUIRE(spare != nullptr);
+    CHECK(!ww::arm(spare, 0, 1));
+    CHECK_EQ(prot_of(base + 4 * kPg), 0u);
+    CHECK(!ww::all_armed(spare, 0, 1));
+    ww::region_destroy(spare);
+    // A read-only heap page belongs to its caller, not to write-watch: arming it must fail rather than turn its
+    // write faults into write-watch faults.
+    REQUIRE(mem::protect(base, kPg, mem::Prot::R));
+    CHECK(!ww::arm(r, 0, 1));
+    CHECK_EQ(prot_of(base), kProtRead);
+    CHECK(!ww::all_armed(r, 0, 1));
+    REQUIRE(mem::protect(base, kPg, mem::Prot::RW));
+    // A valid sub-range arms only its own pages.
+    REQUIRE(ww::arm(r, 1, 2));
+    CHECK(ww::all_armed(r, 1, 2));
+    CHECK(!ww::all_armed(r, 0, 3));
+    CHECK_EQ(prot_of(base), kProtRead | kProtWrite);
+    CHECK_EQ(prot_of(base + kPg), kProtRead);
+    CHECK_EQ(prot_of(base + 2 * kPg), kProtRead);
+    CHECK_EQ(prot_of(base + 3 * kPg), kProtRead | kProtWrite);
+    ww::region_destroy(r);
+    CHECK_EQ(prot_of(base + kPg), kProtRead | kProtWrite);
+    CHECK_EQ(prot_of(base + 2 * kPg), kProtRead | kProtWrite);
+    mem::shutdown();
+}
+
+NXTEST(late_write_retry_accepts_only_writable_heap_pages) {
+    const uint64_t base = setup_high_heap();
+    REQUIRE(base != 0);
+    CHECK(!ww::late_write_retry_for_test(0));
+    CHECK(!ww::late_write_retry_for_test(mem::kHeapBase - 1));
+    CHECK(!ww::late_write_retry_for_test(mem::kHeapBase + mem::heap_reserved()));
+    CHECK(!ww::late_write_retry_for_test(UINT64_MAX));
+    CHECK(!ww::late_write_retry_for_test(base + 4 * kPg));   // inside the heap but not committed
+    CHECK(ww::late_write_retry_for_test(base));               // committed read-write heap page
+    REQUIRE(mem::protect(base, kPg, mem::Prot::R));
+    CHECK(!ww::late_write_retry_for_test(base));
+    REQUIRE(mem::protect(base, kPg, mem::Prot::RW));
+    CHECK(ww::late_write_retry_for_test(base));
+    mem::shutdown();
+}
+
 #endif  // !_WIN32

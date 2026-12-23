@@ -11,7 +11,7 @@
 #
 # Usage:
 #   scripts/build_linux.sh [--build-dir DIR] [--build-type Release|Debug]
-#                         [--no-tests] [--clean] [--help]
+#                         [--tests|--no-tests] [--dav1d] [--clean] [--help]
 #
 # Environment:
 #   CC, CXX       compilers (default: clang/clang++, then gcc/g++)
@@ -32,13 +32,17 @@ build_type=${BUILD_TYPE:-Release}
 run_tests=1
 clean=0
 use_cache=1
+use_dav1d=0
 
 usage() {
     cat <<'EOF'
 Native Linux build of the portable nxrt runtime.
 
 Usage: scripts/build_linux.sh [--build-dir DIR] [--build-type Release|Debug]
-                              [--tests|--no-tests] [--clean] [--no-cache] [--help]
+                              [--tests|--no-tests] [--dav1d] [--clean] [--no-cache] [--help]
+
+  --dav1d   configure NXRT_DAV1D=ON against the system libdav1d (dav1d 1.x development package; the game build's
+            configuration). With --tests the media_vdec group then runs the AV1 decoder and player tests.
 
 Environment: CC, CXX, JOBS, BUILD_DIR, BUILD_TYPE, CCACHE_DIR
 EOF
@@ -50,6 +54,7 @@ while [ "$#" -gt 0 ]; do
         --build-type) build_type=${2:?--build-type needs a value}; shift 2 ;;
         --tests) run_tests=1; shift ;;
         --no-tests) run_tests=0; shift ;;
+        --dav1d) use_dav1d=1; shift ;;
         --clean) clean=1; shift ;;
         --no-cache) use_cache=0; shift ;;
         --help|-h) usage; exit 0 ;;
@@ -112,6 +117,7 @@ echo "compilers:  $CC / $CXX"
 echo "build type: $build_type"
 echo "jobs:       $JOBS"
 echo "tests:      $run_tests"
+echo "dav1d:      $use_dav1d"
 if [ -n "$cache_tool" ]; then echo "cache:      $cache_tool"; else echo "cache:      none (ccache or sccache on PATH)"; fi
 echo
 
@@ -123,7 +129,7 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
     -DNXRT_PLATFORM_ONLY=OFF \
     -DNXRT_BUILD_GFX=OFF \
     -DNXRT_BUILD_TESTS="$([ "$run_tests" -eq 1 ] && echo ON || echo OFF)" \
-    -DNXRT_DAV1D=OFF \
+    -DNXRT_DAV1D="$([ "$use_dav1d" -eq 1 ] && echo ON || echo OFF)" \
     -DNXRT_LIBVPX=OFF
 
 cmake --build "$build_dir" --target nxrt_linux_link_check -j "$JOBS"

@@ -10737,7 +10737,10 @@ mod tests {
             "a copy with the same bytes is left alone"
         );
         std::fs::remove_file(&dest).unwrap();
-        assert!(refresh_haptics_dll(&vendor, &dest), "a missing copy is written");
+        assert!(
+            refresh_haptics_dll(&vendor, &dest),
+            "a missing copy is written"
+        );
         assert_eq!(std::fs::read(&dest).unwrap(), b"new haptics backend");
         assert!(!refresh_haptics_dll(&d.path().join("absent.dll"), &dest));
     }

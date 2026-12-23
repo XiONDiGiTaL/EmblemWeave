@@ -689,8 +689,14 @@ Gauges g_gauges;
 
 Region* region_create(uint64_t addr, uint64_t size, const char* owner) {
     if (!size || !heap_exists()) return nullptr;
-    const uint64_t start = addr & ~(kPage - 1), end = (addr + size + kPage - 1) & ~(kPage - 1);
-    if (start < kHeapBase || end > kHeapBase + heap_reserved()) return nullptr;
+    const uint64_t start = addr & ~(kPage - 1);
+    const uint64_t heap_end = kHeapBase + heap_reserved();
+    if (start < kHeapBase || start >= heap_end) return nullptr;
+    // A range that wraps around 2^64 (or runs off the end of the guest heap) must be refused before any rounding:
+    // addr + size + kPage - 1 overflowed and wrapped end below the heap base for huge addresses.
+    if (size > heap_end - addr) return nullptr;
+    const uint64_t end = (addr + size + kPage - 1) & ~(kPage - 1);
+    if (end > heap_end) return nullptr;
     auto r = std::make_unique<Region>();
     r->owner = owner ? owner : "unspecified";
     r->base = start;

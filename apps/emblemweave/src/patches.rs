@@ -1411,7 +1411,10 @@ mod tests {
         assert!(!no_main.can_build(), "no main means no build ID to check");
         let msg = play_refusal(None, &no_main);
         assert!(msg.contains("the game must be rebuilt first"), "{msg}");
-        assert!(msg.contains("Press Build the game, then Play again"), "{msg}");
+        assert!(
+            msg.contains("Press Build the game, then Play again"),
+            "{msg}"
+        );
         assert!(msg.contains("no usable lifted main"), "{msg}");
         assert!(msg.contains("RuntimePatcher / reliance.pchtxt"), "{msg}");
 

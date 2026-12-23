@@ -64,7 +64,7 @@ NXTEST(movie_av1_config_rejects_a_truncated_sequence_header) {
     CHECK_EQ(movie_av1_config_offset(nullptr, 0), kMovieAv1ConfigInvalid);
 }
 
-#if __has_include(<dav1d/dav1d.h>)
+#if defined(NXRT_TEST_HAVE_DAV1D)
 #include <dav1d/dav1d.h>
 
 #include <algorithm>
@@ -81,6 +81,9 @@ NXTEST(movie_av1_config_rejects_a_truncated_sequence_header) {
 
 extern "C" void (*dav1d_nxrt_thread_hook)(int begin);
 
+#ifdef _WIN32
+// The vendored Windows dav1d calls this hook from each of its task threads. The system libdav1d linked on POSIX has no
+// such hook, so this test exists only on Windows; the frame handoff tests below run on both platforms.
 namespace {
 std::atomic<int> g_begins{0}, g_ends{0}, g_prio_ok{0};
 std::mutex g_mu;
@@ -123,6 +126,7 @@ NXTEST(dav1d_thread_hook_runs_on_each_task_thread) {
     CHECK_EQ(g_ends.load(), begun);                      // dav1d_close joins them: every end ran
     dav1d_nxrt_thread_hook = nullptr;
 }
+#endif  // _WIN32
 
 NXTEST(dav1d_without_hook_still_opens) {
     dav1d_nxrt_thread_hook = nullptr;
