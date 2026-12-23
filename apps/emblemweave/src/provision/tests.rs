@@ -222,13 +222,23 @@ fn base_probe_parser_rejects_old_and_incomplete_interpreters() {
         leading: Vec::new(),
         origin: "test".into(),
     };
+    // The version check runs before the platform check, so this linux probe fails on every host.
     let old = r#"EW_BASE {"version":"3.9.18","major":3,"minor":9,"executable":"/usr/bin/python3.9","platform":"linux","machine":"x86_64","caps":{"venv":"","ensurepip":"","ssl":""}}"#;
     let info = parse_base_output(old, "").unwrap();
     let why = validate_base(&info, &cmd).unwrap_err();
     assert!(why.contains("older than 3.10"), "{why}");
 
-    let incomplete = r#"EW_BASE {"version":"3.12.8","major":3,"minor":12,"executable":"C:\\tools\\python.exe","platform":"win32","machine":"AMD64","caps":{"venv":"","ensurepip":"ModuleNotFoundError: No module named 'ensurepip'","ssl":""}}"#;
-    let info = parse_base_output(incomplete, "").unwrap();
+    // validate_base checks the platform against the host first, so the probe uses the host's own platform and
+    // only ensurepip is missing; a fixed win32 probe failed on Linux CI before it reached the ensurepip check.
+    let (platform, executable, machine) = if cfg!(windows) {
+        ("win32", r"C:\\tools\\python.exe", "AMD64")
+    } else {
+        ("linux", "/usr/bin/python3.12", "x86_64")
+    };
+    let incomplete = format!(
+        r#"EW_BASE {{"version":"3.12.8","major":3,"minor":12,"executable":"{executable}","platform":"{platform}","machine":"{machine}","caps":{{"venv":"","ensurepip":"ModuleNotFoundError: No module named 'ensurepip'","ssl":""}}}}"#
+    );
+    let info = parse_base_output(&incomplete, "").unwrap();
     let why = validate_base(&info, &cmd).unwrap_err();
     assert!(why.contains("ensurepip"), "{why}");
 
