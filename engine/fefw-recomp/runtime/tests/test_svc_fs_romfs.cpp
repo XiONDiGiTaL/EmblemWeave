@@ -1232,10 +1232,10 @@ NXTEST(romfs_overlay_file_replaces_folder) {
     check_tree(img, {{"/a", false, pattern(5, 3)}, {"/c.bin", false, pattern(10, 2)}});
 }
 
-// The base tree is scanned from several threads at once: a wide tree with nested folders must give the same image as a single
-// thread does (every file, folder and byte in place, tables consistent).
-NXTEST(romfs_parallel_scan_wide_tree) {
-    TempTree t;
+namespace {
+
+// A wide tree with nested folders: 24 packages, each with 8 files, a subfolder and 4 files in the subfolder.
+std::vector<Item> wide_tree() {
     std::vector<Item> items;
     for (int d = 0; d < 24; d++) {
         char dir[32];
@@ -1255,13 +1255,33 @@ NXTEST(romfs_parallel_scan_wide_tree) {
             items.push_back({path, false, pattern(static_cast<size_t>(100 + (d * 11 + f * 23) % 500), static_cast<uint32_t>(500 + d * 8 + f))});
         }
     }
+    return items;
+}
+
+}  // namespace
+
+// The base tree is scanned from several threads at once: a wide tree with nested folders must give the same image as a single
+// thread does (every file, folder and byte in place, tables consistent, the same bytes in both). [fs] romfs_threads fixes the
+// worker count, so the 1-worker and 8-worker images are compared on any machine.
+NXTEST(romfs_parallel_scan_wide_tree) {
+    TempTree t;
+    const std::vector<Item> items = wide_tree();
     write_host(t.root, items);
-    RomfsImage img;
-    REQUIRE(build_from(t.root, img));
-    CHECK(img.built());
-    CHECK_EQ(img.stats().files, 24u * 12u);
-    CHECK_EQ(img.stats().dirs, 1u + 24u * 2u);
-    check_tree(img, items);
+    RomfsImage serial, pooled;
+    std::string err;
+    nxrt::config_clear();
+    nxrt::config_set("fs", "romfs_threads", "1");
+    REQUIRE(serial.build(utf8(t.root), &err));
+    nxrt::config_set("fs", "romfs_threads", "8");
+    REQUIRE(pooled.build(utf8(t.root), &err));
+    nxrt::config_clear();
+    for (RomfsImage* img : {&serial, &pooled}) {
+        CHECK(img->built());
+        CHECK_EQ(img->stats().files, 24u * 12u);
+        CHECK_EQ(img->stats().dirs, 1u + 24u * 2u);
+        check_tree(*img, items);
+    }
+    CHECK(read_all(serial) == read_all(pooled));   // the same image, tables included
 }
 
 // An entry the RomFS cannot describe, inside a folder away from the root, fails the scan with its message: the worker that meets
@@ -1284,4 +1304,39 @@ NXTEST(romfs_parallel_scan_reports_deep_error) {
     CHECK(!img.build(utf8(t.root), &err));
     CHECK(!img.built());
     CHECK(err.find("path too long") != std::string::npos);
+}
+
+// [fs] romfs_threads (NXRT_FS_ROMFS_THREADS) fixes the folder-list thread count: the startup line names it, the scan uses that many
+// threads on any volume and CPU, and the image is the same as the automatic one. Values over 64 are held to 64; 0 or unset is the
+// automatic count.
+NXTEST(romfs_thread_count_override) {
+    TempTree t;
+    write_host(t.root, {{"/a/one.bin", false, pattern(64, 1)}, {"/b/two.bin", false, pattern(32, 2)}});
+    std::vector<std::string> auto_log, one_log, eight_log, high_log;
+    auto build_with = [&](const char* threads, RomfsImage& img, std::vector<std::string>& lines) {
+        if (threads)
+            nxrt::config_set("fs", "romfs_threads", threads);
+        else
+            nxrt::config_clear();
+        std::string err;
+        LogCapture cap(lines);
+        CHECK_MSG(img.build(utf8(t.root), &err), err);
+    };
+    RomfsImage automatic, one, eight, high;
+    nxrt::config_clear();
+    build_with(nullptr, automatic, auto_log);
+    build_with("1", one, one_log);
+    build_with("8", eight, eight_log);
+    build_with("1000", high, high_log);
+    nxrt::config_clear();
+    CHECK(has_line(one_log, "on 1 thread(s)"));
+    CHECK(has_line(eight_log, "on 8 thread(s)"));
+    CHECK(has_line(high_log, "on 64 thread(s)"));
+    const std::vector<uint8_t> ref = read_all(automatic);
+    CHECK(!ref.empty());
+    CHECK(read_all(one) == ref);
+    CHECK(read_all(eight) == ref);
+    CHECK(read_all(high) == ref);
+    CHECK_EQ(one.stats().files, 2u);
+    CHECK_EQ(eight.stats().files, 2u);
 }

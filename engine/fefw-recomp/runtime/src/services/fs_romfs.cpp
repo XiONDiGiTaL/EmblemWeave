@@ -120,10 +120,11 @@ struct Node {
 
 std::string shown(const Node& n) { return n.path.empty() ? std::string("/") : n.path; }
 
-// Fills dir.kids with the immediate entries of the host folder dir.host, sorted by name (no descent). False with msg set at the
-// first entry that cannot be described. Every 256 entries the watchdog gets a progress heartbeat: a folder listing over a slow or
-// network disk is work in progress, not a frozen process (diag_progress).
-bool scan_children(Node& dir, std::string& msg) {
+// The folder-listing helper: lists one host folder. Fills dir.kids with the immediate entries of the host folder dir.host, sorted by
+// name (no descent). False with msg set at the first entry that cannot be described. Every 256 entries the watchdog gets a progress
+// heartbeat: a folder listing over a slow or network disk is work in progress, not a frozen process (diag_progress).
+// list_tree() below is the one caller, for the serial and the pooled traversal alike.
+bool list_folder(Node& dir, std::string& msg) {
     std::error_code ec;
     std::filesystem::directory_iterator it(fs_path(dir.host), ec);
     if (ec) {
@@ -183,21 +184,11 @@ bool scan_children(Node& dir, std::string& msg) {
     return true;
 }
 
-// Fills dir.kids from the host folder dir.host, recursively on this thread (overlays, and the base tree when no pool is used).
-// False with msg set at the first entry that cannot be described.
-bool scan(Node& dir, std::string& msg) {
-    if (!scan_children(dir, msg)) return false;
-    diag_progress();
-    for (Node& k : dir.kids) {
-        if (k.is_dir && !scan(k, msg)) return false;
-    }
-    return true;
-}
-
-// The base tree from several threads at once: every folder is listed on its own, so the tens of thousands of folder opens of a
-// full game dump overlap instead of adding up (on a drive with no seek penalty; see scan_workers). The tree is the one scan()
-// makes: same checks, same names, same byte order. The first error stops the scan and is reported. Nodes are stable while the
-// pool runs: a folder's kids are complete before pointers to its subfolders are handed out.
+// The folder tree on several threads at once: every folder is listed on its own, so the tens of thousands of folder opens of a
+// full game dump overlap instead of adding up (on a drive with no seek penalty; see scan_workers). The tree is the same whatever
+// the worker count: same checks, same names, same byte order. The first error stops the scan and is reported (with several
+// workers: the first one a worker meets). Nodes are stable while the pool runs: a folder's kids are complete before pointers to
+// its subfolders are handed out.
 class ScanPool {
 public:
     explicit ScanPool(unsigned workers) : workers_(workers ? workers : 1) {}
@@ -261,7 +252,7 @@ private:
             bool ok = false;
             // Nothing may leave this block: done() has to run for every folder taken, or the other workers wait for it forever.
             try {
-                ok = scan_children(*d, msg);
+                ok = list_folder(*d, msg);
                 if (ok) {
                     std::lock_guard<std::mutex> lk(mu_);
                     if (!failed_) {
@@ -290,9 +281,19 @@ private:
     std::string error_;
 };
 
-// Folder listings the base tree's scan runs at once. A disk that seeks (a hard disk, a network share) lists folders one after
-// another: overlapping them there only makes the head jump between folders (measured on a 252k-file dump on a hard disk: 74 s with
-// eight threads against 65 s with one). An SSD or NVMe drive, with no seek penalty, overlaps the waits and lists up to eight at once.
+// Lists the folder tree of root: root's entries and those of every folder below it, each with list_folder(). This is the one
+// traversal of the RomFS tree; the base tree and the overlays both come through here. workers > 1 lists folders on that many
+// threads; 1 (or 0) lists them on the calling thread alone, no other thread started, one folder after another in queue order.
+bool list_tree(Node& root, unsigned workers, std::string& msg) {
+    ScanPool pool(workers);
+    return pool.run(root, msg);
+}
+
+// Folder listings the tree scan runs at once. A disk that seeks (a hard disk, a network share) lists folders one after another:
+// overlapping them there only makes the head jump between folders (measured on a 252k-file dump on a hard disk: 74 s with eight
+// threads against 65 s with one). An SSD or NVMe drive, with no seek penalty, overlaps the waits and lists up to eight at once.
+// [fs] romfs_threads (NXRT_FS_ROMFS_THREADS) fixes the count instead: 1 to 64 threads on any volume and CPU, so tests compare the
+// 1-worker and 8-worker images on any machine; 0 or unset picks the count from the volume and the CPU cores (this function).
 #ifdef _WIN32
 // True when the volume that holds host_dir reports a seek penalty, or cannot be asked.
 bool host_seeks(const std::string& host_dir) {
@@ -314,6 +315,9 @@ bool host_seeks(const std::string& host_dir) {
 #endif
 
 unsigned scan_workers(const std::string& host_dir) {
+    constexpr unsigned kMaxWorkers = 64;
+    const int64_t forced = config_get_int("fs", "romfs_threads", 0);
+    if (forced > 0) return static_cast<unsigned>(std::min<int64_t>(forced, kMaxWorkers));
     unsigned n = std::thread::hardware_concurrency();
     if (n == 0) n = 1;
 #ifdef _WIN32
@@ -664,8 +668,7 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
     else {
         const unsigned workers = scan_workers(host_dir);
         NXLOG_I("fs", "RomFS: listing the folders of %s on %u thread(s)", host_dir.c_str(), workers);
-        ScanPool pool(workers);
-        scanned = pool.run(root, msg);
+        scanned = list_tree(root, workers, msg);
     }
     if (!scanned) {
         if (err) *err = msg;
@@ -696,7 +699,7 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
         ov.is_dir = true;
         ov.host = u8_of(oabs);
         std::string omsg;
-        if (!scan(ov, omsg)) {
+        if (!list_tree(ov, 1, omsg)) {
             NXLOG_W("fs", "romfs overlay '%s' left out: %s", o.path.c_str(), omsg.c_str());
             continue;
         }
