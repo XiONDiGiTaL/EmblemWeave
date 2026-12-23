@@ -215,6 +215,9 @@ struct CompatReady {
     summary: String,
     reasons: Vec<String>,
     unsupported: Vec<String>,
+    /// Selected `exefs` DLLs whose import table names `fefw_rt.dll`, which
+    /// this single-executable build does not ship. Their code cannot load.
+    runtime_dll: Vec<String>,
     /// Dependencies the package declares, when the report lists them.
     dependencies: Vec<String>,
     /// Capabilities the package declares, when the report lists them.
@@ -645,6 +648,11 @@ fn compat_line(ui: &mut Ui, path: &Path, build: Option<&str>) -> CompatLine {
                 .filter(|r| !r.is_empty())
                 .collect(),
             unsupported: report.unsupported.clone(),
+            runtime_dll: report
+                .unshipped_runtime_dlls()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
             dependencies: report.dependencies.clone(),
             capabilities: report.capabilities.clone(),
             selected: report.selected_artifact.clone(),
@@ -873,6 +881,43 @@ pub(crate) fn install_from_path(app: &mut App, path: PathBuf) {
 fn is_hook_file(path: &str) -> bool {
     let l = path.to_lowercase();
     l.ends_with(".sites") || l.ends_with(".ips") || l.ends_with(".ips32") || l.ends_with(".pchtxt")
+}
+
+/// The install review's warning for a code mod whose DLL imports the runtime
+/// DLL this build does not ship. It sits directly under the Trinity line so
+/// the reason is in view even when the package lists many unsupported files.
+fn runtime_block_note(runtime_dll: &[String]) -> Option<String> {
+    if runtime_dll.is_empty() {
+        return None;
+    }
+    let verb = if runtime_dll.len() == 1 {
+        "imports"
+    } else {
+        "import"
+    };
+    Some(format!(
+        "cannot load: {} {verb} {}, which this build does not ship (the runtime is inside fefw.exe): building the game will not make the mod work",
+        runtime_dll.join(", "),
+        crate::compat::UNSHIPPED_RUNTIME_DLL
+    ))
+}
+
+/// The install review's line for a choice that adds hook sites or patches. A
+/// code mod whose DLL imports the runtime DLL this build does not ship cannot
+/// run, so the review must not tell the player that a build will help it.
+fn hook_review_note(has_hooks: bool, runtime_dll: &[String]) -> Option<String> {
+    if !has_hooks {
+        return None;
+    }
+    if runtime_dll.is_empty() {
+        return Some(
+            "adds hook sites or patches: the game needs building again after the install".into(),
+        );
+    }
+    Some(
+        "adds hook sites or patches, but its code cannot load: building the game will not make the mod work"
+            .into(),
+    )
 }
 
 fn take<T>(slot: &Option<Slot<T>>) -> Option<Result<T, String>> {
@@ -2740,6 +2785,7 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                             portability,
                                             binary_notes,
                                             source,
+                                            runtime_dll,
                                         } = &**info;
                                         let host_note = if host.is_empty() {
                                             String::new()
@@ -2758,6 +2804,9 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                             .size(12.0)
                                             .color(p.muted),
                                         );
+                                        if let Some(note) = runtime_block_note(runtime_dll) {
+                                            ui.label(RichText::new(note).size(12.0).color(p.warn));
+                                        }
                                         if !dependencies.is_empty() {
                                             ui.label(
                                                 RichText::new(format!(
@@ -2789,7 +2838,7 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                         }
                                         for u in unsupported {
                                             ui.label(
-                                                RichText::new(format!("not installed: {u}"))
+                                                RichText::new(format!("not usable: {u}"))
                                                     .size(11.5)
                                                     .color(p.warn),
                                             );
@@ -2813,12 +2862,15 @@ fn ask_modal(app: &mut App, ctx: &egui::Context, dir: &std::path::Path) -> Optio
                                         .color(p.warn),
                                     );
                                 }
-                                if c.paths.iter().any(|f| is_hook_file(f)) {
-                                    ui.label(
-                                        RichText::new("adds hook sites or patches: the game needs building again after the install")
-                                            .size(11.5)
-                                            .color(p.warn),
-                                    );
+                                let runtime_dll: &[String] = match &compat {
+                                    CompatLine::Ready(info) => &info.runtime_dll,
+                                    _ => &[],
+                                };
+                                if let Some(note) = hook_review_note(
+                                    c.paths.iter().any(|f| is_hook_file(f)),
+                                    runtime_dll,
+                                ) {
+                                    ui.label(RichText::new(note).size(11.5).color(p.warn));
                                 }
                             });
                         });
@@ -3684,7 +3736,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 binary_notes,
                                 ..
                             } = &**info;
-                            let mut why: Vec<String> = reasons.clone();
+                            let mut why: Vec<String> = Vec::new();
+                            for u in unsupported {
+                                why.push(format!("not usable: {u}"));
+                            }
+                            why.extend(reasons.iter().cloned());
                             if !dependencies.is_empty() {
                                 why.push(format!("dependencies: {}", dependencies.join(", ")));
                             }
@@ -3696,9 +3752,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             }
                             for line in binary_notes {
                                 why.push(line.clone());
-                            }
-                            for u in unsupported {
-                                why.push(format!("not usable: {u}"));
                             }
                             if !why.is_empty() {
                                 ui.label(RichText::new(why.join("  ·  ")).size(11.5).color(p.muted));
@@ -5923,5 +5976,36 @@ mod tests {
         meta4.types.retain(|t| t.kind == mods::GbType::Mod);
         adopt_gb_meta(&mut ui, meta4);
         assert_eq!(ui.gb_kind, mods::GbType::Mod);
+    }
+
+    #[test]
+    fn a_code_mod_that_needs_the_unshipped_runtime_is_not_told_to_build() {
+        let none: Vec<String> = Vec::new();
+        assert_eq!(runtime_block_note(&none), None);
+        assert_eq!(hook_review_note(false, &none), None);
+        let plain = hook_review_note(true, &none).expect("hooks keep the build note");
+        assert!(plain.contains("needs building again"), "{plain}");
+        let blocked_files = vec!["exefs/G0.dll".to_string()];
+        let block = runtime_block_note(&blocked_files)
+            .expect("the blocked DLL is named under the Trinity line");
+        assert!(
+            block.starts_with("cannot load: exefs/G0.dll imports fefw_rt.dll, "),
+            "{block}"
+        );
+        assert!(block.contains("this build does not ship"), "{block}");
+        assert!(
+            block.contains("building the game will not make the mod work"),
+            "{block}"
+        );
+        let blocked =
+            hook_review_note(true, &blocked_files).expect("a blocked code mod gets a note");
+        assert!(blocked.contains("its code cannot load"), "{blocked}");
+        assert!(!blocked.contains("needs building again"), "{blocked}");
+        let two = runtime_block_note(&["exefs/A.dll".into(), "exefs/B.dll".into()]).unwrap();
+        assert!(
+            two.contains("exefs/A.dll, exefs/B.dll import fefw_rt.dll"),
+            "{two}"
+        );
+        assert_eq!(hook_review_note(false, &blocked_files), None);
     }
 }

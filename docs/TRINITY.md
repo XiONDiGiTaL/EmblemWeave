@@ -472,6 +472,20 @@ for the choice being installed, so a package is described once, by Trinity, befo
 asked again. When the tool is missing the row says `Trinity: unavailable` and names the reason: the page does not fall
 back to a classification of its own.
 
+One rule is the launcher's own, because only this build can know it: a selected `exefs/*.dll` whose import table names
+`fefw_rt.dll` cannot load. Upstream fefw-recomp release packages ship that shared runtime DLL beside `fefw.exe`; this
+build links the runtime into `fefw.exe` and ships no `fefw_rt.dll`, so Windows refuses the DLL with error 126 (see
+`docs/MOD_COMPATIBILITY.md`, Firebird's Weave). Trinity's generic answer can call such a package `requires rebuild`;
+the launcher reports the state as `unsupported on this host` with the class `its code cannot be used`, adds
+`{file}: imports fefw_rt.dll, which this single-executable build does not ship ... (Windows error 126)` at the front of
+the unsupported list, and puts the warning directly under the review's Trinity line. The install review warns that
+building the game will not make the mod work instead of saying that the game needs building again. For an installed
+mod whose `exefs/*.dll` (read from the file, with no Trinity answer needed) imports `fefw_rt.dll`, its `.sites` files
+are left out of the site list the build merges and out of the Mods page and Overview build prompts; the build log
+names the mod, and the install message does not ask for a build for its hook sites. A Windows DLL that a package
+leaves out for another platform (a Linux `.so` is selected) is not flagged. The rule runs in the shared parser, so
+the runtime and the bundled tool answers get it, and `--compat` prints the same lines.
+
 The page still uses its own scan to decide what to *do*: which rows are code mods, which need a build, and which
 files an install writes. That is the installer's job, not a compatibility claim.
 

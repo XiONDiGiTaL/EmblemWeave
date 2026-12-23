@@ -40,6 +40,15 @@ reported separately in issue #151 (the mod menu did not appear after a Mods menu
 | Restored state | After the mod was removed and the engine, hook sites, config and mods were restored (only `TrinityCore` left): `mods: this build's hook sites: 129 (fefw.sites)`. The title screen was reached (`nvn.replay: startup ready: first frame with 64+ draws (present 857, 547 draws)`) at 60 fps, with no crash lines up to the end of the log at 291 s. The screen showed "FIRE EMBLEM FORTUNE'S WEAVE", "PRESS ANY BUTTON" and "Ver. 131072". |
 | Status | **Incompatible.** The in-game Mod menu and features cannot run, because `G0.dll` never loads. The test run, with the mod's merged hook sites and RomFS overlay present and the DLL not loaded, crashed at the title screen; the restored build did not. |
 
+**Launcher review.** The launcher adds its own finding to Trinity's answer for a package: a selected `exefs/*.dll`
+whose import table names `fefw_rt.dll` is listed as unsupported (`unsupported on this host`, class `its code cannot be
+used`) with the reason `imports fefw_rt.dll, which this single-executable build does not ship ... (Windows error
+126)`, directly under the review's Trinity line. The install review warns that building the game will not make the mod
+work, instead of saying the game needs building again. For an installed mod, the launcher reads the DLL's import table
+itself and leaves the mod's hook sites out of the merged build site list and the page's build prompts. This check was
+added after the in-game check above; it is covered by launcher unit tests and the `--compat` output, not by a new
+in-game run.
+
 ## 2026-12-17 API, Linux and audit update
 
 - **Inventory scope.** The GameBanana audit covers the 14 exact `EmblemWeave` listings in game 26274 (IDs 745342,

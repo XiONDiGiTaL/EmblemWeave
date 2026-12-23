@@ -361,6 +361,47 @@ pub fn exefs_dirs(path: &Path) -> Vec<PathBuf> {
     x
 }
 
+/// Whether a code library the host would load cannot run on this build: a
+/// Windows `exefs/*.dll` imports [`crate::compat::UNSHIPPED_RUNTIME_DLL`],
+/// which this single-executable build does not ship. On a Linux host a `.so`
+/// the runtime loads is not blocked by a Windows DLL left beside it; a mod
+/// that has only the DLL is.
+pub fn uses_unshipped_runtime_dll(path: &Path) -> bool {
+    let has = |dir: &Path, ext: &str| {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries.flatten().any(|e| {
+                    kind(&e).is_some_and(|t| t.is_file())
+                        && e.path()
+                            .extension()
+                            .is_some_and(|x| x.eq_ignore_ascii_case(ext))
+                })
+            })
+            .unwrap_or(false)
+    };
+    let exefs = exefs_dirs(path);
+    let dll_imports = exefs.iter().any(|dir| {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries.flatten().any(|e| {
+                    let p = e.path();
+                    kind(&e).is_some_and(|t| t.is_file())
+                        && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dll"))
+                        && crate::compat::pe_imports_unshipped_runtime(&p)
+                })
+            })
+            .unwrap_or(false)
+    });
+    if !dll_imports {
+        return false;
+    }
+    if cfg!(windows) {
+        return true;
+    }
+    // On Linux the runtime loads `.so` code mods and ignores a Windows DLL left beside one.
+    !exefs.iter().any(|d| has(d, "so")) && lib_dirs(path).is_empty()
+}
+
 /// Whether a `lib` folder holds a native Linux `.so` code mod: a `.so` that
 /// carries one of the runtime's entry-point names. A game data folder named
 /// `lib` with an ordinary shared library is not a code mod.
@@ -2610,7 +2651,6 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
     if let Some(e) = &c.extras_error {
         return Err(e.clone());
     }
-    let mut needs_build = false;
     let mut exefs_sources: Vec<&Path> = Vec::new();
     if let Some(x) = c.exefs.as_deref() {
         exefs_sources.push(x);
@@ -2627,11 +2667,13 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
             }
         }
     }
+    let patches = exefs_sources.iter().any(|x| exefs_has_patches(x));
+    let mut sites = false;
     for x in exefs_sources {
         // Only the parts the preview called supported are copied: a stray
         // executable or an unknown DLL stays in the package, not in the mod.
         copy_supported_exefs(x, &folder.join("exefs"))?;
-        needs_build |= exefs_has(x, &["sites"]) || exefs_has_patches(x);
+        sites |= exefs_has(x, &["sites"]);
     }
     for e in &c.extras {
         let Some(name) = e.file_name() else { continue };
@@ -2646,7 +2688,10 @@ fn build_folder(c: &Choice, folder: &Path) -> Result<bool, String> {
             _ => {}
         }
     }
-    Ok(needs_build)
+    // A DLL that imports the runtime DLL this build does not ship cannot load,
+    // so its hook sites need no build and sites.rs leaves them out of it;
+    // ExeFS patches still need one.
+    Ok(patches || (sites && !uses_unshipped_runtime_dll(folder)))
 }
 
 /// Install the picked choices into `mods`. Variants that exclude each other

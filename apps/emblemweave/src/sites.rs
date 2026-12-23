@@ -180,6 +180,11 @@ pub fn collect(mods: &Path, build_id: &str) -> Result<Vec<Site>, String> {
 pub fn collect_from(installed: &[crate::mods::Mod], build_id: &str) -> Result<Vec<Site>, String> {
     let mut out = Vec::new();
     for m in installed {
+        // A mod whose Windows DLL needs the runtime DLL this build does not ship
+        // cannot load: its hook sites would only lengthen the build for nothing.
+        if crate::mods::uses_unshipped_runtime_dll(&m.path) {
+            continue;
+        }
         for exefs in crate::mods::exefs_dirs(&m.path) {
             let mut files: Vec<PathBuf> = std::fs::read_dir(&exefs)
                 .map(|d| {
@@ -248,6 +253,10 @@ pub struct WrongBuild {
 pub fn wrong_build_for(installed: &[crate::mods::Mod], build_id: &str) -> Vec<WrongBuild> {
     let mut out = Vec::new();
     for m in installed {
+        // A mod whose DLL cannot load needs no hook-site advice either.
+        if crate::mods::uses_unshipped_runtime_dll(&m.path) {
+            continue;
+        }
         let mut matched = false;
         let mut others = Vec::new();
         for exefs in crate::mods::exefs_dirs(&m.path) {
@@ -437,6 +446,10 @@ pub fn mod_missing(root: &Path, mod_path: &Path) -> bool {
 /// The sites one mod brings that the built game does not carry, so the Mods page can say what a build would add rather than
 /// only that one is needed. Empty when nothing is missing, or when the built list or main's build ID cannot be read.
 pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
+    // These sites are left out of the build (collect_from), so they are never missing from it.
+    if crate::mods::uses_unshipped_runtime_dll(mod_path) {
+        return Vec::new();
+    }
     let (Some(built), Some(bid)) = (
         std::fs::read_to_string(built_list(root)).ok(),
         main_build_id(root),
@@ -489,6 +502,29 @@ pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
         }
     }
     out
+}
+
+/// A build-log line naming installed mods whose hook sites were left out
+/// because a Windows DLL imports the runtime DLL this build does not ship.
+/// None when no installed mod is blocked that way.
+pub fn blocked_note(installed: &[crate::mods::Mod]) -> Option<String> {
+    let names: Vec<&str> = installed
+        .iter()
+        .filter(|m| crate::mods::uses_unshipped_runtime_dll(&m.path))
+        .map(|m| m.name.as_str())
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let who = if names.len() == 1 {
+        format!("{}: its hook sites", names[0])
+    } else {
+        format!("{}: their hook sites", names.join(", "))
+    };
+    Some(format!(
+        "{who} are left out of the build: a DLL imports {}, which this build does not ship, so the DLL cannot load",
+        crate::compat::UNSHIPPED_RUNTIME_DLL
+    ))
 }
 
 /// What the installed code mods need from the next build, for pages drawn every frame (Overview's Play): a problem in a .sites
@@ -981,5 +1017,103 @@ entryhook 0x71010a2280",
             let e = parse(bad, "f").unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
         }
+    }
+
+    /// Firebird's Weave (issue #151): a DLL that imports fefw_rt.dll cannot
+    /// load on this build, so its hook sites must not lengthen the build, ask
+    /// for one or hide another mod's sites. A clean DLL's sites still count.
+    #[test]
+    fn a_dll_that_needs_fefw_rt_keeps_its_sites_out_of_the_build() {
+        const OTHER: &str = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        let root = std::env::temp_dir().join(format!("ew-sites-fefw-rt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exefs = root.join("game").join("dump").join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let mut nso = vec![0u8; 0x100];
+        nso[0x14..0x18].copy_from_slice(&0x100u32.to_le_bytes());
+        nso[0x18..0x1C].copy_from_slice(&0x0200_0000u32.to_le_bytes());
+        nso[0x40..0x54].copy_from_slice(&[
+            0xDB, 0x93, 0xB0, 0x12, 0x5F, 0x48, 0x50, 0x60, 0x1D, 0x61, 0xC3, 0xED, 0xDE, 0x01,
+            0x2F, 0x8E, 0xB2, 0xEC, 0xFE, 0x77,
+        ]);
+        std::fs::write(exefs.join("main"), &nso).unwrap();
+        let base = base_list(&root);
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        std::fs::write(&base, "inline 0x7100000200\n").unwrap();
+        let built = built_list(&root);
+        std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+        std::fs::write(&built, "inline 0x7100000200\n").unwrap();
+
+        let mods = root.join("mods");
+        let blocked = mods.join("Firebird").join("exefs");
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(
+            blocked.join("G0.dll"),
+            crate::compat::test_pe(&["fefw_rt.dll"]),
+        )
+        .unwrap();
+        std::fs::write(
+            blocked.join("G0.sites"),
+            format!("@nsobid {BID}\nentryhook 0x71010a2280\n"),
+        )
+        .unwrap();
+        let clean = mods.join("Clean").join("exefs");
+        std::fs::create_dir_all(&clean).unwrap();
+        std::fs::write(
+            clean.join("Clean.dll"),
+            crate::compat::test_pe(&["KERNEL32.dll"]),
+        )
+        .unwrap();
+        std::fs::write(
+            clean.join("Clean.sites"),
+            format!("@nsobid {BID}\nentryhook 0x71010a2290\n"),
+        )
+        .unwrap();
+
+        let both = crate::mods::list(&mods);
+        assert!(crate::mods::uses_unshipped_runtime_dll(
+            &mods.join("Firebird")
+        ));
+        assert!(!crate::mods::uses_unshipped_runtime_dll(
+            &mods.join("Clean")
+        ));
+        let sites = collect_from(&both, BID).unwrap();
+        assert_eq!(sites.len(), 1, "{sites:?}");
+        assert!(sites[0].from.starts_with("Clean/"), "{sites:?}");
+        assert!(missing_for(&root, &mods.join("Firebird")).is_empty());
+        assert!(!missing_for(&root, &mods.join("Clean")).is_empty());
+        assert_eq!(
+            stale_for(&root, &both),
+            Some(true),
+            "the clean mod still asks for a build"
+        );
+        assert!(
+            blocked_note(&both).unwrap_or_default().contains("Firebird"),
+            "the build log names the mod whose sites were left out"
+        );
+
+        // With only the blocked mod left, nothing asks for a build or hands its sites to one.
+        std::fs::remove_dir_all(mods.join("Clean")).unwrap();
+        let only = crate::mods::list(&mods);
+        assert_eq!(only.len(), 1, "{only:?}");
+        assert_eq!(stale_for(&root, &only), Some(false));
+        assert_eq!(problem_for(&root, &only), None);
+        let (list, mod_sites) = prepare_at(&root, &mods, &merged_path(&root)).unwrap();
+        assert!(mod_sites.is_empty(), "{mod_sites:?}");
+        assert_eq!(
+            std::fs::read_to_string(&list).unwrap().trim(),
+            "inline 0x7100000200",
+            "the blocked mod's sites are not handed to the build"
+        );
+        // A list for another game build is not reported for code that cannot load.
+        std::fs::write(
+            blocked.join("G0.sites"),
+            format!("@nsobid {OTHER}\nentryhook 0x71010a2280\n"),
+        )
+        .unwrap();
+        let only = crate::mods::list(&mods);
+        assert!(wrong_build_for(&only, BID).is_empty());
+        assert!(wrong_build_note(&root, &only).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

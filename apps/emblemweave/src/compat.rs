@@ -12,6 +12,11 @@
 //! plugin uses ([`crate::compat_runtime`]). Otherwise it runs the bundled tool.
 //! Both return the same JSON, so the page cannot show a second opinion.
 //!
+//! One rule is the launcher's own, because it is a fact about this build and
+//! not about the host platform: a code-mod DLL that imports `fefw_rt.dll`
+//! cannot load, because this single-executable build ships no such DLL. Both
+//! answer paths go through [`parse_report`], which adds that finding.
+//!
 //! A missing tool is reported, never guessed around: the page then says the
 //! analysis is unavailable instead of inventing a second opinion.
 
@@ -19,6 +24,12 @@ use std::path::{Path, PathBuf};
 
 /// The tool's name on disk.
 pub const TOOL: &str = "trinity-compat";
+
+/// The shared runtime DLL that upstream fefw-recomp release packages ship
+/// beside `fefw.exe`. This build links the runtime into `fefw.exe`
+/// (`FEFW_RT_DLL=OFF`) and ships no such DLL, so a code-mod DLL that imports
+/// it fails to load with Windows error 126 (`ERROR_MOD_NOT_FOUND`).
+pub const UNSHIPPED_RUNTIME_DLL: &str = "fefw_rt.dll";
 
 /// The build for this platform, embedded the way Trinity Core and
 /// trinity-modweave are, so a clean install analyses a package without anyone
@@ -159,6 +170,168 @@ pub struct Binary {
     pub actions: Vec<String>,
 }
 
+impl Binary {
+    /// Whether the module needs [`UNSHIPPED_RUNTIME_DLL`]: the DLL name is in
+    /// its import table (with or without a `!symbol` suffix) or its dependency
+    /// list. Names compare without case, as Windows resolves them.
+    pub fn imports_unshipped_runtime(&self) -> bool {
+        let names = |s: &str| {
+            s.split('!')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case(UNSHIPPED_RUNTIME_DLL)
+        };
+        self.imports.iter().any(|i| names(i)) || self.dependencies.iter().any(|d| names(d))
+    }
+
+    /// Whether the module is a code-mod library the runtime loads on Windows:
+    /// a `.dll` directly in the package's `exefs/` folder.
+    pub fn is_exefs_dll(&self) -> bool {
+        let file = normalized_path(&self.file);
+        let Some(rest) = file.strip_prefix("exefs/") else {
+            return false;
+        };
+        !rest.is_empty() && rest.ends_with(".dll") && !rest.contains('/')
+    }
+}
+
+fn normalized_path(file: &str) -> String {
+    file.replace('\\', "/").to_ascii_lowercase()
+}
+
+/// Whether the PE image at `path` names [`UNSHIPPED_RUNTIME_DLL`] in its
+/// import table. A missing, unreadable or non-PE file returns false.
+pub fn pe_imports_unshipped_runtime(path: &Path) -> bool {
+    check_pe_imports(path).unwrap_or(false)
+}
+
+/// Read only the parts of a PE image an import check needs: the DOS and PE
+/// headers, the section table, the import descriptors and their DLL names.
+fn check_pe_imports(path: &Path) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut read = |offset: u64, size: usize| -> Option<Vec<u8>> {
+        if offset.checked_add(size as u64)? > len {
+            return None;
+        }
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut buf = vec![0u8; size];
+        file.read_exact(&mut buf).ok()?;
+        Some(buf)
+    };
+    let le16 = |b: &[u8], o: usize| -> Option<u16> {
+        let b = b.get(o..o + 2)?;
+        Some(u16::from_le_bytes([b[0], b[1]]))
+    };
+    let le32 = |b: &[u8], o: usize| -> Option<u32> {
+        let b = b.get(o..o + 4)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let dos = read(0, 0x40)?;
+    if &dos[0..2] != b"MZ" {
+        return Some(false);
+    }
+    let pe = u64::from(le32(&dos, 0x3c)?);
+    let coff = read(pe, 24)?; // "PE\0\0" and the COFF header
+    if &coff[0..4] != b"PE\0\0" {
+        return Some(false);
+    }
+    let sections = usize::from(le16(&coff, 6)?);
+    let optional_size = usize::from(le16(&coff, 20)?);
+    if sections == 0 || sections > 256 || optional_size < 2 {
+        return Some(false);
+    }
+    let optional = read(pe + 24, optional_size.min(0x1000))?;
+    let dirs = match le16(&optional, 0)? {
+        0x10b => 96,
+        0x20b => 112,
+        _ => return Some(false),
+    };
+    let import_rva = le32(&optional, dirs + 8)?;
+    if import_rva == 0 {
+        return Some(false);
+    }
+    let table = read(pe + 24 + optional_size as u64, sections.checked_mul(40)?)?;
+    let rva_to_offset = |rva: u32, span: u32| -> Option<u64> {
+        for i in 0..sections {
+            let s = table.get(i * 40..(i + 1) * 40)?;
+            let virtual_size = le32(s, 8)?;
+            let virtual_address = le32(s, 12)?;
+            let raw_size = le32(s, 16)?;
+            let raw_ptr = le32(s, 20)?;
+            let mapped = virtual_size.max(raw_size);
+            if rva < virtual_address || rva - virtual_address >= mapped {
+                continue;
+            }
+            let delta = rva - virtual_address;
+            if delta.checked_add(span)? > raw_size {
+                return None;
+            }
+            return Some(u64::from(raw_ptr) + u64::from(delta));
+        }
+        None
+    };
+    let mut descriptor = rva_to_offset(import_rva, 20)?;
+    for _ in 0..4096 {
+        let d = read(descriptor, 20)?;
+        let name_rva = le32(&d, 12)?;
+        if name_rva == 0 {
+            break;
+        }
+        if let Some(name_offset) = rva_to_offset(name_rva, 1) {
+            let size = len.saturating_sub(name_offset).min(256) as usize;
+            if size > 0 {
+                if let Some(raw) = read(name_offset, size) {
+                    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                    if raw[..end].eq_ignore_ascii_case(UNSHIPPED_RUNTIME_DLL.as_bytes()) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        descriptor = descriptor.checked_add(20)?;
+    }
+    Some(false)
+}
+
+/// A minimal PE32+ DLL image with an import table naming `dlls`, for tests.
+#[cfg(test)]
+pub(crate) fn test_pe(dlls: &[&str]) -> Vec<u8> {
+    const PE: usize = 0x40;
+    const OPT: usize = PE + 24;
+    const OPT_SIZE: usize = 0xf0;
+    const SECTION: usize = OPT + OPT_SIZE;
+    const RAW: usize = 0x200;
+    let mut b = vec![0u8; RAW + 0x1000];
+    b[0..2].copy_from_slice(b"MZ");
+    b[0x3c..0x40].copy_from_slice(&(PE as u32).to_le_bytes());
+    b[PE..PE + 4].copy_from_slice(b"PE\0\0");
+    b[PE + 4..PE + 6].copy_from_slice(&0x8664u16.to_le_bytes());
+    b[PE + 6..PE + 8].copy_from_slice(&1u16.to_le_bytes()); // NumberOfSections
+    b[PE + 20..PE + 22].copy_from_slice(&(OPT_SIZE as u16).to_le_bytes());
+    b[PE + 22..PE + 24].copy_from_slice(&0x2022u16.to_le_bytes()); // executable DLL
+    b[OPT..OPT + 2].copy_from_slice(&0x20bu16.to_le_bytes()); // PE32+
+    let import_size = (dlls.len() as u32 + 1) * 20;
+    b[OPT + 112 + 8..OPT + 112 + 12].copy_from_slice(&0x2000u32.to_le_bytes());
+    b[OPT + 112 + 12..OPT + 112 + 16].copy_from_slice(&import_size.to_le_bytes());
+    b[SECTION..SECTION + 8].copy_from_slice(b".rdata\0\0");
+    b[SECTION + 8..SECTION + 12].copy_from_slice(&0x1000u32.to_le_bytes());
+    b[SECTION + 12..SECTION + 16].copy_from_slice(&0x2000u32.to_le_bytes());
+    b[SECTION + 16..SECTION + 20].copy_from_slice(&0x1000u32.to_le_bytes());
+    b[SECTION + 20..SECTION + 24].copy_from_slice(&(RAW as u32).to_le_bytes());
+    let mut name = RAW + 20 * (dlls.len() + 1) + 16;
+    for (i, dll) in dlls.iter().enumerate() {
+        let d = RAW + i * 20;
+        let rva = (0x2000 + (name - RAW)) as u32;
+        b[d + 12..d + 16].copy_from_slice(&rva.to_le_bytes());
+        b[name..name + dll.len()].copy_from_slice(dll.as_bytes());
+        name += dll.len() + 1;
+    }
+    b
+}
+
 /// Where an answer came from, so a report that looks wrong is easy to trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Source {
@@ -210,8 +383,87 @@ pub struct Report {
 }
 
 impl Report {
+    /// Files of the code-mod DLLs this host would load whose import table
+    /// needs [`UNSHIPPED_RUNTIME_DLL`]. A DLL left out for another platform
+    /// (a package that also carries a Linux `.so`) is not counted.
+    pub fn unshipped_runtime_dlls(&self) -> Vec<&str> {
+        self.binaries
+            .iter()
+            .filter(|b| b.is_exefs_dll() && b.imports_unshipped_runtime() && self.loaded_on_host(b))
+            .map(|b| b.file.as_str())
+            .collect()
+    }
+
+    /// Whether at least one code-mod DLL this host would load needs
+    /// [`UNSHIPPED_RUNTIME_DLL`].
+    pub fn needs_unshipped_runtime_dll(&self) -> bool {
+        !self.unshipped_runtime_dlls().is_empty()
+    }
+
+    /// Whether the host loads this module: it is the selected artifact, or a
+    /// file of a selected component. An answer without selection data falls
+    /// back to the host platform (Windows, or one that did not say).
+    fn loaded_on_host(&self, b: &Binary) -> bool {
+        let file = normalized_path(&b.file);
+        let selected_artifact = normalized_path(&self.selected_artifact);
+        if !selected_artifact.is_empty() && file == selected_artifact {
+            return true;
+        }
+        let mut any_selection = !selected_artifact.is_empty();
+        let mut listed = false;
+        for c in &self.components {
+            if !c.selected || c.files.is_empty() {
+                continue;
+            }
+            any_selection = true;
+            if c.files.iter().any(|f| normalized_path(f) == file) {
+                listed = true;
+            }
+        }
+        if listed {
+            return true;
+        }
+        if any_selection {
+            return false;
+        }
+        let host = self.host_platform.to_ascii_lowercase();
+        host.is_empty() || host == "windows"
+    }
+
+    /// Add what only this launcher knows: this build links the runtime into
+    /// `fefw.exe` and ships no `fefw_rt.dll`, so a code-mod DLL that imports
+    /// it cannot be used on the Windows host.
+    fn add_unshipped_runtime_dlls(&mut self) {
+        let files: Vec<String> = self
+            .unshipped_runtime_dlls()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for file in files.into_iter().rev() {
+            let prefix = format!("{file}: ");
+            let prefix_low = prefix.to_ascii_lowercase();
+            let already = self.unsupported.iter().any(|u| {
+                let low = u.to_ascii_lowercase();
+                low.starts_with(&prefix_low) && low.contains(UNSHIPPED_RUNTIME_DLL)
+            });
+            if !already {
+                // First, so the review and `--compat` name the launcher's own
+                // finding before Trinity's other unsupported files.
+                self.unsupported.insert(
+                    0,
+                    format!(
+                        "{prefix}imports {UNSHIPPED_RUNTIME_DLL}, which this single-executable build does not ship (the runtime is inside fefw.exe); the DLL cannot load (Windows error 126)"
+                    ),
+                );
+            }
+        }
+    }
+
     /// The status in the words a player reads, not the tool's own token.
     pub fn label(&self) -> &'static str {
+        if self.needs_unshipped_runtime_dll() {
+            return "its code cannot be used";
+        }
         match self.status.as_str() {
             "direct" => "installs as it is",
             "preparation" => "needs preparation",
@@ -227,6 +479,9 @@ impl Report {
     /// a platform-binary failure, not merely "unsupported"; a native port or
     /// rebuild requirement keeps its own label even when not installable yet.
     pub fn state_label(&self) -> &'static str {
+        if self.needs_unshipped_runtime_dll() {
+            return "unsupported on this host";
+        }
         if !self.installable {
             if !self.host_platform.is_empty()
                 && self.selected_artifact.is_empty()
@@ -444,6 +699,7 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
             actions: array_field(&object, "actions"),
         });
     }
+    report.add_unshipped_runtime_dlls();
     Ok(report)
 }
 
@@ -741,5 +997,182 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("dependencies: KERNEL32.dll"), "{text}");
+    }
+
+    /// Firebird's Weave (issue #151): G0.dll imports fefw_rt.dll, which this
+    /// single-executable build does not ship. Trinity's generic answer still
+    /// says the package can be installed and needs a build; the launcher must
+    /// show the code as unsupported instead.
+    const RUNTIME_DLL_REPORT: &str = r#"{
+  "api_version": 1,
+  "name": "fefw_hn406_mod_10005_recomp",
+  "platform": "switch",
+  "host_platform": "windows",
+  "host_arch": "x64",
+  "selected_artifact": "",
+  "status": "build-integration",
+  "installable": true,
+  "summary": "hook sites + 1 game file (1 part cannot be used)",
+  "unsupported": ["exefs/G0.dll: imports Windows desktop/COM/graphics DLLs that the POSIX shim does not provide: SHELL32.dll, USER32.dll"],
+  "components": [
+    {"kind": "exefs-code", "status": "unsupported", "reason": "imports Windows desktop/COM/graphics DLLs that the POSIX shim does not provide: SHELL32.dll, USER32.dll",
+     "files": ["exefs/G0.dll"], "platform": "windows", "arch": "x64", "binary_format": "pe32+", "portability": "blocked-windows-specific", "selected": true},
+    {"kind": "hook-sites", "status": "build-integration", "reason": "hook addresses belong to the original executable and must be mapped while the host builds",
+     "files": ["exefs/G0.sites"], "selected": true},
+    {"kind": "romfs", "status": "direct", "reason": "a RomFS overlay is installed as it is", "files": ["romfs/GameData/Person.bin"], "selected": true}
+  ],
+  "binaries": [
+    {"file": "exefs/G0.dll", "format": "pe32+", "arch": "x64", "portability": "blocked-windows-specific",
+     "portability_reason": "imports Windows desktop/COM/graphics DLLs that the POSIX shim does not provide: SHELL32.dll, USER32.dll",
+     "compiler": "", "dependencies": ["fefw_rt.dll", "SHELL32.dll", "bcrypt.dll", "USER32.dll", "KERNEL32.dll"],
+     "exports": ["nxmod_early", "nxmod_init"], "imports": ["fefw_rt.dll!call_indirect", "SHELL32.dll!CommandLineToArgvW"],
+     "unsupported": ["imports Windows desktop/COM/graphics DLLs that the POSIX shim does not provide: SHELL32.dll, USER32.dll"], "actions": []}
+  ]
+}"#;
+
+    #[test]
+    fn a_dll_that_imports_fefw_rt_is_unsupported_on_this_build() {
+        let report = parse_report(RUNTIME_DLL_REPORT).expect("the report parses");
+        assert_eq!(report.unshipped_runtime_dlls(), vec!["exefs/G0.dll"]);
+        assert_eq!(report.state_label(), "unsupported on this host");
+        assert_eq!(report.label(), "its code cannot be used");
+        // Trinity's installable flag stays: its RomFS still installs, so
+        // `--compat` keeps exit 0 and the label names the code, not the package.
+        assert!(report.installable);
+        let lines: Vec<&String> = report
+            .unsupported
+            .iter()
+            .filter(|u| u.contains("fefw_rt.dll"))
+            .collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "one added line, no duplicate: {:?}",
+            report.unsupported
+        );
+        let line = lines[0];
+        assert!(
+            report.unsupported[0].contains("fefw_rt.dll"),
+            "the launcher's line comes first: {:?}",
+            report.unsupported
+        );
+        assert!(line.starts_with("exefs/G0.dll: "), "{line}");
+        assert!(
+            line.contains("this single-executable build does not ship"),
+            "{line}"
+        );
+        assert!(line.contains("Windows error 126"), "{line}");
+        let text = report.text();
+        assert!(
+            text.contains("fefw_hn406_mod_10005_recomp: its code cannot be used"),
+            "{text}"
+        );
+        assert!(
+            text.contains("fefw_rt.dll, which this single-executable build does not ship"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_unselected_windows_dll_is_not_flagged_on_linux() {
+        let text = r#"{
+  "api_version": 1,
+  "name": "dual",
+  "platform": "native",
+  "host_platform": "linux",
+  "host_arch": "x64",
+  "selected_artifact": "exefs/Dual.so",
+  "status": "runtime-integration",
+  "installable": true,
+  "summary": "a code mod",
+  "unsupported": [],
+  "components": [
+    {"kind": "exefs-code", "status": "runtime-integration", "reason": "the runtime loads it at start",
+     "files": ["exefs/Dual.so"], "platform": "linux", "arch": "x64", "binary_format": "elf64", "portability": "native-linux",
+     "portability_reason": "ELF64 x64 shared object with nxmod_init", "selected": true},
+    {"kind": "exefs-code", "status": "direct", "reason": "kept for other platforms; linux/x64 selects another artifact",
+     "files": ["exefs/Dual.dll"], "platform": "windows", "arch": "x64", "binary_format": "pe32+", "portability": "native-port-required",
+     "portability_reason": "Windows DLL kept for other platforms", "selected": false}
+  ],
+  "binaries": [
+    {"file": "exefs/Dual.so", "format": "elf64", "arch": "x64", "portability": "native-linux", "portability_reason": "ELF64 x64 shared object with nxmod_init",
+     "compiler": "clang", "dependencies": ["libc.so.6"], "exports": ["nxmod_init"], "imports": [], "unsupported": [], "actions": []},
+    {"file": "exefs/Dual.dll", "format": "pe32+", "arch": "x64", "portability": "native-port-required", "portability_reason": "Windows DLL kept for other platforms",
+     "compiler": "msvc", "dependencies": ["fefw_rt.dll", "KERNEL32.dll"], "exports": ["nxmod_init"], "imports": ["fefw_rt.dll!call_indirect"], "unsupported": [], "actions": []}
+  ]
+}"#;
+        let report = parse_report(text).expect("the dual report parses");
+        assert!(report.unshipped_runtime_dlls().is_empty());
+        assert!(report.unsupported.is_empty());
+        assert_eq!(report.state_label(), "compatible with runtime");
+        assert_eq!(report.label(), "needs the runtime");
+    }
+
+    #[test]
+    fn only_loaded_exefs_dlls_that_name_fefw_rt_are_flagged() {
+        let binary = |file: &str, imports: &[&str], dependencies: &[&str]| Binary {
+            file: file.into(),
+            imports: imports.iter().map(|s| s.to_string()).collect(),
+            dependencies: dependencies.iter().map(|s| s.to_string()).collect(),
+            ..Binary::default()
+        };
+        let report = Report {
+            host_platform: "windows".into(),
+            binaries: vec![
+                binary("exefs/Upper.dll", &["FEFW_RT.DLL!call_indirect"], &[]),
+                binary("lib/Other.dll", &["fefw_rt.dll!call_indirect"], &[]),
+                binary("exefs/sub/Nested.dll", &["fefw_rt.dll!call_indirect"], &[]),
+                binary("exefs/Dep.dll", &[], &["fefw_rt.dll"]),
+                binary(
+                    "exefs/Clean.dll",
+                    &["KERNEL32.dll!CloseHandle"],
+                    &["KERNEL32.dll"],
+                ),
+                binary("exefs/Linux.so", &["fefw_rt.dll!call_indirect"], &[]),
+            ],
+            ..Report::default()
+        };
+        assert_eq!(
+            report.unshipped_runtime_dlls(),
+            vec!["exefs/Upper.dll", "exefs/Dep.dll"]
+        );
+        // An answer without selection data falls back to the host platform.
+        let mut bare = report.clone();
+        bare.components.clear();
+        bare.selected_artifact.clear();
+        bare.binaries = vec![binary("exefs/Mod.dll", &["fefw_rt.dll!call_indirect"], &[])];
+        assert!(bare.needs_unshipped_runtime_dll());
+        bare.host_platform = "linux".into();
+        assert!(!bare.needs_unshipped_runtime_dll());
+    }
+
+    #[test]
+    fn the_pe_reader_finds_the_runtime_dll_in_the_import_table() {
+        let dir = std::env::temp_dir().join(format!("emblemweave-pe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        assert!(pe_imports_unshipped_runtime(&write(
+            "needs.dll",
+            &test_pe(&["fefw_rt.dll"])
+        )));
+        assert!(pe_imports_unshipped_runtime(&write(
+            "upper.dll",
+            &test_pe(&["KERNEL32.dll", "FEFW_RT.DLL"])
+        )));
+        assert!(!pe_imports_unshipped_runtime(&write(
+            "clean.dll",
+            &test_pe(&["KERNEL32.dll"])
+        )));
+        assert!(!pe_imports_unshipped_runtime(&write(
+            "text.dll",
+            b"MZ not a PE image"
+        )));
+        assert!(!pe_imports_unshipped_runtime(&dir.join("missing.dll")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

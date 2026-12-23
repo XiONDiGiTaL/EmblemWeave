@@ -1304,6 +1304,9 @@ pub fn build_native(
     if let Some(note) = crate::sites::wrong_build_note(root, &crate::mods::list(&mods_dir)) {
         ctx.log(format!("hook sites: {note}"));
     }
+    if let Some(note) = crate::sites::blocked_note(&crate::mods::list(&mods_dir)) {
+        ctx.log(format!("hook sites: {note}"));
+    }
 
     ctx.start(2);
     let mut cmd = Command::new("bash");
