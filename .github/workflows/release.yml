@@ -284,9 +284,10 @@ jobs:
             --tar "dist/EmblemWeave-v${VERSION}-shader-translator-linux-x64.tar.gz" \
             --linux "dist/EmblemWeave-v${VERSION}-linux-x64-launcher.tar.gz" \
             --out "dist/release-notes-$VERSION.md"
-      # The release is created as a draft. CI cannot build the Linux archive (it needs the game files), so the two
-      # Linux files come from a local run of tools/publish_linux_native.py. A draft waits for them: the run stays green
-      # and nothing is published, then a re-run publishes the draft once both files pass the manifest check.
+      # The release is created as a draft. CI cannot build the Linux archive or the AppImage (they need the game files), so
+      # the Linux files come from a local run of tools/publish_linux_native.py and tools/package_appimage.py. A draft waits
+      # for them: the run stays green and nothing is published, then a re-run publishes the draft once the archive, the
+      # manifest, the AppImage and its .zsync sidecar are attached and pass the manifest check.
       # A release that is already live is left live: setting --draft on it would hide it from the players who already
       # have its download link, so only a missing release starts as a draft.
       - name: Create or update the release
@@ -313,8 +314,10 @@ jobs:
           python3 tools/publish_release.py "${args[@]}" --github-output "$GITHUB_OUTPUT"
           gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets \
             --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[] | {name, digest}]}'
-      # A draft without the two Linux files is not a failure: it is a release that is not ready yet. Say what is
-      # missing, leave the draft in place, and let the run end green so the tag is not retried for nothing.
+      # A draft without the Linux files is not a failure: it is a release that is not ready yet. Say what is
+      # missing, leave the draft in place, and let the run end green so the tag is not retried for nothing. The
+      # AppImage and its .zsync sidecar are part of the release: an archive-only release would omit the official
+      # Linux download, and an AppImage is only complete with its update sidecar beside it.
       - name: Look for the Linux update files on the draft
         id: linux
         if: needs.prepare.outputs.dry_run != 'true'
@@ -327,10 +330,12 @@ jobs:
           tag="v${VERSION}"
           archive="EmblemWeave-v${VERSION}-linux-x64.tar.gz"
           manifest="release-manifest-linux.json"
+          appimage="EmblemWeave-v${VERSION}-x86_64.AppImage"
+          zsync="${appimage}.zsync"
           list=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[] | [.name, (.digest // "")] | @tsv')
           have() { awk -F'\t' -v want="$1" '$1 == want { found = 1 } END { exit !found }' <<<"$list"; }
           missing=""
-          for name in "$archive" "$manifest"; do
+          for name in "$archive" "$manifest" "$appimage" "$zsync"; do
             if have "$name"; then
               echo "$tag has $name"
             else
@@ -341,15 +346,17 @@ jobs:
           if [ -n "$missing" ]; then
             echo "linux_ready=false" >> "$GITHUB_OUTPUT"
             echo "The release stays a draft until these files are attached:$missing"
-            echo "Add them from the machine that built the native engine:"
+            echo "Add them from the machine that built the native engine and the AppImage:"
             echo "  python tools/publish_linux_native.py --tag ${tag} --archive <$archive> --manifest <$manifest>"
-            echo "Then re-run this job. It publishes the draft once both files pass the manifest check."
+            echo "  gh release upload ${tag} <$appimage> <$zsync>"
+            echo "Then re-run this job. It publishes the draft once every file passes the manifest check."
           else
             echo "linux_ready=true" >> "$GITHUB_OUTPUT"
           fi
-      # The manifest must name that archive, its SHA-256 and this release's commit: an update refuses a download that
-      # does not match the manifest, so a manifest that names something else would stop every Linux update. That is a
-      # broken file, not a release waiting for one, so it fails the run.
+      # The manifest must name the uploaded archive, AppImage and .zsync sidecar, their SHA-256s and this release's
+      # commit: an update refuses a download that does not match the manifest, so a manifest that names something else
+      # would stop every Linux update, and an AppImage without its bundled libdav1d.so.7 crashes in the Obelisk
+      # Chamber (#177). That is a broken file, not a release waiting for one, so it fails the run.
       - name: Check the manifest against the release
         if: needs.prepare.outputs.dry_run != 'true' && steps.linux.outputs.linux_ready == 'true'
         env:
@@ -361,20 +368,30 @@ jobs:
           tag="v${VERSION}"
           archive="EmblemWeave-v${VERSION}-linux-x64.tar.gz"
           manifest="release-manifest-linux.json"
+          appimage="EmblemWeave-v${VERSION}-x86_64.AppImage"
+          zsync="${appimage}.zsync"
           list=$(gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[] | [.name, (.digest // "")] | @tsv')
           work=$(mktemp -d)
           gh release download "$tag" --repo "$REPO" --pattern "$manifest" --dir "$work" --clobber
           # GitHub's own digest is the hash of the uploaded file; when it recorded none, hash the download instead.
-          digest=$(awk -F'\t' -v a="$archive" '$1 == a { print $2 }' <<<"$list")
-          if [ -z "$digest" ]; then
-            echo "GitHub recorded no digest for $archive; downloading it to hash it"
-            gh release download "$tag" --repo "$REPO" --pattern "$archive" --dir "$work" --clobber
-            digest="sha256:$(sha256sum "$work/$archive" | cut -d' ' -f1)"
-          fi
+          digest_of() {
+            local name="$1" digest
+            digest=$(awk -F'\t' -v a="$name" '$1 == a { print $2 }' <<<"$list")
+            if [ -z "$digest" ]; then
+              echo "GitHub recorded no digest for $name; downloading it to hash it"
+              gh release download "$tag" --repo "$REPO" --pattern "$name" --dir "$work" --clobber
+              digest="sha256:$(sha256sum "$work/$name" | cut -d' ' -f1)"
+            fi
+            printf '%s' "${digest#sha256:}"
+          }
           python3 tools/check_linux_release.py \
             --manifest "$work/$manifest" \
             --archive "$archive" \
-            --sha256 "${digest#sha256:}" \
+            --sha256 "$(digest_of "$archive")" \
+            --appimage "$appimage" \
+            --appimage-sha256 "$(digest_of "$appimage")" \
+            --zsync "$zsync" \
+            --zsync-sha256 "$(digest_of "$zsync")" \
             --commit "$(git rev-parse HEAD)"
       # Only a release that carries both Linux files goes public, and only a draft has anything to publish here: a
       # release that was live before this job stays live. The site job waits for this step.

@@ -57,14 +57,18 @@ def fake_launcher(path: Path, stamp: str | None = None) -> None:
     path.write_bytes(body)
 
 
-def fake_native_engine(needed: tuple[str, ...] = ("libdav1d.so.7",)) -> bytes:
-    """A minimal little-endian x86-64 ELF64 ET_DYN image with the given DT_NEEDED names."""
+def fake_native_engine(needed: tuple[str, ...] = ("libdav1d.so.7",), soname: str | None = None) -> bytes:
+    """A minimal little-endian x86-64 ELF64 ET_DYN image with the given DT_NEEDED names and optional DT_SONAME."""
     strings = b"\0"
     offsets = []
     for name in needed:
         offsets.append(len(strings))
         strings += name.encode("utf-8") + b"\0"
-    shstr = len(needed)
+    soname_offset = None
+    if soname is not None:
+        soname_offset = len(strings)
+        strings += soname.encode("utf-8") + b"\0"
+    shstr = len(needed) + (1 if soname is not None else 0)
     ehsize = 64
     phentsize = 56
     phnum = 2
@@ -73,6 +77,8 @@ def fake_native_engine(needed: tuple[str, ...] = ("libdav1d.so.7",)) -> bytes:
     dyn = b"".join((1).to_bytes(8, "little") + off.to_bytes(8, "little") for off in offsets)
     dyn += (5).to_bytes(8, "little") + strtab_vaddr.to_bytes(8, "little")
     dyn += (10).to_bytes(8, "little") + len(strings).to_bytes(8, "little")
+    if soname_offset is not None:
+        dyn += (14).to_bytes(8, "little") + soname_offset.to_bytes(8, "little")
     dyn += (0).to_bytes(8, "little") + (0).to_bytes(8, "little")
     total = strtab_vaddr + len(strings)
     header = bytearray(ehsize)
@@ -311,6 +317,32 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("libdav1d", result.stderr)
             self.assertIn("#177", result.stderr)
+            # Another dav1d soname is refused too: the package documents libdav1d.so.7, and the AppImage bundles that name.
+            (release / "fefw").write_bytes(fake_native_engine(needed=("libdav1d.so.5",)))
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--version",
+                    "9.9.9",
+                    "--native",
+                    "--launcher",
+                    str(launcher),
+                    "--engine",
+                    str(engine),
+                    "--out-dir",
+                    str(base / "out"),
+                    "--source-tree",
+                    str(source),
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("libdav1d.so.5", result.stderr)
+            self.assertIn("libdav1d.so.7", result.stderr)
 
     def test_native_package_can_ship_the_wheels_the_first_build_installs(self):
         """--lifter-wheels puts the wheels in the archive, so Build the game needs no network."""

@@ -130,13 +130,31 @@ jobs:
       - name: Install the native C++ toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld cmake ninja-build libasound2-dev
+          sudo apt-get install -y clang lld cmake ninja-build libasound2-dev libdav1d-dev
       # This is the full portable runtime, its link/start smoke ELF and every
       # Windows-independent test group. It builds the SDL3 audio sink and tests
       # its no-server fallback, but is deliberately not a game build: the
       # graphics shell and lifted game modules are still absent.
       - name: Build and test the native runtime
         run: bash engine/fefw-recomp/runtime/scripts/build_linux.sh --tests
+      # The runtime job above builds with NXRT_DAV1D=OFF; the game builds with NXRT_DAV1D=ON against the system
+      # libdav1d (dav1d 1.x). Build and test that configuration too so a dav1d configure/link break and the AV1
+      # decoder and movie-player tests (media_vdec) are covered on Linux, not only on Windows.
+      - name: Build and test the native runtime with system dav1d
+        run: |
+          set -euo pipefail
+          build=engine/fefw-recomp/runtime/build/linux-native-dav1d
+          bash engine/fefw-recomp/runtime/scripts/build_linux.sh --tests --dav1d --build-dir "$build"
+          # The build must really need the dav1d 1.x soname, and the media_vdec group must run its real cases rather
+          # than the 'built without dav1d' skip that a NXRT_DAV1D=OFF configure would leave in place.
+          ldd "$build/nxrt_linux_link_check" | grep -F 'libdav1d.so.7 =>' >/dev/null
+          out=$("$build/nxrt_tests" media_vdec)
+          echo "$out"
+          if echo "$out" | grep -q '^\[ SKIP \]'; then
+            echo "the media_vdec tests were skipped in a build that links libdav1d.so.7"
+            exit 1
+          fi
+          echo "$out" | grep -q '^SUMMARY media_vdec: [1-9][0-9]* passed, 0 failed, 0 skipped'
       - name: Validate native Linux runtime DLC exclusion
         run: |
           ctest --test-dir engine/fefw-recomp/runtime/build/linux-native \
@@ -240,10 +258,15 @@ jobs:
             echo "the native game has unresolved shared libraries"
             exit 1
           fi
-          # Fortune's Weave's Obelisk Chamber crashes when its AV1 movie fails to open (#177), so the
-          # native game must link dav1d. A build without it would pass the other checks and ship broken.
-          if ! ldd "$bin" | grep -q 'libdav1d\.so'; then
-            echo "the native game was built without dav1d (NXRT_DAV1D=OFF): AV1 movies would fail and the Obelisk Chamber would crash (#177)"
+          # Fortune's Weave's Obelisk Chamber crashes when its AV1 movie fails to open (#177), so the native
+          # game must link dav1d 1.x. A build without it, or against another soname than the libdav1d.so.7 the
+          # AppImage bundles and the docs name, would pass the other checks and ship broken.
+          if ! readelf -d "$bin" | grep -q '(NEEDED).*\[libdav1d\.so\.7\]'; then
+            echo "the native game does not link libdav1d.so.7 (dav1d 1.x; #177): AV1 movies would fail and the Obelisk Chamber would crash"
+            exit 1
+          fi
+          if ! ldd "$bin" | grep -q 'libdav1d\.so\.7 =>'; then
+            echo "the native game's libdav1d.so.7 was not resolved"
             exit 1
           fi
           "$bin" --list-gpus
@@ -293,8 +316,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Package and verify synthetic Linux archives
-        run: python3 -m unittest tools.tests.test_package_linux -v
+      - name: Package and verify synthetic Linux archives and AppDir rules
+        run: python3 -m unittest tools.tests.test_package_linux tools.tests.test_package_appimage -v
 
   recompiler:
     name: Native recompiler and guest ABI

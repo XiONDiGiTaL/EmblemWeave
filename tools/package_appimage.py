@@ -79,7 +79,7 @@ GLIBC_BASELINE = (2, 35)
 # The engine links libdav1d.so.7 for AV1 movies (#177). The AppImage bundles that decoder built in
 # Ubuntu 22.04 so it runs even on hosts that ship the older libdav1d.so.5; the tarball leaves
 # libdav1d to the host.
-DAV1D_SONAME = "libdav1d.so.7"
+DAV1D_SONAME = linux_elf.DAV1D_SONAME
 RUNTIME_LIBS = (
     "libxkbcommon.so.0",
     "libxkbcommon-x11.so.0",
@@ -192,24 +192,29 @@ def build_appdir(
     # normally comes from package_linux.py, which already checks this; check again here so an
     # AppImage is never built from an older stage whose engine has no AV1 movie decoder.
     engine = appdir / ENGINE_REL
-    if engine.is_file():
-        needed = linux_elf.elf64_needed(engine)
-        if needed is not None:
-            dav1d = [name for name in needed if name.startswith("libdav1d.so")]
-            if not dav1d:
-                fail(
-                    f"the staged native engine {ENGINE_REL} does not link libdav1d.so; Fortune's Weave's "
-                    "Obelisk Chamber crashes when its AV1 movie cannot open (#177). Rebuild the engine "
-                    "with engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and "
-                    "stage the package again"
-                )
-            unsupported = [name for name in dav1d if name not in RUNTIME_LIBS]
-            if unsupported:
-                fail(
-                    f"the staged native engine {ENGINE_REL} needs {', '.join(unsupported)}, but the AppImage "
-                    f"bundles {DAV1D_SONAME}. Rebuild the engine against dav1d 1.x (#177), or update "
-                    "RUNTIME_LIBS and --runtime-libs to carry the soname the engine needs"
-                )
+    if not engine.is_file():
+        fail(f"the staged release has no native engine at {ENGINE_REL}")
+    needed = linux_elf.elf64_needed(engine)
+    if needed is None:
+        fail(
+            f"the staged native engine {ENGINE_REL} is not a readable x86-64 ELF; cannot verify its "
+            "libdav1d dependency (#177). Stage a native engine built with build_game.sh fefw"
+        )
+    dav1d = [name for name in needed if name.startswith("libdav1d.so")]
+    if not dav1d:
+        fail(
+            f"the staged native engine {ENGINE_REL} does not link libdav1d.so; Fortune's Weave's "
+            "Obelisk Chamber crashes when its AV1 movie cannot open (#177). Rebuild the engine "
+            "with engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and "
+            "stage the package again"
+        )
+    unsupported = [name for name in dav1d if name != DAV1D_SONAME]
+    if unsupported:
+        fail(
+            f"the staged native engine {ENGINE_REL} needs {', '.join(unsupported)}, but the AppImage "
+            f"bundles {DAV1D_SONAME}. Rebuild the engine against dav1d 1.x (#177), or update "
+            "RUNTIME_LIBS and --runtime-libs to carry the soname the engine needs"
+        )
 
     # The launcher lives at usr/bin/emblemweave; AppRun is the only entry point at the root.
     (appdir / "usr" / "bin").mkdir(parents=True, exist_ok=True)
@@ -258,6 +263,13 @@ def build_appdir(
             dst = lib_dir / name
             shutil.copyfile(source.resolve(), dst)
             dst.chmod(0o644)
+            soname = linux_elf.elf64_soname(dst)
+            if soname != name:
+                fail(
+                    f"the runtime libraries folder {runtime_libs_dir} supplied {name}, but that file has "
+                    f"DT_SONAME {soname!r}, not {name!r}; copy the soname-named library itself, not another build"
+                )
+            verify_bundled_library_glibc(dst)
             bundled[name] = sha256_file(dst)
 
     # Guard against absolute or escaping links: every shipped link must stay inside the AppDir.
@@ -464,9 +476,7 @@ def glibc_version_tuple(name: str) -> tuple[int, ...] | None:
         return None
 
 
-def verify_glibc_baseline(launcher: Path, baseline: tuple[int, ...] = GLIBC_BASELINE) -> list[str]:
-    """Refuse a launcher whose .gnu.version_r needs glibc newer than the documented baseline."""
-    versions = elf_required_glibc_versions(launcher)
+def _glibc_newer_than(versions: list[str], baseline: tuple[int, ...]) -> list[str]:
     too_new = []
     for name in versions:
         if name.startswith("GLIBC_ABI_"):
@@ -475,11 +485,36 @@ def verify_glibc_baseline(launcher: Path, baseline: tuple[int, ...] = GLIBC_BASE
         version = glibc_version_tuple(name)
         if version is not None and version > baseline:
             too_new.append(name)
+    return too_new
+
+
+def verify_glibc_baseline(launcher: Path, baseline: tuple[int, ...] = GLIBC_BASELINE) -> list[str]:
+    """Refuse a launcher whose .gnu.version_r needs glibc newer than the documented baseline."""
+    versions = elf_required_glibc_versions(launcher)
+    too_new = _glibc_newer_than(versions, baseline)
     if too_new:
         want = ".".join(str(part) for part in baseline)
         fail(
             f"{launcher.name} requires glibc symbols newer than {want}: {', '.join(too_new)}. "
             "Rebuild the launcher against the Debian bullseye glibc 2.31 sysroot with clang and lld "
+            "before packing the AppImage."
+        )
+    return versions
+
+
+def verify_bundled_library_glibc(library: Path, baseline: tuple[int, ...] = GLIBC_BASELINE) -> list[str]:
+    """Refuse a bundled runtime library whose .gnu.version_r needs glibc newer than the documented baseline.
+
+    A library built on the packaging host (glibc 2.39 or newer) loads there but not on the Ubuntu 22.04
+    baseline, so the AppImage would silently depend on the developer's distribution for its AV1 decoder.
+    """
+    versions = elf_required_glibc_versions(library)
+    too_new = _glibc_newer_than(versions, baseline)
+    if too_new:
+        want = ".".join(str(part) for part in baseline)
+        fail(
+            f"the bundled runtime library {library.name} requires glibc symbols newer than {want}: "
+            f"{', '.join(too_new)}. Build it against an older glibc (for {DAV1D_SONAME}, Ubuntu 22.04) "
             "before packing the AppImage."
         )
     return versions
@@ -550,6 +585,24 @@ def verify_appimage(
                 fail(f"the extracted AppImage is missing its bundled library {name}")
             if sha256_file(library) != digest:
                 fail(f"the extracted AppImage bundled library {name} does not match the manifest")
+            soname = linux_elf.elf64_soname(library)
+            if soname != name:
+                fail(f"the extracted AppImage bundled library {name} has DT_SONAME {soname!r}, not {name!r}")
+        dav1d_bundled = extracted / "usr" / "lib" / DAV1D_SONAME
+        if not dav1d_bundled.is_file():
+            fail(f"the extracted AppImage is missing its bundled AV1 decoder usr/lib/{DAV1D_SONAME}")
+        bundled_soname = linux_elf.elf64_soname(dav1d_bundled)
+        if bundled_soname != DAV1D_SONAME:
+            fail(
+                f"the extracted AppImage library usr/lib/{DAV1D_SONAME} has DT_SONAME {bundled_soname!r}, "
+                f"not {DAV1D_SONAME!r}"
+            )
+        extracted_engine = extracted / ENGINE_REL
+        engine_needed = linux_elf.elf64_needed(extracted_engine)
+        if engine_needed is None:
+            fail(f"the extracted AppImage engine {ENGINE_REL} is not a readable x86-64 ELF")
+        if DAV1D_SONAME not in engine_needed:
+            fail(f"the extracted AppImage engine {ENGINE_REL} does not link {DAV1D_SONAME}")
         if not os.access(extracted / "AppRun", os.X_OK):
             fail("the extracted AppRun is not executable")
         if not os.access(extracted / "usr/bin/emblemweave", os.X_OK):
@@ -585,11 +638,47 @@ def verify_appimage(
         )
         if done.returncode != 0 or f"EmblemWeave {version}" not in done.stdout:
             fail(f"AppRun failed after moving the extracted folder: {(done.stderr or done.stdout)[-1500:]}")
+        # Resolve the extracted engine's dynamic dependencies with the library path AppRun sets, from an unrelated
+        # folder: the loader must pick the bundled usr/lib/libdav1d.so.7 (not a host copy) and find every library.
+        ld_env = env.copy()
+        ld_env["LD_LIBRARY_PATH"] = str(moved / "usr" / "lib")
+        done = subprocess.run(
+            ["ldd", str(moved / ENGINE_REL)], cwd=other, env=ld_env, text=True, capture_output=True, check=False
+        )
+        if done.returncode != 0:
+            fail(f"ldd failed on the extracted AppImage engine: {(done.stderr or done.stdout)[-1500:]}")
+        resolved: dict[str, str] = {}
+        for line in done.stdout.splitlines():
+            name, separator, rest = line.strip().partition(" => ")
+            if separator:
+                resolved[name] = rest.split(" (0x", 1)[0].strip()
+        unresolved = sorted(name for name, where in resolved.items() if where == "not found")
+        if unresolved or "not found" in done.stdout:
+            fail(
+                "the extracted AppImage engine has unresolved shared libraries: "
+                + (", ".join(unresolved) or "see ldd output")
+            )
+        dav1d_loaded = resolved.get(DAV1D_SONAME)
+        if dav1d_loaded is None:
+            fail(f"ldd on the extracted AppImage engine did not report {DAV1D_SONAME}")
+        bundled_after_move = (moved / "usr" / "lib" / DAV1D_SONAME).resolve()
+        try:
+            resolves_to_bundled = Path(dav1d_loaded).resolve() == bundled_after_move
+        except OSError:
+            resolves_to_bundled = False
+        if not resolves_to_bundled:
+            fail(
+                f"the extracted AppImage engine resolves {DAV1D_SONAME} to {dav1d_loaded!r}, not its bundled "
+                f"usr/lib/{DAV1D_SONAME}"
+            )
     return {
         "extracted_runs": True,
         "version": version,
         "appimage_unset": True,
         "moved_folder_runs": True,
+        "bundled_dav1d": DAV1D_SONAME,
+        "dav1d_resolves_to_bundled": True,
+        "engine_libraries_resolved": True,
     }
 
 

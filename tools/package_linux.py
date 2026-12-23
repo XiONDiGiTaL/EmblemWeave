@@ -202,7 +202,7 @@ The engine is a build from the archive's own sources; it is not an emulator and
 ships no game data. Windows code mods (DLLs) do not load in the native engine.
 Steam Deck hardware verification is not implied by a working Linux desktop run.
 
-See docs/LINUX.md and docs/changelog/0.1.48-beta.1.md for the current status.
+See docs/LINUX.md and docs/changelog/0.1.48-beta.2.md for the current status.
 """
 
 
@@ -568,12 +568,18 @@ def main(argv: list[str] | None = None) -> int:
             needed = linux_elf.elf64_needed(exe)
             if needed is None:
                 fail(f"{exe} is not a readable x86-64 ELF64 executable; rebuild the native engine")
-            if not any(name.startswith("libdav1d.so") for name in needed):
+            if linux_elf.DAV1D_SONAME not in needed:
+                found = [name for name in needed if name.startswith("libdav1d.so")]
+                problem = (
+                    f"needs {', '.join(found)}, not {linux_elf.DAV1D_SONAME}"
+                    if found
+                    else "does not link libdav1d"
+                )
                 fail(
-                    f"{exe} does not link libdav1d.so; Fortune's Weave's Obelisk Chamber crashes "
-                    "when its AV1 movie cannot open (#177). Rebuild with "
+                    f"{exe} {problem}; the native Linux package expects {linux_elf.DAV1D_SONAME} "
+                    "(dav1d 1.x) for Fortune's Weave's Obelisk Chamber's AV1 movies (#177). Rebuild with "
                     "engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) "
-                    "after installing the dav1d development package"
+                    "after installing a dav1d 1.x development package"
                 )
 
     out_dir = args.out_dir.resolve()

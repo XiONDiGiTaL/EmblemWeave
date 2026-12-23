@@ -22,12 +22,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import package_appimage as pai
+from tools.tests.test_package_linux import fake_native_engine
+
+
+def fake_library(soname: str) -> bytes:
+    """A minimal ELF64 shared library carrying its DT_SONAME, as the bundled runtime libraries do."""
+    return fake_native_engine(needed=(), soname=soname)
 
 
 def fake_stage(root: Path, version: str = "0.1.48-beta.1") -> Path:
     stage = root / f"EmblemWeave-v{version}-linux-x64"
     (stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release").mkdir(parents=True)
-    (stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw").write_bytes(b"\x7fELF" + b"\0" * 64)
+    (stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw").write_bytes(fake_native_engine())
     (stage / "EmblemWeave").write_bytes(b"\x7fELF" + b"\0" * 64)
     (stage / "EmblemWeave").chmod(0o755)
     (stage / "recomplauncher.json").write_text(json.dumps({"format": 1, "name": "EmblemWeave"}) + "\n", encoding="utf-8")
@@ -168,8 +174,6 @@ class AppDirTests(unittest.TestCase):
 
     def test_appdir_refuses_engine_without_libdav1d(self):
         """A staged engine without dav1d crashes in the Obelisk Chamber (#177); never pack it."""
-        from tools.tests.test_package_linux import fake_native_engine
-
         engine = self.stage / pai.ENGINE_REL
         engine.write_bytes(fake_native_engine(needed=()))
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
@@ -182,8 +186,6 @@ class AppDirTests(unittest.TestCase):
 
     def test_appdir_refuses_engine_with_a_different_libdav1d_soname(self):
         """The bundled decoder is libdav1d.so.7; an engine linked to another soname must not ship."""
-        from tools.tests.test_package_linux import fake_native_engine
-
         engine = self.stage / pai.ENGINE_REL
         engine.write_bytes(fake_native_engine(needed=("libdav1d.so.5",)))
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
@@ -191,28 +193,57 @@ class AppDirTests(unittest.TestCase):
         self.assertIn("libdav1d.so.5", err.getvalue())
         self.assertIn(pai.DAV1D_SONAME, err.getvalue())
 
+    def test_appdir_refuses_an_unreadable_or_missing_engine(self):
+        """An engine that cannot be inspected is not quietly accepted: only a verified ELF may be packed."""
+        engine = self.stage / pai.ENGINE_REL
+        engine.write_bytes(b"\x7fELF" + b"\0" * 64)
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        self.assertIn("not a readable x86-64 ELF", err.getvalue())
+        engine.unlink()
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        self.assertIn("no native engine", err.getvalue())
+
     def test_runtime_libraries_are_bundled_when_given(self):
         libs = self.root / "runtime-libs"
         libs.mkdir()
         for name in pai.RUNTIME_LIBS:
-            (libs / name).write_bytes(b"\x7fELF" + name.encode())
+            (libs / name).write_bytes(fake_library(name))
         self.assertIn("libxkbcommon-x11.so.0", pai.RUNTIME_LIBS)
         self.assertIn(pai.DAV1D_SONAME, pai.RUNTIME_LIBS, "the AppImage carries the engine's AV1 decoder")
         info = pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
         for name in pai.RUNTIME_LIBS:
             bundled = self.appdir / "usr" / "lib" / name
             self.assertTrue(bundled.is_file(), name)
-            self.assertEqual(bundled.read_bytes(), b"\x7fELF" + name.encode())
+            self.assertEqual(bundled.read_bytes(), fake_library(name))
             self.assertIn(name, info["bundled_libraries"])
         (libs / "libxkbcommon-x11.so.0").unlink()
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
         self.assertIn("libxkbcommon-x11.so.0", err.getvalue())
-        (libs / "libxkbcommon-x11.so.0").write_bytes(b"\x7fELF" + b"libxkbcommon-x11.so.0")
+        (libs / "libxkbcommon-x11.so.0").write_bytes(fake_library("libxkbcommon-x11.so.0"))
         (libs / pai.DAV1D_SONAME).unlink()
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
         self.assertIn(pai.DAV1D_SONAME, err.getvalue())
+
+    def test_runtime_library_must_carry_the_soname_its_name_promises(self):
+        """A libdav1d.so.7 file that is another build (or no ELF at all) must not be bundled under that name."""
+        libs = self.root / "runtime-libs"
+        libs.mkdir()
+        for name in pai.RUNTIME_LIBS:
+            (libs / name).write_bytes(fake_library(name))
+        (libs / pai.DAV1D_SONAME).write_bytes(fake_library("libdav1d.so.5"))
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
+        self.assertIn("DT_SONAME", err.getvalue())
+        self.assertIn("libdav1d.so.5", err.getvalue())
+        self.assertIn(pai.DAV1D_SONAME, err.getvalue())
+        (libs / pai.DAV1D_SONAME).write_bytes(b"not an ELF file")
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1", runtime_libs_dir=libs)
+        self.assertIn("DT_SONAME", err.getvalue())
 
     def test_an_absolute_link_inside_the_stage_is_refused(self):
         (self.stage / "absolute-link").symlink_to("/etc/passwd")
@@ -466,6 +497,18 @@ class GlibcBaselineTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
                 pai.build_appdir(stage, self.root / "AppDir", "0.1.48-beta.1")
+
+    def test_bundled_library_built_against_a_newer_glibc_is_refused(self):
+        """libdav1d.so.7 built on a newer host loads there but breaks on the Ubuntu 22.04 baseline."""
+        library = self.root / pai.DAV1D_SONAME
+        library.write_bytes(fake_version_elf(["GLIBC_2.34", "GLIBC_2.38"]))
+        with redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit):
+                pai.verify_bundled_library_glibc(library)
+        self.assertIn("GLIBC_2.38", err.getvalue())
+        self.assertIn("Ubuntu 22.04", err.getvalue())
+        library.write_bytes(fake_version_elf(["GLIBC_2.34", "GLIBC_2.35"]))
+        self.assertEqual(pai.verify_bundled_library_glibc(library), ["GLIBC_2.34", "GLIBC_2.35"])
 
 
 if __name__ == "__main__":

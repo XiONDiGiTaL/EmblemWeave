@@ -16,6 +16,10 @@ _spec.loader.exec_module(check)
 ARCHIVE = "EmblemWeave-v0.1.47-linux-x64.tar.gz"
 SHA = "a" * 64
 COMMIT = "b" * 40
+APPIMAGE = "EmblemWeave-v0.1.47-x86_64.AppImage"
+ZSYNC = APPIMAGE + ".zsync"
+APP_SHA = "c" * 64
+ZSYNC_SHA = "d" * 64
 
 
 def manifest(**over) -> dict:
@@ -70,6 +74,65 @@ class CheckLinuxReleaseTests(unittest.TestCase):
         doc = manifest()
         doc["build"]["launcher"]["commit"] = "e" * 40
         self.assertEqual(self.run_check(doc), 1)
+
+    def test_appimage_assets_matching_the_manifest_pass(self):
+        doc = manifest()
+        doc["appimage"] = {
+            "name": APPIMAGE,
+            "sha256": APP_SHA,
+            "size": 207432184,
+            "recomplauncher": "recomplauncher.json",
+            "bundled_libraries": {"libxkbcommon.so.0": "e" * 64, "libdav1d.so.7": "f" * 64},
+            "update_information": "gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync",
+            "zsync": {"name": ZSYNC, "sha256": ZSYNC_SHA, "size": 354757},
+        }
+        self.assertEqual(
+            self.run_check(doc, appimage=APPIMAGE, appimage_sha256=APP_SHA, zsync=ZSYNC, zsync_sha256=ZSYNC_SHA),
+            0,
+        )
+        # A manifest that records an AppImage cannot pass unless the release's AppImage assets are checked with it.
+        self.assertEqual(self.run_check(doc), 1)
+        self.assertEqual(self.run_check(doc, appimage=APPIMAGE, appimage_sha256=APP_SHA), 1)
+
+    def test_appimage_hash_mismatch_fails(self):
+        doc = manifest()
+        doc["appimage"] = {
+            "name": APPIMAGE,
+            "sha256": APP_SHA,
+            "bundled_libraries": {"libdav1d.so.7": "f" * 64},
+            "update_information": "gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync",
+            "zsync": {"name": ZSYNC, "sha256": ZSYNC_SHA},
+        }
+        args = dict(appimage=APPIMAGE, appimage_sha256=APP_SHA, zsync=ZSYNC, zsync_sha256=ZSYNC_SHA)
+        self.assertEqual(self.run_check(manifest(appimage=doc["appimage"]), **args), 0)
+        wrong_app = dict(args, appimage_sha256="1" * 64)
+        self.assertEqual(self.run_check(manifest(appimage=doc["appimage"]), **wrong_app), 1)
+        wrong_zsync = dict(args, zsync_sha256="2" * 64)
+        self.assertEqual(self.run_check(manifest(appimage=doc["appimage"]), **wrong_zsync), 1)
+        stale_name = dict(args, appimage="EmblemWeave-v0.1.46-x86_64.AppImage")
+        self.assertEqual(self.run_check(manifest(appimage=doc["appimage"]), **stale_name), 1)
+        self.assertEqual(self.run_check(manifest(appimage=doc["appimage"]), appimage_sha256="not-a-hash"), 2)
+
+    def test_appimage_manifest_without_bundled_dav1d_fails(self):
+        """An AppImage built without the bundled AV1 decoder crashes in the Obelisk Chamber (#177)."""
+        doc = manifest()
+        doc["appimage"] = {
+            "name": APPIMAGE,
+            "sha256": APP_SHA,
+            "bundled_libraries": {"libxkbcommon.so.0": "e" * 64},
+            "update_information": "gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|EmblemWeave-*-x86_64.AppImage.zsync",
+            "zsync": {"name": ZSYNC, "sha256": ZSYNC_SHA},
+        }
+        args = dict(appimage=APPIMAGE, appimage_sha256=APP_SHA, zsync=ZSYNC, zsync_sha256=ZSYNC_SHA)
+        self.assertEqual(self.run_check(manifest(appimage=doc["appimage"]), **args), 1)
+        doc["appimage"]["bundled_libraries"]["libdav1d.so.7"] = "not-a-hash"
+        self.assertEqual(self.run_check(manifest(appimage=doc["appimage"]), **args), 1)
+
+    def test_appimage_assets_without_an_appimage_entry_in_the_manifest_fail(self):
+        self.assertEqual(
+            self.run_check(manifest(), appimage=APPIMAGE, appimage_sha256=APP_SHA, zsync=ZSYNC, zsync_sha256=ZSYNC_SHA),
+            1,
+        )
 
     def test_missing_commit_fields_fail(self):
         doc = manifest()
