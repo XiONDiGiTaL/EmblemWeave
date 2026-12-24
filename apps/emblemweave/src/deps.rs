@@ -156,7 +156,7 @@ pub static DEPS: &[Dep] = &[
         install: Some(Install::Manual("Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.")),
         need: Need::Always,
         stages: &[Stage::Build],
-        note: "The Windows headers and import libraries. Comes with the Visual Studio line above; an SDK on another drive is found through Visual Studio.",
+        note: "The Windows headers and import libraries. Comes with the Visual Studio line above; an SDK on another drive is found through the registry entry the SDK installer writes and through Visual Studio.",
     },
     Dep {
         key: "clang",
@@ -453,6 +453,12 @@ pub enum Status {
         path: Option<PathBuf>,
         why: String,
     },
+    /// The check could not run at all (its discovery tool is missing from a
+    /// broken install, or failed), so nothing is known about the dependency.
+    /// Distinct from `Missing` and `Incomplete`, which are answers.
+    CheckFailed {
+        why: String,
+    },
     /// Not needed in this configuration, with the reason (the bundled translator).
     NotNeeded {
         why: &'static str,
@@ -578,6 +584,7 @@ impl Status {
             Status::TooOld { .. } => "Too old",
             Status::Missing => "Missing",
             Status::Incomplete { .. } => "Incomplete",
+            Status::CheckFailed { .. } => "Check failed",
             Status::NotNeeded { .. } => "Not needed",
             Status::FirstBuild { .. } => "First build",
         }
@@ -601,6 +608,7 @@ impl Status {
                 Some(p) => format!("{found} at {} cannot build: {why}", p.display()),
                 None => format!("{found} cannot build: {why}"),
             },
+            Status::CheckFailed { why } => format!("could not check: {why}"),
             Status::NotNeeded { why } => (*why).to_string(),
             Status::FirstBuild { why } => why.clone(),
         }
@@ -1011,44 +1019,187 @@ fn versioned(exe: &str, args: &[&str]) -> Option<(String, Option<PathBuf>)> {
     Some((version, Some(path)))
 }
 
+/// The Visual Studio C++ tools row. Ready needs a complete MSVC toolset; a
+/// newer install without the C++ workload, an incomplete toolset, a too-old
+/// install and a failed survey each get their own answer.
+fn vs_status(tc: &crate::toolchain::Toolchain) -> Status {
+    if let (Some(vs), Some(msvc)) = (&tc.vs, &tc.msvc) {
+        if msvc.is_complete() {
+            return Status::Ready {
+                version: format!("{} (MSVC {})", vs.version, msvc.version),
+                path: Some(vs.path.clone()),
+            };
+        }
+        return Status::Incomplete {
+            found: format!("Visual Studio {} with MSVC {}", vs.version, msvc.version),
+            path: Some(vs.path.clone()),
+            why: format!(
+                "the MSVC toolset is incomplete; missing {}. Open Visual Studio Installer, modify this install, and repair or add \"Desktop development with C++\"",
+                msvc.missing().join(", ")
+            ),
+        };
+    }
+    if let Some(vs) = &tc.vs {
+        return Status::Incomplete {
+            found: format!("Visual Studio {}", vs.version),
+            path: Some(vs.path.clone()),
+            why: "no MSVC toolset was found under `VC\\Tools\\MSVC`. Open Visual Studio Installer, modify this install, and add \"Desktop development with C++\"".into(),
+        };
+    }
+    if let Some(vs) = tc
+        .vs_without_cpp
+        .iter()
+        .find(|i| i.major >= crate::toolchain::MIN_VS_MAJOR)
+    {
+        let problem =
+            crate::toolchain::cpp_tools_problem(&vs.path).unwrap_or("the C++ workload is missing");
+        let older = tc
+            .vs_all
+            .first()
+            .map(|old| {
+                format!(
+                    " The C++ tools found in Visual Studio {} are older than 2022 (17).",
+                    old.version
+                )
+            })
+            .unwrap_or_default();
+        return Status::Incomplete {
+            found: format!("Visual Studio {}", vs.version),
+            path: Some(vs.path.clone()),
+            why: format!(
+                "it is installed, but the C++ tools are missing ({problem}).{older} Open Visual Studio Installer, modify this install, and add \"Desktop development with C++\""
+            ),
+        };
+    }
+    if let Some(old) = tc.vs_all.first() {
+        if old.version.trim().is_empty() {
+            return Status::CheckFailed {
+                why: format!(
+                    "`vswhere.exe` could not read the version of the Visual Studio install at {}; repair the Visual Studio Installer",
+                    old.path.display()
+                ),
+            };
+        }
+        return Status::TooOld {
+            found: old.version.clone(),
+            path: Some(old.path.clone()),
+        };
+    }
+    if let Some(vs) = tc.vs_without_cpp.first() {
+        let problem =
+            crate::toolchain::cpp_tools_problem(&vs.path).unwrap_or("the C++ workload is missing");
+        return Status::Incomplete {
+            found: format!("Visual Studio {}", vs.version),
+            path: Some(vs.path.clone()),
+            why: format!(
+                "it is older than 2022 (17) and has no C++ tools ({problem}); install Visual Studio 2022 Build Tools with \"Desktop development with C++\""
+            ),
+        };
+    }
+    if let Some(why) = &tc.vs_error {
+        return Status::CheckFailed { why: why.clone() };
+    }
+    Status::Missing
+}
+
+/// The Windows 10/11 SDK row. The SDK `vcvars` names is the one the build's
+/// `INCLUDE` and `LIB` point at, so it decides when there is one; otherwise the
+/// scan of the registered SDK roots answers.
+fn sdk_status(named: Option<crate::toolchain::Sdk>, scan: &crate::toolchain::SdkScan) -> Status {
+    if let Some(sdk) = named {
+        return if sdk.is_complete() {
+            Status::Ready {
+                version: sdk.version,
+                path: Some(sdk.include),
+            }
+        } else {
+            let found = format!("Windows SDK {}", sdk.version);
+            let why = format!(
+                "the SDK Visual Studio selected is incomplete; missing {}. Repair or add the Windows 11 SDK in Visual Studio Installer",
+                sdk.missing().join(", ")
+            );
+            Status::Incomplete {
+                found,
+                path: Some(sdk.include),
+                why,
+            }
+        };
+    }
+    if let Some(sdk) = scan.ready.first() {
+        return Status::Ready {
+            version: sdk.version.clone(),
+            path: Some(sdk.include.clone()),
+        };
+    }
+    if let Some(sdk) = scan.incomplete.first() {
+        return Status::Incomplete {
+            found: format!("Windows SDK {}", sdk.version),
+            path: Some(sdk.include.clone()),
+            why: format!(
+                "the SDK installation is incomplete; missing {}. Repair or add the Windows 11 SDK in Visual Studio Installer, or install it from {}",
+                sdk.missing().join(", "),
+                WINDOWS_SDK_URL
+            ),
+        };
+    }
+    if let Some(why) = &scan.root_error {
+        return Status::CheckFailed {
+            why: format!(
+                "the Windows SDK registry entry could not be read ({why}), so only the default Windows Kits folders were searched; repair or reinstall the Windows SDK"
+            ),
+        };
+    }
+    Status::Missing
+}
+
+/// A probe that looks ready is not enough for the row: `vcvars64.bat` is what
+/// names the toolset and SDK the build will use, and a broken install fails
+/// there. `env` is the result of reading it; a row that is already not ready
+/// keeps its own answer.
+fn vs_ready_with_env(
+    status: Status,
+    env: Result<(), String>,
+    tc: &crate::toolchain::Toolchain,
+) -> Status {
+    if status.ok() {
+        if let Err(why) = env {
+            if let (Some(vs), Some(msvc)) = (&tc.vs, &tc.msvc) {
+                return Status::Incomplete {
+                    found: format!("Visual Studio {} with MSVC {}", vs.version, msvc.version),
+                    path: Some(vs.path.clone()),
+                    why,
+                };
+            }
+        }
+    }
+    status
+}
+
 fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
     match dep.detect {
         Detect::VsCpp => {
             let tc = crate::toolchain::probe();
-            match (&tc.vs, &tc.msvc) {
-                (Some(vs), Some(msvc)) if msvc.has_bit() => Status::Ready {
-                    version: format!("{} (MSVC {})", vs.version, msvc.version),
-                    path: Some(vs.path.clone()),
-                },
-                (Some(vs), Some(msvc)) => Status::TooOld {
-                    found: format!(
-                        "{} with MSVC {} (no `bit` header)",
-                        vs.version, msvc.version
-                    ),
-                    path: Some(vs.path.clone()),
-                },
-                _ => match tc.vs_all.first() {
-                    Some(old) => Status::TooOld {
-                        found: old.version.clone(),
-                        path: Some(old.path.clone()),
-                    },
-                    None => Status::Missing,
-                },
-            }
+            let status = vs_status(&tc);
+            let env = if status.ok() {
+                crate::toolchain::dev_env().map(|_| ())
+            } else {
+                Ok(())
+            };
+            vs_ready_with_env(status, env, &tc)
         }
         Detect::WindowsSdk => {
             // The SDK the build gets is the one `vcvars` selects, which may sit
-            // on another drive; the folder scan is only the fallback.
-            let from_vars = crate::toolchain::dev_env()
+            // on another drive. When there is no Visual Studio to ask, the scan
+            // of the registered SDK roots still says whether an SDK is installed.
+            let named = crate::toolchain::dev_env()
                 .ok()
-                .and_then(|dev| crate::toolchain::sdk_from_vars(&dev.vars));
-            match from_vars.or_else(crate::toolchain::sdk_selected) {
-                Some(sdk) => Status::Ready {
-                    version: sdk.version,
-                    path: Some(sdk.include),
-                },
-                None => Status::Missing,
-            }
+                .and_then(|dev| crate::toolchain::sdk_named_by(&dev.vars));
+            let scan = if named.is_some() {
+                crate::toolchain::SdkScan::default()
+            } else {
+                crate::toolchain::sdk_scan()
+            };
+            sdk_status(named, &scan)
         }
         Detect::ClangUnix => {
             let cc = versioned("clang", &["--version"]);
@@ -1362,9 +1513,12 @@ pub fn needed(dep: &Dep, bundled: bool) -> bool {
 ///
 /// The persistent Windows PATH is re-read first: a running process keeps the
 /// PATH it was started with, so a folder an installer appended in the meantime
-/// is only visible through the registry (#147).
+/// is only visible through the registry (#147). The `vcvars` environment is read
+/// again as well, so a Visual Studio or SDK installed while the launcher is open
+/// changes the SDK row on the next check.
 pub fn check() -> Vec<Row> {
     crate::toolchain::refresh_installed_path();
+    crate::toolchain::refresh_dev_env();
     let bundled = crate::engine::bundled_harness();
     active()
         .iter()
@@ -2066,6 +2220,315 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
             manual_fixes(&rows).iter().any(|m| m.contains("SDK")),
             "{:?}",
             manual_fixes(&rows)
+        );
+    }
+
+    fn toolset_fixture(
+        dir: &std::path::Path,
+        version: &str,
+        complete: bool,
+    ) -> crate::toolchain::Msvc {
+        let dir = dir.join("VC").join("Tools").join("MSVC").join(version);
+        std::fs::create_dir_all(dir.join("include")).unwrap();
+        std::fs::write(dir.join("include").join("bit"), "").unwrap();
+        if complete {
+            std::fs::create_dir_all(dir.join("lib").join("x64")).unwrap();
+            std::fs::write(dir.join("lib").join("x64").join("libcmt.lib"), "").unwrap();
+            std::fs::create_dir_all(dir.join("bin").join("Hostx64").join("x64")).unwrap();
+            std::fs::write(
+                dir.join("bin").join("Hostx64").join("x64").join("cl.exe"),
+                "",
+            )
+            .unwrap();
+        }
+        crate::toolchain::Msvc {
+            version: version.to_string(),
+            dir,
+        }
+    }
+
+    fn sdk_fixture(dir: &std::path::Path, version: &str, complete: bool) -> crate::toolchain::Sdk {
+        let include = dir.join("Include").join(version);
+        let lib = dir.join("Lib").join(version);
+        std::fs::create_dir_all(include.join("um")).unwrap();
+        std::fs::write(include.join("um").join("windows.h"), "").unwrap();
+        if complete {
+            std::fs::create_dir_all(include.join("ucrt")).unwrap();
+            std::fs::write(include.join("ucrt").join("stdio.h"), "").unwrap();
+            std::fs::create_dir_all(lib.join("um").join("x64")).unwrap();
+            std::fs::write(lib.join("um").join("x64").join("kernel32.lib"), "").unwrap();
+            std::fs::create_dir_all(lib.join("ucrt").join("x64")).unwrap();
+            std::fs::write(lib.join("ucrt").join("x64").join("libucrt.lib"), "").unwrap();
+        }
+        crate::toolchain::Sdk {
+            version: version.to_string(),
+            include,
+            lib,
+        }
+    }
+
+    #[test]
+    fn a_failed_tool_check_is_not_reported_as_ready_or_missing() {
+        let status = Status::CheckFailed {
+            why: "vswhere.exe failed: access denied".into(),
+        };
+        assert!(!status.ok());
+        assert_eq!(status.label(), "Check failed");
+        assert_eq!(
+            status.detail(),
+            "could not check: vswhere.exe failed: access denied"
+        );
+        assert!(Row {
+            dep: dep("vs"),
+            status,
+            required: true,
+        }
+        .blocking());
+    }
+
+    #[test]
+    fn visual_studio_rows_name_ready_incomplete_too_old_and_failed_checks() {
+        let temp = tempfile::tempdir().unwrap();
+        let vs_dir = temp.path().join("VS");
+
+        // A complete install (Community, Professional, Enterprise or Build Tools): one complete toolset is enough.
+        let complete = toolset_fixture(&vs_dir, "14.44.35207", true);
+        std::fs::create_dir_all(vs_dir.join("VC").join("Auxiliary").join("Build")).unwrap();
+        std::fs::write(
+            vs_dir
+                .join("VC")
+                .join("Auxiliary")
+                .join("Build")
+                .join("vcvars64.bat"),
+            "",
+        )
+        .unwrap();
+        let install = crate::toolchain::VsInstall {
+            path: vs_dir.clone(),
+            version: "17.14.38010.16".into(),
+            major: 17,
+        };
+        let ready = vs_status(&crate::toolchain::Toolchain {
+            vs: Some(install.clone()),
+            vs_all: vec![install],
+            msvc: Some(complete),
+            ..Default::default()
+        });
+        assert!(ready.ok(), "{ready:?}");
+        assert!(
+            ready.detail().contains("17.14.38010.16 (MSVC 14.44.35207)"),
+            "{}",
+            ready.detail()
+        );
+
+        // A toolset whose libraries or compiler did not install is incomplete: not ready, and not "too old".
+        let broken_dir = temp.path().join("BrokenVS");
+        let partial = toolset_fixture(&broken_dir, "14.52.37025", false);
+        let broken_install = crate::toolchain::VsInstall {
+            path: broken_dir.clone(),
+            version: "18.13.12514.329".into(),
+            major: 18,
+        };
+        let broken = vs_status(&crate::toolchain::Toolchain {
+            vs: Some(broken_install.clone()),
+            vs_all: vec![broken_install],
+            msvc: Some(partial),
+            ..Default::default()
+        });
+        assert_eq!(broken.label(), "Incomplete", "{broken:?}");
+        assert!(
+            broken.detail().contains("libcmt.lib") && broken.detail().contains("cl.exe"),
+            "{}",
+            broken.detail()
+        );
+
+        // Visual Studio 2022 installed without the C++ workload: Incomplete names the install and the workload to add.
+        let empty_vs = temp.path().join("NoWorkload");
+        std::fs::create_dir_all(&empty_vs).unwrap();
+        let no_workload = crate::toolchain::VsInstall {
+            path: empty_vs,
+            version: "17.14.38010.16".into(),
+            major: 17,
+        };
+        let incomplete = vs_status(&crate::toolchain::Toolchain {
+            vs_without_cpp: vec![no_workload],
+            ..Default::default()
+        });
+        assert_eq!(incomplete.label(), "Incomplete", "{incomplete:?}");
+        assert!(
+            incomplete.detail().contains("17.14.38010.16")
+                && incomplete.detail().contains("Desktop development with C++"),
+            "{}",
+            incomplete.detail()
+        );
+
+        // A newer Visual Studio without C++ is named even when an older one has the tools.
+        let mixed = vs_status(&crate::toolchain::Toolchain {
+            vs_all: vec![crate::toolchain::VsInstall {
+                path: temp.path().join("OldVS"),
+                version: "16.11.38010.14".into(),
+                major: 16,
+            }],
+            vs_without_cpp: vec![crate::toolchain::VsInstall {
+                path: temp.path().join("NewNoWorkload"),
+                version: "17.14.38010.16".into(),
+                major: 17,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(mixed.label(), "Incomplete", "{mixed:?}");
+        assert!(
+            mixed.detail().contains("older than 2022"),
+            "{}",
+            mixed.detail()
+        );
+
+        // Only a 2019 install with C++ tools: too old.
+        let too_old = vs_status(&crate::toolchain::Toolchain {
+            vs_all: vec![crate::toolchain::VsInstall {
+                path: temp.path().join("VS2019"),
+                version: "16.11.38010.14".into(),
+                major: 16,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(too_old.label(), "Too old", "{too_old:?}");
+
+        // A survey that could not run is a failed check, not a missing install.
+        let failed = vs_status(&crate::toolchain::Toolchain {
+            vs_error: Some("vswhere.exe failed: access denied".into()),
+            ..Default::default()
+        });
+        assert_eq!(failed.label(), "Check failed", "{failed:?}");
+
+        // Nothing at all: missing.
+        assert_eq!(
+            vs_status(&crate::toolchain::Toolchain::default()).label(),
+            "Missing"
+        );
+    }
+
+    #[test]
+    fn windows_sdk_rows_name_ready_incomplete_and_absent_sdks() {
+        let temp = tempfile::tempdir().unwrap();
+        let complete = sdk_fixture(temp.path(), "10.0.28000.0", true);
+
+        let ready = sdk_status(
+            None,
+            &crate::toolchain::SdkScan {
+                ready: vec![complete.clone()],
+                ..Default::default()
+            },
+        );
+        assert!(ready.ok(), "{ready:?}");
+        assert!(
+            ready.detail().contains("10.0.28000.0"),
+            "{}",
+            ready.detail()
+        );
+
+        // The SDK vcvars names decides when there is one, even if the folder scan is empty.
+        let named = sdk_status(Some(complete), &crate::toolchain::SdkScan::default());
+        assert!(named.ok(), "{named:?}");
+
+        // An SDK folder without the ucrt or x64 libraries is incomplete, not installed.
+        let partial = sdk_fixture(temp.path(), "10.0.26100.0", false);
+        let named_incomplete = sdk_status(Some(partial), &crate::toolchain::SdkScan::default());
+        assert_eq!(
+            named_incomplete.label(),
+            "Incomplete",
+            "{named_incomplete:?}"
+        );
+        assert!(
+            named_incomplete.detail().contains("kernel32.lib"),
+            "{}",
+            named_incomplete.detail()
+        );
+
+        let scanned_incomplete = sdk_status(
+            None,
+            &crate::toolchain::SdkScan {
+                incomplete: vec![sdk_fixture(temp.path(), "10.0.19041.0", false)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            scanned_incomplete.label(),
+            "Incomplete",
+            "{scanned_incomplete:?}"
+        );
+
+        let missing = sdk_status(None, &crate::toolchain::SdkScan::default());
+        assert_eq!(missing.label(), "Missing");
+    }
+
+    #[test]
+    fn a_failed_sdk_registry_read_is_a_failed_check_not_missing() {
+        let status = sdk_status(
+            None,
+            &crate::toolchain::SdkScan {
+                root_error: Some("access denied".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(status.label(), "Check failed", "{status:?}");
+        assert!(status.detail().contains("registry"), "{}", status.detail());
+    }
+
+    #[test]
+    fn a_ready_probe_still_needs_vcvars_to_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let vs = temp.path().join("VS");
+        let msvc = toolset_fixture(&vs, "14.44.35207", true);
+        let install = crate::toolchain::VsInstall {
+            path: vs,
+            version: "17.14.38010.16".into(),
+            major: 17,
+        };
+        let tc = crate::toolchain::Toolchain {
+            vs: Some(install.clone()),
+            vs_all: vec![install],
+            msvc: Some(msvc),
+            ..Default::default()
+        };
+        let ready = vs_status(&tc);
+        assert!(ready.ok(), "{ready:?}");
+        // Files in place, but vcvars64.bat cannot set up the environment: not ready.
+        let broken = vs_ready_with_env(
+            ready.clone(),
+            Err("`vcvars64.bat` did not set up a C++ environment".into()),
+            &tc,
+        );
+        assert_eq!(broken.label(), "Incomplete", "{broken:?}");
+        assert!(
+            broken.detail().contains("vcvars64.bat"),
+            "{}",
+            broken.detail()
+        );
+        assert!(vs_ready_with_env(ready.clone(), Ok(()), &tc).ok());
+        // A row that is not ready keeps its own answer even when vcvars also fails.
+        let none = crate::toolchain::Toolchain::default();
+        let missing = vs_status(&none);
+        let still_missing =
+            vs_ready_with_env(missing.clone(), Err("no Visual Studio".into()), &none);
+        assert_eq!(still_missing.label(), missing.label());
+    }
+
+    #[test]
+    fn an_install_whose_version_cannot_be_read_is_a_failed_check_not_too_old() {
+        let status = vs_status(&crate::toolchain::Toolchain {
+            vs_all: vec![crate::toolchain::VsInstall {
+                path: PathBuf::from(r"C:\VS\Unknown"),
+                version: String::new(),
+                major: 0,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(status.label(), "Check failed", "{status:?}");
+        assert!(
+            status.detail().contains("could not read the version"),
+            "{}",
+            status.detail()
         );
     }
 }

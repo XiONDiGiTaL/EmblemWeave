@@ -53,6 +53,43 @@ impl Msvc {
     pub fn has_bit(&self) -> bool {
         self.include().join("bit").is_file()
     }
+    /// The static C runtime library the /MT build links against.
+    pub fn has_crt_lib(&self) -> bool {
+        self.dir
+            .join("lib")
+            .join("x64")
+            .join("libcmt.lib")
+            .is_file()
+    }
+    /// The x64-hosted compiler for x64 targets.
+    pub fn has_compiler(&self) -> bool {
+        self.dir
+            .join("bin")
+            .join("Hostx64")
+            .join("x64")
+            .join("cl.exe")
+            .is_file()
+    }
+    /// The pieces of the toolset the build needs that are missing, relative to
+    /// the Visual Studio install (empty when the toolset is complete). The build
+    /// compiles x64 with clang-cl and links /MT, so those are the pieces checked.
+    pub fn missing(&self) -> Vec<String> {
+        let base = format!("VC\\Tools\\MSVC\\{}", self.version);
+        let mut out = Vec::new();
+        if !self.has_bit() {
+            out.push(format!("{base}\\include\\bit"));
+        }
+        if !self.has_crt_lib() {
+            out.push(format!("{base}\\lib\\x64\\libcmt.lib"));
+        }
+        if !self.has_compiler() {
+            out.push(format!("{base}\\bin\\Hostx64\\x64\\cl.exe"));
+        }
+        out
+    }
+    pub fn is_complete(&self) -> bool {
+        self.missing().is_empty()
+    }
 }
 
 /// One Windows 10/11 SDK, with both the headers and the x64 libraries.
@@ -73,6 +110,40 @@ impl Sdk {
             .join("x64")
             .join("kernel32.lib")
             .is_file()
+    }
+    pub fn has_ucrt_header(&self) -> bool {
+        self.include.join("ucrt").join("stdio.h").is_file()
+    }
+    pub fn has_ucrt_lib(&self) -> bool {
+        self.lib
+            .join("ucrt")
+            .join("x64")
+            .join("libucrt.lib")
+            .is_file()
+    }
+    /// The files the build needs that are missing, relative to the SDK root
+    /// (empty when the SDK is usable). clang-cl takes the C runtime headers from
+    /// `ucrt`, the Win32 headers from `um`, and links the x64 import and C
+    /// runtime libraries.
+    pub fn missing(&self) -> Vec<String> {
+        let v = &self.version;
+        let mut out = Vec::new();
+        if !self.has_window_header() {
+            out.push(format!("Include\\{v}\\um\\windows.h"));
+        }
+        if !self.has_ucrt_header() {
+            out.push(format!("Include\\{v}\\ucrt\\stdio.h"));
+        }
+        if !self.has_kernel32() {
+            out.push(format!("Lib\\{v}\\um\\x64\\kernel32.lib"));
+        }
+        if !self.has_ucrt_lib() {
+            out.push(format!("Lib\\{v}\\ucrt\\x64\\libucrt.lib"));
+        }
+        out
+    }
+    pub fn is_complete(&self) -> bool {
+        self.missing().is_empty()
     }
 }
 
@@ -97,7 +168,14 @@ impl Clang {
 #[derive(Debug, Default, Clone)]
 pub struct Toolchain {
     pub vs: Option<VsInstall>,
+    /// Installs that have the C++ tools (`vcvars64.bat` and an MSVC toolset), newest first.
     pub vs_all: Vec<VsInstall>,
+    /// Visual Studio installs that exist but have no C++ tools, newest first.
+    pub vs_without_cpp: Vec<VsInstall>,
+    /// Why Visual Studio could not be checked at all: `vswhere.exe` failed, or a
+    /// Visual Studio Installer folder exists without it. None when the survey ran
+    /// or when no Installer exists (no Visual Studio is installed).
+    pub vs_error: Option<String>,
     pub msvc: Option<Msvc>,
     pub sdk: Option<Sdk>,
     pub clang: Option<Clang>,
@@ -211,7 +289,7 @@ impl Toolchain {
 
 /// The environment variable names whose inherited values can silently send the
 /// build to a different toolkit or Python environment than the validated one.
-pub const STALE: [&str; 18] = [
+pub const STALE: [&str; 19] = [
     "CC",
     "CXX",
     "CL",
@@ -220,6 +298,9 @@ pub const STALE: [&str; 18] = [
     "LIBPATH",
     "VCINSTALLDIR",
     "VCToolsInstallDir",
+    // A pinned toolset version would make `vcvars64.bat` select a different
+    // toolset than the newest one the probe checked.
+    "VCToolsVersion",
     "WindowsSdkDir",
     "WindowsSDKVersion",
     "CMAKE_C_COMPILER",
@@ -362,10 +443,10 @@ fn windows_installed_path() -> Vec<String> {
     dirs
 }
 
-/// One `Path` value out of the registry through `reg.exe`. It is the System32
-/// copy, never a program another `PATH` folder could shadow.
+/// One value out of the registry through `reg.exe`. It is the System32 copy,
+/// never a program another `PATH` folder could shadow.
 #[cfg(windows)]
-fn reg_query_path(hive: &str, key: &str) -> Option<String> {
+fn reg_query_value(hive: &str, key: &str, value: &str) -> Option<String> {
     let root = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
@@ -374,12 +455,17 @@ fn reg_query_path(hive: &str, key: &str) -> Option<String> {
         return None;
     }
     let mut cmd = Command::new(&reg);
-    cmd.args(["query", &format!(r"{hive}\{key}"), "/v", "Path"]);
+    cmd.args(["query", &format!(r"{hive}\{key}"), "/v", value]);
     let out = hidden(&mut cmd).output().ok()?;
     out.status
         .success()
         .then(|| console_text(&out.stdout))
-        .and_then(|text| parse_reg_query(&text))
+        .and_then(|text| parse_reg_value(&text, value))
+}
+
+#[cfg(windows)]
+fn reg_query_path(hive: &str, key: &str) -> Option<String> {
+    reg_query_value(hive, key, "Path")
 }
 
 /// `reg.exe` writes the console code page on most Windows builds and UTF-16LE
@@ -398,16 +484,16 @@ fn console_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// The value in a `reg query … /v Path` line:
+/// The value in a `reg query … /v <name>` line:
 /// `    Path    REG_EXPAND_SZ    C:\Program Files\NASM;…`.
 #[cfg(windows)]
-fn parse_reg_query(text: &str) -> Option<String> {
+fn parse_reg_value(text: &str, value: &str) -> Option<String> {
     for line in text.lines() {
         let line = line.trim_end_matches('\r').trim_start();
         let Some((name, rest)) = line.split_once(char::is_whitespace) else {
             continue;
         };
-        if !name.eq_ignore_ascii_case("Path") {
+        if !name.eq_ignore_ascii_case(value) {
             continue;
         }
         let rest = rest.trim_start();
@@ -420,6 +506,11 @@ fn parse_reg_query(text: &str) -> Option<String> {
         return Some(rest[kind_end..].trim().to_string());
     }
     None
+}
+
+#[cfg(windows)]
+fn parse_reg_query(text: &str) -> Option<String> {
+    parse_reg_value(text, "Path")
 }
 
 /// Expand the `%NAME%` references a `REG_EXPAND_SZ` may hold. A name this
@@ -678,18 +769,122 @@ fn nasm_install_dirs_from(
     dirs
 }
 
+/// A `Program Files` known folder through the shell API. The shell database is
+/// the authority for those folders, not the process environment: a launcher
+/// started by another program can lack `ProgramFiles(x86)` and `ProgramW6432`
+/// while `ProgramFiles` is present, and taking `ProgramFiles` for the 32-bit
+/// folder sent `vswhere.exe`, the Visual Studio Installer and the Windows Kits
+/// lookup to the 64-bit folder, where none of them live.
+#[cfg(windows)]
+fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    let mut raw: *mut u16 = std::ptr::null_mut();
+    // SAFETY: on success SHGetKnownFolderPath stores one NUL-terminated string
+    // allocated with CoTaskMemAlloc; it is copied here and freed with
+    // CoTaskMemFree. On failure `raw` is not written.
+    let hr = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut raw) };
+    if hr < 0 || raw.is_null() {
+        return None;
+    }
+    let mut len = 0;
+    // SAFETY: the returned string is NUL-terminated.
+    while unsafe { *raw.add(len) } != 0 {
+        len += 1;
+    }
+    let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(raw, len) });
+    unsafe { CoTaskMemFree(raw as _) };
+    let path = PathBuf::from(text);
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
+fn known_program_files_x86() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramFilesX86)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn known_program_files() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramFiles)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// The 32-bit `Program Files` folder: Windows' own answer first, then
+/// `ProgramFiles(x86)`, then the `Program Files (x86)` beside a standard
+/// `ProgramFiles`, then the default. It never returns `ProgramFiles` itself:
+/// on 64-bit Windows that is the other folder, and `vswhere.exe`, the Visual
+/// Studio Installer and Windows Kits are not there.
+fn program_files_x86_from(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+    known: Option<PathBuf>,
+) -> PathBuf {
+    if let Some(dir) = known.filter(|d| !d.as_os_str().is_empty()) {
+        return dir;
+    }
+    if let Some(dir) = get("ProgramFiles(x86)").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if let Some(dir) = get("ProgramFiles").filter(|d| !d.is_empty()) {
+        let text = dir.to_string_lossy();
+        let trimmed = text.trim_end_matches(['\\', '/']);
+        if trimmed.to_ascii_lowercase().ends_with("program files") {
+            return PathBuf::from(format!("{trimmed} (x86)"));
+        }
+    }
+    PathBuf::from(r"C:\Program Files (x86)")
+}
+
 fn program_files_x86() -> PathBuf {
-    std::env::var("ProgramFiles(x86)")
-        .or_else(|_| std::env::var("ProgramFiles"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)"))
+    program_files_x86_from(|k| std::env::var_os(k), known_program_files_x86())
+}
+
+/// Folder equality on Windows ignores case and a trailing separator.
+fn dir_eq(a: &Path, b: &Path) -> bool {
+    fn norm(p: &Path) -> String {
+        let s = p.to_string_lossy().replace('/', "\\");
+        let s = s.trim_end_matches('\\').to_string();
+        if cfg!(windows) {
+            s.to_ascii_lowercase()
+        } else {
+            s
+        }
+    }
+    norm(a) == norm(b)
 }
 
 /// Every `Program Files` folder this machine reports. Windows can be installed on a drive other than `C:`, and
 /// winget installs into the folder both `ProgramFiles` variables name; a literal `C:\Program Files` looked at the
-/// wrong drive on such a PC (issue 73).
+/// wrong drive on such a PC (issue 73). The folders Windows' shell database names are added after the environment's,
+/// because a reduced environment can lack `ProgramFiles(x86)` and `ProgramW6432`.
 pub(crate) fn program_files_roots() -> Vec<PathBuf> {
-    program_files_roots_from(|k| std::env::var_os(k))
+    program_files_roots_with(
+        |k| std::env::var_os(k),
+        [known_program_files(), known_program_files_x86()],
+    )
+}
+
+fn program_files_roots_with(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+    known: impl IntoIterator<Item = Option<PathBuf>>,
+) -> Vec<PathBuf> {
+    let mut roots = program_files_roots_from(get);
+    for dir in known.into_iter().flatten() {
+        if !dir.as_os_str().is_empty() && !roots.iter().any(|r| dir_eq(r, &dir)) {
+            roots.push(dir);
+        }
+    }
+    roots
 }
 
 fn program_files_roots_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
@@ -709,20 +904,52 @@ fn program_files_roots_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) ->
     roots
 }
 
-/// `vswhere.exe`, the only supported way to ask where Visual Studio is.
+/// The `Program Files` roots in the order installer tools are looked for: the
+/// 32-bit folder first, then every other `Program Files` root.
+fn program_files_search_roots() -> Vec<PathBuf> {
+    let mut roots = vec![program_files_x86()];
+    for root in program_files_roots() {
+        if !roots.iter().any(|r| dir_eq(r, &root)) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+fn installer_file_in(roots: &[PathBuf], exe: &str) -> Option<PathBuf> {
+    roots
+        .iter()
+        .map(|root| {
+            root.join("Microsoft Visual Studio")
+                .join("Installer")
+                .join(exe)
+        })
+        .find(|p| p.is_file())
+}
+
+/// The path of an installer executable: the first copy under the `Program
+/// Files` roots, or where it normally is when none exists (so an error names
+/// the place the user should look).
+fn installer_file(exe: &str) -> PathBuf {
+    let roots = program_files_search_roots();
+    installer_file_in(&roots, exe).unwrap_or_else(|| {
+        roots[0]
+            .join("Microsoft Visual Studio")
+            .join("Installer")
+            .join(exe)
+    })
+}
+
+/// `vswhere.exe`, the supported way to ask where Visual Studio is. It is looked
+/// up from the Windows known folders and the `Program Files` roots, not only
+/// from inherited environment variables.
 pub fn vswhere() -> PathBuf {
-    program_files_x86()
-        .join("Microsoft Visual Studio")
-        .join("Installer")
-        .join("vswhere.exe")
+    installer_file("vswhere.exe")
 }
 
 /// The Visual Studio Installer that manages an existing Build Tools install.
 pub fn visual_studio_installer() -> PathBuf {
-    program_files_x86()
-        .join("Microsoft Visual Studio")
-        .join("Installer")
-        .join("vs_installer.exe")
+    installer_file("vs_installer.exe")
 }
 
 /// Open Visual Studio Installer so the Windows SDK can be added under Individual
@@ -745,7 +972,9 @@ pub fn open_visual_studio_installer() -> Result<(), String> {
 
 const VC_COMPONENT: &str = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
 
-fn run(args: &[&str]) -> Option<(String, String)> {
+/// Run `vswhere.exe` with the given arguments: did it succeed, its output and
+/// its error text.
+fn run(args: &[&str]) -> Option<(bool, String, String)> {
     let exe = vswhere();
     if !exe.is_file() {
         return None;
@@ -754,52 +983,157 @@ fn run(args: &[&str]) -> Option<(String, String)> {
     cmd.args(args);
     let out = hidden(&mut cmd).output().ok()?;
     Some((
+        out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     ))
 }
 
-/// Every install that has the x64 C++ tools, newest first. `vswhere -all`
-/// returns one path per line with `-format value`, which keeps this free of a
-/// JSON dependency and of positional guessing between two property queries.
-pub fn vs_installs() -> Vec<VsInstall> {
-    let Some((stdout, _)) = run(&[
+/// What `vswhere` reported: Visual Studio installs that have the C++ tools,
+/// installs without them, and why the survey could not run when it failed.
+#[derive(Debug, Default, Clone)]
+pub struct VsSurvey {
+    /// Installs with `vcvars64.bat` and at least one MSVC toolset, newest first.
+    pub installs: Vec<VsInstall>,
+    /// Installs without the C++ tools, newest first.
+    pub without_cpp: Vec<VsInstall>,
+    /// Set when `vswhere.exe` exists but could not be run or failed.
+    pub error: Option<String>,
+}
+
+/// Why a Visual Studio install does not provide the C++ tools, or None when it
+/// has `VC\Auxiliary\Build\vcvars64.bat` and an MSVC toolset under `VC\Tools\MSVC`.
+pub fn cpp_tools_problem(vs: &Path) -> Option<&'static str> {
+    if !vs
+        .join("VC")
+        .join("Auxiliary")
+        .join("Build")
+        .join("vcvars64.bat")
+        .is_file()
+    {
+        return Some("`VC\\Auxiliary\\Build\\vcvars64.bat` is missing");
+    }
+    if msvc_toolsets(vs).is_empty() {
+        return Some("no MSVC toolset is installed under `VC\\Tools\\MSVC`");
+    }
+    None
+}
+
+/// Whether an install has the C++ tools the build needs.
+fn has_cpp_tools(vs: &Path) -> bool {
+    cpp_tools_problem(vs).is_none()
+}
+
+fn sort_installs_newest_first(installs: &mut [VsInstall]) {
+    installs.sort_by(|a, b| {
+        let pa = version_parts(&a.version).unwrap_or_default();
+        let pb = version_parts(&b.version).unwrap_or_default();
+        (&pb, &a.path).cmp(&(&pa, &b.path))
+    });
+}
+
+fn vswhere_paths(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Split what `vswhere` reported into installs with and without the C++ tools.
+/// `version_of` gives `installationVersion` for a path; production reads it from
+/// `vswhere -path`, tests from a fixture map. The classification itself is the
+/// files on disk.
+fn survey_installs(paths: &[String], version_of: impl Fn(&str) -> Option<String>) -> VsSurvey {
+    let mut survey = VsSurvey::default();
+    for path in paths {
+        let version = version_of(path).unwrap_or_default();
+        let major = vs_major(&version).unwrap_or(0);
+        let install = VsInstall {
+            path: PathBuf::from(path),
+            version,
+            major,
+        };
+        if has_cpp_tools(&install.path) {
+            survey.installs.push(install);
+        } else {
+            survey.without_cpp.push(install);
+        }
+    }
+    sort_installs_newest_first(&mut survey.installs);
+    sort_installs_newest_first(&mut survey.without_cpp);
+    survey
+}
+
+/// Ask `vswhere` about every Visual Studio install: `-products *` covers
+/// Community, Professional, Enterprise and Build Tools, wherever they are
+/// installed. A `vswhere.exe` missing from an existing Visual Studio Installer
+/// folder is a broken installer and reported as an error; without an Installer
+/// there is no Visual Studio to find.
+pub fn vs_survey() -> VsSurvey {
+    let exe = vswhere();
+    if !exe.is_file() {
+        let error = exe.parent().filter(|d| d.is_dir()).map(|d| {
+            format!(
+                "the Visual Studio Installer folder at {} has no vswhere.exe; repair the Visual Studio Installer",
+                d.display()
+            )
+        });
+        return VsSurvey {
+            error,
+            ..VsSurvey::default()
+        };
+    }
+    let Some((ok, stdout, stderr)) = run(&[
         "-products",
         "*",
-        "-requires",
-        VC_COMPONENT,
         "-property",
         "installationPath",
         "-format",
         "value",
         "-all",
     ]) else {
-        return Vec::new();
+        return VsSurvey {
+            error: Some(format!("{} could not be run", exe.display())),
+            ..VsSurvey::default()
+        };
     };
-    let mut installs: Vec<VsInstall> = stdout
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .filter_map(|path| {
-            let version = run(&["-path", path, "-property", "installationVersion"])
-                .map(|(v, _)| v.lines().next().unwrap_or_default().trim().to_string())
-                .unwrap_or_default();
-            let major = vs_major(&version).unwrap_or(0);
-            let install = VsInstall {
-                path: PathBuf::from(path),
-                version,
-                major,
-            };
-            install.vcvars().is_file().then_some(install)
-        })
-        .collect();
-    installs.sort_by(|a, b| (&b.version, &b.path).cmp(&(&a.version, &a.path)));
-    installs
+    if !ok {
+        let detail = stderr
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("it printed no reason");
+        return VsSurvey {
+            error: Some(format!("{} failed: {detail}", exe.display())),
+            ..VsSurvey::default()
+        };
+    }
+    let paths = vswhere_paths(&stdout);
+    survey_installs(&paths, |path| {
+        run(&["-path", path, "-property", "installationVersion"])
+            .filter(|(ok, _, _)| *ok)
+            .and_then(|(_, out, _)| out.lines().next().map(|l| l.trim().to_string()))
+            .filter(|v| !v.is_empty())
+    })
 }
 
-/// The install the build will use: the newest whose C++ tools are new enough.
+/// Every install that has the x64 C++ tools, newest first.
+pub fn vs_installs() -> Vec<VsInstall> {
+    vs_survey().installs
+}
+
+/// The install the build will use: the newest that is new enough and whose MSVC
+/// toolset is complete. When none is complete, the newest one that is new
+/// enough, so the report can name what is missing.
 pub fn vs_selected(installs: &[VsInstall]) -> Option<VsInstall> {
-    installs.iter().find(|i| i.major >= MIN_VS_MAJOR).cloned()
+    let mut modern = installs.iter().filter(|i| i.major >= MIN_VS_MAJOR);
+    modern
+        .clone()
+        .find(|i| msvc_toolset(&i.path).is_some_and(|m| m.is_complete()))
+        .or_else(|| modern.next())
+        .cloned()
 }
 
 /// The major version out of an `installationVersion` such as `17.9.34728.123`.
@@ -807,9 +1141,9 @@ pub fn vs_major(version: &str) -> Option<u32> {
     version.split('.').next()?.trim().parse().ok()
 }
 
-/// The newest MSVC toolset inside an install. Versions sort numerically, not
-/// lexicographically: `14.9` is older than `14.44`.
-pub fn msvc_toolset(vs: &Path) -> Option<Msvc> {
+/// Every MSVC toolset in an install, newest first. Versions sort numerically,
+/// not lexicographically: `14.9` is older than `14.44`.
+pub fn msvc_toolsets(vs: &Path) -> Vec<Msvc> {
     let root = vs.join("VC").join("Tools").join("MSVC");
     let mut found: Vec<(Vec<u32>, String)> = std::fs::read_dir(&root)
         .into_iter()
@@ -823,10 +1157,19 @@ pub fn msvc_toolset(vs: &Path) -> Option<Msvc> {
         })
         .collect();
     found.sort_by(|a, b| (&b.0, &b.1).cmp(&(&a.0, &a.1)));
-    found.first().map(|(_, name)| Msvc {
-        version: name.clone(),
-        dir: root.join(name),
-    })
+    found
+        .into_iter()
+        .map(|(_, name)| Msvc {
+            dir: root.join(&name),
+            version: name,
+        })
+        .collect()
+}
+
+/// The newest MSVC toolset inside an install: the one `vcvars64.bat` selects
+/// when no version is pinned.
+pub fn msvc_toolset(vs: &Path) -> Option<Msvc> {
+    msvc_toolsets(vs).into_iter().next()
 }
 
 /// `14.44.35207` as numbers, for comparisons.
@@ -838,37 +1181,239 @@ pub fn version_parts(v: &str) -> Option<Vec<u32>> {
     (!parts.is_empty()).then_some(parts)
 }
 
-/// The Windows SDK folders, under the standard relative paths.
-pub fn sdk_candidates() -> Vec<Sdk> {
-    let root = program_files_x86().join("Windows Kits").join("10");
-    let includes = root.join("Include");
-    let libs = root.join("Lib");
-    let mut found: Vec<(Vec<u32>, String)> = std::fs::read_dir(&includes)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("10.") {
-                return None;
-            }
-            Some((version_parts(&name)?, name))
-        })
-        .collect();
-    found.sort_by(|a, b| (&b.0, &b.1).cmp(&(&a.0, &a.1)));
-    found
-        .into_iter()
-        .map(|(_, version)| Sdk {
-            include: includes.join(&version),
-            lib: libs.join(&version),
-            version,
-        })
-        .filter(|s| s.has_window_header() && s.has_kernel32())
-        .collect()
+/// One string value from `HKLM\<key>` in the 64-bit registry view, through the
+/// supported registry API. `Ok(None)` means the value is absent (the SDK
+/// installer never wrote it); `Err` means the read itself failed (access
+/// denied, for example), which is not the same as "no SDK installed".
+#[cfg(windows)]
+fn reg_string(key: &str, value: &str) -> Result<Option<String>, String> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    };
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let key_w = wide(key);
+    let value_w = wide(value);
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    let mut kind: u32 = 0;
+    let mut buffer = [0u16; 512];
+    let mut size: u32 = (buffer.len() * 2) as u32;
+    // SAFETY: the key and value names are NUL-terminated, and RegGetValueW
+    // writes at most `size` bytes into `buffer`.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key_w.as_ptr(),
+            value_w.as_ptr(),
+            flags,
+            &mut kind,
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    let text = if code == ERROR_SUCCESS {
+        let len = (size as usize / 2).min(buffer.len());
+        String::from_utf16_lossy(&buffer[..len])
+    } else if code == ERROR_MORE_DATA {
+        let mut data: Vec<u16> = vec![0; (size as usize / 2).max(1)];
+        // SAFETY: `data` holds `size` bytes and the names stay NUL-terminated.
+        let code = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key_w.as_ptr(),
+                value_w.as_ptr(),
+                flags,
+                &mut kind,
+                data.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if code == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if code != ERROR_SUCCESS {
+            return Err(registry_error(code));
+        }
+        let len = (size as usize / 2).min(data.len());
+        String::from_utf16_lossy(&data[..len])
+    } else {
+        return Err(registry_error(code));
+    };
+    Ok(Some(text.trim_end_matches('\0').to_string()))
 }
 
-/// The SDK the build will use: the newest with both headers and x64 libraries.
+#[cfg(windows)]
+fn registry_error(code: u32) -> String {
+    match code {
+        5 => "access denied".to_string(),
+        _ => format!("Windows error {code}"),
+    }
+}
+
+/// Interpret the `KitsRoot10` value of the two registry views (64-bit first,
+/// then `WOW6432Node` for the 32-bit view): the first value wins; an absent or
+/// empty value in both means the SDK installer registered no root; a failed
+/// read is an error, not "no SDK installed"; and a value that is not an
+/// absolute path after `%NAME%` expansion is an error too.
+#[cfg(windows)]
+fn kits_root_from(
+    values: [Result<Option<String>, String>; 2],
+    get_env: impl Fn(&str) -> Option<String>,
+) -> Result<Option<PathBuf>, String> {
+    for (view, value) in ["64-bit", "32-bit"].into_iter().zip(values) {
+        match value {
+            Ok(Some(raw)) => {
+                let raw = raw.trim().trim_matches('"');
+                if raw.is_empty() {
+                    continue;
+                }
+                let expanded = expand_vars(raw, &get_env);
+                let path = PathBuf::from(expanded.trim());
+                if path.is_absolute() && !path.as_os_str().is_empty() {
+                    return Ok(Some(path));
+                }
+                return Err(format!(
+                    "the KitsRoot10 value in the {view} registry view is not an absolute path: {:?}",
+                    expanded
+                ));
+            }
+            Ok(None) => continue,
+            Err(e) => {
+                return Err(format!(
+                    "reading KitsRoot10 from the {view} registry view: {e}"
+                ))
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The `KitsRoot10` folder the Windows SDK installer registered. It can be on
+/// any drive (`D:\Windows Kits\10\`), and a launcher's environment does not
+/// carry it, so the registry is the authority. The 32-bit view's key is under
+/// `WOW6432Node` for a 64-bit process.
+fn registry_kits_root10() -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        let keys = [
+            r"SOFTWARE\Microsoft\Windows Kits\Installed Roots",
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots",
+        ];
+        kits_root_from(
+            [
+                reg_string(keys[0], "KitsRoot10"),
+                reg_string(keys[1], "KitsRoot10"),
+            ],
+            |name| std::env::var(name).ok(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(None)
+    }
+}
+
+/// Where Windows 10/11 SDK versions are registered: the `KitsRoot10` from the
+/// registry and the default folder under every `Program Files` root. Duplicates
+/// (Windows is case-insensitive) appear once, the registered root first.
+fn sdk_roots_from(program_files: &[PathBuf], kits_root: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut push = |dir: PathBuf| {
+        if !dir.as_os_str().is_empty() && !roots.iter().any(|r| dir_eq(r, &dir)) {
+            roots.push(dir);
+        }
+    };
+    if let Some(root) = kits_root {
+        push(root);
+    }
+    for pf in program_files {
+        push(pf.join("Windows Kits").join("10"));
+    }
+    roots
+}
+
+/// The SDK roots plus, when the registry read failed, why the registered root
+/// is missing from the list (so the report can say "check failed" instead of
+/// claiming no SDK is installed).
+fn sdk_roots() -> (Vec<PathBuf>, Option<String>) {
+    let (kits, error) = match registry_kits_root10() {
+        Ok(root) => (root, None),
+        Err(e) => (None, Some(e)),
+    };
+    (sdk_roots_from(&program_files_search_roots(), kits), error)
+}
+
+/// What an SDK scan found: usable versions and incomplete ones, newest first.
+#[derive(Debug, Default, Clone)]
+pub struct SdkScan {
+    /// Versions with the headers and x64 libraries the build needs.
+    pub ready: Vec<Sdk>,
+    /// Versions whose folder exists but lacks required files (named by [`Sdk::missing`]).
+    pub incomplete: Vec<Sdk>,
+    /// Why the registered SDK root could not be read (the `KitsRoot10` lookup
+    /// failed). The default folders were still scanned.
+    pub root_error: Option<String>,
+}
+
+/// Scan every SDK root, newest version first. A version found in more than one
+/// root is complete if any copy is complete; an incomplete copy is kept only
+/// when no complete one exists for that version.
+fn sdk_scan_in(roots: &[PathBuf]) -> SdkScan {
+    let mut found: Vec<Sdk> = Vec::new();
+    for root in roots {
+        let includes = root.join("Include");
+        let libs = root.join("Lib");
+        for entry in std::fs::read_dir(&includes).into_iter().flatten().flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let version = entry.file_name().to_string_lossy().into_owned();
+            if !version.starts_with("10.") || version_parts(&version).is_none() {
+                continue;
+            }
+            let sdk = Sdk {
+                include: includes.join(&version),
+                lib: libs.join(&version),
+                version,
+            };
+            match found.iter_mut().find(|s| s.version == sdk.version) {
+                Some(existing) if !existing.is_complete() && sdk.is_complete() => *existing = sdk,
+                Some(_) => {}
+                None => found.push(sdk),
+            }
+        }
+    }
+    found.sort_by(|a, b| {
+        let pa = version_parts(&a.version).unwrap_or_default();
+        let pb = version_parts(&b.version).unwrap_or_default();
+        (&pb, &a.version).cmp(&(&pa, &b.version))
+    });
+    let (ready, incomplete) = found.into_iter().partition(|s| s.is_complete());
+    SdkScan {
+        ready,
+        incomplete,
+        root_error: None,
+    }
+}
+
+/// Every Windows SDK under the registered and default roots, split into
+/// complete and incomplete versions, each newest first.
+pub fn sdk_scan() -> SdkScan {
+    let (roots, root_error) = sdk_roots();
+    let mut scan = sdk_scan_in(&roots);
+    scan.root_error = root_error;
+    scan
+}
+
+/// The usable SDKs under every SDK root, newest first.
+pub fn sdk_candidates() -> Vec<Sdk> {
+    sdk_scan().ready
+}
+
+/// The SDK the build will use from a scan: the newest complete one.
 pub fn sdk_selected() -> Option<Sdk> {
     sdk_candidates().into_iter().next()
 }
@@ -883,22 +1428,32 @@ pub fn msvc_from_vars(vars: &BTreeMap<String, String>) -> Option<Msvc> {
         .then(|| Msvc { version, dir })
 }
 
-/// The SDK `vcvars` selected, out of `WindowsSdkDir` and `WindowsSDKVersion`.
-pub fn sdk_from_vars(vars: &BTreeMap<String, String>) -> Option<Sdk> {
-    let root = PathBuf::from(vars.get("WindowsSdkDir")?);
+/// The SDK `vcvars` selected, out of `WindowsSdkDir` and `WindowsSDKVersion`,
+/// whether or not its files are complete.
+pub fn sdk_named_by(vars: &BTreeMap<String, String>) -> Option<Sdk> {
+    let root = PathBuf::from(vars.get("WindowsSdkDir")?.trim());
+    if root.as_os_str().is_empty() {
+        return None;
+    }
     let version = vars
         .get("WindowsSDKVersion")?
+        .trim()
         .trim_end_matches('\\')
         .to_string();
     if version.is_empty() {
         return None;
     }
-    let sdk = Sdk {
+    Some(Sdk {
         include: root.join("Include").join(&version),
         lib: root.join("Lib").join(&version),
         version,
-    };
-    (sdk.has_window_header() && sdk.has_kernel32()).then_some(sdk)
+    })
+}
+
+/// The usable SDK `vcvars` selected: it must have the headers and x64 libraries
+/// the build needs.
+pub fn sdk_from_vars(vars: &BTreeMap<String, String>) -> Option<Sdk> {
+    sdk_named_by(vars).filter(Sdk::is_complete)
 }
 
 /// Where `clang-cl.exe` may be: `NX_LLVM`, `NX_TOOLCHAIN\llvm\bin`, LLVM's own
@@ -1091,12 +1646,13 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     find_in_path(name, &tool_path())
 }
 
-/// Probe the toolchain cheaply: `vswhere` plus a few version commands, no
-/// `vcvars`. This is what the launcher's pages ask for, so it stays fast and
-/// says nothing about the SDK, which cannot be known without the environment the
-/// build gets. `init` does that part.
+/// Probe the toolchain cheaply: `vswhere`, a scan of the registered SDK roots
+/// and a few version commands, without running `vcvars`. This is what the
+/// launcher's pages ask for. `dev_env` and `init` add the environment
+/// `vcvars64.bat` sets, which names the toolset and SDK the build actually gets.
 pub fn probe() -> Toolchain {
-    let vs_all = vs_installs();
+    let survey = vs_survey();
+    let vs_all = survey.installs;
     let vs = vs_selected(&vs_all);
     let msvc = vs.as_ref().and_then(|v| msvc_toolset(&v.path));
     let sdk = sdk_selected();
@@ -1113,6 +1669,8 @@ pub fn probe() -> Toolchain {
     let mut tc = Toolchain {
         vs,
         vs_all,
+        vs_without_cpp: survey.without_cpp,
+        vs_error: survey.error,
         msvc,
         sdk,
         clang,
@@ -1125,20 +1683,65 @@ pub fn probe() -> Toolchain {
     };
 
     if tc.vs.is_none() {
-        match tc.vs_all.first() {
-            Some(old) => tc.problems.push(format!(
-                "Visual Studio {} at {} is too old. The engine's C++ needs 2022 (17) or newer for `<bit>`, and this is what \
-                 the `'bit' file not found` build failure means.\n\nInstall the current tools with:\n{VS_INSTALL}",
-                old.version,
-                old.path.display(),
+        let modern_without_cpp = tc.vs_without_cpp.iter().find(|i| i.major >= MIN_VS_MAJOR);
+        if let Some(vs) = modern_without_cpp {
+            let problem = cpp_tools_problem(&vs.path).unwrap_or("the C++ workload is missing");
+            let older = tc
+                .vs_all
+                .first()
+                .map(|old| {
+                    format!(
+                        " The C++ tools in Visual Studio {} are older than 2022 (17).",
+                        old.version
+                    )
+                })
+                .unwrap_or_default();
+            tc.problems.push(format!(
+                "Visual Studio {} at {} is installed, but it has no usable C++ tools: {problem}.{older}\n\nOpen Visual Studio \
+                 Installer, modify that install, and add \"Desktop development with C++\", or install the current tools with:\n{VS_INSTALL}",
+                vs.version,
+                vs.path.display(),
                 VS_INSTALL = crate::engine::VS_INSTALL,
-            )),
-            None => tc.problems.push(format!(
+            ));
+        } else if let Some(old) = tc.vs_all.first() {
+            if old.version.trim().is_empty() {
+                tc.problems.push(format!(
+                    "Visual Studio at {} has the C++ tools, but `vswhere.exe` could not read its version. Repair the \
+                     Visual Studio Installer, or install the current tools with:\n{VS_INSTALL}",
+                    old.path.display(),
+                    VS_INSTALL = crate::engine::VS_INSTALL,
+                ));
+            } else {
+                tc.problems.push(format!(
+                    "Visual Studio {} at {} is too old. The engine's C++ needs 2022 (17) or newer for `<bit>`, and this is what \
+                     the `'bit' file not found` build failure means.\n\nInstall the current tools with:\n{VS_INSTALL}",
+                    old.version,
+                    old.path.display(),
+                    VS_INSTALL = crate::engine::VS_INSTALL,
+                ));
+            }
+        } else if let Some(vs) = tc.vs_without_cpp.first() {
+            let problem = cpp_tools_problem(&vs.path).unwrap_or("the C++ workload is missing");
+            tc.problems.push(format!(
+                "Visual Studio {} at {} is installed, but it is older than 2022 (17) and has no usable C++ tools: {problem}.\n\n\
+                 Install Visual Studio 2022 Build Tools with \"Desktop development with C++\":\n{VS_INSTALL}",
+                vs.version,
+                vs.path.display(),
+                VS_INSTALL = crate::engine::VS_INSTALL,
+            ));
+        } else if let Some(err) = &tc.vs_error {
+            tc.problems.push(format!(
+                "Visual Studio could not be checked: {err}. Install or repair Visual Studio Build Tools with \"Desktop \
+                 development with C++\":\n{VS_INSTALL}",
+                VS_INSTALL = crate::engine::VS_INSTALL,
+            ));
+        } else {
+            tc.problems.push(format!(
                 "no Visual Studio C++ tools were found. `vswhere.exe` reports no install with the x64 C++ workload ({}).\n\n\
                  Install Visual Studio 2022 Build Tools with \"Desktop development with C++\":\n{VS_INSTALL}",
                 VC_COMPONENT,
                 VS_INSTALL = crate::engine::VS_INSTALL,
-            )),
+            ));
         }
     }
     if let Some(vs) = &tc.vs {
@@ -1149,12 +1752,12 @@ pub fn probe() -> Toolchain {
                  add \"Desktop development with C++\".",
                 vs.path.display()
             )),
-            Some(m) if !m.has_bit() => tc.problems.push(format!(
-                "the MSVC toolset {} has no `bit` header ({}), so its C++ standard library is older than 2022 or its \
-                 libraries did not install. Update the C++ workload in Visual Studio Installer, or install the current \
-                 tools with:\n{VS_INSTALL}",
+            Some(m) if !m.is_complete() => tc.problems.push(format!(
+                "the MSVC toolset {} in Visual Studio at {} is incomplete: missing {}. Open Visual Studio Installer, modify that \
+                 install, and repair or add \"Desktop development with C++\", or install the current tools with:\n{VS_INSTALL}",
                 m.version,
-                m.include().display(),
+                vs.path.display(),
+                m.missing().join(", "),
                 VS_INSTALL = crate::engine::VS_INSTALL,
             )),
             Some(_) => {}
@@ -1223,6 +1826,10 @@ pub fn vcvars_env(vcvars: &Path) -> Result<BTreeMap<String, String>, String> {
     std::fs::write(&script, body).map_err(|e| format!("writing {}: {e}", script.display()))?;
     let mut cmd = Command::new("cmd");
     cmd.arg("/C").arg(&script);
+    // A toolset or SDK version pinned in the caller's shell must not make
+    // `vcvars64.bat` select something other than the newest toolset the probe
+    // checked, so the inherited overrides are removed here as for builds.
+    scrub(&mut cmd);
     let out = hidden(&mut cmd).output();
     let _ = std::fs::remove_file(&script);
     let out = out.map_err(|e| format!("running {}: {e}", vcvars.display()))?;
@@ -1244,12 +1851,16 @@ pub fn vcvars_env(vcvars: &Path) -> Result<BTreeMap<String, String>, String> {
 /// The SDK problem, worded once: `init` reports it after reading the environment
 /// Visual Studio sets, which is the only place that knows where the SDK is.
 pub fn no_sdk_problem() -> String {
+    let (roots, _) = sdk_roots();
+    let roots: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
     format!(
-        "no complete Windows SDK was found. Visual Studio's own environment names none, and {} has no version with both \
-         `Include\\<version>\\um\\windows.h` and `Lib\\<version>\\um\\x64\\kernel32.lib`. An SDK on another drive is fine \
-         once Visual Studio knows about it; otherwise install one through Visual Studio Installer (Individual components, \
-         \"Windows 11 SDK\") or from https://developer.microsoft.com/windows/downloads/windows-sdk/",
-        program_files_x86().join("Windows Kits").join("10").display()
+        "no complete Windows SDK was found. Visual Studio's own environment names none, and no version under {} has the \
+         headers and x64 libraries the build needs (`Include\\<version>\\um\\windows.h`, `Include\\<version>\\ucrt\\stdio.h`, \
+         `Lib\\<version>\\um\\x64\\kernel32.lib`, `Lib\\<version>\\ucrt\\x64\\libucrt.lib`). Install one through Visual Studio \
+         Installer (Individual components, \"Windows 11 SDK\") or from \
+         https://developer.microsoft.com/windows/downloads/windows-sdk/. An SDK on another drive is found through the \
+         `KitsRoot10` value the SDK installer writes to the registry",
+        roots.join(", ")
     )
 }
 
@@ -1525,9 +2136,10 @@ pub fn clear_cache(build: &Path) {
     let _ = std::fs::remove_dir_all(build.join("CMakeFiles"));
 }
 
-/// The environment `vcvars64.bat` produces, read once per process. The
-/// Requirements page asks for it as well as the build, and running vcvars twice
-/// would cost a second each time.
+/// The environment `vcvars64.bat` produces, cached for the checks that follow.
+/// The Requirements page asks for it as well as the build, and running vcvars
+/// for every row would cost a second each time.
+#[derive(Clone)]
 pub struct DevEnv {
     /// The raw `set` dump, for the values that are not passed to children
     /// (`WindowsSdkDir`, `VCToolsInstallDir`).
@@ -1536,23 +2148,41 @@ pub struct DevEnv {
     pub env: Vec<(String, String)>,
 }
 
-pub fn dev_env() -> Result<&'static DevEnv, String> {
-    static CACHE: OnceLock<Result<DevEnv, String>> = OnceLock::new();
-    CACHE
-        .get_or_init(|| {
-            let tc = probe();
-            let vs = tc
-                .vs
-                .as_ref()
-                .ok_or_else(|| "Visual Studio's C++ tools were not found".to_string())?;
-            let vars = vcvars_env(&vs.vcvars())?;
-            Ok(DevEnv {
-                env: env_from_vcvars(&vars),
-                vars,
-            })
-        })
+fn dev_env_cache() -> &'static Mutex<Option<Result<DevEnv, String>>> {
+    static CACHE: OnceLock<Mutex<Option<Result<DevEnv, String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// Forget the cached `vcvars` environment. [`crate::deps::check`] calls this
+/// before a full check, so a Visual Studio or SDK installed after the launcher
+/// started is seen by "Check again" without a restart.
+pub fn refresh_dev_env() {
+    let mut cache = dev_env_cache().lock().unwrap_or_else(|e| e.into_inner());
+    *cache = None;
+}
+
+pub fn dev_env() -> Result<DevEnv, String> {
+    let mut cache = dev_env_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.is_none() {
+        *cache = Some(read_dev_env());
+    }
+    match cache.clone() {
+        Some(result) => result,
+        None => Err("the vcvars environment could not be read".into()),
+    }
+}
+
+fn read_dev_env() -> Result<DevEnv, String> {
+    let tc = probe();
+    let vs = tc
+        .vs
         .as_ref()
-        .map_err(Clone::clone)
+        .ok_or_else(|| "Visual Studio's C++ tools were not found".to_string())?;
+    let vars = vcvars_env(&vs.vcvars())?;
+    Ok(DevEnv {
+        env: env_from_vcvars(&vars),
+        vars,
+    })
 }
 
 /// The toolchain the build uses, set up once per process: the probe, the
@@ -1580,24 +2210,45 @@ fn resolve() -> Result<Resolved, String> {
     // not always in the folders a scan would guess.
     let dev = dev_env()?;
     let vars = &dev.vars;
-    if let Some(m) = msvc_from_vars(vars) {
-        toolchain.msvc = Some(m);
-    } else if toolchain.msvc.as_ref().is_none_or(|m| !m.has_bit()) {
-        return Err(toolchain
-            .msvc
-            .as_ref()
-            .map(|m| {
-                format!(
-                    "the MSVC toolset {} has no `bit` header in {}",
-                    m.version,
-                    m.include().display()
-                )
-            })
-            .unwrap_or_else(|| "Visual Studio sets up no MSVC toolset".to_string()));
+    match msvc_from_vars(vars) {
+        Some(m) if m.is_complete() => toolchain.msvc = Some(m),
+        Some(m) => {
+            return Err(format!(
+                "the MSVC toolset {} that Visual Studio selected is incomplete: missing {}. Open Visual Studio Installer, modify \
+                 the install, and repair or add \"Desktop development with C++\".",
+                m.version,
+                m.missing().join(", ")
+            ));
+        }
+        None if toolchain.msvc.as_ref().is_none_or(|m| !m.has_bit()) => {
+            return Err(toolchain
+                .msvc
+                .as_ref()
+                .map(|m| {
+                    format!(
+                        "the MSVC toolset {} has no `bit` header in {}",
+                        m.version,
+                        m.include().display()
+                    )
+                })
+                .unwrap_or_else(|| "Visual Studio sets up no MSVC toolset".to_string()));
+        }
+        None => {}
     }
-    match sdk_from_vars(vars).or_else(sdk_selected) {
-        Some(sdk) => toolchain.sdk = Some(sdk),
-        None => return Err(no_sdk_problem()),
+    match sdk_named_by(vars) {
+        Some(sdk) if sdk.is_complete() => toolchain.sdk = Some(sdk),
+        Some(sdk) => {
+            return Err(format!(
+                "the Windows SDK {} that Visual Studio selected is incomplete: missing {}. Repair or add the Windows 11 SDK in \
+                 Visual Studio Installer, or install it from https://developer.microsoft.com/windows/downloads/windows-sdk/.",
+                sdk.version,
+                sdk.missing().join(", ")
+            ));
+        }
+        None => match sdk_selected() {
+            Some(sdk) => toolchain.sdk = Some(sdk),
+            None => return Err(no_sdk_problem()),
+        },
     }
     let mut env = dev.env.clone();
     // PATH from vcvars, with the LLVM and CMake folders in front of it. Not `tool_path()`: vcvars already carries the
@@ -2243,5 +2894,467 @@ SOME_MISSING:STRING=value-NOTFOUND
                 "missing {want:?} in {dirs:?}"
             );
         }
+    }
+
+    fn touch(path: &Path) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, "").unwrap();
+    }
+
+    /// Put a fake Visual Studio install on disk under `root`.
+    fn fake_vs(root: &Path, folder: &str, toolsets: &[(&str, bool)], vcvars: bool) -> PathBuf {
+        let vs = root.join(folder);
+        if vcvars {
+            touch(
+                &vs.join("VC")
+                    .join("Auxiliary")
+                    .join("Build")
+                    .join("vcvars64.bat"),
+            );
+        }
+        for (version, complete) in toolsets {
+            let dir = vs.join("VC").join("Tools").join("MSVC").join(version);
+            touch(&dir.join("include").join("bit"));
+            if *complete {
+                touch(&dir.join("lib").join("x64").join("libcmt.lib"));
+                touch(&dir.join("bin").join("Hostx64").join("x64").join("cl.exe"));
+            }
+        }
+        vs
+    }
+
+    fn full_sdk(root: &Path, version: &str) {
+        let include = root.join("Include").join(version);
+        let lib = root.join("Lib").join(version);
+        touch(&include.join("um").join("windows.h"));
+        touch(&include.join("ucrt").join("stdio.h"));
+        touch(&lib.join("um").join("x64").join("kernel32.lib"));
+        touch(&lib.join("ucrt").join("x64").join("libucrt.lib"));
+    }
+
+    #[test]
+    fn the_x86_program_files_folder_does_not_depend_on_the_environment() {
+        // The reduced environment that reproduced the false warning: only ProgramFiles
+        // is set. The 64-bit folder must not stand in for the 32-bit one.
+        let only_pf = |key: &str| {
+            (key == "ProgramFiles").then(|| std::ffi::OsString::from(r"C:\Program Files"))
+        };
+        assert_eq!(
+            program_files_x86_from(only_pf, None),
+            PathBuf::from(r"C:\Program Files (x86)")
+        );
+        // Another system drive keeps its own Program Files (x86).
+        let on_d = |key: &str| {
+            (key == "ProgramFiles").then(|| std::ffi::OsString::from(r"D:\Program Files"))
+        };
+        assert_eq!(
+            program_files_x86_from(on_d, None),
+            PathBuf::from(r"D:\Program Files (x86)")
+        );
+        // ProgramFiles(x86) is used when the shell API gives nothing.
+        let explicit =
+            |key: &str| (key == "ProgramFiles(x86)").then(|| std::ffi::OsString::from(r"E:\PF86"));
+        assert_eq!(
+            program_files_x86_from(explicit, None),
+            PathBuf::from(r"E:\PF86")
+        );
+        // Windows' own answer wins over every environment variable.
+        assert_eq!(
+            program_files_x86_from(on_d, Some(PathBuf::from(r"F:\PF86"))),
+            PathBuf::from(r"F:\PF86")
+        );
+        // Nothing at all still names the standard folder.
+        assert_eq!(
+            program_files_x86_from(|_| None, None),
+            PathBuf::from(r"C:\Program Files (x86)")
+        );
+    }
+
+    #[test]
+    fn known_folders_add_the_missing_program_files_roots() {
+        let env_only_pf = |key: &str| {
+            (key == "ProgramFiles").then(|| std::ffi::OsString::from(r"C:\Program Files"))
+        };
+        let roots = program_files_roots_with(
+            env_only_pf,
+            [
+                Some(PathBuf::from(r"C:\Program Files\")),
+                Some(PathBuf::from(r"C:\Program Files (x86)")),
+            ],
+        );
+        assert_eq!(
+            roots,
+            vec![
+                PathBuf::from(r"C:\Program Files"),
+                PathBuf::from(r"C:\Program Files (x86)")
+            ]
+        );
+        // The environment alone still works when the shell API gives nothing.
+        assert_eq!(
+            program_files_roots_with(|_| None, [None, None]),
+            vec![PathBuf::from(r"C:\Program Files")]
+        );
+    }
+
+    #[test]
+    fn installer_tools_are_found_under_a_program_files_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let x86 = temp.path().join("pf86");
+        let pf = temp.path().join("pf");
+        let vswhere = pf
+            .join("Microsoft Visual Studio")
+            .join("Installer")
+            .join("vswhere.exe");
+        touch(&vswhere);
+        assert_eq!(
+            installer_file_in(&[x86.clone(), pf.clone()], "vswhere.exe"),
+            Some(vswhere.clone())
+        );
+        assert_eq!(
+            installer_file_in(std::slice::from_ref(&x86), "vswhere.exe"),
+            None
+        );
+        let installer = x86
+            .join("Microsoft Visual Studio")
+            .join("Installer")
+            .join("vs_installer.exe");
+        touch(&installer);
+        assert_eq!(
+            installer_file_in(&[x86.clone(), pf.clone()], "vs_installer.exe"),
+            Some(installer)
+        );
+        // The 32-bit folder is searched first when both have a copy.
+        let both = x86
+            .join("Microsoft Visual Studio")
+            .join("Installer")
+            .join("vswhere.exe");
+        touch(&both);
+        assert_eq!(installer_file_in(&[x86, pf], "vswhere.exe"), Some(both));
+    }
+
+    #[test]
+    fn a_vs_survey_classifies_editions_build_tools_and_missing_workloads() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let community = fake_vs(root, "Community", &[("14.44.35207", true)], true);
+        let build_tools = fake_vs(
+            root,
+            "BuildTools",
+            &[("14.44.35207", true), ("14.52.37025", true)],
+            true,
+        );
+        let enterprise = fake_vs(root, "Enterprise", &[], false);
+        let older = fake_vs(root, "VS2019", &[("14.29.30133", true)], true);
+        let only_vcvars = fake_vs(root, "OnlyVcvars", &[], true);
+        let paths: Vec<String> = [&community, &build_tools, &enterprise, &older, &only_vcvars]
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        let versions = |p: &str| {
+            let p = Path::new(p);
+            let name = p.file_name().unwrap().to_string_lossy();
+            match name.as_ref() {
+                "Community" => Some("17.14.38010.16".to_string()),
+                "Enterprise" => Some("17.9.34728.123".to_string()),
+                "BuildTools" => Some("18.13.12514.329".to_string()),
+                "VS2019" => Some("16.11.38010.14".to_string()),
+                "OnlyVcvars" => Some("17.10.1.0".to_string()),
+                _ => None,
+            }
+        };
+        let survey = survey_installs(&paths, versions);
+        assert!(survey.error.is_none());
+        let names = |list: &[VsInstall]| -> Vec<String> {
+            list.iter()
+                .map(|i| i.path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        // Community, Build Tools and the older 2019 install have the C++ tools; versions sort numerically, newest first.
+        assert_eq!(
+            names(&survey.installs),
+            vec!["BuildTools", "Community", "VS2019"]
+        );
+        assert_eq!(survey.installs[0].major, 18);
+        // Installs without vcvars or without a toolset are kept apart, not called C++ tools.
+        assert_eq!(names(&survey.without_cpp), vec!["OnlyVcvars", "Enterprise"]);
+        assert!(cpp_tools_problem(&enterprise)
+            .unwrap()
+            .contains("vcvars64.bat"));
+        assert!(cpp_tools_problem(&only_vcvars).unwrap().contains("MSVC"));
+        assert_eq!(cpp_tools_problem(&community), None);
+    }
+
+    #[test]
+    fn the_selected_vs_prefers_a_complete_toolset_and_falls_back_for_diagnostics() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let complete_old = fake_vs(root, "VS2022Complete", &[("14.44.35207", true)], true);
+        let incomplete_new = fake_vs(root, "VS2026Broken", &[("14.52.37025", false)], true);
+        let newest = VsInstall {
+            path: incomplete_new.clone(),
+            version: "18.13.12514.329".into(),
+            major: 18,
+        };
+        let older = VsInstall {
+            path: complete_old,
+            version: "17.14.38010.16".into(),
+            major: 17,
+        };
+        // The newest install's toolset is incomplete, so the older complete install is usable.
+        assert_eq!(
+            vs_selected(&[newest.clone(), older.clone()]),
+            Some(older.clone())
+        );
+        // With no complete toolset anywhere, the newest new-enough install is named.
+        let broken_old = fake_vs(root, "VS2022Broken", &[("14.44.35207", false)], true);
+        let old_broken = VsInstall {
+            path: broken_old,
+            version: "17.14.38010.16".into(),
+            major: 17,
+        };
+        assert_eq!(
+            vs_selected(&[newest, old_broken]),
+            Some(VsInstall {
+                path: incomplete_new,
+                version: "18.13.12514.329".into(),
+                major: 18,
+            })
+        );
+        // A Visual Studio 2019 install is never selected.
+        let vs2019 = VsInstall {
+            path: older.path,
+            version: "16.11.38010.14".into(),
+            major: 16,
+        };
+        assert_eq!(vs_selected(&[vs2019]), None);
+    }
+
+    #[test]
+    fn an_msvc_toolset_is_only_complete_with_headers_libraries_and_compiler() {
+        let temp = tempfile::tempdir().unwrap();
+        let vs = fake_vs(
+            temp.path(),
+            "VS",
+            &[("14.44.35207", true), ("14.52.37025", false)],
+            true,
+        );
+        // The newest toolset is the one vcvars picks; it lacks libcmt.lib and cl.exe.
+        let newest = msvc_toolset(&vs).unwrap();
+        assert_eq!(newest.version, "14.52.37025");
+        assert!(newest.has_bit());
+        assert!(!newest.is_complete());
+        let missing = newest.missing();
+        assert!(
+            missing.iter().any(|m| m.ends_with(r"lib\x64\libcmt.lib")),
+            "{missing:?}"
+        );
+        assert!(
+            missing
+                .iter()
+                .any(|m| m.ends_with(r"bin\Hostx64\x64\cl.exe")),
+            "{missing:?}"
+        );
+        let complete = msvc_toolsets(&vs)
+            .into_iter()
+            .find(|m| m.version == "14.44.35207")
+            .unwrap();
+        assert!(complete.is_complete());
+        assert!(complete.missing().is_empty());
+        // A toolset with no headers at all names the missing header too.
+        let dir = temp
+            .path()
+            .join("NoBit")
+            .join("VC")
+            .join("Tools")
+            .join("MSVC")
+            .join("14.44.35207");
+        std::fs::create_dir_all(&dir).unwrap();
+        let no_bit = Msvc {
+            version: "14.44.35207".into(),
+            dir,
+        };
+        assert!(!no_bit.has_bit());
+        assert!(no_bit.missing().iter().any(|m| m.ends_with(r"include\bit")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sdk_roots_include_the_registered_kits_root_and_default_folders() {
+        let roots = sdk_roots_from(
+            &[
+                PathBuf::from(r"C:\Program Files"),
+                PathBuf::from(r"C:\Program Files (x86)"),
+            ],
+            Some(PathBuf::from(r"D:\Windows Kits\10\")),
+        );
+        assert_eq!(
+            roots,
+            vec![
+                PathBuf::from(r"D:\Windows Kits\10\"),
+                PathBuf::from(r"C:\Program Files\Windows Kits\10"),
+                PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10"),
+            ]
+        );
+        // The registered root is listed once when it is also the default folder.
+        let roots = sdk_roots_from(
+            &[PathBuf::from(r"C:\Program Files (x86)")],
+            Some(PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10")),
+        );
+        assert_eq!(
+            roots,
+            vec![PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10")]
+        );
+    }
+
+    #[test]
+    fn an_sdk_scan_finds_versions_under_any_root_and_keeps_incomplete_ones_apart() {
+        let temp = tempfile::tempdir().unwrap();
+        let default_root = temp.path().join("C-Kits");
+        let other_root = temp.path().join("D-Kits");
+        full_sdk(&default_root, "10.0.19041.0");
+        // Newest on the default root: headers only, libraries missing.
+        touch(
+            &default_root
+                .join("Include")
+                .join("10.0.26100.0")
+                .join("um")
+                .join("windows.h"),
+        );
+        // The registered root on another drive holds complete 28000 and 26100.
+        full_sdk(&other_root, "10.0.28000.0");
+        full_sdk(&other_root, "10.0.26100.0");
+        let scan = sdk_scan_in(&[default_root.clone(), other_root.clone()]);
+        let ready: Vec<&str> = scan.ready.iter().map(|s| s.version.as_str()).collect();
+        assert_eq!(ready, vec!["10.0.28000.0", "10.0.26100.0", "10.0.19041.0"]);
+        assert!(scan.incomplete.is_empty(), "{:?}", scan.incomplete);
+
+        // Without the complete copy of 26100, the incomplete one is reported, not hidden by 28000.
+        std::fs::remove_dir_all(other_root.join("Include").join("10.0.26100.0")).unwrap();
+        std::fs::remove_dir_all(other_root.join("Lib").join("10.0.26100.0")).unwrap();
+        let scan = sdk_scan_in(&[default_root.clone(), other_root]);
+        let ready: Vec<&str> = scan.ready.iter().map(|s| s.version.as_str()).collect();
+        assert_eq!(ready, vec!["10.0.28000.0", "10.0.19041.0"]);
+        assert_eq!(scan.incomplete.len(), 1);
+        assert_eq!(scan.incomplete[0].version, "10.0.26100.0");
+        let missing = scan.incomplete[0].missing();
+        assert!(
+            missing.iter().any(|m| m.ends_with(r"ucrt\x64\libucrt.lib")),
+            "{missing:?}"
+        );
+        assert!(
+            missing.iter().any(|m| m.ends_with(r"um\x64\kernel32.lib")),
+            "{missing:?}"
+        );
+
+        // Missing folders and filesystem failures are an empty scan, not a panic.
+        let empty = sdk_scan_in(&[temp.path().join("does-not-exist")]);
+        assert!(empty.ready.is_empty() && empty.incomplete.is_empty());
+        // Non-10 folders are not Windows 10/11 SDKs.
+        touch(
+            &default_root
+                .join("Include")
+                .join("8.1")
+                .join("um")
+                .join("windows.h"),
+        );
+        assert!(sdk_scan_in(&[default_root])
+            .ready
+            .iter()
+            .all(|s| s.version != "8.1"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sdk_from_the_vcvars_environment_must_be_complete() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        full_sdk(root, "10.0.28000.0");
+        touch(
+            &root
+                .join("Include")
+                .join("10.0.26100.0")
+                .join("um")
+                .join("windows.h"),
+        );
+        let vars = |version: &str| {
+            BTreeMap::from([
+                ("WindowsSdkDir".to_string(), format!("{}\\", root.display())),
+                ("WindowsSDKVersion".to_string(), format!("{version}\\")),
+            ])
+        };
+        let complete = sdk_named_by(&vars("10.0.28000.0")).unwrap();
+        assert_eq!(complete.version, "10.0.28000.0");
+        assert!(complete.is_complete());
+        assert!(sdk_from_vars(&vars("10.0.28000.0")).is_some());
+
+        // The SDK vcvars names is recognised even when incomplete; only the check of its files says it is not usable.
+        let partial = sdk_named_by(&vars("10.0.26100.0")).unwrap();
+        assert!(!partial.is_complete());
+        assert!(partial
+            .missing()
+            .iter()
+            .any(|m| m.ends_with(r"ucrt\stdio.h")));
+        assert!(sdk_from_vars(&vars("10.0.26100.0")).is_none());
+
+        // No version (an environment without an SDK) names nothing.
+        let mut no_version = vars("10.0.28000.0");
+        no_version.remove("WindowsSDKVersion");
+        assert!(sdk_named_by(&no_version).is_none());
+        let mut empty_version = vars("10.0.28000.0");
+        empty_version.insert("WindowsSDKVersion".into(), "\\".into());
+        assert!(sdk_named_by(&empty_version).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reg_values_are_parsed_by_name() {
+        let text = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots\r\n    KitsRoot10    REG_SZ    D:\\Windows Kits\\10\\\r\n";
+        assert_eq!(
+            parse_reg_value(text, "KitsRoot10").as_deref(),
+            Some("D:\\Windows Kits\\10\\")
+        );
+        assert_eq!(parse_reg_value(text, "KitsRoot"), None);
+        assert_eq!(
+            parse_reg_value(
+                "ERROR: The system was unable to find the specified registry key or value.\r\n",
+                "KitsRoot10"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_reg_value("    KitsRoot10    nonsense\r\n", "KitsRoot10"),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kits_root_values_report_absence_failure_and_other_drives() {
+        let get = |name: &str| (name == "SystemDrive").then(|| "D:".to_string());
+        let kit = |s: &str| Ok(Some(s.to_string()));
+        assert_eq!(
+            kits_root_from([kit(r"D:\Windows Kits\10\"), Ok(None)], get),
+            Ok(Some(PathBuf::from(r"D:\Windows Kits\10\")))
+        );
+        // The 32-bit view is used when the 64-bit view has no value.
+        assert_eq!(
+            kits_root_from([Ok(None), kit(r"C:\Kits\10")], get),
+            Ok(Some(PathBuf::from(r"C:\Kits\10")))
+        );
+        // No value in either view, or an empty value, means no registered root.
+        assert_eq!(kits_root_from([Ok(None), Ok(None)], get), Ok(None));
+        assert_eq!(kits_root_from([kit(""), Ok(None)], get), Ok(None));
+        // A failed read is an error, not "no SDK installed".
+        assert!(kits_root_from([Err("access denied".into()), Ok(None)], get).is_err());
+        assert!(kits_root_from([Ok(None), Err("access denied".into())], get).is_err());
+        // REG_EXPAND_SZ values are expanded; an unknown variable leaves a relative path, which is an error.
+        assert_eq!(
+            kits_root_from([kit(r"%SystemDrive%\Windows Kits\10"), Ok(None)], get),
+            Ok(Some(PathBuf::from(r"D:\Windows Kits\10")))
+        );
+        assert!(kits_root_from([kit(r"%MissingVar%\Kits\10"), Ok(None)], get).is_err());
+        assert!(kits_root_from([kit("not a path"), Ok(None)], get).is_err());
     }
 }
