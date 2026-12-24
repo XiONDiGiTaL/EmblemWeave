@@ -6,9 +6,10 @@
 
 // `build_versioning` depends on `toolchain_manager` for its event emitter and
 // build descriptors; `toolchain` in turn asks `engine` for the launcher root
-// and the Visual Studio install hint. The storage CLI never resolves a
-// toolchain, so these two items are enough to keep that module compiling
-// without pulling the whole launcher into this binary.
+// and the Visual Studio install hint, and asks `player_build` whether this is a
+// player build. The storage CLI never resolves a toolchain and has no launcher
+// root, so these stubs are enough to keep that module compiling without
+// pulling the whole launcher into this binary.
 mod engine {
     use std::path::PathBuf;
 
@@ -17,6 +18,12 @@ mod engine {
     }
 
     pub const VS_INSTALL: &str = "";
+}
+
+mod player_build {
+    pub fn player_mode() -> bool {
+        false
+    }
 }
 
 #[path = "../toolchain_manager.rs"]
