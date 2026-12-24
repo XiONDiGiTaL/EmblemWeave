@@ -56,6 +56,10 @@ pub enum Detect {
     /// The lifter's Python packages in the interpreter the Linux build will actually use.
     PythonReqs,
     Zbic,
+    /// The prebuilt runtime (`fefw_rt.dll` and its import library) a release package carries.
+    PlayerRuntime,
+    /// The managed Zig compiler that builds the lifted game code in a player build.
+    Zig,
     CCompiler,
     /// The shell that runs `recomp/scripts/build_game.sh` on Linux.
     Bash,
@@ -100,6 +104,8 @@ pub enum Need {
     Always,
     /// Only when the release does not carry the shader translator.
     OnlyWhenUnbundled,
+    /// Only the developer/source build uses it; a player build from a release does not.
+    SourceOnly,
     /// Nice to have: reported, but never blocks a build.
     Optional,
 }
@@ -137,15 +143,39 @@ ninja-build python3 bash spirv-tools libdav1d-dev. Arch: sudo pacman -S clang ll
 /// the translator need.
 pub static DEPS: &[Dep] = &[
     Dep {
+        key: "runtime",
+        name: "Game runtime",
+        min: None,
+        min_parts: &[],
+        detect: Detect::PlayerRuntime,
+        install: None,
+        need: Need::Always,
+        stages: &[Stage::Build],
+        note: "fefw_rt.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside fefw.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK.",
+    },
+    Dep {
+        key: "zig",
+        name: "Zig compiler (player build)",
+        min: Some("0.17.0"),
+        min_parts: &[0, 17],
+        detect: Detect::Zig,
+        install: Some(Install::Provisioned(
+            "EmblemWeave downloads Zig 0.17.0 into engine\\fefw-recomp\\tools and checks its pinned SHA-256 automatically; no separate install is needed.",
+        )),
+        need: Need::Always,
+        stages: &[Stage::Build],
+        note: "Compiles the lifted game code from your dump against the prebuilt runtime. Only the player build uses it; a source build compiles with clang-cl from the carried toolchain.",
+    },
+    Dep {
         key: "vs",
         name: "Visual Studio C++ tools",
         min: Some("2022 (17) or newer"),
         min_parts: &[17],
         detect: Detect::VsCpp,
         install: Some(Install::Winget(crate::engine::VS_INSTALL)),
-        need: Need::Always,
+        need: Need::SourceOnly,
         stages: &[Stage::Build],
-        note: "The MSVC standard library and libraries that clang-cl compiles against. Build Tools is enough; no IDE is needed.",
+        note: "The MSVC standard library and libraries that clang-cl compiles against, used only by the developer build from a source checkout. Build Tools is enough; no IDE is needed. Release packages build the game with their bundled runtime and Zig instead.",
     },
     Dep {
         key: "sdk",
@@ -154,9 +184,9 @@ pub static DEPS: &[Dep] = &[
         min_parts: &[10],
         detect: Detect::WindowsSdk,
         install: Some(Install::Manual("Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.")),
-        need: Need::Always,
+        need: Need::SourceOnly,
         stages: &[Stage::Build],
-        note: "The Windows headers and import libraries. Comes with the Visual Studio line above; an SDK on another drive is found through the registry entry the SDK installer writes and through Visual Studio.",
+        note: "The Windows headers and import libraries, used only by the developer build from a source checkout. Comes with the Visual Studio line above; an SDK on another drive is found through the registry entry the SDK installer writes and through Visual Studio.",
     },
     Dep {
         key: "clang",
@@ -165,9 +195,9 @@ pub static DEPS: &[Dep] = &[
         min_parts: &[23],
         detect: Detect::Clang,
         install: Some(Install::Winget("winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements")),
-        need: Need::Always,
+        need: Need::SourceOnly,
         stages: &[Stage::Build],
-        note: "Compiles the engine with Microsoft's headers; lld-link is its linker.",
+        note: "Compiles the engine with Microsoft's headers in a developer build; lld-link is its linker. Release packages use their bundled runtime and Zig instead.",
     },
     Dep {
         key: "cmake",
@@ -176,9 +206,9 @@ pub static DEPS: &[Dep] = &[
         min_parts: &[3, 25],
         detect: Detect::Cmake,
         install: Some(Install::Winget("winget install --id Kitware.CMake --exact --source winget --accept-package-agreements --accept-source-agreements")),
-        need: Need::Always,
+        need: Need::SourceOnly,
         stages: &[Stage::Build],
-        note: "Generates the build files the engine compiles from.",
+        note: "Generates the build files the engine compiles from in a developer build. Not used by the player build.",
     },
     Dep {
         key: "ninja",
@@ -187,9 +217,9 @@ pub static DEPS: &[Dep] = &[
         min_parts: &[],
         detect: Detect::Ninja,
         install: Some(Install::Winget("winget install --id Ninja-build.Ninja --exact --source winget --accept-package-agreements --accept-source-agreements")),
-        need: Need::Always,
+        need: Need::SourceOnly,
         stages: &[Stage::Build],
-        note: "Runs one compiler per core over the generated build files.",
+        note: "Runs one compiler per core over the generated build files in a developer build. Not used by the player build.",
     },
     Dep {
         key: "nasm",
@@ -198,9 +228,9 @@ pub static DEPS: &[Dep] = &[
         min_parts: &[2, 14],
         detect: Detect::Nasm,
         install: Some(Install::Winget("winget install --id NASM.NASM --exact --source winget --accept-package-agreements --accept-source-agreements")),
-        need: Need::Always,
+        need: Need::SourceOnly,
         stages: &[Stage::Build],
-        note: "Assembles the AV1 decoder's x86-64 code, which every 1440p cutscene needs to keep up. Without it the engine falls back to C only, at several times the decode time and below 30 fps (issue #101).",
+        note: "Assembles the AV1 decoder's x86-64 code in a developer build, which every 1440p cutscene needs to keep up. Without it that build falls back to C only, at several times the decode time and below 30 fps (issue #101). The player build links its prebuilt runtime and does not use it.",
     },
     Dep {
         key: "git",
@@ -580,6 +610,13 @@ impl Status {
             // A tool the release carries itself is not "installed": it travels with the zip, its version is pinned by the
             // release, and it is found before anything on the PC (`toolchain::tool_path` puts `tools\bin` first).
             Status::Ready { path: Some(p), .. } if carried(p) => "Carried",
+            // The prebuilt game runtime travels inside the release zip as `fefw_rt.dll`.
+            Status::Ready { path: Some(p), .. }
+                if p.file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("fefw_rt.dll")) =>
+            {
+                "Bundled"
+            }
             Status::Ready { .. } => "Installed",
             Status::TooOld { .. } => "Too old",
             Status::Missing => "Missing",
@@ -1177,6 +1214,48 @@ fn vs_ready_with_env(
 
 fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
     match dep.detect {
+        Detect::PlayerRuntime => {
+            let Some(root) = crate::engine::root() else {
+                return Status::Incomplete {
+                    found: "the engine folder".into(),
+                    path: None,
+                    why: "engine/fefw-recomp was not found, so the bundled runtime cannot be located".into(),
+                };
+            };
+            if let Some(rt) = crate::player_build::runtime(&root) {
+                let mb = std::fs::metadata(&rt.dll).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+                Status::Ready {
+                    version: format!("prebuilt for this release ({mb:.0} MB)"),
+                    path: Some(rt.dll),
+                }
+            } else if crate::player_build::payload_started(&root) {
+                let why = crate::player_build::payload_problem(&root)
+                    .err()
+                    .unwrap_or_else(|| "a file of the payload is missing".into());
+                Status::Incomplete {
+                    found: "the bundled runtime".into(),
+                    path: Some(root.join("tools").join("build")),
+                    why: format!("{why}. Extract the release zip again to restore it"),
+                }
+            } else {
+                Status::NotNeeded {
+                    why: "this source checkout builds the runtime from source with the developer toolchain; release packages bundle it",
+                }
+            }
+        }
+        Detect::Zig => match crate::engine::root().and_then(|r| crate::player_build::zig(&r)) {
+            Some(path) => Status::Ready {
+                version: crate::player_build::ZIG_VERSION.into(),
+                path: Some(path),
+            },
+            None => Status::FirstBuild {
+                why: format!(
+                    "EmblemWeave downloads Zig {} automatically when it is first needed (about {} MB); no separate install is needed.",
+                    crate::player_build::ZIG_VERSION,
+                    crate::player_build::ZIG_BYTES / 1_000_000
+                ),
+            },
+        },
         Detect::VsCpp => {
             let tc = crate::toolchain::probe();
             let status = vs_status(&tc);
@@ -1504,6 +1583,8 @@ pub fn needed(dep: &Dep, bundled: bool) -> bool {
     match dep.need {
         Need::Always => true,
         Need::OnlyWhenUnbundled => !bundled,
+        // A source build needs it; check() clears it when the prebuilt player runtime is in this engine tree.
+        Need::SourceOnly => true,
         Need::Optional => false,
     }
 }
@@ -1520,20 +1601,63 @@ pub fn check() -> Vec<Row> {
     crate::toolchain::refresh_installed_path();
     crate::toolchain::refresh_dev_env();
     let bundled = crate::engine::bundled_harness();
+    // A release package carries the prebuilt runtime under tools/build: the launcher then builds the game with Zig
+    // and Python only. A checkout without it (or with only part of it) keeps the developer toolchain rows.
+    let player =
+        crate::engine::root().is_some_and(|root| crate::player_build::payload_started(&root));
     active()
         .iter()
         .map(|dep| {
-            let required = needed(dep, bundled.is_some());
-            let status = if dep.detect == Detect::DotnetRuntime && !required {
-                Status::NotNeeded { why: "the bundled translator carries its own runtime" }
-            } else if dep.detect == Detect::DotnetSdk && bundled.is_some() {
-                Status::NotNeeded { why: "the release carries the shader translator, so nothing is built with .NET here" }
-            } else {
+            row_state(dep, bundled.is_some(), player, || {
                 detect(dep, bundled.as_deref())
-            };
-            Row { dep, status, required }
+            })
         })
         .collect()
+}
+
+/// One row's required flag and status for the current configuration. A player build (release package with the prebuilt
+/// runtime) neither requires nor probes the source-only tools (Visual Studio, the Windows SDK, LLVM, CMake, Ninja,
+/// NASM); its own rows are the bundled runtime and the managed Zig compiler. `detect` is skipped for every row whose
+/// status is already settled, so a player build never runs `vswhere` or `vcvars64.bat`.
+fn row_state(
+    dep: &'static Dep,
+    bundled: bool,
+    player: bool,
+    detect: impl FnOnce() -> Status,
+) -> Row {
+    let source_only = dep.need == Need::SourceOnly;
+    let player_row = matches!(dep.detect, Detect::PlayerRuntime | Detect::Zig);
+    let required = if player_row {
+        player
+    } else if source_only {
+        !player && needed(dep, bundled)
+    } else {
+        needed(dep, bundled)
+    };
+    let status = if source_only && player {
+        Status::NotNeeded {
+            why: "the release builds the game with its bundled runtime and Zig; this is only needed for a source checkout",
+        }
+    } else if dep.detect == Detect::Zig && !player {
+        Status::NotNeeded {
+            why: "a source checkout builds the game with clang-cl from the carried toolchain; Zig is only the player build's compiler",
+        }
+    } else if dep.detect == Detect::DotnetRuntime && !required {
+        Status::NotNeeded {
+            why: "the bundled translator carries its own runtime",
+        }
+    } else if dep.detect == Detect::DotnetSdk && bundled {
+        Status::NotNeeded {
+            why: "the release carries the shader translator, so nothing is built with .NET here",
+        }
+    } else {
+        detect()
+    };
+    Row {
+        dep,
+        status,
+        required,
+    }
 }
 
 /// The last report, if one has been computed. The page draws from this so a
@@ -1639,6 +1763,15 @@ fn markdown_for(deps: &[Dep]) -> String {
         } else if dep.need == Need::OnlyWhenUnbundled {
             format!(
                 "{} (only without the bundled translator)",
+                dep.stages
+                    .iter()
+                    .map(|s| s.label())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        } else if dep.need == Need::SourceOnly {
+            format!(
+                "{} (source builds only)",
                 dep.stages
                     .iter()
                     .map(|s| s.label())
@@ -2132,13 +2265,55 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
     }
 
     #[test]
+    fn a_player_build_skips_source_only_tools_and_requires_the_bundled_runtime() {
+        // Visual Studio and the Windows SDK are not required and not even probed in a player build.
+        let mut probed = false;
+        let vs = row_state(dep("vs"), true, true, || {
+            probed = true;
+            Status::Missing
+        });
+        assert!(
+            !probed,
+            "a player build must not run the Visual Studio probe"
+        );
+        assert!(!vs.required && !vs.blocking());
+        assert!(matches!(vs.status, Status::NotNeeded { .. }));
+        // The same row blocks a source build when the tool is missing.
+        let vs_source = row_state(dep("vs"), true, false, || Status::Missing);
+        assert!(vs_source.required && vs_source.blocking());
+        // The bundled runtime is genuinely required: a partial payload blocks the build.
+        let runtime = row_state(dep("runtime"), true, true, || Status::Incomplete {
+            found: "the bundled runtime".into(),
+            path: None,
+            why: "fefw_rt.lib is missing".into(),
+        });
+        assert!(runtime.required && runtime.blocking());
+        // Zig is fetched automatically, so it never blocks on its own; a source build does not use it at all.
+        let zig = row_state(dep("zig"), true, true, || Status::FirstBuild {
+            why: "downloaded automatically".into(),
+        });
+        assert!(zig.required && !zig.blocking());
+        let zig_source = row_state(dep("zig"), true, false, || Status::Missing);
+        assert!(!zig_source.required && !zig_source.blocking());
+        assert!(matches!(zig_source.status, Status::NotNeeded { .. }));
+        // A missing source-only tool does not block the player build stage; it does block the source build.
+        assert!(blocking_for(&[vs], Stage::Build).is_empty());
+        assert_eq!(blocking_for(&[vs_source], Stage::Build).len(), 1);
+        assert_eq!(blocking_for(&[runtime], Stage::Build).len(), 1);
+    }
+
+    #[test]
     fn the_active_registry_is_the_one_for_this_host() {
         if cfg!(target_os = "linux") {
             assert_eq!(active().len(), LINUX_DEPS.len());
             assert_eq!(active()[0].key, "clang");
         } else {
             assert_eq!(active().len(), DEPS.len());
-            assert_eq!(active()[0].key, "vs");
+            assert_eq!(active()[0].key, "runtime");
+            assert_eq!(
+                row(&check(), "vs").map(|r| r.dep.need),
+                Some(Need::SourceOnly)
+            );
         }
     }
 

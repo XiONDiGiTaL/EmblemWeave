@@ -52,7 +52,8 @@ open.
 
 | Platform | Build path |
 | --- | --- |
-| Windows | Visual Studio C++ tools and Windows SDK, LLVM/clang-cl, CMake, Ninja and the project-managed supporting tools |
+| Windows release package | The bundled prebuilt game runtime (`tools/build/fefw_rt.dll`), the pinned Zig compiler the launcher downloads automatically, and its managed Python environment. No Visual Studio or Windows SDK is needed. |
+| Windows source checkout | Visual Studio C++ tools and Windows SDK, LLVM/clang-cl, CMake, Ninja and the project-managed supporting tools; only for developer builds from a tree without the prebuilt runtime payload. |
 | Linux | clang/clang++, CMake, Ninja, Python and the native dependencies listed in [Linux build](LINUX_BUILD.md) |
 | macOS | Unsupported; no native launcher or game release is claimed |
 

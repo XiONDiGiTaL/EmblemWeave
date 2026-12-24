@@ -82,8 +82,9 @@ before writing the archive, and each release manifest records the bundled Trinit
 (ABI `1`) payload; see [TRINITY.md](TRINITY.md).
 
 The engine tree is not a filesystem copy. `tools/package_release.ps1` asks `tools/verify_engine_tree.py` for the
-`git ls-files` list, copies exactly those files, adds only the generated Windows shader translator and its notices, and then verifies
-the copied tree has no untracked extras. The dump, `work`, `.github`, fetched texture/shader/download trees and the Linux
+`git ls-files` list, copies exactly those files, adds only the generated Windows shader translator with its notices and
+the prebuilt game runtime (`tools/build/fefw_rt.dll`, `tools/build/sdk/fefw_rt.lib` and the stub sources), and then
+verifies the copied tree has no untracked extras. The dump, `work`, `.github`, fetched texture/shader/download trees and the Linux
 translator are not part of that list. A local object file or experimental source file therefore cannot enter a release
 even when it sits in `engine/fefw-recomp`. The generated translator is accompanied by its Ryujinx MIT notice and the
 Microsoft .NET redistribution notices; all three are required by archive verification.
@@ -93,7 +94,7 @@ Microsoft .NET redistribution notices; all three are required by archive verific
 | Left out | Why |
 | --- | --- |
 | `game/`, `work/` | Your dump and everything generated from it. Never shipped, never uploaded. |
-| `build/`, any `*.obj`, `*.pdb`, `*.lib`, `*.exe` under `engine/` | Build output. The only executable in the zip is `EmblemWeave.exe` and the translator above. |
+| `game-build/**/build/`, any `*.obj`, `*.pdb` under `engine/`, and `*.lib` outside `tools/build/sdk/` | Build output. The zip's only executables are `EmblemWeave.exe` and the translator above; `tools/build/fefw_rt.dll` (the prebuilt runtime) and `tools/build/sdk/` (its import library and stub sources) are the one deliberate engine build payload, compiled by the release process and required by the player build. |
 | `tools/textures/third_party/`, `tools/shaders/third_party/`, `work/refs/` (not `runtime/third_party/`, which the build needs) | Fetched from their upstreams during **Build the game**, pinned by URL and hash in `runtime/cmake/gfx_deps.cmake` and `tools/textures/scripts/fetch_third_party.ps1`. |
 | `node_modules/`, `dist/`, `.git/`, `.github/`, editor folders | Development leftovers, never part of a player package. `.github/` holds the engine's issue templates, which belong to the repository, not to a download. |
 | `.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/` | The engine's Python environment and byte-compiled caches, created on your PC by **Build the game**. |
@@ -278,5 +279,11 @@ pwsh -File tools/package_release.ps1 -Version 0.1.12
 ```
 
 The script reads the version from `Cargo.toml` when `-Version` is omitted, builds the launcher and the translator if
-they are missing, copies the tree above, writes `target/pkg/EmblemWeave-vX.Y.Z-windows-x64.zip`, and prints its
-`sha256`.
+they are missing, then stages the prebuilt game runtime under `engine/fefw-recomp/tools/build/` (`fefw_rt.dll`,
+`sdk/fefw_rt.lib` and the `fefw_stub.cpp`/`fefw_rt_api.h`/`fefw_fma.c`/`fefw.rc`/`fefw.manifest`/`fefw.ico` files).
+The runtime comes from `-RuntimeDir` (default `engine\fefw-recomp\game-build\fefw\build\rtdll`) and is built
+beforehand with `pwsh engine\fefw-recomp\game-build\scripts\build_fefw.ps1 -Target fefw_rt -BuildDir build\rtdll
+-CMakeArgs '-DFEFW_RT_DLL=ON'`; the release workflow does this on its Windows runner. The zip carries that payload so a
+player build compiles only the lifted game code with the managed Zig compiler and never needs Visual Studio, the Windows
+SDK, LLVM, CMake or Ninja. The script copies the tree above, writes `target/pkg/EmblemWeave-vX.Y.Z-windows-x64.zip`,
+and prints its `sha256`.

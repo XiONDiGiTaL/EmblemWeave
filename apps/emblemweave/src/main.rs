@@ -65,6 +65,7 @@ mod performance;
 mod pipeline_cache;
 mod pipeline_cache_cli;
 mod platform;
+mod player_build;
 mod playtest;
 mod portable;
 mod portraits;

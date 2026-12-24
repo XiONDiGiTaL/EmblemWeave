@@ -335,23 +335,36 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ] {
             widgets::status_line(ui, &p, Tone::Neutral, name, detail);
         }
-        ui.label(
-            crate::i18n::text("You do not need to install LLVM, CMake, Ninja, NASM or Python yourself. On Windows the launcher still needs Visual Studio C++ Build Tools and the Windows SDK; the launcher checks both and links to the exact missing component.")
-                .size(11.5)
-                .color(p.muted),
-        );
+        let player_mode =
+            crate::engine::root().is_some_and(|root| crate::player_build::payload_started(&root));
+        let note = if cfg!(windows) && player_mode {
+            "You do not need to install Visual Studio, the Windows SDK, LLVM, CMake, Ninja, NASM or Python. This release carries the prebuilt game runtime and downloads its pinned Zig compiler automatically; the launcher checks and repairs managed files itself."
+        } else {
+            "You do not need to install LLVM, CMake, Ninja, NASM or Python yourself. On Windows the source build still needs Visual Studio C++ Build Tools and the Windows SDK; the launcher checks both and links to the exact missing component."
+        };
+        ui.label(crate::i18n::text(note).size(11.5).color(p.muted));
     });
 
     if cfg!(windows) {
         widgets::section(ui, &p, "Managed build tools", |ui| {
+            let player_mode = crate::engine::root()
+                .is_some_and(|root| crate::player_build::payload_started(&root));
             ui.label(
-                crate::i18n::text("EmblemWeave downloads these pinned tools itself when this PC has no usable copy. They stay in engine\\fefw-recomp\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline.")
+                crate::i18n::text(if player_mode {
+                    "EmblemWeave downloads these pinned tools itself when needed. They stay in engine\\fefw-recomp\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline."
+                } else {
+                    "EmblemWeave downloads these pinned tools itself when this PC has no usable copy. They stay in engine\\fefw-recomp\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline."
+                })
                     .size(12.0)
                     .color(p.body),
             );
             ui.add_space(4.0);
             let mut total_bytes = 0u64;
             for piece in crate::portable::PIECES {
+                // A release package carries the prebuilt runtime: only Python and Zig are fetched for the player build.
+                if player_mode && !matches!(piece.key, "python" | "zig") {
+                    continue;
+                }
                 total_bytes += piece.bytes;
                 let is_carried = crate::portable::carried(piece);
                 let (tone, detail) = if is_carried {
@@ -373,10 +386,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.add_space(4.0);
             ui.label(
-                crate::i18n::text(format!(
-                    "About {:.0} MB if every managed tool must be downloaded. The six CMake source archives add about 25 MB.",
-                    total_bytes as f64 / 1e6
-                ))
+                crate::i18n::text(if player_mode {
+                    format!(
+                        "About {:.0} MB the first time: Python and the Zig compiler. The prebuilt game runtime is already in the release zip.",
+                        total_bytes as f64 / 1e6
+                    )
+                } else {
+                    format!(
+                        "About {:.0} MB if every managed tool must be downloaded. The six CMake source archives add about 25 MB.",
+                        total_bytes as f64 / 1e6
+                    )
+                })
                 .size(11.0)
                 .color(p.muted),
             );

@@ -634,11 +634,7 @@ pub fn engine_exe_name() -> &'static str {
 }
 
 fn engine_exe_name_for(native: bool) -> &'static str {
-    if native {
-        "fefw"
-    } else {
-        "fefw.exe"
-    }
+    if native { "fefw" } else { "fefw.exe" }
 }
 
 /// The engine file a build on this host writes: `fefw` on Linux, where builds
@@ -1041,7 +1037,9 @@ fn exe_defect(path: &Path) -> Option<String> {
             ));
         }
     }
-    None
+    // A player build imports fefw_rt.dll; it is startable only when a real x64 runtime sits beside it. A developer
+    // build is one self-contained executable and names no such DLL, so this returns None for it.
+    crate::player_build::runtime_defect(path)
 }
 
 /// What ReShade's Vulkan install looks like for this game. The layer itself is
@@ -1714,6 +1712,9 @@ fn exe_is_startable(exe: &Path) -> bool {
         // within 15 s, and a tool can put the old mtime back. This cache is therefore a fast hint, not the safety check:
         // play() re-runs exe_defect directly before spawning, so a stale true here can never start a bad image.
         created: Option<SystemTime>,
+        // A player build needs fefw_rt.dll beside it; copying or removing that DLL changes playability without
+        // touching fefw.exe, so its size and modification time are part of the cache key.
+        runtime: Option<(u64, Option<SystemTime>)>,
         #[cfg(unix)]
         dev: u64,
         #[cfg(unix)]
@@ -1736,6 +1737,10 @@ fn exe_is_startable(exe: &Path) -> bool {
         len: meta.len(),
         modified: meta.modified().ok(),
         created: meta.created().ok(),
+        runtime: exe
+            .parent()
+            .and_then(|dir| std::fs::metadata(dir.join("fefw_rt.dll")).ok())
+            .map(|m| (m.len(), m.modified().ok())),
         #[cfg(unix)]
         dev,
         #[cfg(unix)]
@@ -2139,7 +2144,9 @@ fn parse_python_probe(stdout: &str, stderr: &str) -> PythonEnv {
         .unwrap_or(false)
     {
         return PythonEnv::Unusable {
-            why: format!("the interpreter reports {executable}, not the tools\\.venv python.exe the launcher started"),
+            why: format!(
+                "the interpreter reports {executable}, not the tools\\.venv python.exe the launcher started"
+            ),
         };
     }
     let imports: Vec<String> = report
@@ -2203,8 +2210,12 @@ fn remove_engine_venv(root: &Path) -> Result<(), String> {
             "{} is a link, not the engine's generated environment; remove the link yourself and press Build the game again",
             venv.display()
         )),
-        Ok(m) if !m.is_dir() => Err(format!("{} is not a directory; remove it yourself and press Build the game again", venv.display())),
-        Ok(_) => std::fs::remove_dir_all(&venv).map_err(|e| format!("removing the unusable {}: {e}", venv.display())),
+        Ok(m) if !m.is_dir() => Err(format!(
+            "{} is not a directory; remove it yourself and press Build the game again",
+            venv.display()
+        )),
+        Ok(_) => std::fs::remove_dir_all(&venv)
+            .map_err(|e| format!("removing the unusable {}: {e}", venv.display())),
     }
 }
 
@@ -2212,6 +2223,249 @@ fn remove_engine_venv(root: &Path) -> Result<(), String> {
 /// log, with no console window. Cancelling the job stops it.
 fn run(ctx: &Ctx, cwd: &Path, program: &str, args: &[&str]) -> Result<(), String> {
     run_env(ctx, cwd, program, args, &[])
+}
+
+/// Progress of the recompile stage for one line of `fefw_build.py` output. Zig setup takes the first few percent,
+/// then verify, lift, compile and link run in order to the end of the stage.
+fn player_stage_fraction(phase: &str, frac: f32) -> f32 {
+    let frac = frac.clamp(0.0, 1.0);
+    match phase {
+        "verify" => 0.05 + frac * 0.02,
+        "lift" => 0.07 + frac * (0.30 - 0.07),
+        "compile" => 0.30 + frac * (0.95 - 0.30),
+        "link" | "finish" => 0.95 + frac * 0.05,
+        _ => 0.05 + frac * 0.90,
+    }
+}
+
+/// One line of the player build script's output: `@progress <phase> <done> <total> <text>`, `@error <text>`, or a
+/// plain log line.
+fn consume_player_line(
+    ctx: &Ctx,
+    emitter: &BuildEventEmitter,
+    error: &mut Option<String>,
+    line: &str,
+) {
+    if let Some(rest) = line.strip_prefix("@progress ") {
+        let mut parts = rest.splitn(4, ' ');
+        let phase = parts.next().unwrap_or("");
+        let done: f32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let total: f32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        let text = parts.next().unwrap_or("").trim();
+        let frac = if total > 0.0 { done / total } else { 0.0 };
+        let overall = player_stage_fraction(phase, frac);
+        emitter.stage_progress("recompile", overall, text).ok();
+        ctx.progress(overall, format!("{phase}: {text} ({done:.0}/{total:.0})"));
+    } else if let Some(rest) = line.strip_prefix("@error ") {
+        *error = Some(rest.trim().to_string());
+        ctx.log(format!("error: {}", rest.trim()));
+    } else if !line.trim().is_empty() {
+        ctx.log(line.to_string());
+    }
+}
+
+/// Run the player build script (`game-build/release/fefw_build.py --emblemweave`): lift the prepared ExeFS with the
+/// managed Python and compile and link the lifted game code with the managed Zig. Nothing here invokes Visual Studio,
+/// the Windows SDK, CMake or Ninja. Cancelling stops the whole process tree, as `run_env` does for a developer build.
+fn run_player_build(
+    ctx: &Ctx,
+    cwd: &Path,
+    python: &Path,
+    args: &[String],
+    emitter: &BuildEventEmitter,
+) -> Result<(), String> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(python);
+    cmd.arg("-I").args(args);
+    cmd.current_dir(cwd);
+    cmd.env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUNBUFFERED", "1");
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.process_group(0);
+    }
+    let started = std::time::Instant::now();
+    ctx.log(format!("> {} -I {}", python.display(), args.join(" ")));
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("starting {}: {e}", python.display()))?;
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
+    let out = child.stdout.take();
+    let err = child.stderr.take();
+    let tx_out = tx.clone();
+    let out_thread = std::thread::spawn(move || {
+        if let Some(out) = out {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx_out.send((false, line)).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let err_thread = std::thread::spawn(move || {
+        if let Some(err) = err {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                if tx.send((true, line)).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let mut error: Option<String> = None;
+    let mut canceled = false;
+    let status = loop {
+        if ctx.canceled() {
+            kill_tree(child.id(), &mut |m| ctx.log(m));
+            let _ = child.wait();
+            canceled = true;
+            break None;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(e) => {
+                kill_tree(child.id(), &mut |m| ctx.log(m));
+                return Err(format!("waiting for the player build: {e}"));
+            }
+        }
+        while let Ok((_, line)) = rx.recv_timeout(std::time::Duration::from_millis(50)) {
+            consume_player_line(ctx, emitter, &mut error, &line);
+            if ctx.canceled() {
+                break;
+            }
+        }
+    };
+    let _ = out_thread.join();
+    let _ = err_thread.join();
+    while let Ok((_, line)) = rx.try_recv() {
+        consume_player_line(ctx, emitter, &mut error, &line);
+    }
+    let elapsed = started.elapsed().as_secs_f32();
+    if canceled {
+        ctx.log(format!("< canceled after {elapsed:.1}s"));
+        return Err("canceled".into());
+    }
+    let Some(status) = status else {
+        return Err("canceled".into());
+    };
+    let code = status
+        .code()
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "(no code)".into());
+    ctx.log(format!("< exit {code} in {elapsed:.1}s"));
+    if status.success() {
+        if ctx.canceled() {
+            return Err("canceled".into());
+        }
+        Ok(())
+    } else {
+        Err(match error {
+            Some(e) => e,
+            None => {
+                format!("the game code build failed (exit {code}); its output is in the log above")
+            }
+        })
+    }
+}
+
+/// Stage 3 of the player build: make sure Zig is carried, then let `fefw_build.py --emblemweave` lift the prepared
+/// ExeFS, compile the lifted game code with Zig and link fefw.exe against the prebuilt runtime library.
+#[allow(clippy::too_many_arguments)]
+fn player_build_code(
+    ctx: &Ctx,
+    root: &Path,
+    exefs: &Path,
+    paths: &BuildPaths,
+    rt: &crate::player_build::Runtime,
+    site_list: &Path,
+    variant: &str,
+    jobs: usize,
+    python: &Path,
+    emitter: &BuildEventEmitter,
+) -> Result<(), String> {
+    let zig = crate::player_build::ensure_zig(
+        root,
+        &|frac, line| {
+            let p = 0.02 + frac * 0.03;
+            emitter.stage_progress("recompile", p, &line).ok();
+            ctx.progress(p, line.clone());
+            ctx.log(line);
+        },
+        &|| ctx.canceled(),
+    )?;
+    ctx.log(format!("player build: Zig compiler at {}", zig.display()));
+    let out = paths.fefw.join("release").join("fefw.exe");
+    let work = paths.fefw.join("player");
+    // Nothing changed since the last player build (same prepared ExeFS, hook sites, runtime and release tools): reuse
+    // fefw.exe without lifting or compiling again. `done.json` must exist first, so a missing work folder never looks
+    // current.
+    if out.is_file() && work.join("done.json").is_file() {
+        let mut check = std::process::Command::new(python);
+        check
+            .arg("-I")
+            .arg(&rt.script)
+            .args(["--emblemweave", "--check", "--exefs"])
+            .arg(exefs)
+            .arg("--sites")
+            .arg(site_list)
+            .arg("--out")
+            .arg(&out)
+            .arg("--work")
+            .arg(&work)
+            .arg("--zig")
+            .arg(&zig)
+            .args(["--cpu", variant]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            check.creation_flags(0x0800_0000);
+        }
+        if let Ok(result) = check.output() {
+            if result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("\"current\": true")
+            {
+                ctx.log("player build: fefw.exe already matches the prepared game files, hook sites and this release; skipping lift and compile");
+                emitter
+                    .stage_progress("recompile", 1.0, "already up to date")
+                    .ok();
+                return Ok(());
+            }
+        }
+    }
+    let args: Vec<String> = vec![
+        rt.script.display().to_string(),
+        "--emblemweave".into(),
+        "--exefs".into(),
+        exefs.display().to_string(),
+        "--sites".into(),
+        site_list.display().to_string(),
+        "--out".into(),
+        out.display().to_string(),
+        "--work".into(),
+        work.display().to_string(),
+        "--zig".into(),
+        zig.display().to_string(),
+        "--cpu".into(),
+        variant.to_string(),
+        "--jobs".into(),
+        jobs.to_string(),
+    ];
+    ctx.log(format!(
+        "player build: output {} (work folder {})",
+        out.display(),
+        work.display()
+    ));
+    run_player_build(ctx, root, python, &args, emitter)
 }
 
 /// The line of a failed run that explains it. Build tools end with a summary
@@ -2988,14 +3242,22 @@ fn run_env(
     // the probe runs isolated, so this makes the build match it.
     crate::toolchain::scrub(&mut cmd);
     cmd.env("PYTHONNOUSERSITE", "1");
-    match crate::toolchain::init() {
-        Ok(resolved) => {
-            for (k, v) in &resolved.env {
-                cmd.env(k, v);
+    // The player build carries the prebuilt runtime and compiles with Zig: it has no reason to probe Visual Studio, the
+    // Windows SDK or vcvars64.bat, and must not inject that environment when it happens to be installed.
+    let player_build = cfg!(windows)
+        && crate::engine::root().is_some_and(|r| crate::player_build::runtime(&r).is_some());
+    if player_build {
+        cmd.env("PATH", tool_path());
+    } else {
+        match crate::toolchain::init() {
+            Ok(resolved) => {
+                for (k, v) in &resolved.env {
+                    cmd.env(k, v);
+                }
             }
-        }
-        Err(_) => {
-            cmd.env("PATH", tool_path());
+            Err(_) => {
+                cmd.env("PATH", tool_path());
+            }
         }
     }
     for (k, v) in envs {
@@ -3975,7 +4237,7 @@ fn copy_recompile_libs(from: &Path, to: &Path) -> Result<(), String> {
             return Err(format!(
                 "reading {}: {e}",
                 from.join("main.sites").display()
-            ))
+            ));
         }
     }
     Ok(())
@@ -4900,7 +5162,9 @@ fn play_blocker_in(dir: &Path) -> Option<String> {
         .cloned()
         .unwrap_or_else(|| "0.1.19 or older".into());
     let why = if build_is_older_than(dir, 0, 1, 20) {
-        format!("this game folder was built by EmblemWeave {by}, whose engine cannot read a package that keeps some files packed.")
+        format!(
+            "this game folder was built by EmblemWeave {by}, whose engine cannot read a package that keeps some files packed."
+        )
     } else {
         format!(
             "this game folder says it was built by EmblemWeave {by}, but its engine is older than the reader for packages that keep \
@@ -5548,13 +5812,41 @@ fn build_steps(
         return Err(note);
     }
 
+    // Player build: a release package carries the runtime compiled at release time and the managed Zig compiler
+    // builds only the lifted game code from the dump. This path needs no Visual Studio, Windows SDK, LLVM, CMake or
+    // Ninja. A source checkout has no such payload and keeps the developer build below.
+    let player_rt = if cfg!(windows) {
+        crate::player_build::runtime(&root)
+    } else {
+        None
+    };
+    if cfg!(windows) && player_rt.is_none() && crate::player_build::payload_started(&root) {
+        let why = crate::player_build::payload_problem(&root)
+            .err()
+            .unwrap_or_else(|| "a file of the payload is missing".into());
+        return Err(format!(
+            "the bundled game runtime in this install is incomplete: {why}. Extract the release zip again so \
+             engine\\fefw-recomp\\tools\\build is restored, then press Build the game again."
+        ));
+    }
+    if let Some(rt) = &player_rt {
+        ctx.log(format!(
+            "player build: prebuilt runtime {}, lifted game code compiled with Zig (no Visual Studio or Windows SDK used)",
+            rt.dll.display()
+        ));
+    }
+
     // The carried toolchain is unpacked into tools\bin and deliberately comes first through NX_LLVM and PATH. Damage to
     // a piece whose executable is still there would shadow an installed copy and fail at the first link or configure, so
     // name it and stop. A piece whose executable is gone lets the tool search fall through: with a complete installed
     // copy the build can use that instead of forcing a large repair (issue #116).
     // Deep here: a same-size substitution passes the Overview's fast check, and this is the one place where a wrong
-    // compiler or linker would be executed.
-    let damage = crate::portable::damage_deep();
+    // compiler or linker would be executed. The player build runs none of these tools.
+    let damage = if player_rt.is_some() {
+        Vec::new()
+    } else {
+        crate::portable::damage_deep()
+    };
     let blocking: Vec<_> = damage
         .iter()
         .filter(|d| d.blocks_build())
@@ -5574,76 +5866,79 @@ fn build_steps(
     // tools.lock lives; find_tool also checks the checkout beside it, which is where the carried tools\bin is.
     let toolchain_root = root.join("..");
     let mut toolchain_mgr = ToolchainManager::new(toolchain_root);
-    // Load a lock only while it still matches this probe; a stale one (a required tool with no path, or a tool that
-    // became optional) would fail verification before the build starts.
-    if toolchain_mgr
-        .load_tools_lock_or_generate()
-        .map_err(|e| e.to_string())?
-    {
-        ctx.log("tools.lock predates this toolchain probe or cannot locate a required tool; generated a fresh one");
-    }
+    // The player build uses neither the carried LLVM/CMake/Ninja set nor tools.lock, so it loads and verifies neither.
+    if player_rt.is_none() {
+        // Load a lock only while it still matches this probe; a stale one (a required tool with no path, or a tool that
+        // became optional) would fail verification before the build starts.
+        if toolchain_mgr
+            .load_tools_lock_or_generate()
+            .map_err(|e| e.to_string())?
+        {
+            ctx.log("tools.lock predates this toolchain probe or cannot locate a required tool; generated a fresh one");
+        }
 
-    // Verify all tools against tools.lock
-    let verifications = toolchain_mgr.verify_all().map_err(|e| e.to_string())?;
-    for v in &verifications {
-        match v.status {
-            crate::toolchain_manager::VerificationStatus::Verified => {
-                ctx.log(format!(
-                    "Tool '{}': verified ({})",
-                    v.tool_name,
-                    v.found_version.as_deref().unwrap_or("unknown")
-                ));
-            }
-            crate::toolchain_manager::VerificationStatus::VersionMismatch => {
-                ctx.log(format!(
-                    "Tool '{}': version mismatch - found {}, expected >= {}",
-                    v.tool_name,
-                    v.found_version.as_deref().unwrap_or("unknown"),
-                    v.expected_version
-                ));
-            }
-            crate::toolchain_manager::VerificationStatus::ChecksumMismatch => {
-                ctx.log(format!(
-                    "Tool '{}': CHECKSUM MISMATCH - expected {}, got different",
-                    v.tool_name, v.expected_version
-                ));
-                if matches!(
-                    v.tool_name.as_str(),
-                    "clang_cl" | "lld_link" | "cmake" | "ninja"
-                ) {
-                    return Err(format!(
-                        "Critical tool '{}' has checksum mismatch. Reinstall it.",
-                        v.tool_name
+        // Verify all tools against tools.lock
+        let verifications = toolchain_mgr.verify_all().map_err(|e| e.to_string())?;
+        for v in &verifications {
+            match v.status {
+                crate::toolchain_manager::VerificationStatus::Verified => {
+                    ctx.log(format!(
+                        "Tool '{}': verified ({})",
+                        v.tool_name,
+                        v.found_version.as_deref().unwrap_or("unknown")
                     ));
                 }
-            }
-            crate::toolchain_manager::VerificationStatus::Missing => {
-                if v.tool_name != "sccache" && v.tool_name != "uv" && v.tool_name != "nasm" {
-                    // A tool found at a path but whose `--version` printed nothing is not missing. The first run of the
-                    // carried clang-cl can be swallowed by an antivirus scan, and that used to stop the build before
-                    // its own compile-and-link probe had run, leaving the player to run Requirements first. The probe
-                    // a few lines below is the real test, so this is a warning.
-                    if let Some(p) = &v.found_path {
-                        ctx.log(format!(
+                crate::toolchain_manager::VerificationStatus::VersionMismatch => {
+                    ctx.log(format!(
+                        "Tool '{}': version mismatch - found {}, expected >= {}",
+                        v.tool_name,
+                        v.found_version.as_deref().unwrap_or("unknown"),
+                        v.expected_version
+                    ));
+                }
+                crate::toolchain_manager::VerificationStatus::ChecksumMismatch => {
+                    ctx.log(format!(
+                        "Tool '{}': CHECKSUM MISMATCH - expected {}, got different",
+                        v.tool_name, v.expected_version
+                    ));
+                    if matches!(
+                        v.tool_name.as_str(),
+                        "clang_cl" | "lld_link" | "cmake" | "ninja"
+                    ) {
+                        return Err(format!(
+                            "Critical tool '{}' has checksum mismatch. Reinstall it.",
+                            v.tool_name
+                        ));
+                    }
+                }
+                crate::toolchain_manager::VerificationStatus::Missing => {
+                    if v.tool_name != "sccache" && v.tool_name != "uv" && v.tool_name != "nasm" {
+                        // A tool found at a path but whose `--version` printed nothing is not missing. The first run of the
+                        // carried clang-cl can be swallowed by an antivirus scan, and that used to stop the build before
+                        // its own compile-and-link probe had run, leaving the player to run Requirements first. The probe
+                        // a few lines below is the real test, so this is a warning.
+                        if let Some(p) = &v.found_path {
+                            ctx.log(format!(
                             "Tool '{}' is at {} but did not report a version; the compile-and-link probe decides whether it works",
                             v.tool_name,
                             p.display()
                         ));
-                        continue;
+                            continue;
+                        }
+                        return Err(format!(
+                            "Required tool '{}' not found. {}",
+                            v.tool_name,
+                            v.error.as_ref().unwrap_or(&String::new())
+                        ));
                     }
-                    return Err(format!(
-                        "Required tool '{}' not found. {}",
+                    ctx.log(format!(
+                        "Optional tool '{}' not found: {}",
                         v.tool_name,
                         v.error.as_ref().unwrap_or(&String::new())
                     ));
                 }
-                ctx.log(format!(
-                    "Optional tool '{}' not found: {}",
-                    v.tool_name,
-                    v.error.as_ref().unwrap_or(&String::new())
-                ));
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -5693,19 +5988,20 @@ fn build_steps(
         build_summary(ctx, &summary_emitter, success)
     });
 
-    // Prepare build environment using ToolchainManager
-    let resolved_env = toolchain_mgr
-        .prepare_build_env()
-        .map_err(|e| e.to_string())?;
-
-    ctx.log(format!(
-        "toolchain: {}",
-        resolved_env
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect::<Vec<_>>()
-            .join("; ")
-    ));
+    // Prepare build environment using ToolchainManager (developer build only)
+    if player_rt.is_none() {
+        let resolved_env = toolchain_mgr
+            .prepare_build_env()
+            .map_err(|e| e.to_string())?;
+        ctx.log(format!(
+            "toolchain: {}",
+            resolved_env
+                .iter()
+                .map(|(k, v)| format!("{}={}", k, v))
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
     ctx.log(format!("toolchain fingerprint: {}", fingerprint));
     for (name, value) in crate::toolchain::stale_env() {
         ctx.log(format!("ignoring the inherited {name}={value}: it would point the build at a toolchain or Python environment that was not checked"));
@@ -5716,13 +6012,19 @@ fn build_steps(
     // environment below. A header from another install fails here in a second.
     let probe_dir = paths.lock.join("toolchain-probe");
     // Use the clang from the resolved toolchain
-    let resolved = crate::toolchain::init()?;
-    crate::toolchain::probe_build(&resolved.compiler, &resolved.env, &probe_dir)
-        .map_err(|e| format!("the build cannot start. {e}"))?;
-    ctx.log(format!(
-        "the toolchain compiles and links a test file ({} with its own headers, libraries and SDK)",
-        resolved.compiler.display()
-    ));
+    let resolved = if player_rt.is_none() {
+        Some(crate::toolchain::init()?)
+    } else {
+        None
+    };
+    if let Some(resolved) = &resolved {
+        crate::toolchain::probe_build(&resolved.compiler, &resolved.env, &probe_dir)
+            .map_err(|e| format!("the build cannot start. {e}"))?;
+        ctx.log(format!(
+            "the toolchain compiles and links a test file ({} with its own headers, libraries and SDK)",
+            resolved.compiler.display()
+        ));
+    }
 
     // Stage 0: Python environment (now with event emission)
     event_emitter
@@ -5731,7 +6033,19 @@ fn build_steps(
     // ... rest of build stages will emit events
     let venv = root.join("tools").join(".venv");
     let python = venv.join("Scripts").join("python.exe");
-    let py = python.display().to_string();
+    // The developer build makes tools\.venv with venv/ensurepip and pip. The player build uses the launcher's managed
+    // Python environment instead (the same one Decode and Play use): it already carries capstone, lz4, zbic and
+    // zstandard, which are all the lifter and preparation scripts import.
+    let (py, py_program) = if player_rt.is_some() {
+        let managed = crate::provision::ensure_packages_for_ctx(
+            ctx,
+            Some(root.clone()),
+            crate::provision::PLAYER_PACKAGES,
+        )?;
+        (managed.display().to_string(), managed)
+    } else {
+        (python.display().to_string(), python.clone())
+    };
 
     // 1. Python environment. The carried full Python makes tools\.venv with its own venv/ensurepip; uv, when installed,
     // only installs the pinned player list faster, and pip does it otherwise. A system Python is a fallback only when the
@@ -5742,54 +6056,69 @@ fn build_steps(
         .stage_started("python_env", "Python environment", 1, 8)
         .ok();
     ctx.start(0);
-    match probe_python_env(&python) {
-        PythonEnv::Healthy {
-            version,
-            executable,
-        } => {
-            ctx.log(format!("Python environment: {executable} (Python {version}) passed the interpreter and import probe"));
-            event_emitter
-                .stage_progress("python_env", 1.0, "already set up")
-                .ok();
-            event_emitter
-                .stage_completed("python_env", true, Some("already set up".to_string()))
-                .ok();
-            ctx.end(0, StageStatus::Skipped, "already set up");
-        }
-        found => {
-            let why = found.reason();
-            if matches!(found, PythonEnv::Missing) {
-                ctx.log(format!(
-                    "Python environment: {} is missing; creating it",
-                    venv.display()
-                ));
-            } else {
-                ctx.log(format!(
-                    "Python environment: {} failed the probe: {why}",
-                    python.display()
-                ));
-                ctx.log(format!(
-                    "removing only the engine's generated {} and recreating it",
-                    venv.display()
-                ));
+    if player_rt.is_some() {
+        let detail = format!("using the managed Python environment {py}");
+        ctx.log(format!("Python environment: {detail}"));
+        event_emitter
+            .stage_progress("python_env", 1.0, "managed environment ready")
+            .ok();
+        event_emitter
+            .stage_completed(
+                "python_env",
+                true,
+                Some("managed environment ready".to_string()),
+            )
+            .ok();
+        ctx.end(0, StageStatus::Skipped, detail);
+    } else {
+        match probe_python_env(&python) {
+            PythonEnv::Healthy {
+                version,
+                executable,
+            } => {
+                ctx.log(format!("Python environment: {executable} (Python {version}) passed the interpreter and import probe"));
+                event_emitter
+                    .stage_progress("python_env", 1.0, "already set up")
+                    .ok();
+                event_emitter
+                    .stage_completed("python_env", true, Some("already set up".to_string()))
+                    .ok();
+                ctx.end(0, StageStatus::Skipped, "already set up");
             }
-            event_emitter
-                .stage_progress("python_env", 0.1, "removing old environment")
-                .ok();
-            remove_engine_venv(&root)?;
-            // The interpreter the build must use: the carried full Python (it ships venv and pip), never a 3.13 that
-            // uv would download. A carried copy that cannot make a venv is reported instead of falling through to a
-            // system Python, because tools\bin comes first on PATH and the build would pick the broken one anyway.
-            let Some(base) = crate::deps::build_python() else {
-                let why = "no Python is available to create tools\\.venv".to_string();
-                event_emitter.stage_failed("python_env", &why).ok();
-                ctx.end(0, StageStatus::Failed, why.clone());
-                return Err(format!(
-                    "{why}. Run EmblemWeave.exe --fetch-tools (or press Repair on Overview) to restore the carried Python 3.12; the launcher downloads it automatically, then press Build the game again."
-                ));
-            };
-            let base_path = base.program.display().to_string();
-            match crate::deps::python_capabilities_for(&base) {
+            found => {
+                let why = found.reason();
+                if matches!(found, PythonEnv::Missing) {
+                    ctx.log(format!(
+                        "Python environment: {} is missing; creating it",
+                        venv.display()
+                    ));
+                } else {
+                    ctx.log(format!(
+                        "Python environment: {} failed the probe: {why}",
+                        python.display()
+                    ));
+                    ctx.log(format!(
+                        "removing only the engine's generated {} and recreating it",
+                        venv.display()
+                    ));
+                }
+                event_emitter
+                    .stage_progress("python_env", 0.1, "removing old environment")
+                    .ok();
+                remove_engine_venv(&root)?;
+                // The interpreter the build must use: the carried full Python (it ships venv and pip), never a 3.13 that
+                // uv would download. A carried copy that cannot make a venv is reported instead of falling through to a
+                // system Python, because tools\bin comes first on PATH and the build would pick the broken one anyway.
+                let Some(base) = crate::deps::build_python() else {
+                    let why = "no Python is available to create tools\\.venv".to_string();
+                    event_emitter.stage_failed("python_env", &why).ok();
+                    ctx.end(0, StageStatus::Failed, why.clone());
+                    return Err(format!(
+                        "{why}. Run EmblemWeave.exe --fetch-tools (or press Repair on Overview) to restore the carried Python 3.12; the launcher downloads it automatically, then press Build the game again."
+                    ));
+                };
+                let base_path = base.program.display().to_string();
+                match crate::deps::python_capabilities_for(&base) {
                 Ok(version) => ctx.log(format!(
                     "Python environment: using {base_path} (Python {version}); it can create a venv and has ensurepip and ssl"
                 )),
@@ -5802,89 +6131,90 @@ fn build_steps(
                     return Err(detail);
                 }
             }
-            event_emitter
-                .stage_progress("python_env", 0.3, "creating venv")
-                .ok();
-            let mut venv_args = base.leading.clone();
-            venv_args.extend(["-m", "venv", "tools\\.venv"]);
-            run(ctx, &root, &base_path, &venv_args).map_err(|e| {
+                event_emitter
+                    .stage_progress("python_env", 0.3, "creating venv")
+                    .ok();
+                let mut venv_args = base.leading.clone();
+                venv_args.extend(["-m", "venv", "tools\\.venv"]);
+                run(ctx, &root, &base_path, &venv_args).map_err(|e| {
                 format!(
                     "creating tools\\.venv with {base_path} failed: {e}. The interpreter must support venv and ensurepip; run EmblemWeave.exe --fetch-tools to replace the carried Python, then press Build the game again."
                 )
             })?;
-            event_emitter
-                .stage_progress("python_env", 0.6, "installing requirements")
-                .ok();
-            let used_uv = which_tool("uv");
-            if used_uv {
-                ctx.log("uv is available: it installs the player requirements into tools\\.venv, after the carried Python created the venv");
-                run(
-                    ctx,
-                    &root,
-                    "uv",
-                    &[
-                        "pip",
-                        "install",
-                        "--python",
-                        "tools\\.venv",
-                        "-r",
-                        "recomp\\requirements-player.txt",
-                    ],
-                )?;
-            } else {
-                // A venv made by an older `uv venv` has no pip. Provision it rather than deleting the environment and
-                // reinstalling every package; the base Python's ensurepip is already part of the capability probe.
-                if run(ctx, &root, &py, &["-m", "pip", "--version"]).is_err() {
-                    ctx.log("tools\\.venv has no pip: provisioning it with ensurepip");
-                    run(ctx, &root, &py, &["-m", "ensurepip", "--upgrade"])?;
+                event_emitter
+                    .stage_progress("python_env", 0.6, "installing requirements")
+                    .ok();
+                let used_uv = which_tool("uv");
+                if used_uv {
+                    ctx.log("uv is available: it installs the player requirements into tools\\.venv, after the carried Python created the venv");
+                    run(
+                        ctx,
+                        &root,
+                        "uv",
+                        &[
+                            "pip",
+                            "install",
+                            "--python",
+                            "tools\\.venv",
+                            "-r",
+                            "recomp\\requirements-player.txt",
+                        ],
+                    )?;
+                } else {
+                    // A venv made by an older `uv venv` has no pip. Provision it rather than deleting the environment and
+                    // reinstalling every package; the base Python's ensurepip is already part of the capability probe.
+                    if run(ctx, &root, &py, &["-m", "pip", "--version"]).is_err() {
+                        ctx.log("tools\\.venv has no pip: provisioning it with ensurepip");
+                        run(ctx, &root, &py, &["-m", "ensurepip", "--upgrade"])?;
+                    }
+                    ctx.log("pip installs the player requirements into tools\\.venv");
+                    run(
+                        ctx,
+                        &root,
+                        &py,
+                        &[
+                            "-m",
+                            "pip",
+                            "install",
+                            "--disable-pip-version-check",
+                            "--no-input",
+                            "-r",
+                            "recomp\\requirements-player.txt",
+                        ],
+                    )?;
                 }
-                ctx.log("pip installs the player requirements into tools\\.venv");
-                run(
-                    ctx,
-                    &root,
-                    &py,
-                    &[
-                        "-m",
-                        "pip",
-                        "install",
-                        "--disable-pip-version-check",
-                        "--no-input",
-                        "-r",
-                        "recomp\\requirements-player.txt",
-                    ],
-                )?;
-            }
-            event_emitter
-                .stage_progress("python_env", 0.9, "verifying environment")
-                .ok();
-            match probe_python_env(&python) {
-                PythonEnv::Healthy {
-                    version,
-                    executable,
-                } => {
-                    ctx.log(format!("Python environment verified: {executable} (Python {version}) imports every player package"));
-                    let detail = if used_uv {
-                        "tools\\.venv ready"
-                    } else {
-                        "tools\\.venv ready (pip)"
-                    };
-                    event_emitter.stage_progress("python_env", 1.0, detail).ok();
-                    event_emitter
-                        .stage_completed("python_env", true, Some(detail.to_string()))
-                        .ok();
-                    ctx.end(0, StageStatus::Done, detail);
-                }
-                failed => {
-                    let why = failed.reason();
-                    event_emitter.stage_failed("python_env", &why).ok();
-                    event_emitter
-                        .stage_completed("python_env", false, Some(why.clone()))
-                        .ok();
-                    ctx.end(0, StageStatus::Failed, why.clone());
-                    return Err(format!(
-                        "tools\\.venv was created but does not pass the Python probe: {why}. Delete {} and press Build the game again; do not uninstall other Python versions, because only this generated environment is replaced.",
-                        venv.display()
-                    ));
+                event_emitter
+                    .stage_progress("python_env", 0.9, "verifying environment")
+                    .ok();
+                match probe_python_env(&python) {
+                    PythonEnv::Healthy {
+                        version,
+                        executable,
+                    } => {
+                        ctx.log(format!("Python environment verified: {executable} (Python {version}) imports every player package"));
+                        let detail = if used_uv {
+                            "tools\\.venv ready"
+                        } else {
+                            "tools\\.venv ready (pip)"
+                        };
+                        event_emitter.stage_progress("python_env", 1.0, detail).ok();
+                        event_emitter
+                            .stage_completed("python_env", true, Some(detail.to_string()))
+                            .ok();
+                        ctx.end(0, StageStatus::Done, detail);
+                    }
+                    failed => {
+                        let why = failed.reason();
+                        event_emitter.stage_failed("python_env", &why).ok();
+                        event_emitter
+                            .stage_completed("python_env", false, Some(why.clone()))
+                            .ok();
+                        ctx.end(0, StageStatus::Failed, why.clone());
+                        return Err(format!(
+                            "tools\\.venv was created but does not pass the Python probe: {why}. Delete {} and press Build the game again; do not uninstall other Python versions, because only this generated environment is replaced.",
+                            venv.display()
+                        ));
+                    }
                 }
             }
         }
@@ -5998,7 +6328,7 @@ fn build_steps(
     ctx.start(2);
     // NASM is a required build tool now (issue #101), so the requirements page stops a normal build before this point. Keep the
     // warning for a build started outside the launcher, where CMake still falls back to the C-only decoder.
-    if !which_nasm() {
+    if player_rt.is_none() && !which_nasm() {
         ctx.log("NASM is not installed: the AV1 decoder is built in C only, so cutscene movies play slower");
         event_emitter
             .warning(
@@ -6013,16 +6343,18 @@ fn build_steps(
     // so compare that with what was validated here and clear it first.
     let game_build = paths.recompile.clone();
     let toolchain_file = root.join("recomp").join("cmake").join("clang-cl.cmake");
-    if let Some(why) = crate::toolchain::cache_mismatch_in(
-        &game_build,
-        &resolved.compiler,
-        "Ninja",
-        &toolchain_file.display().to_string(),
-    ) {
-        ctx.log(format!(
-            "the recompile build folder cannot be reused: {why}; clearing its CMake cache"
-        ));
-        crate::toolchain::clear_cache(&game_build);
+    if let Some(resolved) = &resolved {
+        if let Some(why) = crate::toolchain::cache_mismatch_in(
+            &game_build,
+            &resolved.compiler,
+            "Ninja",
+            &toolchain_file.display().to_string(),
+        ) {
+            ctx.log(format!(
+                "the recompile build folder cannot be reused: {why}; clearing its CMake cache"
+            ));
+            crate::toolchain::clear_cache(&game_build);
+        }
     }
     // Use the adaptive concurrency from ToolchainManager
     let concurrency = toolchain_mgr.calculate_jobs(None);
@@ -6032,15 +6364,21 @@ fn build_steps(
     // `%ProgramFiles(x86)%` path breaks inside cmd's `for /f` parentheses, so
     // every build logged "'vswhere.exe' is not recognized". The path is already
     // known here, and the scripts read NX_VCVARS first.
-    let vc_env: Option<String> = vc_tools().map(|p| p.display().to_string());
-    ctx.log(format!(
-        "visual studio: {}",
-        match (&vc_env, vc_tools_any()) {
-            (Some(path), Some((_, major))) => format!("{path} (tools version {major})"),
-            (Some(path), None) => path.clone(),
-            _ => "not found; the engine's scripts will look for it themselves".into(),
-        }
-    ));
+    let vc_env: Option<String> = if player_rt.is_none() {
+        vc_tools().map(|p| p.display().to_string())
+    } else {
+        None
+    };
+    if player_rt.is_none() {
+        ctx.log(format!(
+            "visual studio: {}",
+            match (&vc_env, vc_tools_any()) {
+                (Some(path), Some((_, major))) => format!("{path} (tools version {major})"),
+                (Some(path), None) => path.clone(),
+                _ => "not found; the engine's scripts will look for it themselves".into(),
+            }
+        ));
+    }
     // The build of the lifted code that this processor can run (cpu.rs): FMA3 + AVX where the CPU has it, SSE4.2 + POPCNT
     // otherwise. A processor with neither set is refused here, before anything is compiled, instead of at start with code 4.
     let cpu = crate::cpu::probe();
@@ -6196,17 +6534,33 @@ fn build_steps(
         }
         Ok(())
     };
-    event_emitter
-        .stage_progress("recompile", 0.3, "starting build_game.cmd")
-        .ok();
-    let built = build_with_repairs(
-        &mut active_builds,
-        BuildLayout::SingleBuild,
-        jobs,
-        build_view.link.is_some(),
-        recompile,
-        |m| ctx.log(m),
-    );
+    if player_rt.is_none() {
+        event_emitter
+            .stage_progress("recompile", 0.3, "starting build_game.cmd")
+            .ok();
+    }
+    let built = match &player_rt {
+        Some(rt) => player_build_code(
+            ctx,
+            &root,
+            &prepared_exefs(&root),
+            &paths,
+            rt,
+            &site_list,
+            variant.key(),
+            jobs,
+            &py_program,
+            &event_emitter,
+        ),
+        None => build_with_repairs(
+            &mut active_builds,
+            BuildLayout::SingleBuild,
+            jobs,
+            build_view.link.is_some(),
+            recompile,
+            |m| ctx.log(m),
+        ),
+    };
     if let Err(e) = built {
         // The same old-toolset case, when it slips past the version check: the C++ library of an older Visual Studio has no
         // `<bit>`, and nothing in the message says that is what it means.
@@ -6221,23 +6575,30 @@ fn build_steps(
     }
     // A step that reports success without writing its libraries leaves the
     // next one failing over a missing `fefw_main.lib`, which says nothing
-    // about why. Name the real problem here instead.
-    let libs = game_build.clone();
-    let absent: Vec<&str> = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "rtld"]
-        .into_iter()
-        .filter(|m| !libs.join(format!("fefw_{m}.lib")).is_file())
-        .collect();
-    if !absent.is_empty() {
-        event_emitter
-            .stage_failed("recompile", "missing libraries")
-            .ok();
-        return Err(format!(
-            "the recompile wrote no libraries for {} in {}; its log above says why (usually a compiler or Visual Studio C++ problem, or a full disk)",
-            absent.join(", "),
-            libs.display()
-        ));
+    // about why. Name the real problem here instead. (The player build links one
+    // executable in stage 3 and produces no per-module libraries.)
+    if player_rt.is_none() {
+        let libs = game_build.clone();
+        let absent: Vec<&str> = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "rtld"]
+            .into_iter()
+            .filter(|m| !libs.join(format!("fefw_{m}.lib")).is_file())
+            .collect();
+        if !absent.is_empty() {
+            event_emitter
+                .stage_failed("recompile", "missing libraries")
+                .ok();
+            return Err(format!(
+                "the recompile wrote no libraries for {} in {}; its log above says why (usually a compiler or Visual Studio C++ problem, or a full disk)",
+                absent.join(", "),
+                libs.display()
+            ));
+        }
     }
-    let detail = format!("six modules compiled ({jobs} jobs)");
+    let detail = if player_rt.is_some() {
+        format!("lifted game code compiled and linked with Zig ({jobs} jobs)")
+    } else {
+        format!("six modules compiled ({jobs} jobs)")
+    };
     event_emitter.stage_progress("recompile", 1.0, &detail).ok();
     event_emitter
         .stage_completed("recompile", true, Some(detail.clone()))
@@ -6252,48 +6613,58 @@ fn build_steps(
         .stage_started("textures", "Texture transcoders", 4, 8)
         .ok();
     ctx.start(3);
-    // Not "the folder has something in it": each pinned source is checked by name, because a fetch that stopped
-    // halfway leaves a folder that exists and cannot be built. ISPC is only for the developer `-Ispc` build.
-    if textures_fetched(&root) {
-        event_emitter
-            .stage_progress("textures", 1.0, "already fetched")
-            .ok();
-        event_emitter
-            .stage_completed("textures", true, Some("already fetched".to_string()))
-            .ok();
-        ctx.end(3, StageStatus::Skipped, "already fetched");
-    } else {
-        ctx.log("the texture sources are missing or incomplete; fetching the pinned versions");
-        event_emitter
-            .stage_progress("textures", 0.2, "fetching texture sources")
-            .ok();
-        run(
-            ctx,
-            &root,
-            shell(),
-            &[
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "tools\\textures\\scripts\\fetch_third_party.ps1",
-            ],
-        )?;
-        event_emitter
-            .stage_progress("textures", 0.8, "verifying fetched sources")
-            .ok();
-        if !textures_fetched(&root) {
-            event_emitter
-                .stage_failed("textures", "fetched sources incomplete")
-                .ok();
-            return Err("the texture sources were fetched but are still incomplete. tools\\textures\\third_party needs astc-encoder and bc7enc_rdo; delete that folder and press Build the game again".into());
-        }
-        let detail = "astc-encoder and bc7enc_rdo fetched and checked";
+    if player_rt.is_some() {
+        // The player build links the runtime that was compiled with its texture transcoders at release time.
+        let detail = "included in the bundled runtime";
         event_emitter.stage_progress("textures", 1.0, detail).ok();
         event_emitter
             .stage_completed("textures", true, Some(detail.to_string()))
             .ok();
-        ctx.end(3, StageStatus::Done, detail);
+        ctx.end(3, StageStatus::Skipped, detail);
+    } else {
+        // Not "the folder has something in it": each pinned source is checked by name, because a fetch that stopped
+        // halfway leaves a folder that exists and cannot be built. ISPC is only for the developer `-Ispc` build.
+        if textures_fetched(&root) {
+            event_emitter
+                .stage_progress("textures", 1.0, "already fetched")
+                .ok();
+            event_emitter
+                .stage_completed("textures", true, Some("already fetched".to_string()))
+                .ok();
+            ctx.end(3, StageStatus::Skipped, "already fetched");
+        } else {
+            ctx.log("the texture sources are missing or incomplete; fetching the pinned versions");
+            event_emitter
+                .stage_progress("textures", 0.2, "fetching texture sources")
+                .ok();
+            run(
+                ctx,
+                &root,
+                shell(),
+                &[
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "tools\\textures\\scripts\\fetch_third_party.ps1",
+                ],
+            )?;
+            event_emitter
+                .stage_progress("textures", 0.8, "verifying fetched sources")
+                .ok();
+            if !textures_fetched(&root) {
+                event_emitter
+                    .stage_failed("textures", "fetched sources incomplete")
+                    .ok();
+                return Err("the texture sources were fetched but are still incomplete. tools\\textures\\third_party needs astc-encoder and bc7enc_rdo; delete that folder and press Build the game again".into());
+            }
+            let detail = "astc-encoder and bc7enc_rdo fetched and checked";
+            event_emitter.stage_progress("textures", 1.0, detail).ok();
+            event_emitter
+                .stage_completed("textures", true, Some(detail.to_string()))
+                .ok();
+            ctx.end(3, StageStatus::Done, detail);
+        }
     }
 
     // 5. fefw.exe.
@@ -6301,149 +6672,199 @@ fn build_steps(
         .stage_started("fefw_exe", "Build fefw.exe", 5, 8)
         .ok();
     ctx.start(4);
-    // 4b. Pinned CMake sources. The runtime configure fetches six archives into NXRT_DEPS_DIR; carry them first, so a
-    // build after this one needs no network and a failed download fails here with the URL instead of inside CMake's
-    // output. `build_fefw.ps1` passes tools\cache\deps as NXRT_DEPS_DIR when it exists.
-    event_emitter
-        .stage_progress("fefw_exe", 0.02, "checking pinned CMake sources")
-        .ok();
-    ctx.log("checking the six pinned CMake sources (SDL3, zstd, ImGui, Vulkan-Headers, volk, VMA)");
-    let fetch_deps = crate::portable::ensure_fetchcontent_archives(&|frac, line| {
+    if let Some(rt) = &player_rt {
+        // Player build: stage 3 already compiled the lifted game code and linked fefw.exe against the prebuilt runtime
+        // library. Put the runtime DLL, fonts and supporting DLLs beside the executable, brand it, and verify it.
+        let release = paths.fefw.join("release");
+        let exe = release.join("fefw.exe");
+        crate::player_build::stage_runtime(&exe, rt)?;
+        let renhdrum = root
+            .join("runtime")
+            .join("third_party")
+            .join("renhdrum")
+            .join("renhdrum.dll");
+        if renhdrum.is_file() {
+            if let Err(e) = std::fs::copy(&renhdrum, release.join("renhdrum.dll")) {
+                ctx.log(format!(
+                    "copying renhdrum.dll beside fefw.exe: {e} (standard rumble will be used)"
+                ));
+            }
+        }
+        ctx.log(format!(
+            "player build: {} and fonts are beside {}",
+            rt.dll.display(),
+            exe.display()
+        ));
+        let _ = brand_game();
+        if let Err(e) = verify_game_exe(&root) {
+            event_emitter
+                .stage_failed("fefw_exe", "fefw.exe is missing or damaged")
+                .ok();
+            return Err(e);
+        }
+        if let Err(e) = crate::sites::stamp(&root, &site_list) {
+            ctx.log(format!(
+                "the built game's site list could not be written: {e}"
+            ));
+        }
+        let detail = "fefw.exe linked against the bundled runtime";
+        event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
         event_emitter
-            .stage_progress("fefw_exe", 0.02 + frac * 0.03, &line)
+            .stage_completed("fefw_exe", true, Some(detail.to_string()))
             .ok();
-        ctx.log(line);
-    })?;
-    ctx.log(format!("pinned CMake sources: {}", fetch_deps.display()));
-    // The build folder the launcher's post-build steps and `game_exe()` use. A
-    // recovery may compile through a short spelling of the checkout, but the
-    // files are the same ones below this real path. Under RecompLauncher this is
-    // the data folder's build tree, not the install's engine checkout.
-    let builds = paths.fefw.clone();
-    // A short view made after a path failure has to live for every later retry,
-    // so all attempts configure and compile from the same spelling. If Windows
-    // refuses the junction, the fefw stage builds in a short external folder and
-    // copies only the executable back; the normal release folder, including its
-    // PCH cache, is never configured or built in.
-    let mut short_root: Option<ShortRoot> = None;
-    let mut active_builds = builds.clone();
-    let launcher_build_dir = paths.launcher.then(|| builds.clone());
-    let lib_dir = paths.launcher.then(|| paths.recompile.clone());
-    let sccache_dir = paths.sccache.display().to_string();
-    let fefw = |options: &BuildOptions, active_builds: &mut PathBuf| -> Result<(), String> {
-        fefw_stage_attempt(
-            &root,
-            &builds,
-            build_view.path.as_path(),
-            &mut short_root,
-            active_builds,
-            options,
-            short_root_for,
-            |fefw_root, external_dir, options| {
-                // The launcher already ran vcvars64 through toolchain::init and
-                // passes its INCLUDE, LIB and PATH to this step. NX_ENV_READY stops
-                // build_fefw.ps1's env.cmd from running vcvars64 again: on a long
-                // inherited environment that second run crosses cmd.exe's
-                // 8191-character line limit. NX_JOBS is explicit so a recovery
-                // retry really changes the number of workers.
-                let jobs = options.jobs.to_string();
-                let mut envs: Vec<(&str, &str)> = vec![
-                    ("NX_ENV_READY", "1"),
-                    ("NX_JOBS", &jobs),
-                    ("FEFW_CPU_VARIANT", variant.key()),
-                    ("SCCACHE_DIR", sccache_dir.as_str()),
-                ];
-                if let Some(vc) = &vc_env {
-                    envs.push(("NX_VCVARS", vc));
+        ctx.end(4, StageStatus::Done, detail);
+    } else {
+        // 4b. Pinned CMake sources. The runtime configure fetches six archives into NXRT_DEPS_DIR; carry them first, so a
+        // build after this one needs no network and a failed download fails here with the URL instead of inside CMake's
+        // output. `build_fefw.ps1` passes tools\cache\deps as NXRT_DEPS_DIR when it exists.
+        event_emitter
+            .stage_progress("fefw_exe", 0.02, "checking pinned CMake sources")
+            .ok();
+        ctx.log(
+            "checking the six pinned CMake sources (SDL3, zstd, ImGui, Vulkan-Headers, volk, VMA)",
+        );
+        let fetch_deps = crate::portable::ensure_fetchcontent_archives(&|frac, line| {
+            event_emitter
+                .stage_progress("fefw_exe", 0.02 + frac * 0.03, &line)
+                .ok();
+            ctx.log(line);
+        })?;
+        ctx.log(format!("pinned CMake sources: {}", fetch_deps.display()));
+        // The build folder the launcher's post-build steps and `game_exe()` use. A
+        // recovery may compile through a short spelling of the checkout, but the
+        // files are the same ones below this real path. Under RecompLauncher this is
+        // the data folder's build tree, not the install's engine checkout.
+        let builds = paths.fefw.clone();
+        // A short view made after a path failure has to live for every later retry,
+        // so all attempts configure and compile from the same spelling. If Windows
+        // refuses the junction, the fefw stage builds in a short external folder and
+        // copies only the executable back; the normal release folder, including its
+        // PCH cache, is never configured or built in.
+        let mut short_root: Option<ShortRoot> = None;
+        let mut active_builds = builds.clone();
+        let launcher_build_dir = paths.launcher.then(|| builds.clone());
+        let lib_dir = paths.launcher.then(|| paths.recompile.clone());
+        let sccache_dir = paths.sccache.display().to_string();
+        let fefw = |options: &BuildOptions, active_builds: &mut PathBuf| -> Result<(), String> {
+            fefw_stage_attempt(
+                &root,
+                &builds,
+                build_view.path.as_path(),
+                &mut short_root,
+                active_builds,
+                options,
+                short_root_for,
+                |fefw_root, external_dir, options| {
+                    // The launcher already ran vcvars64 through toolchain::init and
+                    // passes its INCLUDE, LIB and PATH to this step. NX_ENV_READY stops
+                    // build_fefw.ps1's env.cmd from running vcvars64 again: on a long
+                    // inherited environment that second run crosses cmd.exe's
+                    // 8191-character line limit. NX_JOBS is explicit so a recovery
+                    // retry really changes the number of workers.
+                    let jobs = options.jobs.to_string();
+                    let mut envs: Vec<(&str, &str)> = vec![
+                        ("NX_ENV_READY", "1"),
+                        ("NX_JOBS", &jobs),
+                        ("FEFW_CPU_VARIANT", variant.key()),
+                        ("SCCACHE_DIR", sccache_dir.as_str()),
+                    ];
+                    if let Some(vc) = &vc_env {
+                        envs.push(("NX_VCVARS", vc));
+                    }
+                    let args = fefw_build_args_with(
+                        options,
+                        fefw_root,
+                        external_dir,
+                        lib_dir.as_deref(),
+                        launcher_build_dir.as_deref(),
+                    );
+                    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                    run_env(ctx, fefw_root, shell(), &refs, &envs)
+                },
+                |m| ctx.log(m),
+            )
+        };
+        for dir in std::fs::read_dir(&builds).into_iter().flatten().flatten() {
+            if let Some(resolved) = &resolved {
+                if let Some(why) = crate::toolchain::cache_mismatch_in(
+                    &dir.path(),
+                    &resolved.compiler,
+                    "Ninja",
+                    "",
+                ) {
+                    ctx.log(format!(
+                        "{} cannot be reused: {why}; clearing its CMake cache",
+                        dir.path().display()
+                    ));
+                    crate::toolchain::clear_cache(&dir.path());
                 }
-                let args = fefw_build_args_with(
-                    options,
-                    fefw_root,
-                    external_dir,
-                    lib_dir.as_deref(),
-                    launcher_build_dir.as_deref(),
-                );
-                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                run_env(ctx, fefw_root, shell(), &refs, &envs)
-            },
-            |m| ctx.log(m),
-        )
-    };
-    for dir in std::fs::read_dir(&builds).into_iter().flatten().flatten() {
-        if let Some(why) =
-            crate::toolchain::cache_mismatch_in(&dir.path(), &resolved.compiler, "Ninja", "")
-        {
-            ctx.log(format!(
-                "{} cannot be reused: {why}; clearing its CMake cache",
-                dir.path().display()
-            ));
-            crate::toolchain::clear_cache(&dir.path());
+            }
         }
-    }
-    event_emitter
-        .stage_progress("fefw_exe", 0.2, "checking build cache")
-        .ok();
-    build_with_repairs(
-        &mut active_builds,
-        BuildLayout::Configurations,
-        jobs,
-        build_view.link.is_some(),
-        fefw,
-        |m| ctx.log(m),
-    )?;
-    event_emitter
-        .stage_progress("fefw_exe", 0.8, "cleaning up linker temps")
-        .ok();
-    // lld keeps its scratch files when a link is interrupted (a canceled build, a
-    // crash). They are never read again and one build folder had eight of them at
-    // 1.2 GB. A successful link means they are dead weight, so take them with it.
-    let swept = tidy_link_temps(&builds);
-    if swept > 0 {
-        ctx.log(format!(
-            "removed {swept} leftover linker temp file(s) from the build folder"
-        ));
-    }
-    // The haptics backend is a vendored DLL the runtime loads from beside `fefw.exe` (gfx/haptic.cpp looks
-    // nowhere else), so it is copied in after the build rather than linked. Without it the game still vibrates,
-    // on the standard two-motor rumble.
-    let renhdrum = root
-        .join("runtime")
-        .join("third_party")
-        .join("renhdrum")
-        .join("renhdrum.dll");
-    if renhdrum.is_file() {
-        let beside = builds.join("release").join("renhdrum.dll");
-        if let Err(e) = std::fs::copy(&renhdrum, &beside) {
-            ctx.log(format!(
-                "copying renhdrum.dll beside fefw.exe: {e} (standard rumble will be used)"
-            ));
-        }
-    }
-    // The build writes the engine's own icon into fefw.exe; Windows draws the
-    // taskbar button from that resource, so ours goes in before anything runs it.
-    let _ = brand_game();
-    // Only a file the launcher can actually start counts as a built game.
-    if let Err(e) = verify_game_exe(&root) {
         event_emitter
-            .stage_failed("fefw_exe", "fefw.exe is missing or damaged")
+            .stage_progress("fefw_exe", 0.2, "checking build cache")
             .ok();
-        return Err(e);
+        build_with_repairs(
+            &mut active_builds,
+            BuildLayout::Configurations,
+            jobs,
+            build_view.link.is_some(),
+            fefw,
+            |m| ctx.log(m),
+        )?;
+        event_emitter
+            .stage_progress("fefw_exe", 0.8, "cleaning up linker temps")
+            .ok();
+        // lld keeps its scratch files when a link is interrupted (a canceled build, a
+        // crash). They are never read again and one build folder had eight of them at
+        // 1.2 GB. A successful link means they are dead weight, so take them with it.
+        let swept = tidy_link_temps(&builds);
+        if swept > 0 {
+            ctx.log(format!(
+                "removed {swept} leftover linker temp file(s) from the build folder"
+            ));
+        }
+        // The haptics backend is a vendored DLL the runtime loads from beside `fefw.exe` (gfx/haptic.cpp looks
+        // nowhere else), so it is copied in after the build rather than linked. Without it the game still vibrates,
+        // on the standard two-motor rumble.
+        let renhdrum = root
+            .join("runtime")
+            .join("third_party")
+            .join("renhdrum")
+            .join("renhdrum.dll");
+        if renhdrum.is_file() {
+            let beside = builds.join("release").join("renhdrum.dll");
+            if let Err(e) = std::fs::copy(&renhdrum, &beside) {
+                ctx.log(format!(
+                    "copying renhdrum.dll beside fefw.exe: {e} (standard rumble will be used)"
+                ));
+            }
+        }
+        // The build writes the engine's own icon into fefw.exe; Windows draws the
+        // taskbar button from that resource, so ours goes in before anything runs it.
+        let _ = brand_game();
+        // Only a file the launcher can actually start counts as a built game.
+        if let Err(e) = verify_game_exe(&root) {
+            event_emitter
+                .stage_failed("fefw_exe", "fefw.exe is missing or damaged")
+                .ok();
+            return Err(e);
+        }
+        // The Mods and Overview pages compare installed mods' hook sites against this list. The game build copies it at
+        // configure time from the lifted libraries' folder, which a short-path or external recompile does not always write
+        // into, so the list this build was handed is stamped beside the executable that was just built: a successful
+        // rebuild must never leave the pages asking for another one (GameBanana 743476).
+        if let Err(e) = crate::sites::stamp(&root, &site_list) {
+            ctx.log(format!(
+                "the built game's site list could not be written: {e}"
+            ));
+        }
+        let detail = "fefw.exe built";
+        event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
+        event_emitter
+            .stage_completed("fefw_exe", true, Some(detail.to_string()))
+            .ok();
+        ctx.end(4, StageStatus::Done, detail);
     }
-    // The Mods and Overview pages compare installed mods' hook sites against this list. The game build copies it at
-    // configure time from the lifted libraries' folder, which a short-path or external recompile does not always write
-    // into, so the list this build was handed is stamped beside the executable that was just built: a successful
-    // rebuild must never leave the pages asking for another one (GameBanana 743476).
-    if let Err(e) = crate::sites::stamp(&root, &site_list) {
-        ctx.log(format!(
-            "the built game's site list could not be written: {e}"
-        ));
-    }
-    let detail = "fefw.exe built";
-    event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
-    event_emitter
-        .stage_completed("fefw_exe", true, Some(detail.to_string()))
-        .ok();
-    ctx.end(4, StageStatus::Done, detail);
 
     // 6. Shader translator.
     event_emitter
@@ -6673,7 +7094,10 @@ fn build_steps(
     let mut report = shader_report(&corpus, &spirv)?;
     ctx.fraction(report.translated as f32 / report.expected.max(1) as f32);
     if report.expected == 0 {
-        return Err(format!("{} lists no shader blocks, so the dump could not be read for shaders. Send a diagnostics report; the game cannot draw without them.", corpus.join("unique.tsv").display()));
+        return Err(format!(
+            "{} lists no shader blocks, so the dump could not be read for shaders. Send a diagnostics report; the game cannot draw without them.",
+            corpus.join("unique.tsv").display()
+        ));
     }
     if report.missing.is_empty() {
         ctx.end(
@@ -8943,7 +9367,9 @@ fn write_settings_files(
         return Err(if restored {
             format!("{e}; the previous graphics files were restored and the game was not started")
         } else {
-            format!("{e}; restoring the previous fefw.ini also failed. Do not start the game; check the run folder permissions")
+            format!(
+                "{e}; restoring the previous fefw.ini also failed. Do not start the game; check the run folder permissions"
+            )
         });
     }
     Ok(())
@@ -9602,12 +10028,12 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
             let gpu = gpu_name(&std::fs::read_to_string(&input.log).unwrap_or_default())
                 .unwrap_or_else(|| "the graphics card it picked".into());
             alert(
-                    format!(
-                        "The game has been running for 90 s and has not presented a single frame: the window looks black while the sound plays. \
+                format!(
+                    "The game has been running for 90 s and has not presented a single frame: the window looks black while the sound plays. \
 It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card's Vulkan driver, and if it stays black send the Game Log."
-                    ),
-                    false,
-                );
+                ),
+                false,
+            );
         }
     }
 
@@ -9681,11 +10107,11 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
     if result.verdict.is_crash() && input.reshade_on {
         if let Some(problem) = reshade_problem_since(&input.game_dir, input.reshade_from) {
             alert(
-                    format!(
-                        "The game failed with ReShade on. ReShade's log reports: {problem} Press Reset graphics to switch it off and clear the shader caches; if the game then starts, the preset is what failed."
-                    ),
-                    false,
-                );
+                format!(
+                    "The game failed with ReShade on. ReShade's log reports: {problem} Press Reset graphics to switch it off and clear the shader caches; if the game then starts, the preset is what failed."
+                ),
+                false,
+            );
         }
     }
     result
@@ -11466,10 +11892,11 @@ mod tests {
             .unwrap(),
             "the save the game reads"
         );
-        assert!(new
-            .join("account")
-            .join(format!("{}.meta", crate::saves::DEFAULT_USER))
-            .is_file());
+        assert!(
+            new.join("account")
+                .join(format!("{}.meta", crate::saves::DEFAULT_USER))
+                .is_file()
+        );
         assert!(
             user.join("000").join("Auto").is_file(),
             "the source is left alone"
@@ -11728,10 +12155,12 @@ mod tests {
             "https://reshade.me/downloads/ReShade_Setup_6.9.0_Addon.exe"
         );
         assert!(parse_reshade_download("<html>no download here</html>").is_err());
-        assert!(parse_reshade_download(
-            r#"<a href="https://evil.example/downloads/ReShade_Setup_6.9.0_Addon.exe">x</a>"#
-        )
-        .is_err());
+        assert!(
+            parse_reshade_download(
+                r#"<a href="https://evil.example/downloads/ReShade_Setup_6.9.0_Addon.exe">x</a>"#
+            )
+            .is_err()
+        );
     }
 
     fn probe_line(
@@ -12048,9 +12477,11 @@ mod tests {
         assert!(!adopt_quiver_carried_build_in(
             &install, &engine, &play, "0.1.43"
         ));
-        assert!(!std::fs::read_to_string(play.join("fefw.ini"))
-            .unwrap()
-            .contains("carried_by"));
+        assert!(
+            !std::fs::read_to_string(play.join("fefw.ini"))
+                .unwrap()
+                .contains("carried_by")
+        );
 
         // The record must name this launcher's release; a leftover record for another release does not count.
         std::fs::write(
@@ -12152,7 +12583,9 @@ mod tests {
     #[test]
     fn the_clang_driver_failure_is_recognized_and_repaired() {
         // The first line is what the #9 report ends with; the second is the one clang prints for its missing /W3 flag.
-        assert!(driver_flags_rejected("clang++: error: unknown argument: '-clang:-fmacro-prefix-map=C:/Build/EmblemWeave-windows-x64=.\'"));
+        assert!(driver_flags_rejected(
+            "clang++: error: unknown argument: '-clang:-fmacro-prefix-map=C:/Build/EmblemWeave-windows-x64=.\'"
+        ));
         assert!(driver_flags_rejected(
             "clang: error: no such file or directory: '/W3'"
         ));
@@ -12403,10 +12836,11 @@ mod tests {
             !sdk.fsr_framegen(),
             "an ARM64 frame-generation DLL must not be used"
         );
-        assert!(sdk
-            .rejected
-            .iter()
-            .any(|r| r.path.ends_with("amd_fidelityfx_vk.dll") && r.defect.contains("0xaa64")));
+        assert!(
+            sdk.rejected
+                .iter()
+                .any(|r| r.path.ends_with("amd_fidelityfx_vk.dll") && r.defect.contains("0xaa64"))
+        );
         write_pe_dlls(&mixed, &["amd_fidelityfx_vk.dll"], 0x8664);
         let sdk = sdk_for_dirs(&[root.path().join("mixed")]);
         assert!(sdk.fsr_framegen());
@@ -12420,10 +12854,11 @@ mod tests {
             sdk.xess.is_none(),
             "an ARM64 libxess.dll must not count as available"
         );
-        assert!(sdk
-            .rejected
-            .iter()
-            .any(|r| r.path.starts_with(&xess) && r.defect.contains("0xaa64")));
+        assert!(
+            sdk.rejected
+                .iter()
+                .any(|r| r.path.starts_with(&xess) && r.defect.contains("0xaa64"))
+        );
         write_pe_dlls(&xess, XESS_FILES, 0x8664);
         let sdk = sdk_for_dirs(std::slice::from_ref(&base));
         assert_eq!(sdk.xess, Some(xess.clone()));
@@ -12432,10 +12867,11 @@ mod tests {
         std::fs::write(xess.join("libxess.dll"), b"not a dll").unwrap();
         let sdk = sdk_for_dirs(std::slice::from_ref(&base));
         assert!(sdk.xess.is_none());
-        assert!(sdk
-            .rejected
-            .iter()
-            .any(|r| r.path.starts_with(&xess) && r.defect.contains("truncated")));
+        assert!(
+            sdk.rejected
+                .iter()
+                .any(|r| r.path.starts_with(&xess) && r.defect.contains("truncated"))
+        );
     }
 
     #[test]
@@ -12461,9 +12897,11 @@ mod tests {
         assert!(rejected.iter().any(
             |r| r.path.ends_with("amd_fidelityfx_loader_vk.dll") && r.defect.contains("0xaa64")
         ));
-        assert!(rejected
-            .iter()
-            .any(|r| r.path.ends_with("libxess.dll") && r.defect.contains("0xaa64")));
+        assert!(
+            rejected
+                .iter()
+                .any(|r| r.path.ends_with("libxess.dll") && r.defect.contains("0xaa64"))
+        );
         let details = rejected_details(&rejected);
         assert!(details.contains("0xaa64"), "{details}");
         assert!(
@@ -12659,7 +13097,9 @@ mod tests {
         assert_eq!(block, "path too long");
         assert_eq!(
             super::last_build_target(&lines).as_deref(),
-            Some("[340/620] Building C object _deps/sdl3-build/CMakeFiles/SDL3-static.dir/src/render/vulkan/SDL_render_vulkan.c.obj")
+            Some(
+                "[340/620] Building C object _deps/sdl3-build/CMakeFiles/SDL3-static.dir/src/render/vulkan/SDL_render_vulkan.c.obj"
+            )
         );
     }
 
@@ -12898,7 +13338,9 @@ mod tests {
         let toolchain = match crate::toolchain::init() {
             Ok(toolchain) => toolchain,
             Err(e) => {
-                eprintln!("skipping the end-to-end special-path build: the Windows toolchain is unavailable: {e}");
+                eprintln!(
+                    "skipping the end-to-end special-path build: the Windows toolchain is unavailable: {e}"
+                );
                 return;
             }
         };
@@ -13673,7 +14115,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
 
     #[test]
     fn automatic_recovery_changes_one_thing_at_a_time() {
-        use super::{next_build_step, BuildOptions, BuildRepair, RecoveryHistory};
+        use super::{BuildOptions, BuildRepair, RecoveryHistory, next_build_step};
 
         let mut options = BuildOptions::new(16);
         let mut history = RecoveryHistory::default();
@@ -13722,7 +14164,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
 
     #[test]
     fn a_recompile_failure_recovers_path_and_workers_but_not_pch_or_deps() {
-        use super::{next_build_step, BuildOptions, BuildRepair, BuildStage, RecoveryHistory};
+        use super::{BuildOptions, BuildRepair, BuildStage, RecoveryHistory, next_build_step};
 
         let options = BuildOptions::for_recompile(16);
         assert_eq!(options.stage, BuildStage::Recompile);
@@ -14035,23 +14477,27 @@ exit /b 0
 
     #[test]
     fn a_plain_compiler_error_or_an_empty_log_is_not_retried() {
-        use super::{next_build_step, BuildOptions, RecoveryHistory};
+        use super::{BuildOptions, RecoveryHistory, next_build_step};
 
         let options = BuildOptions::new(16);
         let history = RecoveryHistory::default();
-        assert!(next_build_step(
-            &options,
-            "clang-cl: error: no member named 'x' in 'Y'",
-            &history
-        )
-        .is_none());
+        assert!(
+            next_build_step(
+                &options,
+                "clang-cl: error: no member named 'x' in 'Y'",
+                &history
+            )
+            .is_none()
+        );
         assert!(next_build_step(&options, "", &history).is_none());
-        assert!(next_build_step(
-            &options,
-            "`cmd` failed (exit code: 1) and printed nothing at all",
-            &history
-        )
-        .is_none());
+        assert!(
+            next_build_step(
+                &options,
+                "`cmd` failed (exit code: 1) and printed nothing at all",
+                &history
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -14138,7 +14584,7 @@ exit /b 0
 
     #[test]
     fn the_pch_fallback_uses_a_separate_build_folder() {
-        use super::{fefw_build_args, BuildOptions};
+        use super::{BuildOptions, fefw_build_args};
 
         let root = std::path::Path::new(r"C:\EmblemWeave\engine\fefw-recomp");
         let normal = fefw_build_args(&BuildOptions::new(8), root, None);
@@ -14245,9 +14691,11 @@ exit /b 0
             assert_eq!(build.source, source);
             assert!(build.bytes >= 4, "the nested object is measured");
         }
-        assert!(super::list_external_builds_in(&base.join("missing"))
-            .unwrap()
-            .is_empty());
+        assert!(
+            super::list_external_builds_in(&base.join("missing"))
+                .unwrap()
+                .is_empty()
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -14396,7 +14844,7 @@ exit /b 0
 
     #[test]
     fn launcher_fefw_args_use_the_data_build_and_lib_dirs() {
-        use super::{build_paths_with, fefw_build_args_with, BuildOptions};
+        use super::{BuildOptions, build_paths_with, fefw_build_args_with};
 
         let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
         let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
@@ -14430,7 +14878,7 @@ exit /b 0
 
     #[test]
     fn the_external_fallback_gets_its_own_build_dir() {
-        use super::{fefw_build_args, BuildOptions};
+        use super::{BuildOptions, fefw_build_args};
 
         let root = std::path::Path::new(r"C:\EmblemWeave\engine\fefw-recomp");
         let external = std::path::Path::new(
@@ -14471,7 +14919,7 @@ exit /b 0
 
     #[test]
     fn a_refused_junction_builds_fefw_externally_and_copies_only_the_exe() {
-        use super::{fefw_stage_attempt, BuildOptions, ShortRoot};
+        use super::{BuildOptions, ShortRoot, fefw_stage_attempt};
 
         let root = std::env::temp_dir().join(format!("ew-ext-stage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -14527,12 +14975,16 @@ exit /b 0
         assert_eq!(built_in.as_deref(), Some(external_release.as_path()));
         assert_eq!(active, external);
         assert!(matches!(&short_root, Some(ShortRoot::External(path)) if path == &external));
-        assert!(messages
-            .iter()
-            .any(|m| m.contains("short junction could not be made: forced junction refusal")));
-        assert!(messages
-            .iter()
-            .any(|m| m.contains("short external build succeeded")));
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("short junction could not be made: forced junction refusal"))
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("short external build succeeded"))
+        );
 
         assert_eq!(
             std::fs::read(normal.join("fefw.exe")).unwrap(),
@@ -14690,7 +15142,7 @@ exit /b 0
 
     #[test]
     fn stale_or_missing_ninja_state_is_reconfigured() {
-        use super::{next_build_step, BuildOptions, BuildRepair, RecoveryHistory};
+        use super::{BuildOptions, BuildRepair, RecoveryHistory, next_build_step};
 
         for text in [
             "ninja: error: loading 'build.ninja': The system cannot find the file specified",
@@ -14700,12 +15152,8 @@ exit /b 0
             "ninja: error: manifest 'build.ninja' still dirty after 100 tries",
         ] {
             assert!(super::stale_build_cache(text), "{text}");
-            let step = next_build_step(
-                &BuildOptions::new(8),
-                text,
-                &RecoveryHistory::default(),
-            )
-            .expect(text);
+            let step = next_build_step(&BuildOptions::new(8), text, &RecoveryHistory::default())
+                .expect(text);
             assert_eq!(step.repair, BuildRepair::CleanConfig, "{text}");
         }
     }
@@ -15131,16 +15579,18 @@ exit /b 0
         g.postfx_saturation = 1.2;
         g.postfx_black = -0.02;
         let mut applied = Values::new();
-        assert!(write_settings(
-            &dir,
-            &g,
-            &crate::config::Audio::default(),
-            &crate::config::Performance::default(),
-            "en-US",
-            false,
-            &mut applied
-        )
-        .unwrap());
+        assert!(
+            write_settings(
+                &dir,
+                &g,
+                &crate::config::Audio::default(),
+                &crate::config::Performance::default(),
+                "en-US",
+                false,
+                &mut applied
+            )
+            .unwrap()
+        );
         let fefw = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
         let ctl = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
         assert!(fefw.contains("effect = retro_crt"), "{fefw}");
@@ -15188,16 +15638,18 @@ exit /b 0
             ..crate::config::Audio::default()
         };
         let mut applied = Values::new();
-        assert!(write_settings(
-            &dir,
-            &g,
-            &a,
-            &crate::config::Performance::default(),
-            "en-US",
-            false,
-            &mut applied
-        )
-        .unwrap());
+        assert!(
+            write_settings(
+                &dir,
+                &g,
+                &a,
+                &crate::config::Performance::default(),
+                "en-US",
+                false,
+                &mut applied
+            )
+            .unwrap()
+        );
         let controls = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
         assert!(
             controls.contains("[audio]\nvolume = 1.85"),
@@ -15560,9 +16012,11 @@ exit /b 0
         assert_eq!(choose_jobs(8, None, None).0, 6);
         assert_eq!(choose_jobs(16, Some(2 * GIB), Some(12)).0, 12);
         assert_eq!(choose_jobs(16, Some(64 * GIB), Some(0)).0, 14);
-        assert!(choose_jobs(16, Some(8 * GIB), None)
-            .1
-            .contains("1.5 GiB per compiler"));
+        assert!(
+            choose_jobs(16, Some(8 * GIB), None)
+                .1
+                .contains("1.5 GiB per compiler")
+        );
     }
 
     #[test]
@@ -15911,16 +16365,22 @@ exit /b 0
         assert_eq!(pe_machine(&arm64), Ok(0xaa64));
         assert_eq!(pe_machine(&x86), Ok(0x014c));
         assert_eq!(pe_x64_defect(&x64), None);
-        assert!(pe_x64_defect(&arm64)
-            .expect("ARM64 is not x64")
-            .contains("0xaa64"));
-        assert!(pe_x64_defect(&x86)
-            .expect("x86 is not x64")
-            .contains("0x014c"));
+        assert!(
+            pe_x64_defect(&arm64)
+                .expect("ARM64 is not x64")
+                .contains("0xaa64")
+        );
+        assert!(
+            pe_x64_defect(&x86)
+                .expect("x86 is not x64")
+                .contains("0x014c")
+        );
         assert!(pe_machine(&truncated).unwrap_err().contains("truncated"));
-        assert!(pe_machine(&truncated_optional)
-            .unwrap_err()
-            .contains("optional header"));
+        assert!(
+            pe_machine(&truncated_optional)
+                .unwrap_err()
+                .contains("optional header")
+        );
         assert!(pe_machine(&no_pe).unwrap_err().contains("PE signature"));
         assert!(pe_machine(&no_mz).unwrap_err().contains("MZ header"));
     }
@@ -15968,9 +16428,11 @@ exit /b 0
         );
         #[cfg(not(target_os = "linux"))]
         assert!(problem.contains("Build the game"), "{problem}");
-        assert!(launch_problem(&dir.path().join("missing.exe"))
-            .unwrap()
-            .contains("not built yet"));
+        assert!(
+            launch_problem(&dir.path().join("missing.exe"))
+                .unwrap()
+                .contains("not built yet")
+        );
     }
 
     #[test]

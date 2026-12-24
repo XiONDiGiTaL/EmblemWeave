@@ -4,6 +4,18 @@
 
 The Windows toolchain manager provides a reproducible way to discover, validate, install and execute the Windows build tools. It uses a versioned `tools.lock` manifest and structured verification. Native Linux dependency discovery and installation use the platform-specific Requirements workflow and the distribution package manager; they do not use this Windows `tools.lock` inventory.
 
+## Player build and developer build
+
+A release package carries the runtime compiled at release time under `engine/fefw-recomp/tools/build/` (`fefw_rt.dll`,
+`sdk/fefw_rt.lib` and the stub sources). The launcher then takes the player build path: it downloads only the pinned Zig
+compiler (`portable::PIECES`, key `zig`) and Python, and `game-build/release/fefw_build.py --emblemweave` lifts the prepared
+ExeFS, compiles the lifted game code with Zig (`zig c++ -target x86_64-windows-gnu`) and links `fefw.exe` against the
+prebuilt runtime library. Visual Studio C++ tools, the Windows SDK, LLVM, CMake, Ninja and NASM belong to the developer
+build from a source checkout (an engine tree with no prebuilt runtime); `deps.rs` marks those rows `Need::SourceOnly`,
+and the launcher reports them as Not needed when the player build path is available. The `Game runtime` and `Zig compiler
+(player build)` rows replace them for players. A source checkout keeps the full ToolchainManager / `tools.lock` workflow
+described below.
+
 ## Architecture
 
 ```

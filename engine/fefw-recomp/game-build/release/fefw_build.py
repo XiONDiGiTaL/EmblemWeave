@@ -41,8 +41,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ENGINE = os.path.dirname(os.path.dirname(HERE))          # engine/fefw-recomp
 RECOMP = os.path.join(HERE, 'recomp')
+if not os.path.isdir(RECOMP):
+    RECOMP = os.path.join(ENGINE, 'recomp')              # EmblemWeave source tree
 SDK = os.path.join(HERE, 'sdk')
+if not os.path.isdir(SDK):
+    SDK = os.path.join(ENGINE, 'tools', 'build', 'sdk')   # staged player runtime of an EmblemWeave release
 WINDOWS = os.name == 'nt'
 # the same Windows target from either host: on Linux EmblemWeave starts fefw.exe through Wine/Proton
 ZIG = os.path.join(HERE, 'zig', 'zig.exe' if WINDOWS else 'zig')
@@ -126,6 +131,11 @@ def sha256(path):
     return h.hexdigest()
 
 
+def sites_hash():
+    """Content hash of the hook-site list under its logical name, so the stamp does not depend on where it sits."""
+    return hashlib.sha256(b'main.sites\0' + open(SITES, 'rb').read()).hexdigest()
+
+
 def tree_hash(root, rels):
     """One sha256 over the files under root/rel for each rel (a file or a folder, walked in sorted order): each file's path
     relative to root and its sha256. Python's bytecode caches are left out (the lifter's own runs write them); a missing
@@ -159,7 +169,7 @@ SHADER_TRANSLATOR_VERSION = 3
 def tool_stamp(variant):
     """The part of the build stamp this package decides: a release that changes any of it rebuilds fefw.exe. The processor
     variant is in it as well, so a fefw.exe built for another one is rebuilt (the lift is kept: see main)."""
-    return {'lifter': tree_hash(RECOMP, LIFTER), 'sites': tree_hash(RECOMP, [SITES]), 'sdk': tree_hash(SDK, SDK_FILES),
+    return {'lifter': tree_hash(RECOMP, LIFTER), 'sites': sites_hash(), 'sdk': tree_hash(SDK, SDK_FILES),
             'runtime': sha256(os.path.join(SDK, 'fefw_rt.lib')), 'cxxflags': cxxflags(variant), 'cpu': variant,
             'modules': [list(m) for m in MODULES]}
 
@@ -353,7 +363,7 @@ class Runner:
 
 def lift(runner, exefs, gen, jobs):
     """One lifter process per module (the lifter itself runs `jobs` worker processes)."""
-    sites = os.path.join(RECOMP, 'games', 'fefw', 'main.sites')
+    sites = SITES if os.path.isabs(SITES) else os.path.join(RECOMP, 'games', 'fefw', 'main.sites')
     for k, (name, nso, base, index, shards) in enumerate(MODULES):
         out = os.path.join(gen, name)
         marker = os.path.join(out, '.lifted')
@@ -506,7 +516,7 @@ def clear_high_entropy_va(exe):
         f.write(dc.to_bytes(2, 'little'))
 
 
-def link(runner, obj, game, env, variant):
+def link(runner, obj, game, env, variant, dst=None):
     progress('link', 0, 1, 'Linking fefw.exe')
     libs = []
     for name, _, _, _, _ in MODULES:
@@ -540,10 +550,131 @@ def link(runner, obj, game, env, variant):
     if rc != 0:
         raise Fail('Linking fefw.exe failed (exit %d):\n%s' % (rc, tail))
     clear_high_entropy_va(tmp)
-    dst = os.path.join(game, 'fefw.exe')
+    dst = dst or os.path.join(game, 'fefw.exe')
     replace_retry(tmp, dst)
     progress('link', 1, 1, 'fefw.exe built')
     return dst
+
+
+EMBLEMWAVE_MODULES = ('main', 'sdk', 'subsdk0', 'subsdk1', 'subsdk2', 'rtld')
+
+
+def emblemweave_stamp(exefs, variant):
+    """Build stamp of the EmblemWeave layout: the release tools, the prepared (and patched) game files and the hook sites."""
+    return {'format': FORMAT, 'mode': 'emblemweave', 'variant': variant, 'tools': tool_stamp(variant),
+            'exefs': {n: sha256(os.path.join(exefs, n)) for n in EMBLEMWAVE_MODULES}}
+
+
+def emblemweave_check(a, variant):
+    """Whether --out is the current player build of the prepared ExeFS in --exefs (same release tools, same files)."""
+    global SITES, ZIG
+    out = os.path.abspath(a.out)
+    if a.sites:
+        SITES = os.path.abspath(a.sites)
+    if a.zig:
+        ZIG = os.path.abspath(a.zig)
+    if not os.path.isfile(out):
+        return False, 'fefw.exe is not built yet'
+    done = read_json(os.path.join(os.path.abspath(a.work), 'done.json'))
+    if not isinstance(done, dict) or done.get('format') != FORMAT or done.get('mode') != 'emblemweave':
+        return False, 'fefw.exe has no finished player build record'
+    if done.get('stamp') != emblemweave_stamp(os.path.abspath(a.exefs), variant):
+        return False, 'the game files, hook sites or the release tools changed'
+    # The exe hash is recorded for diagnostics only: stage 5 brands and verifies fefw.exe after this script returns, so a
+    # hash recorded here would wrongly report every branded build as stale.
+    return True, 'fefw.exe matches the prepared game files and this release'
+
+
+def verify_prepared(exefs):
+    """The launcher already checked the dump and applied its patches; here the prepared ExeFS only has to be complete."""
+    missing = [n for n in EMBLEMWAVE_MODULES if not os.path.isfile(os.path.join(exefs, n))]
+    if missing:
+        raise Fail('The prepared game files folder %s is missing %s. Choose the game folder again and press Build the game.'
+                   % (exefs, ', '.join(missing)))
+    with open(os.path.join(exefs, 'main'), 'rb') as f:
+        if f.read(4) != b'NSO0':
+            raise Fail('The prepared game files folder %s has a main that is not a decrypted NSO. Press Build the game again so '
+                       'the launcher prepares it from your dump.' % exefs)
+    return exefs
+
+
+def emblemweave_build(a):
+    """EmblemWeave player build: lift the prepared ExeFS, compile it with the managed Zig and link it against the
+    prebuilt runtime library. No Visual Studio, Windows SDK, CMake or Ninja is involved. Objects and lifted sources
+    stay in --work, so a stopped build resumes and a later build compiles only what changed."""
+    global SITES, ZIG
+    out = os.path.abspath(a.out)
+    work = os.path.abspath(a.work)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    os.makedirs(work, exist_ok=True)
+    if a.sites:
+        SITES = os.path.abspath(a.sites)
+    if a.zig:
+        ZIG = os.path.abspath(a.zig)
+    if not os.path.isfile(ZIG):
+        raise Fail('The Zig compiler for the game code is missing (%s). Run EmblemWeave.exe --fetch-tools, or press Repair on '
+                   'Overview, then press Build the game again.' % ZIG)
+    if not os.path.isfile(os.path.join(SDK, 'fefw_rt.lib')):
+        raise Fail('The prebuilt game runtime is missing (%s). Extract the release zip again so engine\\fefw-recomp\\tools\\build '
+                   'is restored.' % os.path.join(SDK, 'fefw_rt.lib'))
+    variant, why = pick_variant(a.cpu)
+    if not variant:
+        raise Fail(why)
+    t0 = time.time()
+    times = {}
+    try:
+        exefs = verify_prepared(os.path.abspath(a.exefs))
+        progress('verify', 1, 1, 'Prepared game files checked')
+        stamp = emblemweave_stamp(exefs, variant)
+        # The lifted sources depend only on the lifter, the hook sites and the prepared ExeFS; the objects also depend
+        # on the runtime, the compiler flags and the modules. Keep the (slow) lift when only the latter changed.
+        lift_stamp = {'lifter': tree_hash(RECOMP, LIFTER), 'sites': sites_hash(),
+                      'exefs': stamp['exefs'], 'modules': stamp['tools']['modules']}
+        state_p = os.path.join(work, 'state.json')
+        state = read_json(state_p)
+        if not isinstance(state, dict):
+            state = {}
+        if state.get('lift') != lift_stamp:
+            for d in ('lift', 'obj'):
+                shutil.rmtree(os.path.join(work, d), ignore_errors=True)
+            state = {'lift': lift_stamp, 'build': stamp}
+            write_json(state_p, state)
+        elif state.get('build') != stamp:
+            shutil.rmtree(os.path.join(work, 'obj'), ignore_errors=True)
+            state['build'] = stamp
+            write_json(state_p, state)
+        times['verify'] = round(time.time() - t0, 1)
+        cancel_file = os.path.join(work, 'cancel')
+        if os.path.exists(cancel_file):          # a stale pause file must not stop the next attempt
+            os.remove(cancel_file)
+        runner = Runner(cancel_file)
+        env = dict(os.environ)
+        env['ZIG_GLOBAL_CACHE_DIR'] = os.path.join(work, 'zig-cache')
+        env['ZIG_LOCAL_CACHE_DIR'] = os.path.join(work, 'zig-cache')
+        gen, obj = os.path.join(work, 'lift'), os.path.join(work, 'obj')
+        t = time.time()
+        lift(runner, exefs, gen, a.jobs)
+        times['lift'] = round(time.time() - t, 1)
+        t = time.time()
+        compile_all(runner, gen, obj, a.jobs, env, variant)
+        times['compile'] = round(time.time() - t, 1)
+        t = time.time()
+        link(runner, obj, out, env, variant, dst=out)
+        times['link'] = round(time.time() - t, 1)
+        done = {'format': FORMAT, 'mode': 'emblemweave', 'stamp': stamp, 'exe_sha256': sha256(out), 'seconds': times,
+                'finished': time.strftime('%Y-%m-%d %H:%M:%S')}
+        write_json(os.path.join(work, 'done.json'), done)
+        progress('finish', 1, 1, 'fefw.exe is ready (%d s)' % (time.time() - t0))
+        return 0
+    except Cancelled:
+        say('canceled', 'Build paused. Press Build the game again to continue where it stopped.')
+        return 2
+    except Fail as e:
+        say('error', str(e).replace('\n', '\\n'))
+        return 1
+    except Exception as e:            # an unexpected failure: say what it was, plainly
+        say('error', '%s: %s' % (type(e).__name__, str(e).replace('\n', '\\n')))
+        return 1
 
 
 def main():
@@ -552,14 +683,29 @@ def main():
     ap.add_argument('--game')
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--keep', action='store_true', help='keep the generated sources and objects')
-    ap.add_argument('--check', action='store_true', help='only say whether <game>/build/done.json matches these tools')
+    ap.add_argument('--check', action='store_true', help='only say whether the build record matches these tools')
     ap.add_argument('--cpu', default='auto', help='the build for the processor: v3, fma, compat or auto (CPU_VARIANTS)')
+    ap.add_argument('--emblemweave', action='store_true', help='EmblemWeave layout: prepared ExeFS in --exefs, output in --out, build folder in --work')
+    ap.add_argument('--sites')
+    ap.add_argument('--out')
+    ap.add_argument('--work')
+    ap.add_argument('--zig')
     ap.add_argument('--lift-one', help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.lift_one:                       # child process: one lifter run (keeps the lifter's own pool out of this process)
         sys.path.insert(0, RECOMP)
         from nxrecomp.__main__ import main as nx_main
         return nx_main(json.loads(a.lift_one)) or 0
+    if a.check and a.emblemweave:
+        if not a.exefs or not a.work or not a.out:
+            ap.error('--emblemweave --check needs --exefs, --work and --out')
+        variant, why = pick_variant(a.cpu)
+        try:
+            current, reason = emblemweave_check(a, variant) if variant else (False, why)
+        except (OSError, Fail) as e:
+            current, reason = False, str(e)
+        print(json.dumps({'current': current, 'reason': reason}), flush=True)
+        return 0 if current else 3
     if a.check:
         if not a.game:
             ap.error('--check needs --game')
@@ -570,6 +716,10 @@ def main():
             current, reason = False, 'cannot read the build tools: %s' % e
         print(json.dumps({'current': current, 'reason': reason}), flush=True)
         return 0 if current else 3
+    if a.emblemweave:
+        if not a.exefs or not a.out or not a.work:
+            ap.error('--emblemweave needs --exefs, --out and --work')
+        return emblemweave_build(a)
     if not a.exefs or not a.game:
         ap.error('--exefs and --game are required')
     if not WINDOWS:

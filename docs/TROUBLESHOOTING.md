@@ -22,12 +22,14 @@ that compiles the translator from source.
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
 | --- | --- | --- | --- |
-| Visual Studio C++ tools | Build the game | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
-| Windows 10/11 SDK | Build the game | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
-| LLVM (clang-cl and lld-link) | Build the game | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| CMake | Build the game | 3.25 | `winget install --id Kitware.CMake --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| Ninja | Build the game | any | `winget install --id Ninja-build.Ninja --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| NASM | Build the game | 2.14 | `winget install --id NASM.NASM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Game runtime | Build the game | any | fefw_rt.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside fefw.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK. |
+| Zig compiler (player build) | Build the game | 0.17.0 | `EmblemWeave downloads Zig 0.17.0 into engine\fefw-recomp\tools and checks its pinned SHA-256 automatically; no separate install is needed.` |
+| Visual Studio C++ tools | Build the game (source builds only) | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
+| Windows 10/11 SDK | Build the game (source builds only) | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
+| LLVM (clang-cl and lld-link) | Build the game (source builds only) | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| CMake | Build the game (source builds only) | 3.25 | `winget install --id Kitware.CMake --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Ninja | Build the game (source builds only) | any | `winget install --id Ninja-build.Ninja --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| NASM | Build the game (source builds only) | 2.14 | `winget install --id NASM.NASM --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | Git | Build the game (optional) | any | `winget install --id Git.Git --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | PowerShell 7 | Build the game (optional) | 7 | `winget install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | uv | Build the game (optional) | any | `winget install --id astral-sh.uv --exact --source winget --accept-package-agreements --accept-source-agreements` |
@@ -41,6 +43,11 @@ that compiles the translator from source.
 
 `EmblemWeave.exe --check-toolchain` runs the same checks in a console (exit 0 ready, 1 missing something, 2 the check
 itself could not run), and `EmblemWeave.exe --print-requirements` prints the table above.
+
+A release zip carries the prebuilt game runtime in `engine/fefw-recomp/tools/build/` and downloads the pinned Zig
+compiler automatically. In that package the `Game runtime` and `Zig compiler (player build)` rows are what the player
+build needs; `Visual Studio C++ tools`, `Windows 10/11 SDK`, `LLVM (clang-cl and lld-link)`, `CMake`, `Ninja` and
+`NASM` show as Not needed and are only checked in a source checkout without the prebuilt runtime.
 
 ### `winget` stops with a certificate error on a debloated Windows image
 

@@ -17,9 +17,12 @@ launcher refuses to build for it, and an existing build moved to such a PC stops
 missing features in `fefw_fatal.txt` instead of an illegal-instruction crash. The Diagnostics page shows the brand, the
 detected instruction sets and the target the next build will use.
 
-On Windows, EmblemWeave downloads and verifies LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives
-when the PC has no usable copy. Visual Studio C++ Build Tools and the Windows SDK remain external requirements. The
-dependency table below is the Windows detection matrix; it does not apply to Linux. On Linux, the Requirements page
+On Windows, release packages carry the prebuilt game runtime (`fefw_rt.dll`, compiled when the release was made) and the
+launcher downloads, verifies and manages its pinned Zig compiler and Python automatically. A player builds the game
+from their dump without installing Visual Studio, the Windows SDK, LLVM, CMake, Ninja or NASM. Visual Studio C++
+Build Tools and the Windows SDK are needed only by a developer build from a source checkout (the rows marked "source
+builds only" below); that build uses the carried LLVM, CMake, Ninja and NASM toolchain and the pinned CMake source
+archives. The dependency table below is the Windows detection matrix; it does not apply to Linux. On Linux, the Requirements page
 checks the native clang/CMake/Ninja toolchain, the launcher provisions Python automatically, and the page manages
 supported user-local and system dependencies through the distribution package manager. See
 [Linux build requirements](LINUX_BUILD.md).
@@ -34,12 +37,14 @@ needed; `EmblemWeave --provision-status` and `logs/dependencies.log` show the st
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
 | --- | --- | --- | --- |
-| Visual Studio C++ tools | Build the game | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
-| Windows 10/11 SDK | Build the game | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
-| LLVM (clang-cl and lld-link) | Build the game | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| CMake | Build the game | 3.25 | `winget install --id Kitware.CMake --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| Ninja | Build the game | any | `winget install --id Ninja-build.Ninja --exact --source winget --accept-package-agreements --accept-source-agreements` |
-| NASM | Build the game | 2.14 | `winget install --id NASM.NASM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Game runtime | Build the game | any | fefw_rt.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside fefw.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK. |
+| Zig compiler (player build) | Build the game | 0.17.0 | `EmblemWeave downloads Zig 0.17.0 into engine\fefw-recomp\tools and checks its pinned SHA-256 automatically; no separate install is needed.` |
+| Visual Studio C++ tools | Build the game (source builds only) | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
+| Windows 10/11 SDK | Build the game (source builds only) | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
+| LLVM (clang-cl and lld-link) | Build the game (source builds only) | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| CMake | Build the game (source builds only) | 3.25 | `winget install --id Kitware.CMake --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| Ninja | Build the game (source builds only) | any | `winget install --id Ninja-build.Ninja --exact --source winget --accept-package-agreements --accept-source-agreements` |
+| NASM | Build the game (source builds only) | 2.14 | `winget install --id NASM.NASM --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | Git | Build the game (optional) | any | `winget install --id Git.Git --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | PowerShell 7 | Build the game (optional) | 7 | `winget install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements` |
 | uv | Build the game (optional) | any | `winget install --id astral-sh.uv --exact --source winget --accept-package-agreements --accept-source-agreements` |

@@ -33,6 +33,15 @@ GENERATED = {
     "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt",
     "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt",
     "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt",
+    # Staged by tools/package_release.ps1 from the fefw_rt build and game-build/fefw sources.
+    "engine/fefw-recomp/tools/build/fefw_rt.dll",
+    "engine/fefw-recomp/tools/build/sdk/fefw_rt.lib",
+    "engine/fefw-recomp/tools/build/sdk/fefw_rt_api.h",
+    "engine/fefw-recomp/tools/build/sdk/fefw_stub.cpp",
+    "engine/fefw-recomp/tools/build/sdk/fefw_fma.c",
+    "engine/fefw-recomp/tools/build/sdk/fefw.rc",
+    "engine/fefw-recomp/tools/build/sdk/fefw.manifest",
+    "engine/fefw-recomp/tools/build/sdk/fefw.ico",
 }
 
 

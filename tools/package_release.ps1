@@ -22,7 +22,8 @@ param(
     [switch]$AllowStaleBuild,
     [switch]$AllowDirty,
     [switch]$Candidate,
-    [switch]$Deterministic
+    [switch]$Deterministic,
+    [string]$RuntimeDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -135,6 +136,22 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
     }
     if (-not (Test-Path $translator)) { throw "missing $translator" }
+
+    # 2b. The prebuilt game runtime (fefw_rt.dll and its import library), compiled once here from the runtime sources.
+    # A release package carries it under engine\fefw-recomp\tools\build so a player build links the lifted game code
+    # against it with Zig and never compiles the engine or installs Visual Studio / the Windows SDK.
+    if (-not $RuntimeDir) { $RuntimeDir = Join-Path $repo 'engine\fefw-recomp\game-build\fefw\build\rtdll' }
+    $rtDll = Join-Path $RuntimeDir 'fefw_rt.dll'
+    $rtLib = Join-Path $RuntimeDir 'fefw_rt.lib'
+    if (-not (Test-Path -LiteralPath $rtDll -PathType Leaf)) {
+        throw "missing $rtDll. Build it first: pwsh engine\fefw-recomp\game-build\scripts\build_fefw.ps1 -Target fefw_rt -BuildDir build\rtdll -CMakeArgs '-DFEFW_RT_DLL=ON'"
+    }
+    if (-not (Test-Path -LiteralPath $rtLib -PathType Leaf)) {
+        throw "missing $rtLib. Build it with: pwsh engine\fefw-recomp\game-build\scripts\build_fefw.ps1 -Target fefw_rt -BuildDir build\rtdll -CMakeArgs '-DFEFW_RT_DLL=ON'"
+    }
+    if (Select-String -LiteralPath $rtDll -SimpleMatch 'NXRT_ASTC2BC7=OFF' -Quiet) {
+        throw 'fefw_rt.dll was built without the ASTC transcoder (NXRT_ASTC2BC7=OFF); rebuild with -DFEFW_RT_DLL=ON alone or with -DNXRT_ASTC2BC7=ON'
+    }
 
     # 3. The tree. Anything not listed here is not in the zip; docs/PACKAGE.md says why.
     if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
@@ -294,9 +311,26 @@ try {
         if (-not (Test-Path -LiteralPath $noticeSrc -PathType Leaf)) { throw "missing translator notice $noticeSrc" }
         Copy-Item -LiteralPath $noticeSrc -Destination (Join-Path $translatorDir $notice) -Force
     }
+    # The prebuilt runtime payload: DLL, import library and the stub/source files the player build compiles against.
+    $rtDst = Join-Path $engineDst 'tools\build'
+    New-Item -ItemType Directory -Force (Join-Path $rtDst 'sdk') | Out-Null
+    Copy-Item -LiteralPath $rtDll -Destination (Join-Path $rtDst 'fefw_rt.dll') -Force
+    Copy-Item -LiteralPath $rtLib -Destination (Join-Path $rtDst 'sdk\fefw_rt.lib') -Force
+    $rtAllowed = @('tools/build/fefw_rt.dll', 'tools/build/sdk/fefw_rt.lib')
+    foreach ($f in 'fefw_rt_api.h', 'fefw_stub.cpp', 'fefw_fma.c') {
+        Copy-Item -LiteralPath (Join-Path $engineRoot "game-build\fefw\src\$f") -Destination (Join-Path $rtDst "sdk\$f") -Force
+        $rtAllowed += "tools/build/sdk/$f"
+    }
+    foreach ($f in 'fefw.rc', 'fefw.manifest', 'fefw.ico') {
+        Copy-Item -LiteralPath (Join-Path $engineRoot "game-build\fefw\res\$f") -Destination (Join-Path $rtDst "sdk\$f") -Force
+        $rtAllowed += "tools/build/sdk/$f"
+    }
     $engineVerify = @('tools/verify_engine_tree.py', 'verify', '--source', $repo, '--root', $engineDst)
     foreach ($notice in @('spirv_harness.exe') + $translatorNotices) {
         $engineVerify += @('--allow', "tools/shaders/prebuilt/win-x64/$notice")
+    }
+    foreach ($entry in $rtAllowed) {
+        $engineVerify += @('--allow', $entry)
     }
     & $pyCheck.Source @engineVerify
     if ($LASTEXITCODE -ne 0) { throw 'the copied engine tree contains missing or untracked files; refusing to package it' }
@@ -375,7 +409,16 @@ try {
         'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/spirv_harness.exe',
         'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt',
         'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt',
-        'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt'
+        'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt',
+        # The prebuilt game runtime: the player build links the lifted code against it with Zig.
+        'engine/fefw-recomp/tools/build/fefw_rt.dll',
+        'engine/fefw-recomp/tools/build/sdk/fefw_rt.lib',
+        'engine/fefw-recomp/tools/build/sdk/fefw_rt_api.h',
+        'engine/fefw-recomp/tools/build/sdk/fefw_stub.cpp',
+        'engine/fefw-recomp/tools/build/sdk/fefw_fma.c',
+        'engine/fefw-recomp/tools/build/sdk/fefw.rc',
+        'engine/fefw-recomp/tools/build/sdk/fefw.manifest',
+        'engine/fefw-recomp/tools/build/sdk/fefw.ico'
     )
     # Keep the temporary extraction outside the checkout. A deep repository path plus the release folder can exceed
     # Windows' 260-character limit in CMake's object directory before the configure check starts.

@@ -377,6 +377,9 @@ pub struct Report {
     pub capabilities: Vec<String>,
     pub components: Vec<Component>,
     pub binaries: Vec<Binary>,
+    /// Whether this build ships `fefw_rt.dll` beside `fefw.exe` (a player build). Then a code-mod DLL that imports
+    /// that DLL can load, unlike on a single-executable developer build that links the runtime inside `fefw.exe`.
+    pub runtime_dll_shipped: bool,
     /// Who answered. [`analyze`] sets it; the JSON document itself does not
     /// carry it.
     pub source: Source,
@@ -387,6 +390,9 @@ impl Report {
     /// needs [`UNSHIPPED_RUNTIME_DLL`]. A DLL left out for another platform
     /// (a package that also carries a Linux `.so`) is not counted.
     pub fn unshipped_runtime_dlls(&self) -> Vec<&str> {
+        if self.runtime_dll_shipped {
+            return Vec::new();
+        }
         self.binaries
             .iter()
             .filter(|b| b.is_exefs_dll() && b.imports_unshipped_runtime() && self.loaded_on_host(b))
@@ -457,6 +463,16 @@ impl Report {
                 );
             }
         }
+    }
+
+    /// A player build copies `fefw_rt.dll` beside `fefw.exe`, so a code mod that imports it is compatible: undo the
+    /// single-executable finding and remember that the DLL ships.
+    pub fn mark_runtime_shipped(&mut self) {
+        self.runtime_dll_shipped = true;
+        self.unsupported.retain(|u| {
+            let low = u.to_ascii_lowercase();
+            !(low.contains(UNSHIPPED_RUNTIME_DLL) && low.contains("does not ship"))
+        });
     }
 
     /// The status in the words a player reads, not the tool's own token.
@@ -587,6 +603,9 @@ pub fn analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> 
         }
     }
     let mut report = tool_analyze(path, host_build)?;
+    if crate::engine::root().is_some_and(|root| crate::player_build::runtime(&root).is_some()) {
+        report.mark_runtime_shipped();
+    }
     report.source = Source::Tool;
     Ok(report)
 }
@@ -667,6 +686,7 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
         capabilities: array_field(text, "capabilities"),
         components: Vec::new(),
         binaries: Vec::new(),
+        runtime_dll_shipped: false,
         source: Source::Tool,
     };
     for object in objects_in(text, "components") {
@@ -907,17 +927,21 @@ mod tests {
         let dir = std::env::temp_dir().join("emblemweave-compat-install");
         let _ = std::fs::remove_dir_all(&dir);
         let message = install_in(&dir, bytes).expect("the tool is written");
-        assert!(message
-            .unwrap_or_default()
-            .starts_with("trinity-compat installed"));
+        assert!(
+            message
+                .unwrap_or_default()
+                .starts_with("trinity-compat installed")
+        );
         assert_eq!(std::fs::read(dir.join(exe_name())).unwrap(), bytes);
         // A second run finds the same bytes and writes nothing.
         assert!(install_in(&dir, bytes).unwrap().is_none());
         // A different copy is replaced, and the old one is not left behind.
         let message = install_in(&dir, b"MZ a newer build").expect("the tool is replaced");
-        assert!(message
-            .unwrap_or_default()
-            .starts_with("trinity-compat updated"));
+        assert!(
+            message
+                .unwrap_or_default()
+                .starts_with("trinity-compat updated")
+        );
         assert_eq!(
             std::fs::read(dir.join(exe_name())).unwrap(),
             b"MZ a newer build"
@@ -1106,6 +1130,18 @@ mod tests {
         assert!(report.unsupported.is_empty());
         assert_eq!(report.state_label(), "compatible with runtime");
         assert_eq!(report.label(), "needs the runtime");
+    }
+
+    #[test]
+    fn a_player_build_that_ships_fefw_rt_allows_code_mods_that_import_it() {
+        let mut report = parse_report(RUNTIME_DLL_REPORT).expect("the report parses");
+        assert!(report.needs_unshipped_runtime_dll());
+        report.mark_runtime_shipped();
+        assert!(report.unshipped_runtime_dlls().is_empty());
+        assert!(!report.needs_unshipped_runtime_dll());
+        assert!(!report.unsupported.iter().any(|u| u.contains("fefw_rt.dll")));
+        // Other findings about the same DLL stay: only the runtime-DLL line is withdrawn.
+        assert!(report.unsupported.iter().any(|u| u.contains("SHELL32.dll")));
     }
 
     #[test]

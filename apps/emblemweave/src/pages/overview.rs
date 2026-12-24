@@ -172,7 +172,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ("No Windows engine yet. Install Proton or umu-run, then point the launcher at a built engine folder.".to_string(), p.warn)
                         }
                     } else if !missing.is_empty() {
-                        (format!("To build the game, install: {}.", missing.join(", ")), p.warn)
+                        (
+                            format!(
+                                "Build tools need attention: {}. Open Requirements for details.",
+                                missing.join(", ")
+                            ),
+                            p.warn,
+                        )
                     } else if app.last_pipeline.is_some() {
                         // The recompilation card goes green when the code pipeline finishes; that is stage 3 of 8 of the game
                         // build, not the executable. Say so instead of "Not built yet", which reads as if the work was lost.

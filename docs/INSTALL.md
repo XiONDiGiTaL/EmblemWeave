@@ -9,7 +9,7 @@ Release packages include the launcher and the platform-specific runtime assets. 
 3. On **Game Setup**, choose your own dump: a `.nup`, `.nx`, plaintext `.nsp`, plaintext `.xci`, or an extracted folder.
 4. Press **Build the game** once on **Overview**, then **Play**.
 
-On Windows, the launcher downloads and verifies LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives itself when this PC has no usable copy. Visual Studio 2022 Build Tools with the C++ workload and the Windows SDK remain external requirements; the launcher checks them and names any missing component. The shader translator ships in the zip with its own runtime, so the .NET SDK is not needed.
+On Windows, release packages carry the prebuilt game runtime (`fefw_rt.dll`, compiled when the release was made) and the launcher downloads, verifies and manages the pinned Zig compiler and Python itself. A player does not need Visual Studio, the Windows SDK, LLVM, CMake, Ninja or NASM: the player build compiles only the lifted game code with Zig and links it against the bundled runtime. Visual Studio 2022 Build Tools with the C++ workload and the Windows SDK are only needed by a developer build from a source checkout (an engine tree without `tools/build`); the launcher then checks them and names any missing component. The shader translator ships in the zip with its own runtime, so the .NET SDK is not needed.
 
 ## Setup types at a glance
 
@@ -149,10 +149,18 @@ this copy uses.
 
 ## The build tools, and making them the release's job
 
-The launcher manages most of the build toolchain itself. It downloads and verifies LLVM's `clang-cl` and `lld-link`,
-CMake, Ninja, NASM, a relocatable Python and the pinned CMake source archives when the PC has no usable copy, and it
-installs the lifter packages into `tools\.venv` on the first build. Visual Studio's C++ tools and the Windows 10/11 SDK
-remain the only external build components, because their headers and import libraries are Microsoft's. Optional tools
+The launcher manages the build toolchain itself. In a release package the player build runs the engine's own release
+path (`game-build/release/fefw_build.py --emblemweave`): the release carries the runtime compiled from the runtime sources
+at release time (`tools/build/fefw_rt.dll`, `tools/build/sdk/fefw_rt.lib` and the stub sources), and the launcher
+downloads and verifies the pinned Zig compiler (`portable::PIECES`, key `zig`) and Python automatically. It lifts the
+prepared ExeFS, compiles the lifted game code with `zig c++ -target x86_64-windows-gnu` and links `fefw.exe` against the
+prebuilt runtime library, then copies `fefw_rt.dll` and the fonts beside the executable. The launcher's managed Python
+environment (`{data}/tools/pyenv`) supplies capstone, lz4, zbic and zstandard; no Visual Studio, Windows SDK, LLVM,
+CMake, Ninja or NASM is installed or used.
+
+Visual Studio's C++ tools and the Windows 10/11 SDK are only needed by the developer/source build from a checkout that
+has no prebuilt runtime. That build still uses the carried LLVM `clang-cl`/`lld-link`, CMake, Ninja, NASM, Python and
+the pinned CMake source archives, and installs the lifter packages into `tools\.venv` on the first build. Optional tools
 such as PowerShell 7, `uv` and the .NET SDK are not required for a player build.
 
 `FireEmblemEngage-EngagePCRecomp` is the clearest comparison, because it is installed here and can be measured. Its
@@ -172,7 +180,7 @@ player to install what the zip can carry:
 | Ninja | under 1 MB | yes, Apache-2.0 | removes the Ninja install |
 | Python + `zbic`, `capstone`, `lz4`, `zstandard` | about 120 MB | yes, PSF license plus wheel licenses | removes the Python install and the pip step; the carried interpreter is a full CPython with `venv` and pip |
 | PowerShell 7, `uv`, Git, .NET SDK | 0 to 300 MB | already optional or replaced by the bundled translator | nothing to remove |
-| Visual Studio C++ tools and the Windows SDK | 2 to 6 GB | the headers and import libraries are Microsoft's, and redistributing them is not ours to do | stays, but the launcher's one-button `winget` install already runs it unattended |
+| Visual Studio C++ tools and the Windows SDK | 2 to 6 GB | the headers and import libraries are Microsoft's, and redistributing them is not ours to do | not needed for a player build: the release carries the prebuilt runtime and Zig compiles the lifted code; only a source checkout needs them, where the launcher's one-button `winget` line still runs |
 
 The launcher now does that itself (`apps/emblemweave/src/portable.rs`). `toolchain::tool_path` puts
 `engine/fefw-recomp/tools\bin` first on the PATH every probe and every build step uses, so a piece that lands there is
@@ -223,12 +231,14 @@ build.
 The `.tar.zst` is decoded by the launcher itself (`zstd` + `tar`), so no 7-Zip, `zstd` or other program is needed. The
 LLVM release uses a 1 GiB zstd window; unpacking it briefly uses about 1 GB of memory, then that memory is released.
 
-Removing Visual Studio as well is the bigger prize and the bigger job: it means building the runtime and every static
+Players no longer need Visual Studio at all: the runtime is compiled with the MSVC ABI at release time, and only the
+lifted game code is compiled on the player's PC, with Zig against the prebuilt runtime's import library. Removing Visual
+Studio from the developer/source build as well is a separate, bigger job: it means building the runtime and every static
 dependency with clang against MinGW-w64 or libc++, which is the same ABI change a Linux build needs ([LINUX.md](LINUX.md)
-phase 3). It should be done once, for both platforms, rather than twice. The smaller `llvm-mingw` compiler used by
-Hookshot cannot replace this toolchain by itself: it ships `clang`/`clang++` and `ld.lld`, but not the `clang-cl` driver or
-`lld-link` that the engine's MSVC ABI and CMake toolchain use. Recompia's Zig toolchain avoids Visual Studio because its
-runtime is built for the MinGW ABI; that is the same port, not a drop-in package swap. The exact blockers found in this
+phase 3). The smaller `llvm-mingw` compiler used by Hookshot cannot replace the source toolchain by itself: it ships
+`clang`/`clang++` and `ld.lld`, but not the `clang-cl` driver or `lld-link` that the engine's MSVC ABI and CMake
+toolchain use. Recompia's Zig toolchain avoids Visual Studio because its runtime is built for the MinGW ABI; that is the
+same port, not a drop-in package swap. The exact blockers found in this
 tree and the isolated experimental toolchain file are in [MINGW_FEASIBILITY.md](MINGW_FEASIBILITY.md).
 
 ## Portable mode

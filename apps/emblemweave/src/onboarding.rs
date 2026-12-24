@@ -3,10 +3,10 @@
 //! halfway through resumes in the same place. The guide never claims a step is
 //! done because the player pressed Continue.
 
+use crate::App;
 use crate::jobs::JobKind;
 use crate::theme;
 use crate::widgets::{self, Tone};
-use crate::App;
 use eframe::egui::{self};
 
 const STEP_BUILD: u8 = 3;
@@ -139,7 +139,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     "Nothing is downloaded or run without asking. Your game dump is read where it is, and saves, mods and settings stay in the launcher's own folder."
                 }).size(12.0).color(p.body));
                     ui.add_space(14.0);
-                    intro_row(ui, &p, 1, "Point at your game files", "Choose the folder that holds exefs and romfs. The guide checks what it can read before it lets you continue.");
+                    intro_row(
+                        ui,
+                        &p,
+                        1,
+                        "Point at your game files",
+                        "Choose the folder that holds exefs and romfs. The guide checks what it can read before it lets you continue.",
+                    );
                     let tools_title = if cfg!(windows) {
                         "Install the tools once"
                     } else if native_platform {
@@ -221,12 +227,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 &format!("{name} · v{version}"),
                             );
                         } else {
-                            widgets::status_line(ui, &p, Tone::Ok, "Game files found", "The title name was not in the metadata, but the executable and data are readable.");
+                            widgets::status_line(
+                                ui,
+                                &p,
+                                Tone::Ok,
+                                "Game files found",
+                                "The title name was not in the metadata, but the executable and data are readable.",
+                            );
                         }
                     } else if !app.config.paths.game_root.trim().is_empty() {
-                        widgets::error_note(ui, &p, "That folder does not contain a readable exefs/main and romfs (or NSP). Choose the folder that holds both, or open Game Setup to pick each file.");
+                        widgets::error_note(
+                            ui,
+                            &p,
+                            "That folder does not contain a readable exefs/main and romfs (or NSP). Choose the folder that holds both, or open Game Setup to pick each file.",
+                        );
                     } else {
-                        widgets::empty_note(ui, &p, "No game folder chosen yet", "An extracted game folder usually has an exefs folder and a romfs folder side by side. A folder holding an NSP works too.");
+                        widgets::empty_note(
+                            ui,
+                            &p,
+                            "No game folder chosen yet",
+                            "An extracted game folder usually has an exefs folder and a romfs folder side by side. A folder holding an NSP works too.",
+                        );
                     }
                     ui.add_space(10.0);
                     ui.horizontal_wrapped(|ui| {
@@ -280,11 +301,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         None => {
                             ui.horizontal(|ui| {
                                 ui.add(egui::Spinner::new().size(14.0).color(p.accent));
-                                ui.label(crate::i18n::text(if cfg!(windows) {
-                                "Checking Visual Studio, LLVM, CMake and the other build tools…"
-                            } else {
-                                "Checking clang, CMake, Ninja, Python and bash…"
-                            }).size(12.0).color(p.body));
+                                ui.label(
+                                    crate::i18n::text(if cfg!(windows) {
+                                        "Checking the build tools and managed resources…"
+                                    } else {
+                                        "Checking clang, CMake, Ninja, Python and bash…"
+                                    })
+                                    .size(12.0)
+                                    .color(p.body),
+                                );
                             });
                         }
                         Some(rows) => {
@@ -304,7 +329,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                     "Every dependency this configuration needs is installed.",
                                 );
                             } else {
-                                widgets::error_note(ui, &p, &format!("{} build tool{} still need{} attention. Continue is available once they are installed and re-checked.", blocking_rows.len(), if blocking_rows.len() == 1 { "" } else { "s" }, if blocking_rows.len() == 1 { "s" } else { "" }));
+                                widgets::error_note(
+                                    ui,
+                                    &p,
+                                    &format!(
+                                        "{} build tool{} still need{} attention. Continue is available once they are installed and re-checked.",
+                                        blocking_rows.len(),
+                                        if blocking_rows.len() == 1 { "" } else { "s" },
+                                        if blocking_rows.len() == 1 { "s" } else { "" }
+                                    ),
+                                );
                                 ui.add_space(6.0);
                                 for row in blocking_rows.iter().take(8) {
                                     ui.horizontal_top(|ui| {
@@ -487,7 +521,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         );
                         if app.game.exefs.is_none() {
                             ui.add_space(6.0);
-                            widgets::error_note(ui, &p, "Choose your game folder first: the engine needs it for the run configuration.");
+                            widgets::error_note(
+                                ui,
+                                &p,
+                                "Choose your game folder first: the engine needs it for the run configuration.",
+                            );
                         }
                     } else if !host_builds {
                         widgets::error_note(ui, &p, &crate::platform::build_unsupported_reason());
@@ -550,9 +588,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             .as_deref()
                             .is_some_and(|r| !crate::deps::blocking(r).is_empty())
                         {
-                            widgets::error_note(ui, &p, "The build is blocked by missing tools. Go back one step to install them.");
+                            widgets::error_note(
+                                ui,
+                                &p,
+                                "The build is blocked by missing tools. Go back one step to install them.",
+                            );
                         } else if app.game.exefs.is_none() {
-                            widgets::error_note(ui, &p, "The game files are not chosen yet. Go back one step to point at them.");
+                            widgets::error_note(
+                                ui,
+                                &p,
+                                "The game files are not chosen yet. Go back one step to point at them.",
+                            );
                         } else {
                             ui.label(crate::i18n::text("This compiles a native executable from your dump. It is the one long step; later builds are incremental.").size(12.0).color(p.body));
                             ui.add_space(8.0);
@@ -993,11 +1039,7 @@ fn guide_step(
 /// How many numbered screens the guide has on this platform. The tools screen is not one of them
 /// where the launcher does not build.
 fn screen_count(build_host: bool) -> u8 {
-    if build_host {
-        4
-    } else {
-        3
-    }
+    if build_host { 4 } else { 3 }
 }
 
 /// The number shown for a screen, with the skipped tools screen left out of the count.

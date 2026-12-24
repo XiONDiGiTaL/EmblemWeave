@@ -2,9 +2,13 @@
 
 ## Verdict
 
-A fully portable MinGW-w64 build is **not a drop-in replacement** for the current Windows toolchain. The production build
-stays on LLVM `clang-cl` + `lld-link` with Visual Studio C++ headers/libraries and the Windows SDK. The launcher now
-carries LLVM, CMake, Ninja, NASM and Python itself; Visual Studio C++ Build Tools and the Windows SDK remain external.
+A fully portable MinGW-w64 build is **not a drop-in replacement** for the current Windows toolchain. The developer build
+from a source checkout stays on LLVM `clang-cl` + `lld-link` with Visual Studio C++ headers/libraries and the Windows SDK.
+Player builds no longer compile the engine at all: release packages carry the runtime (`fefw_rt.dll`) compiled at release
+time, and `game-build/release/fefw_build.py --emblemweave` compiles only the lifted game code with the managed Zig
+compiler (`zig c++ -target x86_64-windows-gnu`) against the prebuilt runtime import library. The launcher carries LLVM,
+CMake, Ninja, NASM and Python for source builds; Visual Studio C++ Build Tools and the Windows SDK remain external only
+there.
 
 The rest of this page records the known blockers and the isolated experimental configuration. No MinGW build has been
 validated: neither MinGW-w64 nor llvm-mingw is part of the supported toolchain, so there is no compile or gameplay
@@ -103,5 +107,7 @@ Expect this command to fail at the current blockers listed above. The next usefu
    save loading, normal shutdown and a second launch.
 6. Compare binary size, build time and frame rate against the MSVC/clang-cl build before considering a production switch.
 
-Until those steps pass, Visual Studio C++ Build Tools and the Windows SDK stay required on Windows and the launcher keeps
-guiding the user to the exact missing component instead of presenting an untested MinGW path.
+Until those steps pass, Visual Studio C++ Build Tools and the Windows SDK stay required for the developer build from a
+source checkout, and the launcher keeps guiding the user to the exact missing component instead of presenting an untested
+MinGW path. Release packages do not need them: their prebuilt runtime and Zig player build are the supported route for
+players.

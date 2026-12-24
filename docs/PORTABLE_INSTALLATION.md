@@ -36,11 +36,12 @@ sibling first, or overlay it deliberately as described below.
 4. Run `EmblemWeave.exe`.
 5. On **Game Setup**, choose your dump. On **Overview**, press **Build the game** once, then **Play**.
 
-On Windows the launcher downloads LLVM, CMake, Ninja, NASM, Python and the pinned CMake source archives into
-`engine\fefw-recomp\tools` when needed, verifies them and keeps their checked archives for offline repair. Visual Studio
-C++ tools and the Windows SDK remain the only external build components; the launcher checks them and names the exact
-missing component. The shader translator ships in the zip and carries its own .NET runtime; the .NET SDK is not
-required to play.
+On Windows, release packages carry the prebuilt game runtime (`tools\build\fefw_rt.dll` and its import library) and the
+launcher downloads, verifies and manages the pinned Zig compiler and Python into `engine\fefw-recomp\tools` when needed,
+keeping the checked archives for offline repair. A player build compiles only the lifted game code with Zig and links it
+against that runtime, so Visual Studio C++ tools, the Windows SDK, LLVM, CMake, Ninja and NASM are not needed. They are
+only checked by a developer build from a source checkout without the prebuilt payload. The shader translator ships in
+the zip and carries its own .NET runtime; the .NET SDK is not required to play.
 
 ## Portable and profile storage
 

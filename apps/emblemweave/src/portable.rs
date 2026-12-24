@@ -92,9 +92,19 @@ const PYTHON_KEEP: &[&str] = &[
     "bin/DLLs/_socket.pyd",
 ];
 
+/// Zig is the player build's compiler: `game-build/release/fefw_build.py` compiles the lifted game code with
+/// `zig c++` against the prebuilt runtime, so the archive must carry `zig.exe` and the standard library beside it.
+const ZIG_KEEP: &[&str] = &[
+    "bin/zig.exe",
+    "bin/lib/std/std.zig",
+    "bin/lib/std/start.zig",
+    "bin/lib/compiler_rt.zig",
+];
+
 /// The carried pieces, at the versions the engine builds against. LLVM 23 is the release `MIN_CLANG_MAJOR` asks for;
 /// CMake 3.31 is past the 3.25 the projects require; Python 3.12.8 is a full portable interpreter (not the embeddable
-/// one, which cannot create a virtual environment); NASM 3.02 assembles dav1d's AV1 decoder.
+/// one, which cannot create a virtual environment); NASM 3.02 assembles dav1d's AV1 decoder; Zig 0.17.0 compiles the
+/// lifted game code in a player build (no Visual Studio or Windows SDK needed).
 pub const PIECES: &[Piece] = &[
     Piece {
         key: "clang",
@@ -152,6 +162,20 @@ pub const PIECES: &[Piece] = &[
         exe: "python.exe",
         version: "3.12.8",
         keep: PYTHON_KEEP,
+    },
+    Piece {
+        key: "zig",
+        name: "Zig (compiler for the lifted game code)",
+        // Only the player build uses it: the lifted game code is compiled with `zig c++` against the prebuilt runtime,
+        // so no Visual Studio C++ tools or Windows SDK are installed for players. The source tree is merged into
+        // `tools/bin`, where `zig.exe` finds `lib/` beside it.
+        file: crate::player_build::ZIG_FILE,
+        url: crate::player_build::ZIG_URL,
+        sha256: crate::player_build::ZIG_SHA256,
+        bytes: crate::player_build::ZIG_BYTES,
+        exe: "zig.exe",
+        version: crate::player_build::ZIG_VERSION,
+        keep: ZIG_KEEP,
     },
 ];
 
@@ -319,7 +343,7 @@ impl ToolsLock {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => return Err(busy_lock_message(&path)),
             Err(fs::TryLockError::Error(e)) => {
-                return Err(format!("locking {}: {e}", path.display()))
+                return Err(format!("locking {}: {e}", path.display()));
             }
         }
         let content = format!("pid {}\n", std::process::id());
@@ -1067,12 +1091,21 @@ pub fn install_all(progress: &dyn Fn(f32, String)) -> Result<(), String> {
     }
     let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
     let _lock = ToolsLock::acquire(&tools)?;
-    let pieces: Vec<&'static Piece> = PIECES.iter().collect();
+    // A release package carries the prebuilt runtime: its player build needs only Python and Zig, so a repair must not
+    // pull the developer-only LLVM/CMake/Ninja/NASM archives or the CMake source archives.
+    let player_build =
+        crate::engine::root().is_some_and(|root| crate::player_build::payload_started(&root));
+    let pieces: Vec<&'static Piece> = PIECES
+        .iter()
+        .filter(|piece| !player_build || matches!(piece.key, "python" | "zig"))
+        .collect();
     trim_after_fetch(install_selected(&pieces, progress, true))?;
     // `--fetch-tools` is the build machine's one preparation command. The six CMake sources are part of that
     // preparation: without them a machine that goes offline after this command still has its first configure try to
     // reach GitHub. The build also checks them, so an install that never ran this command fetches them there.
-    ensure_fetchcontent_archives_locked(progress)?;
+    if !player_build {
+        ensure_fetchcontent_archives_locked(progress)?;
+    }
     Ok(())
 }
 
@@ -1358,11 +1391,24 @@ pub fn auto_start() {
                 return;
             }
         };
+        // A release package carries the prebuilt runtime: the player build then needs only Python and the Zig
+        // compiler. LLVM, CMake, Ninja, NASM and the CMake source archives belong to source builds and are not
+        // downloaded here.
+        let player_build =
+            crate::engine::root().is_some_and(|root| crate::player_build::payload_started(&root));
         let wanted: Vec<&'static Piece> = PIECES
             .iter()
-            .filter(|piece| !carried(piece) && !system_ready(piece))
+            .filter(|piece| {
+                (!player_build || matches!(piece.key, "python" | "zig"))
+                    && !carried(piece)
+                    && !system_ready(piece)
+            })
             .collect();
-        let deps_dir = fetchcontent_dir();
+        let deps_dir = if player_build {
+            None
+        } else {
+            fetchcontent_dir()
+        };
         let missing_deps = deps_dir
             .as_deref()
             .map(missing_fetchcontent_archives_in)
@@ -1383,7 +1429,14 @@ pub fn auto_start() {
                 status.done_bytes = total;
                 status.total_bytes = total;
             });
-            finish_fetch(None, "Every build tool is already available".into());
+            finish_fetch(
+                None,
+                if player_build {
+                    "Every resource needed to build the game is available".into()
+                } else {
+                    "Every build tool is already available".into()
+                },
+            );
             return;
         }
         use std::io::Write;
@@ -1414,11 +1467,11 @@ pub fn auto_start() {
             )
         };
         let r = match r {
-            Ok(()) => ensure_fetchcontent_archives_locked(&|frac, line| {
+            Ok(()) if !player_build => ensure_fetchcontent_archives_locked(&|frac, line| {
                 report(piece_share + frac * (1.0 - piece_share), line)
             })
             .map(|_| ()),
-            Err(e) => Err(e),
+            other => other,
         };
         if let Err(e) = &r {
             if let Some(f) = log.borrow_mut().as_mut() {
@@ -1437,7 +1490,14 @@ pub fn auto_start() {
             });
         }
         match &r {
-            Ok(()) => finish_fetch(None, "Build tools are ready".into()),
+            Ok(()) => finish_fetch(
+                None,
+                if player_build {
+                    "Every resource needed to build the game is ready".into()
+                } else {
+                    "Build tools are ready".into()
+                },
+            ),
             Err(e) => finish_fetch(
                 Some(e.clone()),
                 "The automatic build-tool download did not finish".into(),
