@@ -1755,6 +1755,10 @@ void scan_run() {
     for (uint64_t page = lo; page < hi; page += 0x1000) {
         if (mem::heap_rw_pages(page, 0x1000) != 1) continue;
         ++pages;
+        // The heap is gigabytes and the game must keep running and playing audio during the walk
+        // (issue #76). Offer the CPU every 64 committed pages so the game's threads never wait
+        // behind a long scan quantum, even where the lowest priority still shares the CPU.
+        if ((pages & 63u) == 0) platform::yield_cpu();
         const uint8_t* p = reinterpret_cast<const uint8_t*>(page);
         for (size_t i = 0; i + kSpan <= 0x1000; i += 4) {
             const uint8_t* b = p + i;
@@ -1846,6 +1850,9 @@ bool scan_heap_async() {
     if (!g_scan.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) return expected == 1;
     NXLOG_I(kTag, "heap scan: looking for unit records (one walk of the committed heap)");
     std::thread([] {
+        // The walk reads the whole committed heap; run it at the lowest priority so it cannot
+        // starve the game's guest threads or the audio thread (issue #76).
+        platform::thread_set_priority(platform::thread_self(), platform::ThreadPriority::Lowest);
         scan_run();
         g_done_ms.store(now_ms(), std::memory_order_relaxed);
         g_scan.store(2, std::memory_order_release);

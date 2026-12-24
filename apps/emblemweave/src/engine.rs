@@ -9574,6 +9574,15 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
         } else {
             break;
         }
+        if offset == input.from && input.from > 0 {
+            // The engine truncates fefw.log on start. Start from byte 0 when it was rewritten, even
+            // if the new run already wrote as many bytes as the old file (issue #160).
+            if crate::crash_report::this_run_log_from(&input.log, input.launched, input.from)
+                == Some(0)
+            {
+                offset = 0;
+            }
+        }
         let text = new_log_text(&input.log, &mut offset);
         if !first_frame_seen {
             if let Some(fps) = presented_fps(&text) {
@@ -9603,9 +9612,12 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
     }
 
     let ran_for = started.elapsed();
+    let recent_from =
+        crate::crash_report::this_run_log_from(&input.log, input.launched, input.from)
+            .unwrap_or(input.from);
     let recent_log =
-        crate::crash_report::tail_since(&input.log, input.from, 80).unwrap_or_default();
-    let error_line = last_error_since(&input.log, input.from);
+        crate::crash_report::tail_since(&input.log, recent_from, 80).unwrap_or_default();
+    let error_line = last_error_since(&input.log, recent_from);
     let crash_artifact = artifact_is_new(
         &input.run_dir,
         &input.game_dir,
@@ -16051,6 +16063,52 @@ exit /b 0
             crate::crash_report::reports_in(&dir.path().join("reports")).len(),
             1
         );
+    }
+
+    /// The engine truncates fefw.log on start. When a start-up failure writes
+    /// exactly as many bytes as the old log, the watcher still must quote the new
+    /// run's error line, not ignore the log as unchanged (issue #160).
+    #[cfg(windows)]
+    #[test]
+    fn the_watcher_reads_a_same_length_rewritten_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "7"])
+            .spawn()
+            .unwrap();
+        let mut input = watched_child(dir.path());
+        let old = "gfx: using GPU 0: Old GPU\n[ 1.000] E fefw: old error line here\n";
+        let new = "gfx: using GPU 0: New GPU\n[ 1.000] E fefw: new error line here\n";
+        assert_eq!(old.len(), new.len(), "the test needs the same byte count");
+        std::fs::write(&input.log, old).unwrap();
+        input.from = old.len() as u64;
+        input.launched = std::time::SystemTime::now() - std::time::Duration::from_secs(30);
+        std::fs::write(&input.log, new).unwrap();
+
+        let result = watch_game(child, input);
+
+        assert_eq!(
+            result.verdict.outcome,
+            crate::crash_report::Outcome::Unexpected
+        );
+        assert_eq!(
+            result.verdict.confidence,
+            crate::crash_report::Confidence::Medium,
+            "the error line in the rewritten log raises the confidence: {}",
+            result.verdict.reason
+        );
+        assert!(
+            result.verdict.reason.contains("exited with code 7"),
+            "{}",
+            result.verdict.reason
+        );
+        let path = result
+            .written
+            .expect("the watcher wrote a report")
+            .expect("the report path exists");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("new error line here"), "{text}");
+        assert!(!text.contains("old error line here"), "{text}");
     }
 
     /// A wrapper can exit 0 before the process list shows the game it started.

@@ -900,6 +900,30 @@ fn read_from(path: &Path, from: u64, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
+/// Where this run's bytes start in `fefw.log`, or `None` when the file holds
+/// nothing from this run.
+///
+/// The engine opens `fefw.log` with truncation on every start, so a log with a
+/// timestamp after the launch was written by this run from byte 0, even when it
+/// has exactly the same length as the earlier log (a start-up failure that stops
+/// at the same point: issue #160). A changed length also counts as new, which
+/// keeps working when the filesystem timestamp is too coarse to tell the runs
+/// apart.
+pub fn this_run_log_from(path: &Path, launched: SystemTime, log_from: u64) -> Option<u64> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let len = meta.len();
+    if len == 0 {
+        return None;
+    }
+    if meta.modified().ok().is_some_and(|t| t > launched) {
+        return Some(0);
+    }
+    if len < log_from {
+        return Some(0);
+    }
+    (len > log_from).then_some(log_from)
+}
+
 /// The last `max_lines` lines written at or after `from`. A log that got shorter
 /// was started over, so it is read whole. At most 1 MiB is read, so a runaway log
 /// cannot make a report take minutes.
@@ -1626,12 +1650,11 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         .ok()
         .filter(|m| m.is_file())
         .map(|m| m.len());
-    // Bytes this launch added to fefw.log. A log shorter than the launch offset
-    // was started over, so all of it belongs to this run; a log of the same
-    // length has nothing new, and any GPU line in it describes an earlier run.
-    let log_has_new = game_log_len.is_some_and(|len| len > 0 && len != inc.log_from);
+    let this_run_from = this_run_log_from(&game_log, inc.launched, inc.log_from);
+    let log_has_new = this_run_from.is_some();
+    let log_from = this_run_from.unwrap_or(inc.log_from);
     let head = if log_has_new {
-        read_from(&game_log, inc.log_from, 1024 * 1024)
+        read_from(&game_log, log_from, 1024 * 1024)
     } else {
         read_head(&game_log, 1024 * 1024)
     };
@@ -1655,7 +1678,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     }
     let log_text = if log_has_new {
         let mut text = head.clone().unwrap_or_default();
-        if let Some(tail) = tail_since(&game_log, inc.log_from, 400) {
+        if let Some(tail) = tail_since(&game_log, log_from, 400) {
             text.push('\n');
             text.push_str(&tail);
         }
@@ -1727,7 +1750,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         r.logs.push(log_section(
             "game log: fefw.log (this run)",
             &game_log,
-            inc.log_from,
+            log_from,
             200,
         ));
     } else if let Some(len) = game_log_len.filter(|len| *len > 0) {
@@ -1757,7 +1780,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         r.logs.push(log_section(
             "game log: fefw.log (this run)",
             &game_log,
-            inc.log_from,
+            log_from,
             200,
         ));
     }
@@ -3313,6 +3336,112 @@ mod tests {
         assert!(text.contains("game log: fefw.log (this run)"), "{text}");
         assert!(text.contains("restarted log line"), "{text}");
         assert!(!text.contains("nothing new this run"), "{text}");
+    }
+
+    #[test]
+    fn the_run_log_offset_is_zero_for_a_rewritten_or_restarted_log() {
+        let dir = temp();
+        let log = dir.path().join("fefw.log");
+        let now = SystemTime::now();
+        let old = now - Duration::from_secs(30);
+        std::fs::write(&log, "line from this run\n").unwrap();
+        let len = std::fs::metadata(&log).unwrap().len();
+        let future = now + Duration::from_secs(60);
+        assert_eq!(
+            super::this_run_log_from(&log, old, len),
+            Some(0),
+            "a log rewritten with the same byte count is this run"
+        );
+        assert_eq!(
+            super::this_run_log_from(&log, old, 4),
+            Some(0),
+            "a log rewritten longer than the old one is read from byte 0"
+        );
+        assert_eq!(
+            super::this_run_log_from(&log, old, len + 100),
+            Some(0),
+            "a log shorter than the launch offset is read from byte 0"
+        );
+        assert_eq!(
+            super::this_run_log_from(&log, future, len),
+            None,
+            "a log untouched since the launch has nothing new"
+        );
+        assert_eq!(
+            super::this_run_log_from(&log, future, 4),
+            Some(4),
+            "an appended log starts at the launch offset"
+        );
+        assert_eq!(
+            super::this_run_log_from(&log, future, len + 100),
+            Some(0),
+            "a log shorter than the launch offset is this run even with an old timestamp"
+        );
+        assert_eq!(
+            super::this_run_log_from(&dir.path().join("missing.log"), old, len),
+            None,
+            "a missing log has nothing new"
+        );
+        std::fs::write(&log, "").unwrap();
+        assert_eq!(
+            super::this_run_log_from(&log, old, 0),
+            None,
+            "an empty log has nothing new"
+        );
+    }
+
+    #[test]
+    fn a_log_rewritten_with_the_same_length_is_this_run() {
+        let dir = temp();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let old = "gfx: using GPU 0: Old GPU (override)\nboot: earlier run line (old!)\n";
+        let new = "gfx: using GPU 0: New GPU (override)\nboot: this run line (new run)\n";
+        assert_eq!(old.len(), new.len(), "the test needs the same byte count");
+        // The old log is on disk when Play starts and the engine truncates and
+        // rewrites the same number of bytes before the start-up failure (#160).
+        let launched = SystemTime::now() - Duration::from_secs(30);
+        std::fs::write(run.join("fefw.log"), new).unwrap();
+        let exe = dir.path().join("fefw.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let cfg = Config::default();
+        let verdict = classify(&Evidence {
+            exit_code: Some(2),
+            ..Evidence::default()
+        });
+        let inc = Incident {
+            config: &cfg,
+            exe: &exe,
+            run_dir: &run,
+            root: None,
+            launched,
+            exit_code: Some(2),
+            exit_signal: None,
+            adopted: false,
+            first_frame_seen: false,
+            ran_for: Duration::from_secs(4),
+            log_from: old.len() as u64,
+            event_log: None,
+            dump: None,
+        };
+        let text = report_for(&inc, &verdict).render();
+        assert!(text.contains("game log: fefw.log (this run)"), "{text}");
+        assert!(text.contains("this run line (new run)"), "{text}");
+        assert!(text.contains("using GPU 0: New GPU"), "{text}");
+        assert!(
+            !text.contains("earlier run line"),
+            "the old log line leaked: {text}"
+        );
+        assert!(!text.contains("nothing new this run"), "{text}");
+        let section = text
+            .split("== game log: fefw.log")
+            .nth(1)
+            .and_then(|s| s.split("\n== ").next())
+            .unwrap_or("");
+        assert!(
+            !section.contains("not available or not written by this run"),
+            "the game log section is empty: {section}"
+        );
     }
 
     #[test]
