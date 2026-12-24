@@ -139,4 +139,14 @@ void units_install(uint64_t base);
 // directly); sort_install registers it and returns the hook id (0 when it could not register).
 void sort_tail_guard(::Ctx* c, uint64_t addr, void* user);
 uint32_t sort_install(uint64_t base);
+
+// fefw_spine.cpp: talk portraits (Spine), the AnimationStateData destructor guard for the one known crash site (the
+// 0.1.48-beta.2 Continue-load GUEST TRAP, EmblemWeave_Crash_2026-12-23_23-41-54). check_talk_portrait_anim validates the block
+// at portrait + 0x78: its first word must be the AnimationStateData vtable (base + 0x1f8dd20) and the vtable's +8 slot the
+// deleting destructor (base + 0x12740). When it is not, the field is cleared and false is returned (true when the block is valid
+// or there is nothing to check). talk_portrait_anim_guard is the midhook (0x1947bd8, x19 = the portrait) callback; frame_install
+// registers it, and the tests call it directly.
+constexpr uint32_t kTalkPortraitAnimSite = 0x1947bd8;   // midhook: before `ldr x0, [x19, #0x78]`; x19 = the portrait
+bool check_talk_portrait_anim(uint64_t base, uint64_t self);
+int talk_portrait_anim_guard(::Ctx* c, uint64_t addr, void* user);
 }  // namespace nxrt::games::fefw

@@ -24,6 +24,9 @@ const NSO_HEADER: usize = 0x100;
 const NSO_FLAGS: usize = 0x0C;
 /// Compression bits 0-2 and the ZBIC bit 7. Hash bits 3-5 are not compression.
 const NSO_COMPRESSION_MASK: u32 = 0x87;
+/// Dynamic tags of the in-place relative relocation table (DT_RELRSZ / DT_RELR; see the runtime loader's elf.h).
+const DT_RELR: u64 = 36;
+const DT_RELRSZ: u64 = 35;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -999,6 +1002,133 @@ fn audit_for(ins: &Inspection, original: &str, patched: &str) -> Audit {
     }
 }
 
+/// Every pointer slot the loader relocates in place (DT_RELR): its image address and its file offset, plus the image
+/// size. The loader adds the module base to the value already in such a slot, so the value in the image is a module
+/// address. None when the image has no readable MOD0 / dynamic / RELR table: the caller then skips the check rather
+/// than refusing a build over an image this parse does not understand.
+fn relr_slots(image: &[u8]) -> Option<(Vec<(u64, u64)>, u64)> {
+    if image.len() < NSO_HEADER {
+        return None;
+    }
+    let u32_at = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().expect("four bytes"));
+    let mut segs = [(0u32, 0u32, 0u32); 3]; // text, rodata, data: file offset, memory offset, size
+    for (i, seg) in segs.iter_mut().enumerate() {
+        let at = 0x10 + 0x10 * i;
+        *seg = (u32_at(at), u32_at(at + 4), u32_at(at + 8));
+    }
+    let image_end = segs
+        .iter()
+        .map(|s| s.1 as u64 + s.2 as u64)
+        .max()
+        .unwrap_or(0)
+        + u32_at(0x3C) as u64; // .bss follows the file-backed segments
+    if image_end == 0 {
+        return None;
+    }
+    // The file offset of the byte at image address `vaddr`, when a segment maps it from the file.
+    let file_of = |vaddr: u64| -> Option<usize> {
+        segs.iter().find_map(|&(fo, mo, ds)| {
+            let mo = mo as u64;
+            (vaddr >= mo && vaddr - mo < ds as u64).then(|| fo as usize + (vaddr - mo) as usize)
+        })
+    };
+    let read = |vaddr: u64, n: usize| -> Option<&[u8]> {
+        let file = file_of(vaddr)?;
+        (file.checked_add(n)? <= image.len()).then(|| &image[file..file + n])
+    };
+    let u32_vaddr = |vaddr: u64| -> Option<u32> {
+        read(vaddr, 4).map(|b| u32::from_le_bytes(b.try_into().expect("four bytes")))
+    };
+    let i32_vaddr = |vaddr: u64| -> Option<i32> {
+        read(vaddr, 4).map(|b| i32::from_le_bytes(b.try_into().expect("four bytes")))
+    };
+    let u64_vaddr = |vaddr: u64| -> Option<u64> {
+        read(vaddr, 8).map(|b| u64::from_le_bytes(b.try_into().expect("eight bytes")))
+    };
+    // MOD0 sits where image address 4 says; its dynamic section is at MOD0 + the signed offset in its header.
+    let mod0 = u32_vaddr(4)? as u64;
+    if read(mod0, 4)? != &b"MOD0"[..] {
+        return None;
+    }
+    let dyn_vaddr = mod0.checked_add_signed(i32_vaddr(mod0 + 4)? as i64)?;
+    let (mut relr, mut relr_sz) = (0u64, 0u64);
+    for i in 0..4096u64 {
+        let at = dyn_vaddr.checked_add(i * 16)?;
+        let (tag, val) = (u64_vaddr(at)?, u64_vaddr(at + 8)?);
+        match tag {
+            0 => break,
+            DT_RELR => relr = val,
+            DT_RELRSZ => relr_sz = val,
+            _ => {}
+        }
+    }
+    if relr == 0 || relr_sz == 0 || relr_sz % 8 != 0 || relr_sz > image_end {
+        return None;
+    }
+    let mut slots = Vec::new();
+    let mut next = 0u64;
+    for i in 0..relr_sz / 8 {
+        let e = u64_vaddr(relr.checked_add(i * 8)?)?;
+        if e & 1 == 0 {
+            // One slot at address e; bitmap entries after it count from e + 8.
+            if let Some(file) = file_of(e) {
+                slots.push((e, file as u64));
+            }
+            next = e.wrapping_add(8);
+        } else {
+            // Bit n (1..63) selects the slot at next + (n - 1) * 8; the next bitmap starts 63 slots later.
+            for bit in 1..64u32 {
+                if (e >> bit) & 1 != 0 {
+                    let vaddr = next.wrapping_add(((bit - 1) * 8) as u64);
+                    if let Some(file) = file_of(vaddr) {
+                        slots.push((vaddr, file as u64));
+                    }
+                }
+            }
+            next = next.wrapping_add(63 * 8);
+        }
+    }
+    Some((slots, image_end))
+}
+
+/// Why a record must not be applied: the write leaves an out-of-image value in a pointer slot the loader relocates
+/// in place (DT_RELR), so the pointer would point outside the image at run time. The 0.1.48-beta.2 Continue-load
+/// GUEST TRAP was this: the "Gift Taste Helper (Now on Lichii)" code-cave record at 0x1F8CD58-0x1F8CEE4 covered the
+/// Spine AnimationStateData vtable (image 0x1F8DD20), and its relocated +8 slot held 0xb400031217f16ed8 at run time.
+fn corrupted_relocated_pointer(
+    ins: &Inspection,
+    original: &[u8],
+    patched: &[u8],
+) -> Option<String> {
+    let (slots, image_end) = relr_slots(original)?;
+    for p in ins.patches.iter().filter(|p| p.error.is_none()) {
+        for r in &p.records {
+            let end = r.offset.saturating_add(r.bytes.len());
+            for &(vaddr, file) in &slots {
+                let file = file as usize;
+                if file < r.offset || file + 8 > end || file + 8 > patched.len() {
+                    continue;
+                }
+                let value =
+                    u64::from_le_bytes(patched[file..file + 8].try_into().expect("eight bytes"));
+                if value >= image_end {
+                    return Some(format!(
+                        "{}: the record 0x{:X}-0x{:X} overwrites the relocated pointer at 0x{:X} (image address 0x{:X}) with 0x{:X}, which is outside the image (0x{:X} bytes). This corrupts the image; the build stopped and the file was left unchanged. Update, disable or remove this mod.",
+                        p.label(),
+                        r.offset,
+                        end,
+                        file,
+                        vaddr,
+                        value,
+                        image_end
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Apply the active plan to the launcher's uncompressed copy. The output is
 /// written to a temporary file and renamed into place, so an interrupted write
 /// cannot leave a half-patched executable. The audit is written whether or not
@@ -1049,6 +1179,9 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
             bytes[r.offset..end].copy_from_slice(&r.bytes);
             count += 1;
         }
+    }
+    if let Some(why) = corrupted_relocated_pointer(ins, &original, &bytes) {
+        return Err(why);
     }
     let patched_sha = hash(&bytes);
     if bytes != original {
@@ -1562,6 +1695,87 @@ mod tests {
             bytes,
             "a refused patch must not rewrite the input"
         );
+    }
+
+    /// A small uncompressed NSO with MOD0 and one DT_RELR table: two in-place relocated pointer slots, image
+    /// address 0x500 (a plain entry) and 0x508 (through the bitmap). The text segment maps file 0x100 to image 0,
+    /// so image address == file offset - 0x100 and the slots live at file 0x600 and 0x608.
+    fn relr_main() -> Vec<u8> {
+        let mut b = vec![0u8; 0x100 + 0x800];
+        b[..4].copy_from_slice(b"NSO0");
+        b[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes()); // text: file offset
+        b[0x18..0x1C].copy_from_slice(&0x800u32.to_le_bytes()); // text: memory size
+        let img = &mut b[0x100..];
+        img[4..8].copy_from_slice(&0x200u32.to_le_bytes()); // MOD0 at image 0x200
+        img[0x200..0x204].copy_from_slice(b"MOD0");
+        img[0x204..0x208].copy_from_slice(&0x10i32.to_le_bytes()); // dynamic table at 0x210
+        for (i, (tag, val)) in [(DT_RELR, 0x300u64), (DT_RELRSZ, 16), (0, 0)]
+            .into_iter()
+            .enumerate()
+        {
+            let at = 0x210 + 16 * i;
+            img[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+            img[at + 8..at + 16].copy_from_slice(&val.to_le_bytes());
+        }
+        img[0x300..0x308].copy_from_slice(&0x500u64.to_le_bytes()); // first slot
+        img[0x308..0x310].copy_from_slice(&3u64.to_le_bytes()); // bitmap: bit 1 -> 0x508
+        img[0x500..0x508].copy_from_slice(&0x180u64.to_le_bytes()); // the addends: in-image addresses
+        img[0x508..0x510].copy_from_slice(&0x200u64.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn apply_refuses_a_patch_that_breaks_a_relocated_pointer() {
+        let d = temp("relr");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let main = d.join("main");
+        let bytes = relr_main();
+        std::fs::write(&main, &bytes).unwrap();
+        let ex = d.join("mods/Cave/exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        let file = ex.join(format!("{id}.ips"));
+        let ins = || inspect(&d.join("mods"), Some(id.into()), Some(bytes.len() as u64));
+
+        // A cave at file 0x5F0, 0x20 bytes long, like the Gift Taste Helper record: it covers both slots.
+        let mut cave = vec![0xAAu8; 0x20];
+        cave[0x10..0x18].copy_from_slice(&0x180u64.to_le_bytes()); // slot 0x500 (file 0x600) stays in the image
+        cave[0x18..0x20].copy_from_slice(&0xB40002A117F16ED8u64.to_le_bytes()); // slot 0x508 (file 0x608) does not
+        std::fs::write(&file, ips(0x5F0, &cave, false)).unwrap();
+        let plan = ins();
+        assert!(plan.can_build(), "{:?}", plan.errors());
+        let why = apply(&plan, &main).unwrap_err();
+        assert!(why.contains(&format!("Cave / {id}.ips")), "{why}");
+        assert!(why.contains("0x5F0-0x610"), "{why}");
+        assert!(why.contains("0x608"), "{why}");
+        assert!(why.contains("0x508"), "{why}");
+        assert!(why.contains("0xB40002A117F16ED8"), "{why}");
+        assert!(why.contains("left unchanged"), "{why}");
+        assert_eq!(
+            std::fs::read(&main).unwrap(),
+            bytes,
+            "a refused patch must not rewrite the input"
+        );
+
+        // The same cave with in-image values in both slots is allowed: retargeting a pointer inside the image is fine.
+        cave[0x18..0x20].copy_from_slice(&0x200u64.to_le_bytes());
+        std::fs::write(&file, ips(0x5F0, &cave, false)).unwrap();
+        let plan = ins();
+        let applied = apply(&plan, &main).unwrap();
+        assert_eq!(applied.count, 1);
+        let mut want = bytes.clone();
+        want[0x5F0..0x610].copy_from_slice(&cave);
+        assert_eq!(std::fs::read(&main).unwrap(), want);
+
+        // The plain entry at file 0x600 is checked too, and a value equal to the image size is already outside.
+        std::fs::write(&main, &bytes).unwrap();
+        cave[0x10..0x18].copy_from_slice(&0x800u64.to_le_bytes());
+        std::fs::write(&file, ips(0x5F0, &cave, false)).unwrap();
+        let why = apply(&ins(), &main).unwrap_err();
+        assert!(
+            why.contains("0x600") && why.contains("0x500") && why.contains("0x800"),
+            "{why}"
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

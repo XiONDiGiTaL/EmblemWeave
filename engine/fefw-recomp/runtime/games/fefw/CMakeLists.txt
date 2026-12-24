@@ -10,7 +10,7 @@ add_library(nxrt_game_fefw_data STATIC "${_fefw}/fefw_data.cpp")
 target_include_directories(nxrt_game_fefw_data PUBLIC "${_rt}/include" "${_rt}/games" "${_fefw}")
 target_compile_features(nxrt_game_fefw_data PUBLIC cxx_std_20)
 
-add_library(nxrt_game_fefw_core STATIC "${_fefw}/fefw_core.cpp" "${_fefw}/fefw_sort.cpp")
+add_library(nxrt_game_fefw_core STATIC "${_fefw}/fefw_core.cpp" "${_fefw}/fefw_sort.cpp" "${_fefw}/fefw_spine.cpp")
 target_link_libraries(nxrt_game_fefw_core PUBLIC nxrt_game_fefw_data nxrt)
 
 if(TARGET nxrt_gfx)

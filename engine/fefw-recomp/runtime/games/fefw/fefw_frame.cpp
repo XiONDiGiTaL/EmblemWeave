@@ -619,6 +619,9 @@ void frame_install(uint64_t base) {
     n += hook_owned(hook_add_mid(base + kQuakeStart, &hook_quake), "game:frame") ? 1 : 0;
     check_site(base, "entryhook", kTextStep, "dialogue text step", checked, missing);
     n += hook_owned(hook_add_entry(base + kTextStep, &hook_text_step), "game:frame") ? 1 : 0;
+    // the talk portrait AnimationStateData guard (fefw_spine.cpp): midhook at 0x1947bd8, right before the +0x78 field is loaded
+    check_site(base, "midhook", kTalkPortraitAnimSite, "talk portrait AnimationStateData destroy", checked, missing);
+    n += hook_owned(hook_add_mid(base + kTalkPortraitAnimSite, &talk_portrait_anim_guard), "game:frame") ? 1 : 0;
     if (missing)
         NXLOG_E(kTag, "frame-rate fixes: %zu of %zu hook sites are missing from this build; those fixes are inactive (main.sites and the "
                       "game build must match)", missing, checked);
