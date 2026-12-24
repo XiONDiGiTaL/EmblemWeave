@@ -2378,13 +2378,81 @@ fn run_player_build(
     }
 }
 
+/// Arguments for both `fefw_build.py --emblemweave` runs of stage 3: the `--check` reuse test and the full
+/// lift, compile and link. Both name the prepared ExeFS under `game/dump/exefs` that stage 2 wrote and patched;
+/// the raw dump ExeFS never reaches the script.
+struct PlayerBuildPlan {
+    check_args: Vec<String>,
+    build_args: Vec<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn player_build_plan(
+    root: &Path,
+    script: &Path,
+    site_list: &Path,
+    out: &Path,
+    work: &Path,
+    zig: &Path,
+    variant: &str,
+    jobs: usize,
+) -> PlayerBuildPlan {
+    let exefs = prepared_exefs(root);
+    let mut build_args = vec![
+        script.display().to_string(),
+        "--emblemweave".into(),
+        "--exefs".into(),
+        exefs.display().to_string(),
+        "--sites".into(),
+        site_list.display().to_string(),
+        "--out".into(),
+        out.display().to_string(),
+        "--work".into(),
+        work.display().to_string(),
+        "--zig".into(),
+        zig.display().to_string(),
+        "--cpu".into(),
+        variant.to_string(),
+    ];
+    let mut check_args = build_args.clone();
+    check_args.insert(2, "--check".into());
+    build_args.extend(["--jobs".into(), jobs.to_string()]);
+    PlayerBuildPlan {
+        check_args,
+        build_args,
+    }
+}
+
+/// Decide whether the second build can reuse the existing `fefw.exe`. `check` runs `fefw_build.py --emblemweave
+/// --check` and returns its exit success and stdout; `build` runs the full lift, compile and link. Returns `Ok(true)`
+/// when the existing exe is current and the build was skipped.
+///
+/// The check compares the build stamp in `done.json` (release tools, prepared ExeFS and hook sites) and ignores
+/// the exe hash: stage 5 brands `fefw.exe` after the script returns, so the bytes on disk differ from the ones the
+/// script wrote. A missing executable or build record is never current.
+fn player_build_or_skip(
+    out: &Path,
+    work: &Path,
+    check: impl FnOnce() -> Option<(bool, String)>,
+    build: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    if out.is_file() && work.join("done.json").is_file() {
+        if let Some((true, stdout)) = check() {
+            if stdout.contains("\"current\": true") {
+                return Ok(true);
+            }
+        }
+    }
+    build()?;
+    Ok(false)
+}
+
 /// Stage 3 of the player build: make sure Zig is carried, then let `fefw_build.py --emblemweave` lift the prepared
 /// ExeFS, compile the lifted game code with Zig and link fefw.exe against the prebuilt runtime library.
 #[allow(clippy::too_many_arguments)]
 fn player_build_code(
     ctx: &Ctx,
     root: &Path,
-    exefs: &Path,
     paths: &BuildPaths,
     rt: &crate::player_build::Runtime,
     site_list: &Path,
@@ -2406,66 +2474,42 @@ fn player_build_code(
     ctx.log(format!("player build: Zig compiler at {}", zig.display()));
     let out = paths.fefw.join("release").join("fefw.exe");
     let work = paths.fefw.join("player");
-    // Nothing changed since the last player build (same prepared ExeFS, hook sites, runtime and release tools): reuse
-    // fefw.exe without lifting or compiling again. `done.json` must exist first, so a missing work folder never looks
-    // current.
-    if out.is_file() && work.join("done.json").is_file() {
-        let mut check = std::process::Command::new(python);
-        check
-            .arg("-I")
-            .arg(&rt.script)
-            .args(["--emblemweave", "--check", "--exefs"])
-            .arg(exefs)
-            .arg("--sites")
-            .arg(site_list)
-            .arg("--out")
-            .arg(&out)
-            .arg("--work")
-            .arg(&work)
-            .arg("--zig")
-            .arg(&zig)
-            .args(["--cpu", variant]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            check.creation_flags(0x0800_0000);
-        }
-        if let Ok(result) = check.output() {
-            if result.status.success()
-                && String::from_utf8_lossy(&result.stdout).contains("\"current\": true")
+    let plan = player_build_plan(
+        root, &rt.script, site_list, &out, &work, &zig, variant, jobs,
+    );
+    let skipped = player_build_or_skip(
+        &out,
+        &work,
+        || {
+            let mut check = std::process::Command::new(python);
+            check.arg("-I").args(&plan.check_args);
+            #[cfg(windows)]
             {
-                ctx.log("player build: fefw.exe already matches the prepared game files, hook sites and this release; skipping lift and compile");
-                emitter
-                    .stage_progress("recompile", 1.0, "already up to date")
-                    .ok();
-                return Ok(());
+                use std::os::windows::process::CommandExt;
+                check.creation_flags(0x0800_0000);
             }
-        }
+            let result = check.output().ok()?;
+            Some((
+                result.status.success(),
+                String::from_utf8_lossy(&result.stdout).into_owned(),
+            ))
+        },
+        || {
+            ctx.log(format!(
+                "player build: output {} (work folder {})",
+                out.display(),
+                work.display()
+            ));
+            run_player_build(ctx, root, python, &plan.build_args, emitter)
+        },
+    )?;
+    if skipped {
+        ctx.log("player build: fefw.exe already matches the prepared game files, hook sites and this release; skipping lift and compile");
+        emitter
+            .stage_progress("recompile", 1.0, "already up to date")
+            .ok();
     }
-    let args: Vec<String> = vec![
-        rt.script.display().to_string(),
-        "--emblemweave".into(),
-        "--exefs".into(),
-        exefs.display().to_string(),
-        "--sites".into(),
-        site_list.display().to_string(),
-        "--out".into(),
-        out.display().to_string(),
-        "--work".into(),
-        work.display().to_string(),
-        "--zig".into(),
-        zig.display().to_string(),
-        "--cpu".into(),
-        variant.to_string(),
-        "--jobs".into(),
-        jobs.to_string(),
-    ];
-    ctx.log(format!(
-        "player build: output {} (work folder {})",
-        out.display(),
-        work.display()
-    ));
-    run_player_build(ctx, root, python, &args, emitter)
+    Ok(())
 }
 
 /// The line of a failed run that explains it. Build tools end with a summary
@@ -6540,18 +6584,20 @@ fn build_steps(
             .ok();
     }
     let built = match &player_rt {
-        Some(rt) => player_build_code(
-            ctx,
-            &root,
-            &prepared_exefs(&root),
-            &paths,
-            rt,
-            &site_list,
-            variant.key(),
-            jobs,
-            &py_program,
-            &event_emitter,
-        ),
+        Some(rt) => {
+            // Stage 3 plans the prepared ExeFS (game/dump/exefs) itself; the raw dump ExeFS is not passed.
+            player_build_code(
+                ctx,
+                &root,
+                &paths,
+                rt,
+                &site_list,
+                variant.key(),
+                jobs,
+                &py_program,
+                &event_emitter,
+            )
+        }
         None => build_with_repairs(
             &mut active_builds,
             BuildLayout::SingleBuild,
@@ -11459,6 +11505,138 @@ mod tests {
     fn a_tool_probe_requires_a_successful_exit() {
         assert!(super::which_tool_with_args("cmd", &["/C", "exit 0"]));
         assert!(!super::which_tool_with_args("cmd", &["/C", "exit 1"]));
+    }
+
+    #[test]
+    fn stage3_of_the_player_build_hands_the_prepared_exefs_to_the_script() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("engine").join("fefw-recomp");
+        let dump_exefs = d
+            .path()
+            .join("dump")
+            .join("updates")
+            .join("1.0")
+            .join("exefs");
+        let script = root
+            .join("game-build")
+            .join("release")
+            .join("fefw_build.py");
+        let sites = root.join("work").join("main.sites");
+        let out = root
+            .join("build")
+            .join("fefw")
+            .join("release")
+            .join("fefw.exe");
+        let work = root.join("build").join("fefw").join("player");
+        let zig = root.join("tools").join("bin").join("zig.exe");
+
+        let plan = player_build_plan(&root, &script, &sites, &out, &work, &zig, "fma", 8);
+        let exefs = prepared_exefs(&root);
+        assert!(
+            exefs.ends_with(Path::new("game").join("dump").join("exefs")),
+            "stage 3 must lift game/dump/exefs, got {}",
+            exefs.display()
+        );
+        assert_ne!(exefs, dump_exefs, "the raw dump ExeFS is not lifted");
+        // The reuse check and the full build both name the prepared folder after --exefs, never the raw dump.
+        for args in [&plan.check_args, &plan.build_args] {
+            let at = args
+                .iter()
+                .position(|a| a == "--exefs")
+                .expect("--exefs is passed to fefw_build.py");
+            assert_eq!(PathBuf::from(&args[at + 1]), exefs);
+            assert!(
+                !args.iter().any(|a| Path::new(a) == dump_exefs),
+                "the raw dump ExeFS must not reach the script: {args:?}"
+            );
+        }
+        assert!(plan.check_args.iter().any(|a| a == "--check"));
+        assert!(!plan.build_args.iter().any(|a| a == "--check"));
+    }
+
+    #[test]
+    fn the_reuse_check_skips_lift_and_compile_only_when_current() {
+        let d = tempfile::tempdir().unwrap();
+        let release = d.path().join("release");
+        let work = d.path().join("player");
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let out = release.join("fefw.exe");
+        let done = work.join("done.json");
+        let run = |out_present: bool, done_present: bool, check: Option<(bool, &str)>| {
+            if out_present {
+                std::fs::write(&out, b"MZ branded fefw.exe").unwrap();
+            } else {
+                let _ = std::fs::remove_file(&out);
+            }
+            if done_present {
+                std::fs::write(
+                    &done,
+                    r#"{"format": 2, "mode": "emblemweave", "stamp": {}}"#,
+                )
+                .unwrap();
+            } else {
+                let _ = std::fs::remove_file(&done);
+            }
+            let mut checked = false;
+            let mut built = false;
+            let skipped = player_build_or_skip(
+                &out,
+                &work,
+                || {
+                    checked = true;
+                    check.map(|(ok, text)| (ok, text.to_string()))
+                },
+                || {
+                    built = true;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            (skipped, checked, built)
+        };
+
+        // Stage 5 brands fefw.exe after the script writes done.json; the stamp still matches, so the script exits 0
+        // with "current": true and the second build reuses the branded executable without lift or compile.
+        assert_eq!(
+            run(
+                true,
+                true,
+                Some((
+                    true,
+                    "{\"current\": true, \"reason\": \"fefw.exe matches the prepared game files and this release\"}"
+                ))
+            ),
+            (true, true, false)
+        );
+        // A changed prepared ExeFS, hook site file or tool set: the script says stale, so the build runs.
+        assert_eq!(
+            run(
+                true,
+                true,
+                Some((
+                    true,
+                    "{\"current\": false, \"reason\": \"the game files, hook sites or the release tools changed\"}"
+                ))
+            ),
+            (false, true, true)
+        );
+        // A failed check exit must build even if its output mentions current.
+        assert_eq!(
+            run(true, true, Some((false, "{\"current\": true}"))),
+            (false, true, true)
+        );
+        // The check could not start: build.
+        assert_eq!(run(true, true, None), (false, true, true));
+        // Without fefw.exe or done.json the check is not run and the build always runs.
+        assert_eq!(
+            run(false, true, Some((true, "{\"current\": true}"))),
+            (false, false, true)
+        );
+        assert_eq!(
+            run(true, false, Some((true, "{\"current\": true}"))),
+            (false, false, true)
+        );
     }
 
     #[test]
