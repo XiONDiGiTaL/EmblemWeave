@@ -96,6 +96,13 @@ pub fn payload_started(root: &Path) -> bool {
         .any(|rel| root.join(rel).exists())
 }
 
+/// Whether this install is a player build: the engine tree carries the prebuilt runtime payload under
+/// `tools/build`. A partial payload still counts, so a damaged release reports the missing file instead
+/// of falling back to the developer toolchain's Visual Studio and Windows SDK.
+pub fn player_mode() -> bool {
+    cfg!(windows) && crate::engine::root().is_some_and(|root| payload_started(&root))
+}
+
 /// Make sure the managed Zig compiler is in place, downloading and hash-checking the pinned archive on first use.
 /// Returns the path of `zig.exe`.
 pub fn ensure_zig(

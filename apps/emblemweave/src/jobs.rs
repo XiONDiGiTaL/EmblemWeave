@@ -1012,6 +1012,27 @@ fn cc_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = crate::toolchain::path_dirs(&crate::engine::tool_path());
     for root in crate::toolchain::program_files_roots() {
         dirs.push(root.join("LLVM").join("bin"));
+    }
+    dirs.extend(vs_cc_dirs(
+        crate::player_build::player_mode(),
+        visual_studio_cc_dirs,
+    ));
+    dirs
+}
+
+/// A release install is a player build: it has no developer toolchain and its compiler search must not walk
+/// Visual Studio's folders. `scan` enumerates the LLVM folders inside Visual Studio installs.
+fn vs_cc_dirs(player: bool, scan: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+    if player {
+        Vec::new()
+    } else {
+        scan()
+    }
+}
+
+fn visual_studio_cc_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for root in crate::toolchain::program_files_roots() {
         let Ok(editions) = std::fs::read_dir(root.join("Microsoft Visual Studio")) else {
             continue;
         };
@@ -1916,6 +1937,23 @@ mod tests {
         install_decoded_dir(&staged, &out, &final_dir).unwrap();
         assert_eq!(std::fs::read(final_dir.join("text.bin")).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_player_build_never_scans_visual_studio_for_a_c_compiler() {
+        let mut scanned = false;
+        let dirs = vs_cc_dirs(true, || {
+            scanned = true;
+            vec![PathBuf::from(r"C:\VS\Llvm\bin")]
+        });
+        assert!(
+            !scanned,
+            "a player build must not walk Visual Studio's folders"
+        );
+        assert!(dirs.is_empty());
+        // A source checkout keeps the Visual Studio LLVM folders in its compiler search.
+        let dirs = vs_cc_dirs(false, || vec![PathBuf::from(r"C:\VS\Llvm\bin")]);
+        assert_eq!(dirs, vec![PathBuf::from(r"C:\VS\Llvm\bin")]);
     }
 
     #[test]

@@ -572,6 +572,9 @@ fn tool_dirs() -> &'static [String] {
 fn build_tool_dirs() -> Vec<String> {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let mut dirs: Vec<String> = Vec::new();
+    // A release install is a player build: it compiles with Zig against its bundled runtime, so it never runs
+    // `vswhere`, looks for `clang-cl` or adds a Visual Studio folder to PATH.
+    let player = crate::player_build::player_mode();
     // Tools the release carries itself, first. A zip that ships clang-cl, lld-link,
     // CMake and Ninja in `tools\bin` needs none of them installed, and this is the
     // only place that has to know: every probe and every build step reads this PATH.
@@ -581,10 +584,8 @@ fn build_tool_dirs() -> Vec<String> {
             dirs.push(carried.display().to_string());
         }
     }
-    if let Some(clang) = find_clang() {
-        if let Some(bin) = clang.exe.parent() {
-            dirs.push(bin.display().to_string());
-        }
+    if let Some(dir) = clang_tool_dir(player, find_clang) {
+        dirs.push(dir);
     }
     // `Program Files` is not always on C:, and winget puts LLVM, CMake, dotnet, PowerShell, Git and NASM under whatever
     // folder Windows reports. A literal `C:\Program Files` hid every one of them on a PC whose system drive is D: (issue 73).
@@ -597,14 +598,7 @@ fn build_tool_dirs() -> Vec<String> {
     }
     // CMake bundled with Visual Studio lives here and reaches PATH only after `vcvars` runs. The dependency page runs it and the
     // build probe did not, so the page said "installed" while the build said "CMake was not found on PATH" (issue 30).
-    for vs in vs_installs() {
-        dirs.push(
-            vs.path
-                .join(r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin")
-                .display()
-                .to_string(),
-        );
-    }
+    dirs.extend(vs_cmake_dirs(player, vs_installs));
     if let Ok(program_data) = std::env::var("ProgramData") {
         dirs.push(format!(r"{program_data}\chocolatey\bin"));
     }
@@ -634,6 +628,31 @@ fn build_tool_dirs() -> Vec<String> {
         }
     }
     out
+}
+
+/// The folder holding the selected `clang-cl`, put first on PATH so the compiler on PATH is the one that was
+/// checked. A player build never runs the clang probe: it compiles with Zig against its bundled runtime.
+fn clang_tool_dir(player: bool, clang: impl FnOnce() -> Option<Clang>) -> Option<String> {
+    if player {
+        return None;
+    }
+    clang().and_then(|c| c.exe.parent().map(|bin| bin.display().to_string()))
+}
+
+/// CMake folders bundled with Visual Studio installs. A player build never asks Visual Studio for them.
+fn vs_cmake_dirs(player: bool, vs: impl FnOnce() -> Vec<VsInstall>) -> Vec<String> {
+    if player {
+        return Vec::new();
+    }
+    vs().into_iter()
+        .map(|install| {
+            install
+                .path
+                .join(r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin")
+                .display()
+                .to_string()
+        })
+        .collect()
 }
 
 /// Folders the usual NASM installers use on Windows. The caller decides which
@@ -2284,6 +2303,53 @@ fn resolve() -> Result<Resolved, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_build_never_probes_clang_or_visual_studio_for_its_path() {
+        let mut clang_probed = false;
+        let mut vs_probed = false;
+        let clang = clang_tool_dir(true, || {
+            clang_probed = true;
+            Some(Clang {
+                exe: PathBuf::from(r"C:\LLVM\bin\clang-cl.exe"),
+                version: "23.1.5".into(),
+                major: 23,
+            })
+        });
+        let vs = vs_cmake_dirs(true, || {
+            vs_probed = true;
+            vec![VsInstall {
+                path: PathBuf::from(r"C:\Program Files\Microsoft Visual Studio\2022\Community"),
+                version: "17.14.0".into(),
+                major: 17,
+            }]
+        });
+        assert!(!clang_probed, "a player build must not probe clang-cl");
+        assert!(
+            !vs_probed,
+            "a player build must not run vswhere for Visual Studio"
+        );
+        assert_eq!(clang, None);
+        assert!(vs.is_empty());
+        // A source checkout still gets both folders.
+        let clang = clang_tool_dir(false, || {
+            Some(Clang {
+                exe: PathBuf::from(r"C:\LLVM\bin\clang-cl.exe"),
+                version: "23.1.5".into(),
+                major: 23,
+            })
+        });
+        assert_eq!(clang.as_deref(), Some(r"C:\LLVM\bin"));
+        let vs = vs_cmake_dirs(false, || {
+            vec![VsInstall {
+                path: PathBuf::from(r"C:\VS"),
+                version: "17.14.0".into(),
+                major: 17,
+            }]
+        });
+        assert_eq!(vs.len(), 1);
+        assert!(vs[0].ends_with(r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"));
+    }
 
     #[test]
     fn a_toolchain_file_spelled_with_dot_dot_is_the_same_file() {

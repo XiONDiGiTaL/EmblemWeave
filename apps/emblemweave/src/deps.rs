@@ -703,17 +703,34 @@ fn search_path() -> String {
     // Exactly the PATH `toolchain::resolve` hands the build: the launcher's own
     // tool folders, then what `vcvars64.bat` set. A check made against the
     // launcher's inherited PATH would find tools the build never sees, and miss
-    // the ones it does.
-    let vcvars = crate::toolchain::dev_env()
-        .ok()
-        .and_then(|dev| {
-            dev.env
-                .iter()
-                .find(|(k, _)| k == "PATH")
-                .map(|(_, v)| v.clone())
-        })
-        .unwrap_or_default();
-    let tools = crate::toolchain::tool_path();
+    // the ones it does. A player build never runs `vcvars64.bat` or probes Visual Studio and the Windows SDK:
+    // its search uses the carried tools and the usual install folders only.
+    search_path_with(
+        crate::player_build::player_mode(),
+        || {
+            crate::toolchain::dev_env()
+                .ok()
+                .and_then(|dev| {
+                    dev.env
+                        .iter()
+                        .find(|(k, _)| k == "PATH")
+                        .map(|(_, v)| v.clone())
+                })
+                .unwrap_or_default()
+        },
+        crate::toolchain::tool_path,
+    )
+}
+
+/// The build's PATH from the launcher's tool folders and the `vcvars` PATH. A player build never reads the
+/// `vcvars` environment: its PATH is the launcher's tool folders alone.
+fn search_path_with(
+    player: bool,
+    vcvars: impl FnOnce() -> String,
+    tools: impl FnOnce() -> String,
+) -> String {
+    let vcvars = if player { String::new() } else { vcvars() };
+    let tools = tools();
     if vcvars.is_empty() {
         tools
     } else {
@@ -1603,8 +1620,7 @@ pub fn check() -> Vec<Row> {
     let bundled = crate::engine::bundled_harness();
     // A release package carries the prebuilt runtime under tools/build: the launcher then builds the game with Zig
     // and Python only. A checkout without it (or with only part of it) keeps the developer toolchain rows.
-    let player =
-        crate::engine::root().is_some_and(|root| crate::player_build::payload_started(&root));
+    let player = crate::player_build::player_mode();
     active()
         .iter()
         .map(|dep| {
@@ -2262,6 +2278,34 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
         }
         assert!(same_path(&venv, &engine_venv_python(root)));
         assert!(!same_path(Path::new("/usr/bin/python3"), &venv));
+    }
+
+    #[test]
+    fn a_player_build_search_path_never_reads_the_visual_studio_environment() {
+        let mut probed = false;
+        let path = search_path_with(
+            true,
+            || {
+                probed = true;
+                r"C:\VS\bin".into()
+            },
+            || r"C:\tools".into(),
+        );
+        assert!(
+            !probed,
+            "a player build must not run vcvars64.bat or probe Visual Studio and the Windows SDK"
+        );
+        assert_eq!(path, r"C:\tools");
+        // A source checkout still appends the vcvars PATH.
+        let path = search_path_with(false, || r"C:\VS\bin".into(), || r"C:\tools".into());
+        assert_eq!(
+            path,
+            format!(
+                r"C:\tools{}{}",
+                crate::toolchain::PATH_SEPARATOR,
+                r"C:\VS\bin"
+            )
+        );
     }
 
     #[test]

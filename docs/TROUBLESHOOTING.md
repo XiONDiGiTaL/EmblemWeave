@@ -46,8 +46,10 @@ itself could not run), and `EmblemWeave.exe --print-requirements` prints the tab
 
 A release zip carries the prebuilt game runtime in `engine/fefw-recomp/tools/build/` and downloads the pinned Zig
 compiler automatically. In that package the `Game runtime` and `Zig compiler (player build)` rows are what the player
-build needs; `Visual Studio C++ tools`, `Windows 10/11 SDK`, `LLVM (clang-cl and lld-link)`, `CMake`, `Ninja` and
-`NASM` show as Not needed and are only checked in a source checkout without the prebuilt runtime.
+build needs; on the Requirements page `Visual Studio C++ tools`, `Windows 10/11 SDK`, `LLVM (clang-cl and lld-link)`,
+`CMake`, `Ninja` and `NASM` show as Not needed and are only checked in a source checkout without the prebuilt runtime.
+In a release install `--check-toolchain` lists only the player rows and prints the player build receipt; it does not
+probe or report Visual Studio, the Windows SDK or the other source-only tools.
 
 ### `winget` stops with a certificate error on a debloated Windows image
 
@@ -451,11 +453,14 @@ One command answers that without opening the window and without starting a build
 .\EmblemWeave.exe --check-toolchain
 ```
 
-It prints the Visual Studio install, the MSVC toolset and Windows SDK that `vcvars64.bat` selects, `clang-cl` and
-`lld-link`, CMake and Ninja, every `CC`, `CXX`, `INCLUDE`, `LIB` or `VCINSTALLDIR` it is ignoring, and then compiles and
-links one small file with that exact environment. Exit code 0 means the build can start, 1 means a piece is missing or
-too old (the message says which and what to install), 2 means the pieces are there but cannot build a file, which is
-usually one install's headers with another's libraries.
+In a source checkout it prints the Visual Studio install, the MSVC toolset and Windows SDK that `vcvars64.bat`
+selects, `clang-cl` and `lld-link`, CMake and Ninja, every `CC`, `CXX`, `INCLUDE`, `LIB` or `VCINSTALLDIR` it is
+ignoring, and then compiles and links one small file with that exact environment. Exit code 0 means the build can
+start, 1 means a piece is missing or too old (the message says which and what to install), 2 means the pieces are
+there but cannot build a file, which is usually one install's headers with another's libraries. In a release install
+it prints the requirements rows and the player build receipt (the bundled runtime and Zig); it does not probe Visual
+Studio or the Windows SDK, and exit code 0 means the player build can start. It lists only the rows the player build
+uses, not the source-only tools.
 
 ## When none of this matches
 

@@ -41,7 +41,8 @@ the environment `vcvars64.bat` itself sets, checks `clang-cl` and `lld-link` bes
 links one small file with exactly that environment. A missing header, an install without the C++ workload or an `INCLUDE`
 left by another shell stops the build in a second, with the piece named. `EmblemWeave.exe --check-toolchain` prints the
 same report without a window (0 ready, 1 a piece is missing, 2 it cannot compile), and only one build can use the folder
-at a time.
+at a time. A release install builds the game with its bundled runtime and Zig, so it never runs this probe:
+`--check-toolchain` there lists only the player rows and does not probe or report Visual Studio or the Windows SDK.
 
 Network access, only for the action you asked for. The launcher's own HTTP goes through Windows' `curl.exe`; `git`
 and `uv` make their own connections during a build:

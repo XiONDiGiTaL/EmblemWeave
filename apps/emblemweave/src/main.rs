@@ -2298,6 +2298,115 @@ mod tests {
         assert!(parse_capture_devices("GPU|Discrete|4096|maybe").is_err());
     }
 
+    /// Rows as a release install reports them: the bundled runtime and Zig are required, and the source-only
+    /// Visual Studio and Windows SDK rows say Not needed.
+    fn player_rows() -> Vec<crate::deps::Row> {
+        use crate::deps::{Row, Status};
+        let dep = |key: &str| {
+            crate::deps::DEPS
+                .iter()
+                .find(|d| d.key == key)
+                .unwrap_or_else(|| panic!("no {key} row"))
+        };
+        vec![
+            Row {
+                dep: dep("runtime"),
+                status: Status::Ready {
+                    version: "prebuilt for this release (5 MB)".into(),
+                    path: Some(std::path::PathBuf::from("engine/tools/build/fefw_rt.dll")),
+                },
+                required: true,
+            },
+            Row {
+                dep: dep("zig"),
+                status: Status::FirstBuild {
+                    why: "downloaded on the first build".into(),
+                },
+                required: true,
+            },
+            Row {
+                dep: dep("vs"),
+                status: Status::NotNeeded {
+                    why: "only needed for a source checkout",
+                },
+                required: false,
+            },
+            Row {
+                dep: dep("sdk"),
+                status: Status::NotNeeded {
+                    why: "only needed for a source checkout",
+                },
+                required: false,
+            },
+        ]
+    }
+
+    #[test]
+    fn check_toolchain_in_a_release_install_never_probes_or_reports_the_developer_toolchain() {
+        let rows = player_rows();
+        let mut probed = false;
+        let (text, code) = super::toolchain_report(true, &rows, || {
+            probed = true;
+            (
+                "\ntoolchain: Visual Studio 2022\nfingerprint: developer\n".into(),
+                0,
+            )
+        });
+        assert!(
+            !probed,
+            "--check-toolchain must not probe Visual Studio or the Windows SDK in a player build"
+        );
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains("requirements:"), "{text}");
+        assert!(text.contains("Game runtime"), "{text}");
+        assert!(text.contains("Bundled"), "{text}");
+        assert!(text.contains("player build:"), "{text}");
+        assert!(text.contains("Zig 0.17.0"), "{text}");
+        assert!(!text.contains("Visual Studio"), "{text}");
+        assert!(!text.contains("Windows 10/11 SDK"), "{text}");
+        assert!(!text.contains("fingerprint:"), "{text}");
+        assert!(
+            !text.contains("compiled and linked its test file"),
+            "{text}"
+        );
+        assert!(!text.contains("NASM search:"), "{text}");
+        // A damaged release payload still exits 1 and never falls back to the developer probe.
+        let mut broken = rows.clone();
+        broken[0].status = crate::deps::Status::Incomplete {
+            found: "the bundled runtime".into(),
+            path: None,
+            why: "fefw_rt.lib is missing".into(),
+        };
+        let mut probed = false;
+        let (text, code) = super::toolchain_report(true, &broken, || {
+            probed = true;
+            (String::new(), 99)
+        });
+        assert!(
+            !probed,
+            "--check-toolchain fell back to the developer probe"
+        );
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains("missing: Game runtime"), "{text}");
+        assert!(!text.contains("player build:"), "{text}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn check_toolchain_in_a_source_checkout_runs_the_developer_receipt() {
+        let rows = player_rows();
+        let (text, code) = super::toolchain_report(false, &rows, || {
+            ("\ntoolchain: test receipt\nfingerprint: abc\n".into(), 0)
+        });
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains("NASM search:"), "{text}");
+        assert!(text.contains("Visual Studio C++ tools"), "{text}");
+        assert!(text.contains("Windows 10/11 SDK"), "{text}");
+        assert!(text.contains("toolchain: test receipt"), "{text}");
+        assert!(text.contains("fingerprint: abc"), "{text}");
+        assert!(!text.contains("player build:"), "{text}");
+    }
+
     /// eframe 0.36 paints no `ui` for a minimized or occluded window, so the
     /// signals the watcher threads post have to be drained by the non-drawing
     /// pass `logic` runs. This calls that pass with no window at all: a queued
@@ -3392,97 +3501,145 @@ fn check_toolchain_cli() -> i32 {
     // The registry first: it is what the Requirements page and the pre-build
     // check read, and it names every log the player can act on.
     let rows = crate::deps::check();
-    println!("requirements:");
-    for row in &rows {
-        println!(
-            "  {:<30} {:<11} {:<8} {}",
+    let (text, code) = toolchain_report(
+        crate::player_build::player_mode(),
+        &rows,
+        developer_toolchain_report,
+    );
+    print!("{text}");
+    code
+}
+
+/// The text and exit code of `--check-toolchain`.
+///
+/// A release install is a player build: its dependency rows already skip the source-only tools, and it gets the
+/// player receipt below. `developer` probes Visual Studio, the Windows SDK and the carried LLVM toolchain, prints
+/// their receipt and compiles the probe file. It runs only for a source checkout, so a player command never starts
+/// `vswhere`, `vcvars64.bat` or the compiler probe.
+fn toolchain_report(
+    player: bool,
+    rows: &[crate::deps::Row],
+    developer: impl FnOnce() -> (String, i32),
+) -> (String, i32) {
+    let mut out = String::from("requirements:\n");
+    for row in rows {
+        // A player build does not report the source-only tools (Visual Studio, the Windows SDK, LLVM, CMake,
+        // Ninja and NASM) at all: they are not part of its requirements and nothing probed them.
+        if player && row.dep.need == crate::deps::Need::SourceOnly {
+            continue;
+        }
+        out.push_str(&format!(
+            "  {:<30} {:<11} {:<8} {}\n",
             row.dep.name,
             row.status.label(),
             if row.required { "required" } else { "optional" },
             row.status.detail()
-        );
+        ));
     }
     // #147: a "not found" row without the lookup is not actionable. Print the
     // exact names and directories NASM detection tried, including the common
-    // installer paths that are not on PATH. The native Linux build does not use
-    // NASM or the Windows toolchain, so neither report belongs there.
-    if cfg!(windows) {
-        println!("\n{}", crate::deps::nasm_search_report());
+    // installer paths that are not on PATH. Neither the native Linux build nor a
+    // player build from a release uses NASM, so neither report belongs there.
+    if cfg!(windows) && !player {
+        out.push('\n');
+        out.push_str(&crate::deps::nasm_search_report());
+        out.push('\n');
     }
-    let blocking = crate::deps::blocking(&rows);
+    let blocking = crate::deps::blocking(rows);
     for row in &blocking {
         let install = match row.dep.install {
             Some(i) => i.line().to_string(),
             None => row.dep.note.to_string(),
         };
-        println!(
-            "
-missing: {} (needs {})
-  detection: {}
-  install: {install}",
+        out.push_str(&format!(
+            "\nmissing: {} (needs {})\n  detection: {}\n  install: {install}\n",
             row.dep.name,
             row.dep.min.unwrap_or("any version"),
             row.status.detail()
-        );
-    }
-    let tc = crate::toolchain::probe();
-    for (name, value) in crate::toolchain::stale_env() {
-        println!("ignoring the inherited {name}={value}");
+        ));
     }
     if !blocking.is_empty() {
-        return 1;
+        return (out, 1);
+    }
+    if player {
+        out.push_str(&player_build_receipt(rows));
+        return (out, 0);
     }
     if !cfg!(windows) {
-        // The Windows probe below looks for vswhere, the Windows SDK and clang-cl. On Linux the native build uses
+        // The developer probe below looks for vswhere, the Windows SDK and clang-cl. On Linux the native build uses
         // the system clang/CMake/Ninja, so a ready native toolchain is a success, not a list of missing Windows parts.
-        return if crate::platform::build_supported() {
-            println!("\nnative Linux toolchain: clang, CMake, Ninja, Python and bash are present; Build the game uses them");
-            0
-        } else {
-            println!(
-                "\nproblem: the native Linux build tools are not all present. {} Then run this check again.",
-                crate::deps::LINUX_TOOLS_HINT
+        if crate::platform::build_supported() {
+            out.push_str(
+                "\nnative Linux toolchain: clang, CMake, Ninja, Python and bash are present; Build the game uses them\n",
             );
-            1
-        };
-    } else if !tc.problems.is_empty() {
-        for p in &tc.problems {
-            println!(
-                "
-problem: {p}"
-            );
+            return (out, 0);
         }
-        return 1;
+        out.push_str(&format!(
+            "\nproblem: the native Linux build tools are not all present. {} Then run this check again.\n",
+            crate::deps::LINUX_TOOLS_HINT
+        ));
+        return (out, 1);
+    }
+    let (text, code) = developer();
+    out.push_str(&text);
+    (out, code)
+}
+
+/// The receipt for a player build: the release carries the game runtime and the managed Zig compiles the lifted
+/// game code. It names no Visual Studio, Windows SDK or other source-checkout tool.
+fn player_build_receipt(rows: &[crate::deps::Row]) -> String {
+    let mut out = format!(
+        "\nplayer build: the release carries the prebuilt game runtime and builds the game with Zig {}; it uses no developer toolchain\n",
+        crate::player_build::ZIG_VERSION
+    );
+    if let Some(zig) = crate::deps::row(rows, "zig") {
+        if matches!(zig.status, crate::deps::Status::FirstBuild { .. }) {
+            out.push_str(&format!(
+                "Zig {} is downloaded and checked automatically before the first build\n",
+                crate::player_build::ZIG_VERSION
+            ));
+        }
+    }
+    out
+}
+
+/// The developer toolchain half of `--check-toolchain`: probe Visual Studio, the Windows SDK and the carried
+/// LLVM/CMake/Ninja toolchain, compile and link one test file with it, and print the receipt.
+fn developer_toolchain_report() -> (String, i32) {
+    let mut out = String::new();
+    let tc = crate::toolchain::probe();
+    for (name, value) in crate::toolchain::stale_env() {
+        out.push_str(&format!("ignoring the inherited {name}={value}\n"));
+    }
+    if !tc.problems.is_empty() {
+        for p in &tc.problems {
+            out.push_str(&format!("\nproblem: {p}\n"));
+        }
+        return (out, 1);
     }
     let resolved = match crate::toolchain::init() {
         Ok(r) => r,
         Err(e) => {
-            println!(
-                "
-problem: {e}"
-            );
-            return 1;
+            out.push_str(&format!("\nproblem: {e}\n"));
+            return (out, 1);
         }
     };
-    println!(
-        "
-toolchain: {}",
-        resolved.toolchain.summary()
-    );
-    println!("fingerprint: {}", resolved.toolchain.fingerprint());
+    out.push_str(&format!("\ntoolchain: {}\n", resolved.toolchain.summary()));
+    out.push_str(&format!(
+        "fingerprint: {}\n",
+        resolved.toolchain.fingerprint()
+    ));
     let dir = std::env::temp_dir().join("emblemweave-toolchain-probe");
     match crate::toolchain::probe_build(&resolved.compiler, &resolved.env, &dir) {
         Ok(()) => {
-            println!("
-the toolchain compiled and linked its test file with its own headers, libraries and SDK; the build can start");
-            0
+            out.push_str(
+                "\nthe toolchain compiled and linked its test file with its own headers, libraries and SDK; the build can start\n",
+            );
+            (out, 0)
         }
         Err(e) => {
-            println!(
-                "
-problem: {e}"
-            );
-            2
+            out.push_str(&format!("\nproblem: {e}\n"));
+            (out, 2)
         }
     }
 }
