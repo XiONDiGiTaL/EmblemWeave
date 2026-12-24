@@ -11,6 +11,8 @@
 # Linker optimizations - use MSVC link.exe (lld-link not available)
 # linker = "lld-link"
 rustflags = [
+    # Release players need no Visual C++ Redistributable (VCRUNTIME140.dll): link the static CRT.
+    "-C", "target-feature=+crt-static",
     "-C", "link-arg=-OPT:REF",
     "-C", "link-arg=-OPT:ICF",
     "-C", "link-arg=-DEBUG:FASTLINK",
