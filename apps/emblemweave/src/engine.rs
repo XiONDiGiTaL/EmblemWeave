@@ -16290,6 +16290,9 @@ exit /b 0
     fn stale_paths_from_a_moved_install_are_repaired_before_play() {
         let d = tempfile::tempdir().unwrap();
         let install = d.path().join("X").join("EmblemWeave");
+        // The old install folder does not exist on this machine, so every path
+        // below is stale. A fixed drive path can be a real install on the host.
+        let stale = d.path().join("old-install");
         let root = install.join("engine").join("fefw-recomp");
         let run = install.join("data").join("play");
         let exefs = root.join("game").join("dump").join("exefs");
@@ -16325,10 +16328,16 @@ exit /b 0
         std::fs::write(
             run.join("fefw.ini"),
             format!(
-                "[log]\npath = fefw.log\n[fs]\nexefs = X:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = {}\nromfs_overlay = X:/EmblemWeave/engine/fefw-recomp/work/romfs-overlay\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = X:/EmblemWeave/data/work/shaders/spirv\nbc7_cache = X:/EmblemWeave/data/work/bc7_cache\n[upscale]\nsharpness = 0.8\nfsr_dll = X:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\nmode = fsr1\n[media]\nffmpeg_dir = X:/EmblemWeave/upscalers/ffmpeg\n[fefw]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
+                "[log]\npath = fefw.log\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = {}\nbc7_cache = {}\n[upscale]\nsharpness = 0.8\nfsr_dll = {}\nmode = fsr1\n[media]\nffmpeg_dir = {}\n[fefw]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
+                fwd(&stale.join("engine/fefw-recomp/game/dump/exefs")),
                 fwd(&romfs),
+                fwd(&stale.join("engine/fefw-recomp/work/romfs-overlay")),
                 fwd(&saved),
-                fwd(&mods)
+                fwd(&mods),
+                fwd(&stale.join("data/work/shaders/spirv")),
+                fwd(&stale.join("data/work/bc7_cache")),
+                fwd(&stale.join("data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll")),
+                fwd(&stale.join("upscalers/ffmpeg")),
             ),
         )
         .unwrap();
@@ -16350,7 +16359,7 @@ exit /b 0
             text.contains(&format!("bc7_cache = {}", fwd(&bc7_cache))),
             "{text}"
         );
-        assert!(!text.contains("X:/EmblemWeave"), "{text}");
+        assert!(!text.contains(&fwd(&stale)), "{text}");
         assert!(
             !text.contains("fsr_dll"),
             "a missing DLL path is removed: {text}"
@@ -16377,6 +16386,7 @@ exit /b 0
     #[test]
     fn valid_custom_paths_are_preserved_while_stale_paths_are_repaired() {
         let d = tempfile::tempdir().unwrap();
+        let stale = d.path().join("old-install");
         let install = d.path().join("X").join("EmblemWeave");
         let root = install.join("engine").join("fefw-recomp");
         let run = install.join("data").join("play");
@@ -16435,12 +16445,13 @@ exit /b 0
         std::fs::write(
             run.join("fefw.ini"),
             format!(
-                "[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n[aoc]\ndir = {}\nexclude = 0100000000001001\n[nvn]\nshader_cache = {}\nbc7_cache = X:/EmblemWeave/data/work/bc7_cache\n[upscale]\nfsr_dll = {}\ndlss_dll = {}\nxess_dll = {}\n[media]\nffmpeg_dir = {}\n",
+                "[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n[aoc]\ndir = {}\nexclude = 0100000000001001\n[nvn]\nshader_cache = {}\nbc7_cache = {}\n[upscale]\nfsr_dll = {}\ndlss_dll = {}\nxess_dll = {}\n[media]\nffmpeg_dir = {}\n",
                 fwd(&custom_exefs),
                 fwd(&custom_romfs),
                 fwd(&custom_overlay),
                 fwd(&custom_dlc),
                 fwd(&custom_shaders),
+                fwd(&stale.join("data/work/bc7_cache")),
                 fwd(&custom_fsr),
                 fwd(&custom_dlss),
                 fwd(&custom_xess),
@@ -16467,7 +16478,7 @@ exit /b 0
         ] {
             assert!(text.contains(&expected), "missing {expected}: {text}");
         }
-        assert!(!text.contains("X:/EmblemWeave"), "{text}");
+        assert!(!text.contains(&fwd(&stale)), "{text}");
         // A second launch sees working paths and leaves the file alone.
         assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
         assert_eq!(std::fs::read_to_string(run.join("fefw.ini")).unwrap(), text);
@@ -16476,6 +16487,7 @@ exit /b 0
     #[test]
     fn a_stale_upscaler_path_is_repointed_at_the_current_install() {
         let d = tempfile::tempdir().unwrap();
+        let stale = d.path().join("old-install");
         let root = d.path().join("engine/fefw-recomp");
         let run = d.path().join("data/play");
         let sdk = root.join("upscalers/fsr");
@@ -16484,7 +16496,14 @@ exit /b 0
         let loader = sdk.join("amd_fidelityfx_loader_vk.dll");
         std::fs::write(
             run.join("fefw.ini"),
-            "[upscale]\nmode = fsr3\nfsr_dll = X:/EmblemWeave/data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll\n",
+            format!(
+                "[upscale]\nmode = fsr3\nfsr_dll = {}\n",
+                stale
+                    .join("data/play/upscalers/fsr/amd_fidelityfx_loader_vk.dll")
+                    .display()
+                    .to_string()
+                    .replace('\\', "/")
+            ),
         )
         .unwrap();
         let config = crate::config::Config::default();
@@ -16498,12 +16517,16 @@ exit /b 0
             )),
             "{text}"
         );
-        assert!(!text.contains("X:/EmblemWeave"), "{text}");
+        assert!(
+            !text.contains(&stale.display().to_string().replace('\\', "/")),
+            "{text}"
+        );
     }
 
     #[test]
     fn an_update_repairs_stale_install_paths_in_the_carried_build() {
         let d = tempfile::tempdir().unwrap();
+        let stale = d.path().join("old-install");
         let engine = d.path().join("EmblemWeave/engine/fefw-recomp");
         let play = d.path().join("EmblemWeave/data/play");
         let exefs = engine.join("game/dump/exefs");
@@ -16515,7 +16538,14 @@ exit /b 0
         std::fs::write(&built, b"compiled game").unwrap();
         std::fs::write(
             play.join("fefw.ini"),
-            "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = X:/EmblemWeave/engine/fefw-recomp/game/dump/exefs\nromfs = game.nup\n",
+            format!(
+                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = game.nup\n",
+                stale
+                    .join("engine/fefw-recomp/game/dump/exefs")
+                    .display()
+                    .to_string()
+                    .replace('\\', "/")
+            ),
         )
         .unwrap();
         mark_build_carried_in(&engine, &play, "0.1.48");
@@ -16524,7 +16554,10 @@ exit /b 0
         assert!(text.contains(&format!("exefs = {want}")), "{text}");
         assert!(text.contains("carried_by = 0.1.48"), "{text}");
         assert!(text.contains("built_by = 0.1.42"), "{text}");
-        assert!(!text.contains("X:/EmblemWeave"), "{text}");
+        assert!(
+            !text.contains(&stale.display().to_string().replace('\\', "/")),
+            "{text}"
+        );
     }
 }
 
