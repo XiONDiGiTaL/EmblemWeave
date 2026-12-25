@@ -4770,15 +4770,19 @@ pub(crate) fn shader_report(corpus: &Path, spirv: &Path) -> Result<ShaderReport,
         .filter_map(|l| l.split('\t').next())
         .filter(|h| !h.is_empty())
         .collect();
-    // hash -> status, from the translator's own report.
+    // hash -> (status, spv_bytes), from the translator's own report.
     let results = std::fs::read_to_string(spirv.join("results.tsv")).unwrap_or_default();
-    let mut status: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut status: std::collections::HashMap<&str, (&str, Option<u64>)> =
+        std::collections::HashMap::new();
     for line in results.lines().skip(1) {
         let mut f = line.split('\t');
         if let (Some(h), Some(_group), Some(_stage), Some(_uses), Some(st)) =
             (f.next(), f.next(), f.next(), f.next(), f.next())
         {
-            status.insert(h, st);
+            // After the status the harness writes `ms` then `spv_bytes`. Reports
+            // without those columns keep the header-only cache check.
+            let bytes = f.nth(1).and_then(|b| b.trim().parse::<u64>().ok());
+            status.insert(h, (st, bytes));
         }
     }
     let (mut translated, mut failed, mut missing) = (0usize, 0usize, Vec::new());
@@ -4787,13 +4791,15 @@ pub(crate) fn shader_report(corpus: &Path, spirv: &Path) -> Result<ShaderReport,
         // the file was deleted, truncated, corrupted, or the run that wrote the line
         // was cut short before it. "ok-retry" is a translated block too (attempt 2).
         match status.get(hash) {
-            Some(&st)
+            Some(&(st, bytes))
                 if (st == "ok" || st == "ok-retry")
-                    && valid_spirv(&spirv.join(format!("{hash}.spv"))) =>
+                    && valid_spirv(&spirv.join(format!("{hash}.spv")), bytes) =>
             {
                 translated += 1
             }
-            Some(&st) if st == "ok" || st == "ok-retry" => missing.push((*hash).to_string()),
+            Some(&(st, _)) if st == "ok" || st == "ok-retry" => {
+                missing.push((*hash).to_string())
+            }
             Some(_) => failed += 1,
             None => missing.push((*hash).to_string()),
         }
@@ -4806,13 +4812,17 @@ pub(crate) fn shader_report(corpus: &Path, spirv: &Path) -> Result<ShaderReport,
     })
 }
 
-/// Minimal SPIR-V container check: magic, a supported version, a non-zero id
-/// bound, and a whole number of words. A zero-byte, text or truncated cache file
-/// is then retranslated instead of being treated as a finished shader.
-fn valid_spirv(path: &Path) -> bool {
+/// Container check for a cached shader: magic, a supported version, a non-zero
+/// id bound and a whole number of words, plus a file size that matches the
+/// `spv_bytes` the translator reported. A zero-byte, text or truncated cache
+/// file is then retranslated instead of being treated as a finished shader.
+fn valid_spirv(path: &Path, reported_bytes: Option<u64>) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
+    if reported_bytes.is_some_and(|bytes| meta.len() != bytes) {
+        return false;
+    }
     if meta.len() < 20 || meta.len() % 4 != 0 {
         return false;
     }
@@ -14239,9 +14249,15 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             "code_sha1_16\tstage\n1111111111111111\tvertex\n2222222222222222\tfragment\n3333333333333333\tvertex\n",
         )
         .unwrap();
+        let size = test_spirv().len();
         std::fs::write(
             spirv.join("results.tsv"),
-            "hash\tgroup\tstage\tstages_using\tstatus\n1111111111111111\tg\tvertex\t1\tok\n2222222222222222\tg\tfragment\t1\tfailed\n3333333333333333\tg\tvertex\t1\tok-retry\n",
+            format!(
+                "hash\tgroup\tstage\tstages_using\tstatus\tms\tspv_bytes\n\
+                 1111111111111111\tg\tvertex\t1\tok\t1.0\t{size}\n\
+                 2222222222222222\tg\tfragment\t1\tfailed\t1.0\t0\n\
+                 3333333333333333\tg\tvertex\t1\tok-retry\t1.0\t{size}\n"
+            ),
         )
         .unwrap();
         std::fs::write(spirv.join("1111111111111111.spv"), test_spirv()).unwrap();
@@ -14262,6 +14278,58 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         std::fs::remove_file(spirv.join("1111111111111111.spv")).unwrap();
         let r = super::shader_report(&corpus, &spirv).unwrap();
         assert_eq!(r.missing, vec!["1111111111111111".to_string()]);
+    }
+
+    #[test]
+    fn a_truncated_shader_is_reported_missing_even_with_a_valid_header() {
+        let d = tempfile::tempdir().unwrap();
+        let corpus = d.path().join("corpus");
+        let spirv = d.path().join("spirv");
+        std::fs::create_dir_all(&corpus).unwrap();
+        std::fs::create_dir_all(&spirv).unwrap();
+        let mut full = test_spirv();
+        full.extend_from_slice(&[0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+        std::fs::write(
+            corpus.join("unique.tsv"),
+            "code_sha1_16\tstage\n1111111111111111\tvertex\n",
+        )
+        .unwrap();
+        std::fs::write(
+            spirv.join("results.tsv"),
+            format!(
+                "hash\tgroup\tstage\tstages_using\tstatus\tms\tspv_bytes\n\
+                 1111111111111111\tg\tvertex\t1\tok\t1.0\t{}\n",
+                full.len()
+            ),
+        )
+        .unwrap();
+        let shader = spirv.join("1111111111111111.spv");
+        std::fs::write(&shader, &full).unwrap();
+        let r = super::shader_report(&corpus, &spirv).unwrap();
+        assert_eq!((r.translated, r.missing.len()), (1, 0));
+
+        // A cut that keeps the 20-byte header and the word alignment is still truncated.
+        std::fs::write(&shader, &full[..20]).unwrap();
+        let r = super::shader_report(&corpus, &spirv).unwrap();
+        assert_eq!(r.translated, 0);
+        assert_eq!(r.missing, vec!["1111111111111111".to_string()]);
+
+        // A file longer than the translator reported is not the finished shader either.
+        let mut longer = full.clone();
+        longer.extend_from_slice(&[0; 4]);
+        std::fs::write(&shader, &longer).unwrap();
+        let r = super::shader_report(&corpus, &spirv).unwrap();
+        assert_eq!(r.missing, vec!["1111111111111111".to_string()]);
+
+        // A report without the spv_bytes column keeps the header-only check.
+        std::fs::write(
+            spirv.join("results.tsv"),
+            "hash\tgroup\tstage\tstages_using\tstatus\n1111111111111111\tg\tvertex\t1\tok\n",
+        )
+        .unwrap();
+        std::fs::write(&shader, &full).unwrap();
+        let r = super::shader_report(&corpus, &spirv).unwrap();
+        assert_eq!((r.translated, r.missing.len()), (1, 0));
     }
 
     #[test]
