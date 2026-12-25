@@ -56,7 +56,7 @@ dropped voices in the recorded session. The no-server fallback remains covered s
 | 4 | Runtime base | `nxrt` + `nxrt_gfx` + `nxrt_game_fefw*` compiled with clang-cl; Windows-only diagnostics and XAudio2 included | `nxrt` and `nxrt_game_fefw*` with the POSIX platform layer; Windows-only sources excluded; SDL3 audio sink; `nxrt_linux_link_check` executable | **Verified.** Configure with clang 21.1.8, 6.3 MB `libnxrt.a`, link/start `nxrt_linux_link_check` (ABI 3), and pass 61/61 CTest groups (including the SDL fallback group). | `runtime/CMakeLists.txt`, `runtime/src/platform/posix/`, `runtime/src/services/audio_sdl.cpp`, `runtime/scripts/build_linux.sh` |
 | 5 | Graphics shell | `nxrt_gfx`: SDL3 window/input, Vulkan 1.3, NVN front end, ImGui overlay; DLSS/FFX/XeSS optional; Win32 display helper | SDL3 + Vulkan on Linux; vendor SDK paths off; SDL X11/Wayland surface; POSIX diagnostics | **Native runtime-verified on Arch.** The Vulkan renderer presented gameplay frames during the native Linux session. Cross-vendor driver coverage and broad performance comparisons remain incomplete. | `runtime/cmake/gfx.cmake`, `runtime/cmake/gfx_deps.cmake`, `runtime/src/gfx/` |
 | 6 | Native audio | XAudio2 sink and WASAPI device enumeration | SDL3 audio (PipeWire/PulseAudio/ALSA selected by SDL) behind `AudioSink`; device enumeration through SDL | **Gameplay-verified on Arch.** SDL3 audio played during the native session at 48 kHz with zero dropped voices in the recorded test. Device hotplug, surround output and long-session behavior remain unverified. | `runtime/include/nxrt/audio_sink.h`, `runtime/src/services/audio_sink.cpp`, `audio_sdl.cpp`, `audio_devices_sdl.cpp`, `audio_out.cpp` |
-| 7 | Game executable | `game-build/fefw`: imports six `fefw_*.lib`, compiles `fefw_main.cpp`, compiles `res/fefw.rc`, links with `lld-link` and Win32 link options; copies fonts/DLLs | Portable entry point using POSIX paths/threads; six ELF `.a` libraries; no `.rc`; Linux link options; same `nxrt`/game module | **Native gameplay-verified.** The Linux ELF was launched with the user's game data and reached opening cutscenes, character creator and tutorial battle. Save data was written and read back. This is desktop evidence, not Steam Deck validation. | `game-build/fefw/CMakeLists.txt`, `game-build/fefw/src/fefw_main.cpp`, `game-build/fefw/src/fefw_cpu.h` |
+| 7 | Game executable | `game-build/fefw`: imports six `fefw_*.lib`, compiles `fefw_main.cpp`, compiles `res/fefw.rc`, links with `lld-link` and Win32 link options; copies fonts/DLLs | Portable entry point using POSIX paths/threads; six ELF `.a` libraries; no `.rc`; Linux link options; same `nxrt`/game module | **Native gameplay-verified.** The Linux ELF was launched with the user's game data and reached opening cutscenes, character creator and tutorial battle. Save data was written and read back. Desktop evidence; Steam Deck gameplay is separately confirmed by a player report for the 0.1.47 release (issue #7, 18 December 2026). | `game-build/fefw/CMakeLists.txt`, `game-build/fefw/src/fefw_main.cpp`, `game-build/fefw/src/fefw_cpu.h` |
 | 8 | Shader/assets | .NET shader harness, Ryujinx extraction, `.NET 10`; ASTC transcoder built with ISPC/CMake; ROMFS paths supplied at runtime | The native build finds the bundled `linux-x64` translator, or publishes it with `dotnet publish` from the pinned sources, runs `extract_corpus.py` over the RomFS, writes `work/shaders/programs.bin`, translates missing blocks into `work/shaders/spirv`, and validates emitted modules with `validate_cache.py`; `fefw.ini` names that cache. ASTC/BC7 sources build natively | **Native build verified with the game corpus.** The Linux translator processed the 12,088-block corpus and validated 12,009 emitted SPIR-V modules; 79 unsupported compute blocks were reported. The cache was used by the native game build. Do not infer that every shader path or vendor upscaler has been validated. | `tools/shaders/`, `apps/emblemweave/src/linux.rs`, `runtime/cmake/gfx.cmake` |
 | 9 | Launcher build/orchestration | Rust/egui launcher; Windows uses PowerShell, `vcvars64.bat`, CMake/Ninja/clang-cl and the Windows toolchain | Native Rust launcher; POSIX toolchain checks; `build_game.sh`; no PowerShell, `.bat` or Wine in native mode | **Native workflow verified.** The Linux launcher has built and run the game through the native build path. Toolchain availability is checked before build; packaged installations and source checkouts have different build capabilities. The Proton path remains separate. | `apps/emblemweave/src/engine.rs`, `platform.rs`, `linux.rs`, `pages/` |
 | 10 | Packaging/CI | Windows zip, PowerShell release scripts, Windows engine CI with stub `.lib` link check | `tar.gz` launcher package; native runtime CI; native recompiler/ABI CI; native game link/start CI | Linux CI builds launcher/platform/runtime, the guest ABI smoke test, and a native `fefw` with stub module tables and `--list-gpus`; the stub is not a playable game. | `.github/workflows/linux.yml`, `tools/package_linux.py`, `recomp/tests/native_guest_abi.cpp` |
@@ -150,11 +150,12 @@ work is validation breadth, not the initial port:
    session. Loader and synthetic-host harness checks alone are insufficient.
 3. **Audio and long sessions.** Measure device hotplug, surround output, A/V
    synchronization, memory growth and frame pacing through long play sessions.
-4. **Steam Deck.** Validate Gaming Mode launch, Steam Input, Gamescope, touch,
-   suspend/resume, display scaling and power behavior on physical Deck hardware.
-5. **Windows/Proton parity.** Keep native Linux and Windows-engine compatibility
+4. **Windows/Proton parity.** Keep native Linux and Windows-engine compatibility
    tests separate. A successful native Linux run does not establish Proton
    compatibility, and a Proton run does not establish native Linux behavior.
+
+Steam Deck gameplay is confirmed by a player report for the 0.1.47 Linux release
+(issue #7, 18 December 2026); it is not part of the remaining gates above.
 
 ## 6. Current reproducible commands
 
@@ -216,8 +217,9 @@ user's dump; see [Linux status](LINUX_PORT_STATUS.md) and
 * Tests: 59/59 CTest entries passed, including the portable platform self-test,
   runtime E2E, EH, loader, IPC, services and game-core `fefw_sort`.
 * Historical build snapshot: GCC and MSVC regression were not tested in that WSL2 pass. A separate Arch Linux
-  desktop session verified native game presentation and gameplay, but does not establish Steam Deck support or
-  cross-vendor coverage. The 12,088-block corpus produced 12,009 validated SPIR-V modules and reported 79 unsupported
+  desktop session verified native game presentation and gameplay. Steam Deck gameplay is confirmed by a player
+  report for the 0.1.47 release (issue #7, 18 December 2026); cross-vendor coverage remains open. The 12,088-block
+  corpus produced 12,009 validated SPIR-V modules and reported 79 unsupported
   compute blocks; the stand-in Maxwell corpus is a separate harness check, not proof of retail shader parity.
 * Windows-only diagnostics and media remain excluded by design; they are listed
   in `runtime/CMakeLists.txt` and `docs/LINUX.md`. They are not silently stubbed

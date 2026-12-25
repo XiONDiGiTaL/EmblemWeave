@@ -1,7 +1,9 @@
 # Linux compatibility and validation status
 
-**Last reviewed:** 2026-12-23  
-**Release status:** Linux packages are available, but native Linux support remains experimental.  
+**Last reviewed:** 2026-12-25
+
+**Release status:** Linux packages are available, but native Linux support remains experimental.
+
 **Windows status:** Windows remains the primary production target.
 
 This page summarizes verified support. It is not a development diary. Build success, automated tests, desktop runtime checks, and handheld validation are separate evidence levels.
@@ -18,7 +20,7 @@ This page summarizes verified support. It is not a development diary. Build succ
 | Video | Native Linux system-libdav1d path | Opening-movie playback has been tested. A/V lip-sync and long-session drift are not established. |
 | Native Linux code mods | ELF `.so` loading and loader-level integration tests implemented | Windows `.dll` code mods cannot be loaded by the native Linux runtime. Third-party ported mods have not yet been verified in a real gameplay session. |
 | RomFS mods and data patches | Supported through the native game-data path | Compatibility still depends on the individual mod and game version. |
-| SteamOS / handheld launcher mode | Detection and controller-first UI implemented | Steam Deck hardware, touch controls and Steam Game Mode have not been independently validated. |
+| SteamOS / handheld launcher mode | Detection and controller-first UI implemented; Steam Deck gameplay confirmed | apenguin44 reported the 0.1.47 Linux release working on Steam Deck (issue #7, 18 December 2026), with occasional pixelated textures, mouths and facial features. Touch controls, suspend/resume and battery performance have no separate measurements. |
 | Linux packaging | Stable 0.1.47 archive and 0.1.48-beta.1 AppImage/tarball published | 0.1.48-beta.2 is in development on `main` with the Issue #177 fixes (dav1d linkage, bundled `libdav1d.so.7`, write-watch and page-protection corrections); 0.1.48-beta.1 predates them. 0.1.47 remains the latest stable release. |
 
 ## Evidence levels
@@ -37,7 +39,7 @@ The compatibility path launches the existing Windows engine under Proton, `umu-r
 
 ## Current limitations
 
-- Steam Deck and other handheld hardware have not been independently validated.
+- Steam Deck gameplay is confirmed by a player report for the 0.1.47 Linux release (issue #7, 18 December 2026), with occasional pixelated textures, mouths and facial features noted. Other handheld hardware has no separate report.
 - Native Linux code mods require ELF `.so` builds. Windows-only DLL mods remain unsupported on the native runtime.
 - Trinity's source-ported Linux mods pass loader/harness checks, but a real gameplay session with a third-party Linux mod remains unverified.
 - Vulkan behavior across NVIDIA, Intel and additional AMD drivers needs broader testing.

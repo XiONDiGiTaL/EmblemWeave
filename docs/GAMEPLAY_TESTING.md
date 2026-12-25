@@ -151,6 +151,6 @@ changed. Do not describe a run as stable from a boot-only or 15-minute session.
 ## Not performed here
 
 A real game dump and selected gameplay sessions have been used for Windows and native Linux validation. The full scenario
-matrix above has not been completed end-to-end on every platform. Physical Steam Deck/handheld validation and a separate
-1.1.1 compatibility run remain outstanding. The scenarios above are the procedure for repeatable testing; parser and unit
-tests do not replace them.
+matrix above has not been completed end-to-end on every platform. Steam Deck gameplay is confirmed by a player report for
+the 0.1.47 Linux release (issue #7, 18 December 2026); a separate 1.1.1 compatibility run remains outstanding. The
+scenarios above are the procedure for repeatable testing; parser and unit tests do not replace them.

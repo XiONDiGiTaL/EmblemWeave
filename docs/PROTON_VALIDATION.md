@@ -28,7 +28,7 @@ no recorded run, so no page, note or release text may say it works.
 | Windows launcher under **Proton** | **BLOCKED** | no Proton and no `umu-run` installed, and no Windows launcher binary to run |
 | Windows engine build and launch | **BLOCKED here** | no Windows host on the validation machine. Windows gameplay itself was verified on a Windows test system on 2026-12-09/10; see [evidence/0.1.47/RELEASE_VERIFICATION.md](evidence/0.1.47/RELEASE_VERIFICATION.md) |
 | Controller input on Linux | **NOT RUN** | no controller test has been recorded |
-| Steam Deck Game Mode | **NOT RUN** | the harness needs a terminal and a desktop session |
+| Steam Deck Game Mode | **NOT RUN** (this Proton harness) | the harness needs a terminal and a desktop session; native Linux gameplay on Steam Deck is confirmed by a player report for 0.1.47 (issue #7, 18 December 2026) |
 
 What the code does provide, and what a future run has to prove:
 
@@ -132,9 +132,10 @@ unless a frame reached the compositor.
 ## What a pass does not prove
 
 A pass covers Play, presentation and one save. It says nothing about audio,
-controller input, frame pacing over a long session, or **Steam Deck Game
-Mode**: the harness needs a terminal and a desktop session, and Deck support
-remains unclaimed and untested.
+controller input or frame pacing over a long session. This Proton harness also
+has no **Steam Deck Game Mode** run because it needs a terminal and a desktop
+session; native Linux gameplay on Steam Deck is a separate path and is confirmed
+by a player report for 0.1.47 (issue #7, 18 December 2026).
 
 ## Before you attach it
 

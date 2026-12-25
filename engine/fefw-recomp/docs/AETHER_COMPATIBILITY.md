@@ -55,7 +55,8 @@ core count: one background worker, a 2,500-entry prewarm queue limit, a 512 MiB 
 unified memory budgeting.
 
 Expected target families include Steam Deck, ROG Ally, Lenovo Legion Go, and other Windows or Linux handheld PCs.
-Handheld devices remain unvalidated. On Linux handhelds, battery capacity is
+The Handheld tier and battery reporting have not been measured on handheld hardware; Steam Deck gameplay itself is
+confirmed by a player report for the 0.1.47 release (issue #7, 18 December 2026). On Linux handhelds, battery capacity is
 read from `/sys/class/power_supply/BAT0` through `BAT3` when those files exist. On Windows,
 `GetSystemPowerStatus` reports AC or battery state when supported. Missing battery or thermal information is
 normal and never blocks AETHER. No thermal sensor or fan control API is accessed.
@@ -111,7 +112,7 @@ performance comparison has been made.
 
 - Native Windows build and test run, including Win32 memory and power queries.
 - Integrated GPU and shared-memory systems.
-- Handheld devices on Windows and Linux.
+- Handheld tier behavior on Windows and Linux handheld hardware.
 - Low-memory and 4-core systems.
 - NVIDIA and Intel Vulkan drivers.
 - Gameplay beyond the single Linux Chapter 2 idle-scene benchmark, including Windows gameplay, render

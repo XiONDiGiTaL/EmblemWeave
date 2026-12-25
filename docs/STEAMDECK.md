@@ -1,6 +1,6 @@
 # Steam Deck, SteamOS and Linux handhelds
 
-**Status: handheld support is implemented and tested on Arch Linux desktop with simulated SteamOS inputs. No physical Steam Deck or SteamOS installation was available, so nothing here is Deck-validated or certified.**
+**Status: handheld support is implemented and tested on Arch Linux desktop with simulated SteamOS inputs. Steam Deck gameplay is confirmed by a player report for the 0.1.47 Linux release ([issue #7](https://github.com/XiONDiGiTaL/EmblemWeave/issues/7), apenguin44, 18 December 2026).**
 
 EmblemWeave has a native Linux launcher and a native Linux release archive. It can run as an ordinary
 user-space application on a Steam Deck or another Linux handheld without disabling SteamOS read-only
@@ -208,7 +208,11 @@ game and game mods cannot run launcher code.
 
 ## What is verified, and what is not
 
-Verified on the Arch Linux development machine (desktop, Wayland/KDE, no Steam Deck hardware):
+Steam Deck gameplay is confirmed by a player report: apenguin44 reported on 18 December 2026 that
+the 0.1.47 Linux release works on Steam Deck ([issue #7](https://github.com/XiONDiGiTaL/EmblemWeave/issues/7)).
+The report notes one minor issue: pixelated textures, mouths and facial features sometimes appear.
+
+Verified on the Arch Linux development machine (desktop, Wayland/KDE):
 
 - Device/session detection unit tests, including synthetic SteamOS, Steam Deck LCD/OLED, Gaming Mode,
   desktop, other handhelds, read-only root and missing-signal cases.
@@ -222,15 +226,14 @@ Verified on the Arch Linux development machine (desktop, Wayland/KDE, no Steam D
 Simulated or statically analyzed only: SteamOS environment detection, Gaming Mode detection,
 read-only root behaviour and the Steam Deck panel refresh assumptions use synthetic inputs and
 documented platform facts; Steam shortcut tests write temporary files rather than a real Steam
-library. **Unverified without hardware:** actual SteamOS/Gaming Mode launch, Steam Input behaviour,
-Gamescope nested/desktop presentation on a Deck, suspend/resume, touchscreen input, real controller
-hotplug, and battery/runtime measurements on Steam Deck hardware. Treat handheld support as
-prepared and tested on desktop Arch, not Deck-certified.
+library. The Steam Deck report covers gameplay with the 0.1.47 Linux release; it does not measure
+Steam Input behaviour, Gamescope presentation, suspend/resume, touchscreen input, controller
+hotplug or battery runtime.
 
 ## Legacy route: running the Windows engine through Proton
 
 The Windows engine can still be run under Proton when using a tree built on a Windows PC. That route
-is not needed for the native Linux archive and remains unverified on Deck hardware:
+is not needed for the native Linux archive and has no recorded Steam Deck run:
 
 1. Build on a Windows PC, then copy the launcher folder, the built `engine\` and the
    `%APPDATA%\EmblemWeave\play` and `save` folders into a folder on the Deck.

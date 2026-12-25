@@ -181,8 +181,10 @@ builds a real audio driver; the runtime-only configuration disables SDL video so
 | Audio device | yes (XAudio2) | SDL3 sink; no-server fallback tested, real playback not run |
 | Guest execution | yes | six modules link into `fefw`; headless boot stops at the missing RomFS |
 
-"Compiles" is not "works": a subsystem is called working here only after it has run. The Steam Deck itself has not run
-this build; WSL2 proves compilation and the platform contract, not RADV, PipeWire, Game Mode or Steam Input.
+"Compiles" is not "works": a subsystem is called working here only after it has run. Steam Deck gameplay is
+confirmed by a player report for the 0.1.47 Linux release (apenguin44, issue #7, 18 December 2026), with occasional
+pixelated textures, mouths and facial features noted. The table above records the earlier WSL2 build pass, not a
+per-feature Steam Deck matrix.
 
 ## Roadmap
 
@@ -194,8 +196,10 @@ this build; WSL2 proves compilation and the platform contract, not RADV, PipeWir
    implemented and fallback-tested. Remaining: a real PipeWire/PulseAudio/ALSA playback run on desktop and Deck.
 4. **Launcher**: native build mode is implemented and type-checked; the GUI run with a dump and a real desktop session
    is still needed. Data folder is already `$XDG_CONFIG_HOME/EmblemWeave`.
-5. **SteamOS/Deck**: Game Mode launch, controller-only navigation, 1280x800 and 1920x1080 scaling, performance
-   defaults, and a Deck smoke test on hardware.
+5. **SteamOS/Deck**: Steam Deck gameplay is confirmed by a player report for the 0.1.47 release (issue #7,
+   18 December 2026); the report notes occasional pixelated textures, mouths and facial features. Game Mode launch,
+   controller-only navigation, 1280x800 and 1920x1080 scaling and performance defaults have no separate per-feature
+   measurements.
 6. **Packaging**: `.desktop` file, icon, a self-contained directory or AppImage built in the Steam Runtime, and a
    Steam shortcut manifest.
 

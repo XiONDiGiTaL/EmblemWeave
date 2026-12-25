@@ -58,8 +58,8 @@ needed; `EmblemWeave --provision-status` and `logs/dependencies.log` show the st
 
 The .NET 10 SDK is **not** needed for normal packaged use: release packages carry the shader translator published
 with its own runtime. The native Linux build uses the Linux ELF translator from `tools/shaders/prebuilt/<platform>/`
-or publishes it from source when needed. A Steam Deck can use the native Linux package, but physical Deck hardware
-and Gaming Mode remain unvalidated; the Windows-through-Proton route is optional compatibility mode, not a
-requirement. See [Steam Deck guidance](STEAMDECK.md).
+or publishes it from source when needed. A Steam Deck can use the native Linux package; Steam Deck gameplay is
+confirmed by a player report for the 0.1.47 Linux release (issue #7, 18 December 2026). The Windows-through-Proton
+route is optional compatibility mode, not a requirement. See [Steam Deck guidance](STEAMDECK.md).
 
 To build the launcher from source you also need the tools listed in [Building from source](BUILDING.md#building-from-source).

@@ -104,9 +104,10 @@ The current evidence and limitations are maintained in
 
 ## Known limitations
 
-- Steam Deck hardware, SteamOS Gaming Mode and physical handheld controls have
-  not been independently validated. Desktop Arch testing and synthetic
-  SteamOS detection tests are not Deck validation.
+- Steam Deck gameplay is confirmed by a player report for the 0.1.47 Linux
+  release (issue #7, 18 December 2026); the report notes occasional pixelated
+  textures, mouths and facial features. Other handheld hardware, touch,
+  suspend/resume and battery runtime have no separate measurements.
 - Windows `.dll` code mods are not loadable by the native Linux runtime.
   Linux code mods need an ELF `.so` build.
 - Third-party Linux code-mod gameplay remains unverified.
@@ -128,10 +129,10 @@ launcher, native game build, toolchain and validation commands. The
 ## SteamOS and handheld use
 
 The launcher can detect SteamOS, Gaming Mode and handheld-like environments
-and offers a controller-first layout. This is preparation support, not a claim
-that the game has been validated on Steam Deck hardware. Follow
+and offers a controller-first layout. Steam Deck gameplay is confirmed by a
+player report for the 0.1.47 Linux release (issue #7, 18 December 2026). Follow
 [Steam Deck guidance](STEAMDECK.md) for the current behavior, setup notes and
-known limitations.
+reported limits.
 
 ## Repeatable validation
 

@@ -17,7 +17,7 @@ separate from native Linux execution.
 | Code mods | Windows PE/DLL payloads | Linux ELF `.so` payloads | Windows PE/DLL payloads |
 | Process memory | Win32 process APIs | `/proc/<pid>/mem` and `/proc/<pid>/maps` | Linux process access to the Wine game process |
 | Data roots | Portable/RecompLauncher or Windows profile paths | Portable/RecompLauncher or XDG paths | Separate compatibility prefix and data root |
-| Validation boundary | Windows build and gameplay evidence is recorded by release | Native desktop gameplay has been exercised on Arch Linux | Proton/Wine gameplay remains separately unverified |
+| Validation boundary | Windows build and gameplay evidence is recorded by release | Native desktop gameplay has been exercised on Arch Linux; Steam Deck gameplay is confirmed by a player report for 0.1.47 | Proton/Wine gameplay remains separately unverified |
 
 Linux process-memory access is subject to the host kernel's ptrace access policy
 and the permissions of the target process. The launcher does not silently
@@ -45,8 +45,9 @@ The native Linux path is not a launcher-only port:
 The native desktop gameplay evidence covers the opening cutscenes, character
 creator and tutorial battle on Arch Linux. This does not establish support for
 every distribution, GPU driver, game build, mod or long-session workload.
-Third-party Linux code-mod gameplay and physical Steam Deck validation remain
-open.
+Third-party Linux code-mod gameplay remains unverified. Steam Deck gameplay is
+confirmed by a player report for the 0.1.47 Linux release (issue #7, 18 December
+2026).
 
 ## Build dependencies
 
@@ -77,8 +78,8 @@ results separate from the native Linux path. See
 - [Linux installation and usage](LINUX.md) covers release packages and user
   setup.
 - [Linux build guide](LINUX_BUILD.md) covers native developer builds.
-- [Steam Deck guidance](STEAMDECK.md) documents the handheld UI and the
-  hardware validation that remains outstanding.
+- [Steam Deck guidance](STEAMDECK.md) documents the handheld UI, Steam Deck
+  usage and reported limits.
 - [Gameplay testing](GAMEPLAY_TESTING.md) separates build success, boot checks
   and interactive gameplay.
 
