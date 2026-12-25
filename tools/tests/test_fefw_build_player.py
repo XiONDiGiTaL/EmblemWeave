@@ -98,7 +98,7 @@ class PlayerBuildCheckTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_check(self) -> tuple[int, dict, str]:
+    def run_check(self, cpu: str = "fma") -> tuple[int, dict, str]:
         result = subprocess.run(
             [
                 sys.executable,
@@ -117,7 +117,7 @@ class PlayerBuildCheckTests(unittest.TestCase):
                 "--zig",
                 str(self.base / "zig.exe"),
                 "--cpu",
-                "fma",
+                cpu,
             ],
             capture_output=True,
             text=True,
@@ -153,6 +153,36 @@ class PlayerBuildCheckTests(unittest.TestCase):
     def test_a_changed_hook_site_file_is_still_stale(self):
         self.sites.write_bytes(b"# hook sites\n0x7100000000 changed\n")
         code, report, _ = self.run_check()
+        self.assertEqual(code, 3, report)
+        self.assertFalse(report["current"], report)
+
+    def test_a_missing_or_corrupt_build_record_or_output_is_not_reused(self):
+        self.done.write_text("{not json", encoding="utf-8")
+        code, report, _ = self.run_check()
+        self.assertEqual(code, 3, report)
+        self.assertFalse(report["current"], report)
+        self.done.unlink()
+        code, report, _ = self.run_check()
+        self.assertEqual(code, 3, report)
+        self.assertFalse(report["current"], report)
+
+    def test_missing_cached_output_is_rebuilt(self):
+        self.out.unlink()
+        code, report, _ = self.run_check()
+        self.assertEqual(code, 3, report)
+        self.assertFalse(report["current"], report)
+        self.assertIn("not built yet", report["reason"])
+
+    def test_changed_runtime_or_cpu_configuration_is_not_reused(self):
+        (self.sdk / "fefw_fma.c").write_bytes(b"changed sdk source\n")
+        code, report, _ = self.run_check()
+        self.assertEqual(code, 3, report)
+        self.assertFalse(report["current"], report)
+        (self.sdk / "fefw_fma.c").write_bytes(b"sdk source fefw_fma.c\n")
+        code, report, _ = self.run_check()
+        self.assertEqual(code, 0, report)
+        self.assertTrue(report["current"], report)
+        code, report, _ = self.run_check("compat")
         self.assertEqual(code, 3, report)
         self.assertFalse(report["current"], report)
 

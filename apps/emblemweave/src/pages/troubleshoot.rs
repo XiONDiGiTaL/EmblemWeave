@@ -418,18 +418,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.notify(text, if deps::blocking(&rows).is_empty() { Tone::Ok } else { Tone::Warn });
                 ui.ctx().request_repaint();
             }
-            let fetching = crate::portable::fetch_in_progress();
             let can_repair = app.game.exefs.is_some()
                 && (app.game.romfs.is_some() || app.game.nup.is_some())
-                && app.running(JobKind::Engine).is_none()
-                && !fetching;
+                && app.running(JobKind::Engine).is_none();
             if widgets::button(ui, &p, "Repair the game build", can_repair)
                 .on_hover_text(crate::i18n::tr("Clears the compiled game folder and builds it again from your dump. Saves, mods and game files are not touched."))
-                .on_disabled_hover_text(if fetching {
-                    crate::i18n::tr("Wait for the automatic build-tool download to finish, then repair the build.")
-                } else {
-                    crate::i18n::tr("Choose the game folder on Game Setup and wait for any running build first.")
-                })
+                .on_disabled_hover_text(crate::i18n::tr("Choose the game folder on Game Setup and wait for any running build first."))
                 .clicked()
             {
                 match crate::engine::clean_runtime_build() {

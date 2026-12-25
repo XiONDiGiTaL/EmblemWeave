@@ -1021,14 +1021,6 @@ impl App {
             );
             return;
         }
-        // The build reads the toolchain and its cache; a build started while the first-run fetch or a
-        // repair is still writing them would race the files. Say so before spawning a job.
-        if kind == JobKind::Engine {
-            if let Some(note) = crate::portable::build_guard_note() {
-                self.notify(note, Tone::Warn);
-                return;
-            }
-        }
         #[cfg(target_os = "linux")]
         if kind == JobKind::Detect {
             if self.detecting_paths.is_some() {
@@ -2913,13 +2905,10 @@ impl App {
             && self.running(JobKind::Detect).is_none()
             && self.game.exefs.is_some()
         {
-            // `--build-engine` waits for an active toolchain download instead of dropping the request.
-            if crate::portable::build_guard_note().is_none() {
-                self.build_on_start = false;
-                self.start(JobKind::Engine);
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(250));
-            }
+            // The build job waits for an active automatic tool download on its own thread, so
+            // `--build-engine` starts immediately instead of polling or dropping the request.
+            self.build_on_start = false;
+            self.start(JobKind::Engine);
         }
         if self.running(JobKind::Engine).is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));

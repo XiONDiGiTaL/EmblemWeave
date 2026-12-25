@@ -3555,13 +3555,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .size(12.5)
                         .color(p.warn),
                 );
-                let fetching = crate::portable::fetch_in_progress();
-                if widgets::button(ui, &p, "Build the game now", !app.busy() && !fetching)
-                    .on_disabled_hover_text(if fetching {
-                        crate::i18n::tr("Wait for the automatic build-tool download to finish, then build the game.")
-                    } else {
-                        crate::i18n::tr("Wait for the current job to finish")
-                    })
+                if widgets::button(ui, &p, "Build the game now", !app.busy())
+                    .on_disabled_hover_text(crate::i18n::tr("Wait for the current job to finish"))
                     .clicked()
                 {
                     app.start(crate::jobs::JobKind::Engine);

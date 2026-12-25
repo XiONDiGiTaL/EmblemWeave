@@ -4486,15 +4486,9 @@ pub(crate) fn romfs_folder_for_play(
     Ok(Some(dest))
 }
 
-#[cfg(not(target_os = "linux"))]
-fn shader_source_id(romfs: &Path) -> String {
-    romfs.display().to_string()
-}
-
 /// The content changing can leave a file's path, length and modification time
 /// unchanged, so those fields alone are not a cache key. A `.nup` and `.nx`
 /// carry verified content digests; other files are hashed in full.
-#[cfg(target_os = "linux")]
 fn shader_file_content_id(path: &Path) -> String {
     fn digest(kind: &str, bytes: &[u8; 32]) -> String {
         format!("{kind}:{}", crate::dlc::hex_bytes(bytes))
@@ -4515,23 +4509,110 @@ fn shader_file_content_id(path: &Path) -> String {
     }
 }
 
-/// All packages share the shader staging folder. Keep the source file in
-/// the cache key so switching games or replacing a package invalidates it.
-#[cfg(target_os = "linux")]
+fn shader_mtime_nanos(meta: &std::fs::Metadata) -> u128 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |t| t.as_nanos())
+}
+
+fn collect_shader_romfs_sources(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, u64, u128)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            collect_shader_romfs_sources(root, &path, out);
+            continue;
+        }
+        if !meta.is_file() {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let low = rel.to_ascii_lowercase();
+        let low_nz = low.strip_suffix(".zst").unwrap_or(&low);
+        let ktgl = low.starts_with("motor_asset_re/");
+        // The same files the shader extractor reads: KTGL data files and BNSH archives (optionally zstd).
+        let wanted = (ktgl && (low.ends_with(".fdata") || low.ends_with(".file")))
+            || [".bfsha", ".ptcl", ".arc", ".sarc", ".bnsh"]
+                .iter()
+                .any(|ext| low_nz.ends_with(ext));
+        if wanted {
+            out.push((rel, meta.len(), shader_mtime_nanos(&meta)));
+        }
+    }
+}
+
+/// A `.nup`/`.nx` uses its content digest and a loose file its full hash. A
+/// RomFS folder is identified by the shader archives the extractor would read:
+/// replacing a game package at the same path (same version, even the same file
+/// count) must still rebuild the corpus, while a non-shader file changing does not.
 pub(crate) fn shader_source_id(romfs: &Path) -> String {
     let path = romfs.canonicalize().unwrap_or_else(|_| romfs.to_owned());
     if let Ok(meta) = path.metadata() {
         if meta.is_file() {
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |t| t.as_nanos());
+            let modified = shader_mtime_nanos(&meta);
             let content = shader_file_content_id(&path);
             return format!("{}|{}|{modified}|{content}", path.display(), meta.len());
         }
+        if meta.is_dir() {
+            use sha2::Digest as _;
+            let mut files = Vec::new();
+            collect_shader_romfs_sources(&path, &path, &mut files);
+            files.sort();
+            let mut hash = sha2::Sha256::new();
+            for (rel, len, modified) in files {
+                hash.update(rel.as_bytes());
+                hash.update([0]);
+                hash.update(len.to_le_bytes());
+                hash.update(modified.to_le_bytes());
+            }
+            let hex = crate::dlc::hex_bytes(&hash.finalize());
+            return format!("{}|dir:{}", path.display(), &hex[..32]);
+        }
     }
-    path.display().to_string()
+    format!("{}|missing", path.display())
+}
+
+/// Identity of the prepared ExeFS the extractor scans for CUDA kernels (and the
+/// decompressed `main`). Content hashes, not timestamps: preparing the same dump
+/// again must keep the corpus, while a different dump rebuilds it.
+fn shader_exefs_id(exefs: &Path) -> String {
+    use sha2::Digest as _;
+    let Ok(entries) = std::fs::read_dir(exefs) else {
+        return "missing".into();
+    };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_nso = path.is_file() && name != "main" && !name.to_ascii_lowercase().ends_with(".npdm");
+            (is_nso || (path.is_file() && name == "main")).then_some((name, path))
+        })
+        .collect();
+    files.sort();
+    let mut hash = sha2::Sha256::new();
+    for (name, path) in files {
+        hash.update(name.as_bytes());
+        hash.update([0]);
+        hash.update(crate::dlc::sha256_file(&path).unwrap_or_else(|_| "unreadable".into()).as_bytes());
+        hash.update([0]);
+    }
+    let hex = crate::dlc::hex_bytes(&hash.finalize());
+    format!("exefs:{}", &hex[..32])
 }
 
 pub(crate) fn shader_romfs(
@@ -4702,13 +4783,17 @@ pub(crate) fn shader_report(corpus: &Path, spirv: &Path) -> Result<ShaderReport,
     }
     let (mut translated, mut failed, mut missing) = (0usize, 0usize, Vec::new());
     for hash in &expected {
-        // A report line saying ok with no .spv beside it is work to do again: the
-        // file was deleted, or the run that wrote the line was cut short before it.
+        // A report line saying ok with no valid .spv beside it is work to do again:
+        // the file was deleted, truncated, corrupted, or the run that wrote the line
+        // was cut short before it. "ok-retry" is a translated block too (attempt 2).
         match status.get(hash) {
-            Some(&st) if st == "ok" && spirv.join(format!("{hash}.spv")).is_file() => {
+            Some(&st)
+                if (st == "ok" || st == "ok-retry")
+                    && valid_spirv(&spirv.join(format!("{hash}.spv"))) =>
+            {
                 translated += 1
             }
-            Some(&st) if st == "ok" => missing.push((*hash).to_string()),
+            Some(&st) if st == "ok" || st == "ok-retry" => missing.push((*hash).to_string()),
             Some(_) => failed += 1,
             None => missing.push((*hash).to_string()),
         }
@@ -4719,6 +4804,69 @@ pub(crate) fn shader_report(corpus: &Path, spirv: &Path) -> Result<ShaderReport,
         failed,
         missing,
     })
+}
+
+/// Minimal SPIR-V container check: magic, a supported version, a non-zero id
+/// bound, and a whole number of words. A zero-byte, text or truncated cache file
+/// is then retranslated instead of being treated as a finished shader.
+fn valid_spirv(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() < 20 || meta.len() % 4 != 0 {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 20];
+    if std::io::Read::read_exact(&mut file, &mut head).is_err() {
+        return false;
+    }
+    let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
+    let magic = word(0) == 0x0723_0203;
+    let major = word(4) >> 16;
+    let bound = word(12);
+    magic && (1..=2).contains(&major) && bound > 0
+}
+
+/// A deleted or corrupted `<hash>.spv` whose journal entry still says ok would
+/// otherwise be skipped by the harness on the next run (it skips every hash in
+/// the journal, even without its file), leaving the report stuck on missing.
+/// Drop only those result lines and files; unsupported/failed results stay so a
+/// repair never retranslates the blocks the translator cannot handle.
+fn forget_missing_results(spirv: &Path, missing: &[String]) -> Result<(), String> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let journal = spirv.join("journal.tsv");
+    if let Ok(text) = std::fs::read_to_string(&journal) {
+        let mut keep = String::with_capacity(text.len());
+        let mut dropped = 0usize;
+        for line in text.lines() {
+            let drop = line
+                .strip_prefix("result\t")
+                .and_then(|rest| rest.split('\t').next())
+                .is_some_and(|hash| missing.iter().any(|m| m == hash));
+            if drop {
+                dropped += 1;
+            } else {
+                keep.push_str(line);
+                keep.push('\n');
+            }
+        }
+        if dropped > 0 {
+            let tmp = spirv.join("journal.tsv.tmp");
+            std::fs::write(&tmp, keep)
+                .map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, &journal)
+                .map_err(|e| format!("replacing {}: {e}", journal.display()))?;
+        }
+    }
+    for hash in missing {
+        let _ = std::fs::remove_file(spirv.join(format!("{hash}.spv")));
+    }
+    Ok(())
 }
 
 /// Run the translator over the corpus. The harness keeps a per-block journal and
@@ -5848,13 +5996,42 @@ fn build_steps(
         ));
     }
 
-    // The first-run fetch writes tools\bin and its cache for minutes. Starting a build during it would scan a
-    // half-installed toolchain as damage or fail later when it needs the same lock. Stop before any stage with a
-    // clear wait message instead.
-    if let Some(note) = crate::portable::build_guard_note() {
-        ctx.log(note.clone());
-        return Err(note);
+    // The first-run fetch writes tools\bin and its cache. A build requested during it waits on this job
+    // thread (never on the UI thread) until the fetch has finished and released the tools lock, then
+    // continues in the same job. If provisioning failed, log why and let the stages below retry the missing
+    // piece, which reports its own meaningful error if it still cannot be installed.
+    let mut last_fetch_line = String::new();
+    let fetch = crate::portable::wait_for_fetch(
+        &|| ctx.canceled(),
+        &mut |status| {
+            let line = if status.line.trim().is_empty() {
+                "Preparing the build tools…".to_string()
+            } else {
+                format!("Preparing the build tools: {}", status.line.trim())
+            };
+            ctx.progress(status.fraction, line);
+            if status.line != last_fetch_line {
+                last_fetch_line = status.line.clone();
+                ctx.log(if status.line.trim().is_empty() {
+                    "build tools: preparing the automatic download".to_string()
+                } else {
+                    format!("build tools: {}", status.line.trim())
+                });
+            }
+        },
+    )?;
+    if let Some(error) = fetch.error.as_deref() {
+        ctx.log(format!(
+            "the automatic build-tool download did not finish: {error}; retrying the required tools for this build"
+        ));
     }
+    let mut idle_note = String::new();
+    crate::portable::wait_for_tools_idle(&|| ctx.canceled(), &mut |note| {
+        if idle_note != note {
+            idle_note = note.clone();
+            ctx.log(note);
+        }
+    })?;
 
     // Player build: a release package carries the runtime compiled at release time and the managed Zig compiler
     // builds only the lifted game code from the dump. This path needs no Visual Studio, Windows SDK, LLVM, CMake or
@@ -7099,7 +7276,17 @@ fn build_steps(
     // not that folder (a .nup passed as --romfs, an older launcher) is not reused:
     // it holds a handful of blocks and would translate a handful of shaders.
     let corpus_stamp = corpus.join(".romfs");
-    let romfs_id = romfs_dir.display().to_string();
+    let dump_path = prepared_exefs(&root);
+    // The corpus depends on the game archives, the prepared ExeFS (main and CUDA
+    // kernels in sdk/subsdk*) and where they live. Include all of them so a changed
+    // dump, another package or a moved file re-extracts, while rebuilding the same
+    // dump does not.
+    let romfs_id = format!(
+        "{}|{}|{}",
+        romfs_dir.display(),
+        shader_source_id(&romfs),
+        shader_exefs_id(&dump_path)
+    );
     let corpus_current = corpus.join("unique.tsv").is_file()
         && std::fs::read_to_string(&corpus_stamp)
             .map(|t| t.trim().to_string())
@@ -7107,8 +7294,7 @@ fn build_steps(
             .as_deref()
             == Some(romfs_id.as_str());
     if !corpus_current {
-        let rom = romfs_id.clone();
-        let dump_path = prepared_exefs(&root);
+        let rom = romfs_dir.display().to_string();
         let main = dump_path.join("main").display().to_string();
         let dump = dump_path.display().to_string();
         let corpus_arg = corpus.display().to_string();
@@ -7186,6 +7372,7 @@ fn build_steps(
                     &format!("translator attempt {}/3", attempt),
                 )
                 .ok();
+            forget_missing_results(&spirv, &report.missing)?;
             if let Err(e) = run_translator(ctx, &root, &bundled, &harness, &corpus, &spirv) {
                 ctx.log(format!("translator attempt {attempt} ended early: {e}"));
             }
@@ -14032,6 +14219,14 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn test_spirv() -> Vec<u8> {
+        let mut out = Vec::new();
+        for word in [0x0723_0203u32, 0x0001_0500, 0, 1, 0] {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+        out
+    }
+
     #[test]
     fn the_shader_report_counts_work_not_just_files() {
         let d = tempfile::tempdir().unwrap();
@@ -14046,24 +14241,97 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         .unwrap();
         std::fs::write(
             spirv.join("results.tsv"),
-            "hash\tgroup\tstage\tstages_using\tstatus\n1111111111111111\tg\tvertex\t1\tok\n2222222222222222\tg\tfragment\t1\tfailed\n3333333333333333\tg\tvertex\t1\tok\n",
+            "hash\tgroup\tstage\tstages_using\tstatus\n1111111111111111\tg\tvertex\t1\tok\n2222222222222222\tg\tfragment\t1\tfailed\n3333333333333333\tg\tvertex\t1\tok-retry\n",
         )
         .unwrap();
-        std::fs::write(spirv.join("1111111111111111.spv"), b"x").unwrap();
+        std::fs::write(spirv.join("1111111111111111.spv"), test_spirv()).unwrap();
 
         let r = super::shader_report(&corpus, &spirv).unwrap();
         assert_eq!((r.expected, r.translated, r.failed), (3, 1, 1));
         assert_eq!(r.missing, vec!["3333333333333333".to_string()]);
 
-        std::fs::write(spirv.join("3333333333333333.spv"), b"x").unwrap();
+        std::fs::write(spirv.join("3333333333333333.spv"), test_spirv()).unwrap();
         let r = super::shader_report(&corpus, &spirv).unwrap();
         assert!(r.missing.is_empty());
-        assert_eq!(r.translated, 2);
+        assert_eq!(r.translated, 2, "an ok-retry block is a finished translation");
 
-        // An "ok" line whose file was deleted is missing work, not a translation.
+        // An "ok" line whose file was deleted or corrupted is missing work, not a translation.
+        std::fs::write(spirv.join("1111111111111111.spv"), b"not spir-v").unwrap();
+        let r = super::shader_report(&corpus, &spirv).unwrap();
+        assert_eq!(r.missing, vec!["1111111111111111".to_string()]);
         std::fs::remove_file(spirv.join("1111111111111111.spv")).unwrap();
         let r = super::shader_report(&corpus, &spirv).unwrap();
         assert_eq!(r.missing, vec!["1111111111111111".to_string()]);
+    }
+
+    #[test]
+    fn a_missing_or_corrupt_shader_is_taken_out_of_the_journal_for_repair() {
+        let d = tempfile::tempdir().unwrap();
+        let spirv = d.path().join("spirv");
+        std::fs::create_dir_all(&spirv).unwrap();
+        std::fs::write(
+            spirv.join("journal.tsv"),
+            "# spirv_harness journal\t3\tbuild\t--no-val\n\
+             begin\t1111111111111111\n\
+             result\t1111111111111111\t{\"Hash\":\"1111111111111111\",\"Status\":\"ok\"}\n\
+             result\t2222222222222222\t{\"Hash\":\"2222222222222222\",\"Status\":\"ok\"}\n\
+             result\t3333333333333333\t{\"Hash\":\"3333333333333333\",\"Status\":\"unsupported\"}\n",
+        )
+        .unwrap();
+        for hash in ["1111111111111111", "2222222222222222", "3333333333333333"] {
+            std::fs::write(spirv.join(format!("{hash}.spv")), test_spirv()).unwrap();
+        }
+        let missing = vec!["1111111111111111".to_string()];
+        super::forget_missing_results(&spirv, &missing).unwrap();
+        let journal = std::fs::read_to_string(spirv.join("journal.tsv")).unwrap();
+        assert!(
+            !journal.contains("result\t1111111111111111\t"),
+            "the missing block's stale journal row is dropped: {journal}"
+        );
+        assert!(journal.contains("2222222222222222"), "finished shaders stay cached");
+        assert!(journal.contains("3333333333333333"), "unsupported blocks are not retranslated");
+        assert!(!spirv.join("1111111111111111.spv").exists());
+        assert!(spirv.join("2222222222222222.spv").exists());
+        // A missing block with no journal row is left for the harness to pick up.
+        let missing = vec!["4444444444444444".to_string()];
+        super::forget_missing_results(&spirv, &missing).unwrap();
+        assert_eq!(std::fs::read_to_string(spirv.join("journal.tsv")).unwrap(), journal);
+    }
+
+    #[test]
+    fn shader_cache_keys_follow_shader_content_not_other_files() {
+        let d = tempfile::tempdir().unwrap();
+        let romfs = d.path().join("romfs");
+        let ktgl = romfs.join("motor_asset_re");
+        std::fs::create_dir_all(&ktgl).unwrap();
+        let shader = ktgl.join("shader.fdata");
+        std::fs::write(&shader, b"first shader archive").unwrap();
+        let unrelated = romfs.join("readme.txt");
+        std::fs::write(&unrelated, b"first").unwrap();
+        let first = super::shader_source_id(&romfs);
+        std::fs::write(&unrelated, b"second, unrelated text").unwrap();
+        assert_eq!(super::shader_source_id(&romfs), first, "a non-shader file does not invalidate shaders");
+        std::fs::write(&shader, b"second shader archive with other content").unwrap();
+        let changed = super::shader_source_id(&romfs);
+        assert_ne!(changed, first, "a replaced shader archive invalidates the corpus");
+        let moved = d.path().join("romfs-other");
+        std::fs::rename(&romfs, &moved).unwrap();
+        assert_ne!(super::shader_source_id(&moved), changed, "a different package path is not reused");
+    }
+
+    #[test]
+    fn shader_exefs_identity_follows_the_prepared_game_files() {
+        let d = tempfile::tempdir().unwrap();
+        let exefs = d.path().join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        std::fs::write(exefs.join("main"), b"main one").unwrap();
+        std::fs::write(exefs.join("sdk"), b"sdk one").unwrap();
+        std::fs::write(exefs.join("main.npdm"), b"metadata one").unwrap();
+        let first = super::shader_exefs_id(&exefs);
+        std::fs::write(exefs.join("main.npdm"), b"metadata changed").unwrap();
+        assert_eq!(super::shader_exefs_id(&exefs), first, "npdm metadata is not a shader source");
+        std::fs::write(exefs.join("main"), b"main two with changed code").unwrap();
+        assert_ne!(super::shader_exefs_id(&exefs), first, "a changed prepared main invalidates the corpus");
     }
 
     #[test]

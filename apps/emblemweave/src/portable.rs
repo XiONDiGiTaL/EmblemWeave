@@ -1236,6 +1236,15 @@ static FETCH_STATUS: std::sync::OnceLock<std::sync::Mutex<FetchStatus>> =
     std::sync::OnceLock::new();
 static FETCH_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Wakes build jobs that are waiting for the first-run fetch to finish. `finish_fetch` must signal
+/// after it clears `running` and after the fetch releases its tools lock, so a woken build never
+/// sees a half-finished fetch or contends with the lock it just released.
+fn fetch_signal() -> &'static (std::sync::Mutex<()>, std::sync::Condvar) {
+    static SIGNAL: std::sync::OnceLock<(std::sync::Mutex<()>, std::sync::Condvar)> =
+        std::sync::OnceLock::new();
+    SIGNAL.get_or_init(|| (std::sync::Mutex::new(()), std::sync::Condvar::new()))
+}
+
 fn stage_for_line(line: &str) -> &'static str {
     let lower = line.to_ascii_lowercase();
     if lower.starts_with("downloading") {
@@ -1331,6 +1340,11 @@ pub fn build_guard_note() -> Option<String> {
 }
 
 fn finish_fetch(error: Option<String>, line: String) {
+    let signal = fetch_signal();
+    let _guard = signal
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     update_fetch(|status| {
         status.running = false;
         status.fraction = 1.0;
@@ -1338,6 +1352,87 @@ fn finish_fetch(error: Option<String>, line: String) {
         status.stage = if error.is_some() { "Failed" } else { "Done" }.into();
         status.error = error;
     });
+    signal.1.notify_all();
+}
+
+/// Wait until the automatic build-tool fetch has finished, or the build job is canceled.
+///
+/// This runs on the job's own thread, never on the UI thread, and returns the final status. A
+/// failed fetch is returned as `Ok(status)` with `status.error` set: the build logs the reason and
+/// lets its stages retry the missing pieces, so a transient download failure gets a meaningful
+/// error and a second Build click can try again. Cancellation wakes within 250 ms.
+pub fn wait_for_fetch(
+    canceled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(&FetchStatus),
+) -> Result<FetchStatus, String> {
+    let signal = fetch_signal();
+    let mut guard = signal
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let started = std::time::Instant::now();
+    loop {
+        let status = fetch_status();
+        if !status.running {
+            return Ok(status);
+        }
+        if canceled() {
+            return Err("canceled".into());
+        }
+        progress(&status);
+        if started.elapsed() > std::time::Duration::from_secs(30 * 60) {
+            return Err("the automatic build-tool download did not finish within 30 minutes. Check the network connection, then build the game again; the download resumes where it stopped.".into());
+        }
+        let (next, _) = signal
+            .1
+            .wait_timeout(guard, std::time::Duration::from_millis(250))
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard = next;
+    }
+}
+
+fn wait_for_tools_idle_in(
+    tools: &Path,
+    canceled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let mut told = false;
+    loop {
+        if canceled() {
+            return Err("canceled".into());
+        }
+        match ToolsLock::acquire(tools) {
+            Ok(lock) => {
+                drop(lock);
+                return Ok(());
+            }
+            Err(e) if e.contains("another toolchain operation is running") => {
+                if started.elapsed() > std::time::Duration::from_secs(30 * 60) {
+                    return Err(e);
+                }
+                if !told {
+                    progress("Waiting for another build-tool operation to finish…".into());
+                    told = true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Wait until no other toolchain operation holds the tools lock. The build calls this after the
+/// automatic fetch, so a provision thread still finishing a piece cannot make the damage scan or a
+/// tool probe read `tools` while it is being written.
+pub fn wait_for_tools_idle(
+    canceled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    match dir() {
+        Some(tools) => wait_for_tools_idle_in(&tools, canceled, progress),
+        None => Ok(()),
+    }
 }
 
 /// Retry the first-run fetch after it failed. A running fetch is not started a
@@ -1381,14 +1476,37 @@ pub fn auto_start() {
             );
             return;
         };
-        let _lock = match ToolsLock::acquire(&tools) {
-            Ok(lock) => lock,
-            Err(e) => {
-                finish_fetch(
-                    Some(e),
-                    "The automatic build-tool download did not finish".into(),
-                );
-                return;
+        // A provision thread (for example the Python base during first-run setup) may hold the
+        // tools lock while it installs its piece. Wait for it rather than failing this fetch; the
+        // build job waits for this fetch, so both converge on one installation order. Repeat the
+        // carried check after acquiring the lock because the other owner may have installed a piece.
+        let lock = {
+            let started = std::time::Instant::now();
+            loop {
+                match ToolsLock::acquire(&tools) {
+                    Ok(lock) => break lock,
+                    Err(e) if e.contains("another toolchain operation is running") => {
+                        if started.elapsed() > std::time::Duration::from_secs(30 * 60) {
+                            finish_fetch(
+                                Some(e),
+                                "The automatic build-tool download did not finish".into(),
+                            );
+                            return;
+                        }
+                        update_fetch(|status| {
+                            status.stage = "Preparing".into();
+                            status.line = "Waiting for another build-tool operation to finish…".into();
+                        });
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                    Err(e) => {
+                        finish_fetch(
+                            Some(e),
+                            "The automatic build-tool download did not finish".into(),
+                        );
+                        return;
+                    }
+                }
             }
         };
         // A release package carries the prebuilt runtime: the player build then needs only Python and the Zig
@@ -1429,6 +1547,9 @@ pub fn auto_start() {
                 status.done_bytes = total;
                 status.total_bytes = total;
             });
+            // Release the tools lock before waking a waiting build: it must be able to scan and
+            // use the tools as soon as `running` becomes false.
+            drop(lock);
             finish_fetch(
                 None,
                 if player_build {
@@ -1489,8 +1610,8 @@ pub fn auto_start() {
                 status.total_bytes = total;
             });
         }
-        match &r {
-            Ok(()) => finish_fetch(
+        let finished = match &r {
+            Ok(()) => (
                 None,
                 if player_build {
                     "Every resource needed to build the game is ready".into()
@@ -1498,11 +1619,13 @@ pub fn auto_start() {
                     "Build tools are ready".into()
                 },
             ),
-            Err(e) => finish_fetch(
+            Err(e) => (
                 Some(e.clone()),
                 "The automatic build-tool download did not finish".into(),
             ),
-        }
+        };
+        drop(lock);
+        finish_fetch(finished.0, finished.1);
     });
 }
 
@@ -2018,6 +2141,99 @@ mod tests {
         assert!(note.contains("another EmblemWeave"), "{note}");
         drop(held);
         assert!(lock_guard_note(temp.path()).is_none());
+    }
+
+    #[test]
+    fn a_wait_for_provisioning_can_be_canceled_and_resumes_when_the_fetch_finishes() {
+        update_fetch(|status| {
+            *status = FetchStatus {
+                running: true,
+                fraction: 0.25,
+                line: "downloading python".into(),
+                stage: "Downloading".into(),
+                error: None,
+                done_bytes: 25,
+                total_bytes: 100,
+            };
+        });
+        let canceled = wait_for_fetch(&|| true, &mut |_| {})
+            .expect_err("a canceled build stops waiting for the download");
+        assert!(canceled.contains("canceled"), "{canceled}");
+        finish_fetch(None, String::new());
+
+        update_fetch(|status| {
+            *status = FetchStatus {
+                running: true,
+                fraction: 0.5,
+                line: "unpacking zig".into(),
+                stage: "Unpacking".into(),
+                error: None,
+                done_bytes: 50,
+                total_bytes: 100,
+            };
+        });
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let mut told = false;
+            wait_for_fetch(&|| false, &mut |status| {
+                assert!(status.running);
+                if !told {
+                    told = true;
+                    let _ = entered_tx.send(());
+                }
+            })
+            .expect("waiting returns the final fetch status")
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("the build job observes the running fetch");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        finish_fetch(
+            Some("the download could not reach the server".into()),
+            "The automatic build-tool download did not finish".into(),
+        );
+        let status = waiter.join().expect("waiter thread");
+        assert!(!status.running);
+        assert_eq!(
+            status.error.as_deref(),
+            Some("the download could not reach the server"),
+            "the build job receives the provisioning failure to report and retry"
+        );
+        finish_fetch(None, String::new());
+    }
+
+    #[test]
+    fn a_build_waits_for_another_tools_operation_then_continues() {
+        let temp = tempfile::tempdir().unwrap();
+        let tools = temp.path().to_path_buf();
+        let held = ToolsLock::acquire(&tools).expect("test holds the tools lock");
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let waiter_tools = tools.clone();
+        let waiter = std::thread::spawn(move || {
+            let mut told = false;
+            let result = wait_for_tools_idle_in(&waiter_tools, &|| false, &mut |note| {
+                assert!(note.contains("Waiting for another build-tool operation"));
+                if !told {
+                    told = true;
+                    let _ = entered_tx.send(());
+                }
+            });
+            let _ = done_tx.send(result);
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("the build job sees the active lock");
+        assert!(
+            done_rx.try_recv().is_err(),
+            "the build must not proceed while another operation holds the tools lock"
+        );
+        drop(held);
+        let result = done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("the build continues after the lock is released");
+        waiter.join().unwrap();
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]

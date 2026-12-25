@@ -207,6 +207,14 @@ try {
     } else {
         Write-Warning 'bundled Trinity 0.3.0 Windows DLL is the legacy build without the version export; version detection falls back to plugin.json metadata until it is rebuilt on Windows'
     }
+    # A dynamic-CRT Trinity.dll imports MSVCP140/VCRUNTIME140 and fails on a clean PC without the Visual C++
+    # Redistributable. The bundled 0.4.0 payload is built from Trinity v0.4.0 with CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+    # and has only KERNEL32.dll in its import table, so refuse a replacement that reintroduces the runtime DLLs.
+    foreach ($runtimeName in 'MSVCP140.dll', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140_1.dll', 'MSVCP140_2.dll', 'ucrtbase.dll', 'api-ms-win-crt-') {
+        if ($trinityText.Contains($runtimeName)) {
+            throw "bundled Trinity.dll depends on $runtimeName; rebuild it from the Trinity v$trinityVersion source with CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded so players need no Visual C++ Redistributable"
+        }
+    }
     $trinitySha = (Get-FileHash -LiteralPath $trinityDll -Algorithm SHA256).Hash.ToLowerInvariant()
     $trinityDst = Join-Path $pkg 'TrinityCore'
     New-Item -ItemType Directory -Force (Join-Path $trinityDst 'exefs') | Out-Null

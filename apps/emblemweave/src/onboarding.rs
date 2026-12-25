@@ -583,10 +583,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 "Preparing build tools",
                                 &fetch.line,
                             );
-                            ui.label(crate::i18n::text("Wait for the download to finish; then Build the game becomes available.").size(10.5).color(p.muted));
-                        } else if rows
+                        }
+                        if rows
                             .as_deref()
                             .is_some_and(|r| !crate::deps::blocking(r).is_empty())
+                            && !fetch.running
                         {
                             widgets::error_note(
                                 ui,
@@ -614,10 +615,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         }
                         ui.add_space(10.0);
                         let can_build = app.game.exefs.is_some()
-                            && !fetch.running
-                            && rows
-                                .as_deref()
-                                .is_some_and(|r| crate::deps::blocking(r).is_empty());
+                            && (fetch.running
+                                || rows
+                                    .as_deref()
+                                    .is_some_and(|r| crate::deps::blocking(r).is_empty()));
                         if widgets::primary_button(ui, &p, "Build the game", can_build).clicked() {
                             action.set(Some(Action::Build));
                         }
