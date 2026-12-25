@@ -2,7 +2,7 @@
 
 | Component | Requirement |
 | --- | --- |
-| Operating system | Windows 10/11 x86-64 or Linux x86-64. macOS is unsupported. Native Linux support remains experimental; see [platform status](PLATFORMS.md). |
+| Operating system | Windows 10/11 x86-64 or Linux x86-64. Windows x86-64 and native Linux x86-64 are official distribution targets; EmblemWeave 0.1.48 plans the Windows package and the Linux x86-64 AppImage. macOS is unsupported. See [platform status](PLATFORMS.md). |
 | Graphics | A GPU with a Vulkan 1.3 driver. Upscalers are optional and need their vendor files (see [Upscaling](USAGE.md#upscaling)) |
 | Processor | x86-64 with SSE4.2, POPCNT and CMPXCHG16B: Intel Nehalem (2008) or AMD Bulldozer (2011) and newer. FMA3 + AVX (Intel Haswell 2013, AMD Piledriver 2012) get the faster build |
 | Memory | 8 GB minimum, 16 GB recommended |

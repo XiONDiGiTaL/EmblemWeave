@@ -5,6 +5,11 @@ both have a launcher and a native game engine build. Linux can also launch the
 Windows engine through Wine, Proton or `umu-run`; that compatibility path is
 separate from native Linux execution.
 
+**Development status:** EmblemWeave 0.1.48 is in development as the next planned
+full release, targeting Windows x86-64 and the Linux x86-64 AppImage. Both are
+official distribution targets; release verification is not complete on either
+target.
+
 ## Execution matrix
 
 | Capability | Native Windows | Native Linux | Windows engine through Proton/Wine |

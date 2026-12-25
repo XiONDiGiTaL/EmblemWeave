@@ -1,15 +1,19 @@
 # Native Linux and SteamOS
 
 This is the port of the nxrt runtime (and through it EmblemWeave) from Windows to Linux, with SteamOS and the
-Steam Deck as first-class targets. Windows remains the reference platform: every change here is expected to keep the
-Windows build working, and the Windows build is the regression configuration.
+Steam Deck as first-class targets. The Windows build stays the regression configuration: every change here is
+expected to keep the Windows build working.
 
 The goal is a native Linux executable that uses Vulkan, SDL3 and the host's audio device directly. Wine and Proton may
 remain a way to run the Windows build, but they are not this port.
 
-## Status
+## Early port status (2026-12-03)
 
-What is verified today:
+This section records the initial native port bring-up on 2026-12-03. Current Linux
+support, 0.1.48 AppImage status and gameplay evidence are maintained in
+`docs/LINUX_PORT_STATUS.md` at the repository root.
+
+What was verified in this initial port snapshot:
 
 - **POSIX platform layer**: `src/platform/posix` (memory reservation, threads, mutexes/conditions, clocks, sleeps, files,
   page protection and fault handling, named sections, affinities) builds with Clang 21 and passes

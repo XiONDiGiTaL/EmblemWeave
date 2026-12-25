@@ -12,9 +12,14 @@ below describes that research path only; it must not be confused with the suppor
 
 ## Current status
 
-> **Stable release:** 0.1.47 is the current stable public release for Windows and native Linux. The Linux
-> x86-64 0.1.48-beta.1 package is a separate prerelease, not a stable release. See the
-> [0.1.47 changelog](changelog/0.1.47.md) and [0.1.48-beta.1 notes](changelog/0.1.48-beta.1.md).
+> **Development status:** EmblemWeave 0.1.48 is in development as the next planned full release, targeting Windows
+> x86-64 and the Linux x86-64 AppImage. The historical 0.1.48-beta.1 prerelease introduced the Linux AppImage path;
+> 0.1.48-beta.2 was a later development build. Neither beta is the current planned release target. Release
+> verification for 0.1.48 is not complete.
+>
+> **Stable release:** 0.1.47 is the current stable public release for Windows and native Linux. See the
+> [0.1.47 changelog](changelog/0.1.47.md), [0.1.48-beta.1 notes](changelog/0.1.48-beta.1.md), and
+> [0.1.48-beta.2 notes](changelog/0.1.48-beta.2.md).
 
 The supported game build path is the fefw-recomp engine. The separate Rust recompiler described in the compatibility
 matrix below is experimental research and is not the runtime used by the supported game build path.

@@ -29,7 +29,7 @@ def main():
     ap.add_argument(
         '--linux',
         default='',
-        help='the Linux launcher archive, when this release ships one',
+        help='the Linux launcher-only archive, when this release ships one',
     )
     ap.add_argument('--out', required=True)
     args = ap.parse_args()
@@ -75,27 +75,30 @@ def main():
         linux_name = Path(args.linux).name
         text += [
             '',
-            '## Linux launcher (experimental, no game engine)',
+            '## Linux launcher archive (CI artifact, no game engine)',
             '',
             f'`sha256` of `{linux_name}`: `{sha256(args.linux)}`',
             '',
             'This asset is the **native Linux launcher only**. It contains no game engine, so it cannot play by',
-            'itself: **Play** reports that the game is not built until an engine is supplied. It is here so the Linux',
-            'launcher can be installed and tested, not because the game runs on Linux out of the box.',
+            'itself: **Play** reports that the game is not built until an engine is supplied. It is a CI and',
+            'package-verification archive, not the official Linux game download. The Linux x86-64 AppImage is',
+            'the official Linux distribution format; this archive is not a complete Linux package.',
             '',
             f'1. Download **{linux_name}** and extract it anywhere you can write.',
             '2. Build the game on a Windows machine, then copy',
             '   `engine/fefw-recomp/game-build/fefw/build/release` into the same path inside the extracted folder.',
-            '3. Run `./EmblemWeave`, choose your dump on **Game Setup**, then press **Play**. Proton Experimental',
-            '   (through Steam), `umu-launcher` or Wine is required.',
+            '3. Run `./EmblemWeave`, choose your dump on **Game Setup**, then press **Play**. With the Windows',
+            '   engine supplied in step 2, Proton Experimental (through Steam), `umu-launcher` or Wine is required.',
             '',
-            'Tried it on a Steam desktop? `tools/proton_validation.sh` in the repository runs the Play test and writes a report',
-            'bundle with `fefw.ini`, the `gfx: first frame presented` line and a save round-trip. Attach that `.tar.gz` to the',
-            'Linux port issue: it is the one path the project cannot reach from its own machines.',
+            'On a Steam desktop, `tools/proton_validation.sh` in the repository runs the Proton Play test and writes a',
+            'report bundle with `fefw.ini`, the `gfx: first frame presented` line and a save round-trip. Attach that',
+            '`.tar.gz` to a report if you need to share Proton validation evidence.',
             '',
-            'The launcher is native Linux; the engine it starts is the Windows build, and Windows remains the',
-            'reference platform. Steam Deck hardware has not been tested by the project, so Deck support is not',
-            'claimed. Read `README-LINUX.txt` in the archive; [docs/LINUX.md](docs/LINUX.md) is the status page.',
+            'The launcher is native Linux; this archive starts the Windows engine through a compatibility runner.',
+            'The native Linux engine is the recommended Linux path, and the AppImage is the official Linux',
+            'distribution format. A working Linux desktop run does not by itself verify Steam Deck hardware. Read',
+            '`README-LINUX.txt` in the archive; [docs/LINUX.md](docs/LINUX.md) and',
+            '[docs/LINUX_PORT_STATUS.md](docs/LINUX_PORT_STATUS.md) describe the Linux support status and evidence.',
         ]
     text += ['', body, '']
     Path(args.out).write_text('\n'.join(text), encoding='utf-8')

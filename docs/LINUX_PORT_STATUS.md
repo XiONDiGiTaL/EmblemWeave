@@ -2,9 +2,7 @@
 
 **Last reviewed:** 2026-12-25
 
-**Release status:** Linux packages are available, but native Linux support remains experimental.
-
-**Windows status:** Windows remains the primary production target.
+**Development status:** EmblemWeave 0.1.48 is in development as the next planned full release, targeting Windows x86-64 and the Linux x86-64 AppImage. Windows x86-64 and the Linux AppImage are both official distribution targets. Linux AppImage support was introduced by the historical 0.1.48-beta.1 prerelease; 0.1.48-beta.2 was a later development build and is not the planned release target. Release verification for 0.1.48 is not complete.
 
 This page summarizes verified support. It is not a development diary. Build success, automated tests, desktop runtime checks, and handheld validation are separate evidence levels.
 
@@ -12,7 +10,7 @@ This page summarizes verified support. It is not a development diary. Build succ
 
 | Area | Current status | Important limits |
 | --- | --- | --- |
-| Native Linux launcher | Implemented and packaged | Linux release archives remain experimental. See [Linux installation](LINUX.md) and [dependencies](LINUX_DEPENDENCIES.md). |
+| Native Linux launcher | Implemented and packaged; official distribution target | 0.1.48 plans the Linux x86-64 AppImage alongside the Windows x86-64 package; release verification is still in progress. See [Linux installation](LINUX.md) and [dependencies](LINUX_DEPENDENCIES.md). |
 | Native Linux game engine | Native ELF build, link, startup and desktop gameplay verified | Opening cutscenes, character creator and tutorial battle have been exercised on Arch Linux. Coverage across distributions, hardware and long sessions is not comprehensive. |
 | Windows engine through Proton | Separate compatibility path implemented | This runs the Windows engine under a compatibility layer. It is not native Linux engine execution, and its gameplay validation remains separate. |
 | Vulkan graphics | Native Linux Vulkan backend builds and has presented gameplay frames | Cross-vendor driver coverage and broad performance comparisons remain incomplete. |
@@ -21,7 +19,7 @@ This page summarizes verified support. It is not a development diary. Build succ
 | Native Linux code mods | ELF `.so` loading and loader-level integration tests implemented | Windows `.dll` code mods cannot be loaded by the native Linux runtime. Third-party ported mods have not yet been verified in a real gameplay session. |
 | RomFS mods and data patches | Supported through the native game-data path | Compatibility still depends on the individual mod and game version. |
 | SteamOS / handheld launcher mode | Detection and controller-first UI implemented; Steam Deck gameplay confirmed | apenguin44 reported the 0.1.47 Linux release working on Steam Deck (issue #7, 18 December 2026), with occasional pixelated textures, mouths and facial features. Touch controls, suspend/resume and battery performance have no separate measurements. |
-| Linux packaging | Stable 0.1.47 archive and 0.1.48-beta.1 AppImage/tarball published | 0.1.48-beta.2 is in development on `main` with the Issue #177 fixes (dav1d linkage, bundled `libdav1d.so.7`, write-watch and page-protection corrections); 0.1.48-beta.1 predates them. 0.1.47 remains the latest stable release. |
+| Linux packaging | 0.1.48 targets the Linux x86-64 AppImage | The historical 0.1.48-beta.1 prerelease introduced the AppImage and backup tarball; 0.1.48-beta.2 was a later development build, not the planned release target. The 0.1.47 stable archive and the beta.1 prerelease are the published Linux downloads. Release verification for 0.1.48 is not complete. |
 
 ## Evidence levels
 

@@ -138,7 +138,9 @@ There are two different Linux artifacts:
 
 - **Native game package:** `EmblemWeave-vX.Y.Z-linux-x64.tar.gz` includes the native Linux launcher and the built
   `fefw` ELF engine, shader tools and runtime assets. This is the playable Linux package. Stable 0.1.47 and the
-  0.1.48-beta.1 prerelease were published in this form (the beta also has an AppImage).
+  historical 0.1.48-beta.1 prerelease were published in this form (that prerelease also introduced the AppImage
+  path). EmblemWeave 0.1.48 is the next planned full release; its official Linux x86-64 distribution target is the
+  AppImage.
 - **Launcher-only CI artifact:** `EmblemWeave-vX.Y.Z-linux-x64-launcher.tar.gz` contains the launcher, docs and
   presets, but no game engine. It is a CI/package-verification artifact, not the published Linux game download.
 

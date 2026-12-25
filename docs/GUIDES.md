@@ -11,7 +11,8 @@ These are the task-first guides. The [Using EmblemWeave](USAGE.md) page remains 
 | [Save recovery](SAVE_RECOVERY_GUIDE.md) | A save folder that is present but not read, profiles and stamped slots. |
 | [Troubleshooting](TROUBLESHOOTING.md) | When the build, the game or a setting stops working. |
 | [0.1.47 release notes](changelog/0.1.47.md) | What changed in 0.1.47 and which limitations remain open. |
-| [0.1.48-beta.1 release notes](changelog/0.1.48-beta.1.md) | Linux x86-64 beta prerelease notes. This is not a stable release. |
+| [0.1.48-beta.2 development notes](changelog/0.1.48-beta.2.md) | Historical Linux x86-64 development build notes. Not the planned release target. |
+| [0.1.48-beta.1 release notes](changelog/0.1.48-beta.1.md) | Historical Linux x86-64 prerelease notes for the build that introduced the AppImage. Not a stable release. |
 
 ## Two in-game menus
 
@@ -24,4 +25,4 @@ The launcher and the F1 menu share the same `fefw.ini` and `controls.ini` keys. 
 
 ## Release material for 0.1.47
 
-**0.1.47 is the current stable public download**, for Windows and native Linux. The Linux x86-64 [0.1.48-beta.1 prerelease](changelog/0.1.48-beta.1.md) is published separately and is not a stable release. The [0.1.47 notes](changelog/0.1.47.md) cover RecompLauncher build output and caches under `{data}`, the hook-site marker fix that ends the repeated rebuild prompt a code mod could get after a build it had already had (Bust Slider, GameBanana 743476), the notice that now names Rebuild, `nxp.host`, and a defined order for two mods at one hook site. The [0.1.43 notes](changelog/0.1.43.md) and the [0.1.45 notes](changelog/0.1.45.md) cover the preceding ASTC and release-gate work. The guides do not claim that an open issue is fixed unless the evidence says so.
+**EmblemWeave 0.1.48 is in development** as the next planned full release, targeting Windows x86-64 and the Linux x86-64 AppImage. The historical Linux x86-64 [0.1.48-beta.1 prerelease](changelog/0.1.48-beta.1.md) introduced the AppImage path, and 0.1.48-beta.2 was a later development build; neither is the current planned release target. **0.1.47 is the current stable public download**, for Windows and native Linux. Release verification for 0.1.48 is not complete. The [0.1.47 notes](changelog/0.1.47.md) cover RecompLauncher build output and caches under `{data}`, the hook-site marker fix that ends the repeated rebuild prompt a code mod could get after a build it had already had (Bust Slider, GameBanana 743476), the notice that now names Rebuild, `nxp.host`, and a defined order for two mods at one hook site. The [0.1.43 notes](changelog/0.1.43.md) and the [0.1.45 notes](changelog/0.1.45.md) cover the preceding ASTC and release-gate work. The guides do not claim that an open issue is fixed unless the evidence says so.

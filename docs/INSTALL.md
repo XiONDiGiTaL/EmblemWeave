@@ -26,8 +26,8 @@ rather than implying it was tried.
 | Two copies side by side | Supported | Sibling-discovery tests; a portable copy keeps its own settings, saves and build |
 | A non-ASCII install or game path (for example a CJK user folder) | Not verified | The code uses Windows UTF-16 paths throughout, but no test or release run exercises one. Not claimed either way |
 | Linux launcher with Windows engine through Proton | Experimental compatibility path | This is separate from native Linux gameplay. Proton/Wine play validation remains unverified; see [PROTON_VALIDATION.md](PROTON_VALIDATION.md). The Windows game engine must be built separately. |
-| Linux x86-64 beta AppImage (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Prerelease beta; official Linux format | AppImage layout, mounted/unpacked `AppRun` isolation and symlink runs are checked by `tools/tests/test_package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.35+ (Ubuntu 22.04 or newer), a Vulkan 1.3 driver and loader, and `curl` (Python is not required; the launcher supplies its own runtime when the system has none), and FUSE or the `--appimage-extract-and-run`/unpacked fallback. The first window launch registers the desktop entry and icons. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
-| Linux native package: launcher **and** native engine, no Proton, no Wine | Experimental, gameplay verified on desktop and Steam Deck | 0.1.47 includes the native Linux engine. Arch Linux gameplay reached the opening cutscenes, character creator and tutorial battle, with audio and save round-trip evidence. Steam Deck gameplay is confirmed by a player report on 0.1.47 ([issue #7](https://github.com/XiONDiGiTaL/EmblemWeave/issues/7), 18 December 2026), with occasional pixelated textures and faces noted. Broad cross-distribution validation is still limited. Windows-only code-mod DLLs do not load. See [Linux status](LINUX_PORT_STATUS.md). |
+| Linux x86-64 AppImage (published example: `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`) | Official Linux distribution format; 0.1.48 release verification in progress | The historical 0.1.48-beta.1 prerelease introduced the AppImage path. AppImage layout, mounted/unpacked `AppRun` isolation and symlink runs are checked by `tools/tests/test_package_appimage.py`; dependencies install inside the launcher without terminal windows. Needs glibc 2.35+ (Ubuntu 22.04 or newer), a Vulkan 1.3 driver and loader, and `curl` (Python is not required; the launcher supplies its own runtime when the system has none), and FUSE or the `--appimage-extract-and-run`/unpacked fallback. The first window launch registers the desktop entry and icons. See [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) |
+| Linux native package: launcher **and** native engine, no Proton, no Wine | Official distribution target; gameplay verified for 0.1.47 on desktop and Steam Deck | 0.1.47 includes the native Linux engine. Arch Linux gameplay reached the opening cutscenes, character creator and tutorial battle, with audio and save round-trip evidence. Steam Deck gameplay is confirmed by a player report on 0.1.47 ([issue #7](https://github.com/XiONDiGiTaL/EmblemWeave/issues/7), 18 December 2026), with occasional pixelated textures and faces noted. Broad cross-distribution validation is still limited. Windows-only code-mod DLLs do not load. See [Linux status](LINUX_PORT_STATUS.md). |
 | Linux launcher-only CI artifact (not a published game package) | CI-only | Used for launcher/package checks. It is not the stable Linux download and does not include the native game engine. |
 | Steam shortcut and Game Mode | Implemented; desktop and synthetic tests pass; Steam Deck gameplay confirmed by a player report | `shortcuts.vdf` parser/writer, backup and atomic replace, **Add to Steam**; apenguin44 reported the 0.1.47 Linux release working on Steam Deck (issue #7, 18 December 2026). The shortcut, Game Mode helpers and handheld profiles are covered by desktop and synthetic tests. |
 | macOS | Unsupported | No build, no release and no claim |
@@ -35,11 +35,13 @@ rather than implying it was tried.
 ## Install the release
 
 Download `EmblemWeave-<version>-windows-x64.zip` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases),
-unzip it anywhere and run `EmblemWeave.exe`. On Linux, the official format is the AppImage:
-`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` is the current Linux prerelease (with a backup `.tar.gz`); the
-0.1.47 stable Linux download is still the older `.tar.gz` archive. Make the AppImage executable, run it directly,
-or use `--appimage-extract-and-run` when FUSE is unavailable; see [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) and
-[LINUX.md](LINUX.md). A new install opens in **Standard** mode, which keeps the everyday pages in
+unzip it anywhere and run `EmblemWeave.exe`. **Development status:** EmblemWeave 0.1.48 is in development as the next
+planned full release, targeting Windows x86-64 and the Linux x86-64 AppImage; both are official distribution targets.
+On Linux, the official format is the AppImage. The historical `0.1.48-beta.1` prerelease introduced the AppImage path
+and published `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup `.tar.gz`; the 0.1.47 stable Linux download
+is still the older `.tar.gz` archive. Release verification for 0.1.48 is not complete. Make the AppImage executable,
+run it directly, or use `--appimage-extract-and-run` when FUSE is unavailable; see
+[LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) and [LINUX.md](LINUX.md). A new install opens in **Standard** mode, which keeps the everyday pages in
 front; **Appearance → Interface** switches to Advanced without moving files. Choose your game on **Game Setup**, then press
 **Build the game** on the Overview page (once; it lists any build tools you still need) and **Play**. To build the launcher
 yourself, see [docs/BUILDING.md](BUILDING.md).
@@ -61,9 +63,11 @@ The zip and what it deliberately leaves out are listed in [PACKAGE.md](PACKAGE.m
 
 ## Install on Linux (AppImage)
 
-The official Linux format is the x86-64 AppImage. 0.1.48-beta.1 publishes
-`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` and a backup `.tar.gz`; 0.1.47 stable remains the older Linux
-tarball until the next coordinated release.
+The official Linux x86-64 format is the AppImage, and the Linux x86-64 AppImage is an official distribution target
+for the next planned full release, EmblemWeave 0.1.48. The historical 0.1.48-beta.1 prerelease introduced the format
+and published `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup `.tar.gz`; 0.1.47 stable remains the older
+Linux tarball. No 0.1.48 package has been published yet. The commands below use the published 0.1.48-beta.1
+AppImage; the 0.1.48 release will use the same AppImage layout.
 
 ```sh
 chmod +x EmblemWeave-v0.1.48-beta.1-x86_64.AppImage

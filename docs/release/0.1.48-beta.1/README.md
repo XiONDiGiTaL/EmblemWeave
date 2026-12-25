@@ -1,7 +1,9 @@
 # EmblemWeave 0.1.48-beta.1
 
-Linux x86-64 **prerelease (beta)**, first published 2026-12-19; catalog portability rebuild published 2026-12-20.
-This release does not replace stable `v0.1.47` and does not publish or draft Windows `0.1.48`.
+Historical Linux x86-64 **prerelease (beta)**, first published 2026-12-19; catalog portability rebuild published
+2026-12-20. This prerelease introduced the Linux AppImage distribution path; it is not the current planned release
+target. EmblemWeave 0.1.48 is the next planned full release, targeting Windows x86-64 and the Linux x86-64 AppImage.
+This prerelease does not replace stable `v0.1.47` and does not publish or draft Windows `0.1.48`.
 
 ## Source and build
 

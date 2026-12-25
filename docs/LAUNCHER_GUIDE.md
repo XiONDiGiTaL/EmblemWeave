@@ -113,4 +113,5 @@ The engine's **F1** overlay holds the in-game versions of these controls. See th
 - [Save recovery](SAVE_RECOVERY_GUIDE.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
 - [0.1.47 stable release notes](changelog/0.1.47.md)
-- [0.1.48-beta.1 prerelease notes](changelog/0.1.48-beta.1.md)
+- [0.1.48-beta.2 historical development notes](changelog/0.1.48-beta.2.md)
+- [0.1.48-beta.1 historical prerelease notes](changelog/0.1.48-beta.1.md)

@@ -47,13 +47,13 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
-> **Linux beta: 0.1.48-beta.2 is in development** for the next Linux x86-64 prerelease (not yet published, not a
-> stable release, and not a Windows release). It carries the Issue #177 fixes: the native engine links dav1d 1.x for
-> AV1 movies, the AppImage bundles and checks `libdav1d.so.7`, Linux write-watch covers guest heap pages above 4 GiB,
-> and the AV1 movie-player tests run on Linux. The published Linux x86-64 prerelease remains
-> [0.1.48-beta.1](docs/changelog/0.1.48-beta.1.md) (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup
-> tarball), which predates these fixes. Stable 0.1.47 remains the public stable release below; see
-> [docs/LINUX_DEPENDENCIES.md](docs/LINUX_DEPENDENCIES.md) and the [0.1.48-beta.2 changelog](docs/changelog/0.1.48-beta.2.md).
+> **Development status: EmblemWeave 0.1.48 is in development.** It is the next planned full release, with two
+> official distribution targets: Windows x86-64 and Linux x86-64 through an AppImage. Linux AppImage support was
+> introduced by the historical [0.1.48-beta.1](docs/changelog/0.1.48-beta.1.md) prerelease
+> (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup tarball) and is now part of the ongoing cross-platform
+> release. [0.1.48-beta.2](docs/changelog/0.1.48-beta.2.md) was a later development build, not the planned release
+> target. Neither beta is a stable release, and release verification for 0.1.48 is not complete. See
+> [docs/LINUX_DEPENDENCIES.md](docs/LINUX_DEPENDENCIES.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 >
 > **Current release: 0.1.47.** It ships the Windows package and the native Linux package together:
 > [`EmblemWeave-v0.1.47-windows-x64.zip`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-windows-x64.zip) and

@@ -1,8 +1,10 @@
 # Linux architecture
 
 This page documents the implemented cross-platform architecture. It separates the native Linux execution path from
-the optional Windows-through-Proton compatibility path. Windows remains a supported production target, while native
-Linux has its own launcher, engine build, POSIX backend and runtime validation.
+the optional Windows-through-Proton compatibility path. Windows x86-64 and native Linux x86-64 are parallel
+distribution targets; for the next planned full release, EmblemWeave 0.1.48, the planned packages are the Windows
+x86-64 build and the Linux x86-64 AppImage. Native Linux has its own launcher, engine build, POSIX backend and
+runtime validation.
 
 ## 1. Two execution paths, one codebase
 

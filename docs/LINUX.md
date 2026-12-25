@@ -5,11 +5,13 @@ shipping `fefw-recomp` game runtime. The native path uses the POSIX platform
 backend, SDL3, Vulkan and ELF game binaries. It does not require Wine or Proton.
 
 **Release status:** The AppImage is the official Linux x86-64 distribution
-format. 0.1.48-beta.1 is a Linux x86-64 prerelease that publishes
+format. EmblemWeave 0.1.48 is the next planned full release and targets both
+Windows x86-64 and the Linux x86-64 AppImage. Linux AppImage support was
+introduced by the historical 0.1.48-beta.1 prerelease, which published
 `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup tarball; 0.1.47 is
-the latest stable release and carries the earlier native Linux archive. Linux
-support remains experimental while distribution, GPU, long-session and
-handheld coverage is expanded.
+the latest stable release and carries the earlier native Linux archive.
+Release verification for 0.1.48 is still in progress, and wider distribution,
+GPU, long-session and handheld coverage remains under validation.
 
 ## Choose an execution path
 
@@ -25,9 +27,11 @@ Proton session as native Linux execution. See
 
 ## Installation
 
-1. Download `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` (or the current
-   release AppImage) from the
-   [GitHub releases](https://github.com/XiONDiGiTaL/EmblemWeave/releases).
+1. Download the Linux x86-64 AppImage from the
+   [GitHub releases](https://github.com/XiONDiGiTaL/EmblemWeave/releases). The
+   published AppImage example in this guide is the historical
+   `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`; use the file name of the
+   release you choose.
 2. Make it executable and run it:
 
    ```sh
@@ -35,9 +39,11 @@ Proton session as native Linux execution. See
    ./EmblemWeave-v0.1.48-beta.1-x86_64.AppImage
    ```
 
-   If FUSE is unavailable, run it with `--appimage-extract-and-run` (or
-   `APPIMAGE_EXTRACT_AND_RUN=1`). You can also unpack it with
-   `--appimage-extract`, move `squashfs-root` anywhere writable and start
+   Replace the file name in these commands when you use a different
+   EmblemWeave version. If FUSE is unavailable, run it with
+   `--appimage-extract-and-run` (or `APPIMAGE_EXTRACT_AND_RUN=1`). You can
+   also unpack it with `--appimage-extract`, move `squashfs-root` anywhere
+   writable and start
    `AppRun`; an unpacked folder keeps working when moved or started through a
    symlink.
 3. The first window launch registers the application menu entry and icons in
@@ -51,10 +57,11 @@ Proton session as native Linux execution. See
    launcher prepares the main module and shaders from your dump.
 
 The [0.1.48-beta.1 prerelease](https://github.com/XiONDiGiTaL/EmblemWeave/releases/tag/v0.1.48-beta.1)
-ships the AppImage and a backup `.tar.gz`. 0.1.47 remains the latest stable
-release and its Linux download is an archive; the AppImage becomes the stable
-Linux download with the next coordinated release. Data for a mounted AppImage
-or unpacked AppImage folder stays in the per-user profile (`~/.config/EmblemWeave` or
+was the historical Linux x86-64 prerelease that introduced the AppImage and a
+backup `.tar.gz`. EmblemWeave 0.1.48 is the next planned full release, and the
+AppImage is its official Linux x86-64 distribution target. 0.1.47 remains the
+latest stable release and its Linux download is an archive. Data for a mounted
+AppImage or unpacked AppImage folder stays in the per-user profile (`~/.config/EmblemWeave` or
 `$XDG_CONFIG_HOME/EmblemWeave`), never inside the package folder. A mounted
 AppImage and an unpacked AppDir do not self-update: replace the AppImage file,
 use an AppImageUpdate-compatible tool with the published `.zsync` sidecar, or
@@ -69,7 +76,7 @@ bundles the `libdav1d.so.7` AV1 movie decoder; the tarball and source builds
 need the host to provide it (for example `dav1d` on Arch or `libdav1d7` on
 newer Debian/Ubuntu).
 
-The beta Requirements page includes a dependency manager with per-component
+The Requirements page includes a dependency manager with per-component
 Install, Update and Repair actions, Install All Required, optional components,
 rechecks and diagnostics. User-local tools are installed under the managed
 data directory without root access. System packages are handled through the

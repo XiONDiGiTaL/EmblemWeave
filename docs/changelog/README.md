@@ -1,21 +1,22 @@
 # Changelog
 
-One file per release, newest first. Each file is what the release notes said, word for word, so the README can stay a
-description of the current state instead of a wall of history.
+One file per release, newest first. Each file records the release notes for that version; historical prerelease and
+development-build entries are kept for reference and do not describe the current release target.
 
-**0.1.47** is the current stable public release (2026-12-14), for Windows and native Linux. The Linux x86-64
-**0.1.48-beta.2** prerelease is in development and is not published yet. The Linux x86-64 **0.1.48-beta.1**
-prerelease (2026-12-19) is published separately on GitHub and is not a stable release. The 0.1.47 entry covers build
-output and caches in `{data}`, the hook-site marker fix that ends 0.1.46's repeated rebuild prompt for code mods, the
-mod-facing interface work, and the native Linux package it is published with; the 0.1.46 entry covers
-RecompLauncher-managed storage, NASM detection, the readable search-path diagnostic and the archive-only
-release-metadata note.
+**EmblemWeave 0.1.48 is in development** as the next planned full release, targeting Windows x86-64 and the Linux
+x86-64 AppImage. **0.1.47** is the current stable public release (2026-12-14), for Windows and native Linux. The
+**0.1.48-beta.1** prerelease (2026-12-19) introduced the Linux x86-64 AppImage path, and **0.1.48-beta.2** was a later
+Linux x86-64 development build. Both are historical entries and neither is the planned 0.1.48 release target.
+Release verification for 0.1.48 is not complete. The 0.1.47 entry covers build output and caches in `{data}`, the
+hook-site marker fix that ends 0.1.46's repeated rebuild prompt for code mods, the mod-facing interface work, and the
+native Linux package it is published with; the 0.1.46 entry covers RecompLauncher-managed storage, NASM detection,
+the readable search-path diagnostic and the archive-only release-metadata note.
 The historical 0.1.43 release notes remain available in [0.1.43.md](0.1.43.md).
 
 | Version | Date | In one line |
 | --- | --- | --- |
-| [0.1.48-beta.2](0.1.48-beta.2.md) | in development | Linux x86-64 beta: Issue #177 fixes for AV1 movie decoding, guest heap write-watch, page-protection parsing, and AppImage packaging checks. |
-| [0.1.48-beta.1](0.1.48-beta.1.md) | 2026-12-19 | Linux x86-64 beta: dependency management inside the launcher without terminal windows, opt-in prerelease updates, and a RecompLauncher-compatible unpacked AppImage with a backup tarball. |
+| [0.1.48-beta.2](0.1.48-beta.2.md) | historical development build | Linux x86-64 development build (not the planned release target): Issue #177 fixes for AV1 movie decoding, guest heap write-watch, page-protection parsing, and AppImage packaging checks. |
+| [0.1.48-beta.1](0.1.48-beta.1.md) | 2026-12-19 | Historical Linux x86-64 prerelease that introduced the AppImage: dependency management inside the launcher without terminal windows, opt-in prerelease updates, and a RecompLauncher-compatible unpacked AppImage with a backup tarball. |
 | [0.1.47](0.1.47.md) | 2026-12-14 | RecompLauncher build output in `{data}`, code mods no longer asked for a rebuild they already had (GameBanana 743476), `nxp.host`, a defined order for two mods at one hook site, and source-independent mod import shared with Trinity. |
 | [0.1.46](0.1.46.md) | 2026-12-03 | RecompLauncher-managed storage in `{data}`, NASM detection for late and PATH-less installs, a readable NASM search diagnostic, and archive-only release-metadata notes. |
 | [0.1.45](0.1.45.md) | 2026-12-02 | Required ASTC transcoder for playable builds, packaged clean-extraction configure check, and a full-engine ASTC release gate. |

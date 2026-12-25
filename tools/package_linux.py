@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Stage and pack the native Linux launcher with the Windows engine it runs through Proton.
+"""Stage and pack the Linux launcher, with the native Linux engine or the Windows engine through Proton.
 
-The Linux release is not a second engine build. It is:
+The default mode packs the native Linux launcher with a prebuilt Windows engine:
 
   * the native Linux `EmblemWeave` launcher,
   * a prebuilt Windows `fefw.exe` and the files beside it,
@@ -17,9 +17,11 @@ no compatibility-runner text.
 
 The archive uses POSIX paths, keeps the launcher executable, writes no drive
 letters, and is checked by `tools/verify_archive.py` before the command reports
-success. This script produces the backup tarball; the official Linux AppImage is
-built from a staged folder with `tools/package_appimage.py` on a Linux host. The
-AppImage is the primary Linux distribution format.
+success. In `--native` mode this script produces the backup tarball; the default
+mode produces the Proton launcher archive. The official Linux AppImage is built
+from a staged folder with `tools/package_appimage.py` on a Linux host. The
+AppImage is the official Linux x86-64 distribution format; the native tarball is
+the backup format.
 
   python tools/package_linux.py \
       --version 0.1.42 \
@@ -40,12 +42,15 @@ A native package can carry the Python wheels the first build installs, so
   python tools/package_linux.py --native --lifter-wheels wheels ...
 
 `--engine` is the engine checkout that holds
-`game-build/fefw/build/release/fefw.exe`; normally that is copied from a Windows
-machine (or a future Windows CI build artifact). Without `--engine` the archive
-is a launcher-only package: it carries the Linux launcher and says in its README
-that the Windows engine has to be built separately, because CI on Linux cannot
-compile it. That package is honest about what it is and is labeled
-*experimental*; it is not a playable install on its own.
+`game-build/fefw/build/release/fefw.exe`; in default mode that is normally copied
+from a Windows machine (or a future Windows CI build artifact). With `--native`
+it holds the built native `fefw` from `build_game.sh fefw`. Without `--engine`
+the archive is a launcher-only package: it carries the Linux launcher and says
+in its README that the engine has to be built separately (on Windows in the
+default mode, or with `build_game.sh fefw` in `--native` mode), because the
+public CI runner cannot build the engine. That package is a CI and
+package-verification artifact, not a complete game package and not the official
+Linux release.
 """
 
 from __future__ import annotations
@@ -73,12 +78,13 @@ except ImportError:  # run as `python3 tools/package_linux.py`
 ROOT = Path(__file__).resolve().parent.parent
 VERIFY = ROOT / "tools" / "verify_archive.py"
 
-README = """EmblemWeave {version} for Linux and Steam Deck
-================================================
+README = """EmblemWeave {version} for Linux and Steam Deck (Windows engine through Proton)
+==============================================================================
 
-This is the native Linux launcher. The game engine is the Windows build and is
-started through Proton (preferred), umu-run or Wine. Windows remains the
-reference platform; this archive is the Linux Milestone A deliverable.
+This is the native Linux launcher with the Windows engine started through
+Proton (preferred), umu-run or Wine. The AppImage is the official Linux x86-64
+distribution format; this Proton archive is an alternate package for an existing
+Windows engine workflow.
 {engine_note}
 Requirements
 ------------
@@ -122,24 +128,25 @@ and logs/dependencies.log (dependency downloads, commands and errors).
 
 Limitations
 -----------
-Build the game on Windows (or use a future prebuilt engine artifact): the Linux
-launcher does not compile the Windows engine. Native Linux engine support is
-Milestone B and is not claimed here. Steam Deck hardware verification is not
-implied by a working Linux desktop run.
+This archive runs the Windows engine through Proton, umu-run or Wine; it does
+not build the native Linux engine. The official Linux x86-64 format is the
+AppImage, which uses the native Linux engine and needs no compatibility runner.
+An archive without the Windows engine needs a Windows build copied into place.
+A working Linux desktop run does not by itself verify Steam Deck hardware.
 
-See docs/LINUX_PORT_STATUS.md in the source repository for the evidence behind
-each feature and the list of what is still unverified.
+See docs/LINUX.md and docs/LINUX_PORT_STATUS.md in the source repository for the
+Linux support status and evidence.
 """
 
 
 NATIVE_README = """EmblemWeave {version} for Linux (native engine, tarball backup)
-==============================================================
+===============================================================
 
-This tarball is the backup distribution format of the Linux x86-64 beta. It
-carries the same application as the AppImage: the native Linux launcher, the
-native Linux engine it starts directly, the shader translator and tools, the
-native engine sources needed for an in-place rebuild, and the offline Python
-wheels. The engine is an x86-64 ELF executable at
+This tarball is the backup distribution format for the official Linux x86-64
+AppImage. It carries the same application as the AppImage: the native Linux
+launcher, the native Linux engine it starts directly, the shader translator and
+tools, the native engine sources needed for an in-place rebuild, and the offline
+Python wheels. The engine is an x86-64 ELF executable at
 engine/fefw-recomp/game-build/fefw/build/release/fefw and the launcher spawns it
 with a generated fefw.ini.
 {engine_note}
@@ -200,9 +207,10 @@ Limitations
 -----------
 The engine is a build from the archive's own sources; it is not an emulator and
 ships no game data. Windows code mods (DLLs) do not load in the native engine.
-Steam Deck hardware verification is not implied by a working Linux desktop run.
+A working Linux desktop run does not by itself verify Steam Deck hardware.
 
-See docs/LINUX.md and docs/changelog/0.1.48-beta.2.md for the current status.
+See docs/LINUX.md and docs/LINUX_PORT_STATUS.md for the Linux support status and
+release verification state.
 """
 
 
@@ -452,7 +460,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--engine",
         type=Path,
-        help="engine checkout with a built fefw.exe; without it the archive is launcher-only and says so",
+        help="engine checkout with a built fefw.exe (or a built fefw with --native); "
+        "without it the archive is launcher-only and says so",
     )
     parser.add_argument(
         "--native",

@@ -1,8 +1,12 @@
-# EmblemWeave Linux dependencies and installation (0.1.48-beta.1)
+# EmblemWeave Linux dependencies and installation
 
-This document covers the Linux x86-64 beta. The primary package is
-`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`; the backup package is
-`EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz`. Both contain the same application.
+This document covers the Linux x86-64 AppImage, an official distribution target
+for the next planned full release, EmblemWeave 0.1.48. Linux AppImage support was
+introduced by the historical 0.1.48-beta.1 prerelease. The published example
+used in the commands below is `EmblemWeave-v0.1.48-beta.1-x86_64.AppImage`; the
+backup package is `EmblemWeave-v0.1.48-beta.1-linux-x64.tar.gz`. Both contain the
+same application. Replace the file name when you use a different EmblemWeave
+version; 0.1.48 is in development and is not published yet.
 
 ## Quick start
 

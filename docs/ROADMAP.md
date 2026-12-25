@@ -1,26 +1,32 @@
 # Roadmap
 
-This is a working order, not a release promise. It starts from the current tree
-and the 0.1.47 stable public release; the 0.1.48-beta.1 Linux x86-64 prerelease is
-published separately and is not a stable release. Anything still marked unreleased
-below needs a build and real-hardware checks before it can be described as shipped.
+This is a working order, not a release promise. It starts from the current tree,
+the 0.1.47 stable public release and the 0.1.48 development cycle. EmblemWeave
+0.1.48 is the next planned full release, with Windows x86-64 and the Linux x86-64
+AppImage as its official distribution targets. The historical 0.1.48-beta.1
+prerelease introduced the Linux AppImage path; 0.1.48-beta.2 was a later
+development build. Neither beta is the planned release target. Anything still
+marked unreleased below needs a build and real-hardware checks before it can be
+described as shipped.
 
 Priority means what should be done first to make the next build trustworthy, not
 how interesting the work is. P0 is a release gate.
 
-## Windows Reliability Initiative (next phase)
+## Windows Reliability Initiative (0.1.48 phase)
 
-The next phase after 0.1.47 is Windows release reliability and real-hardware validation. Crash diagnostics, save
-health checks, mod safe mode and the packaged Windows release check need a clean non-administrator Windows 11 run
-before release. Runtime soak work (#37, #76), mod compatibility/dependency declarations and build pipeline items
-(#128, #115) remain open. The older roadmap entries below are kept as historical context.
+Windows release reliability and real-hardware validation are a major part of the 0.1.48 work. Crash diagnostics,
+save health checks, mod safe mode and the packaged Windows release check need a clean non-administrator Windows 11
+run before release. Linux x86-64 AppImage validation proceeds alongside it as a parallel release target. Runtime
+soak work (#37, #76), mod compatibility/dependency declarations and build pipeline items (#128, #115) remain open.
+The older roadmap entries below are kept as historical context.
 
 ## Cross-platform native runtime and parity (current phase, 2026-12-21)
 
-Windows remains the primary production target. Native Linux is now a real
-engine build and gameplay target on desktop Arch, not merely an archive or
-launcher port. Linux release support remains experimental pending broader
-hardware and distribution validation. The current evidence is in
+Windows x86-64 and the native Linux x86-64 AppImage are both official
+distribution targets for 0.1.48. Native Linux is a real engine build and
+gameplay target on desktop Arch, not merely an archive or launcher port.
+Release verification for 0.1.48 remains in progress, and wider hardware and
+distribution validation is still needed. The current evidence is in
 [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md); this section tracks the work
 that remains before the two environments have equivalent, dependable
 capabilities.
@@ -78,7 +84,7 @@ architecture mismatch. Each needs its own reproduction and evidence.
 | P3 | Upscaler discovery and failure messages | Issue #29 still needs a reliable answer about missing files and SDK layouts | S |
 | P3 | Build diagnostics and report bundles | Issues #37 and #41 need measurements that separate game, driver and launcher faults | S |
 | P4 | Shader-compile resource controls | The CPU spike is improved, but not proven across CPUs and driver versions | M |
-| P4 | Linux / Steam Deck guidance | Issue #7 is a real request, but a native port is not a packaging change | L |
+| P4 | Linux / Steam Deck validation | Broader distribution, GPU-driver and handheld validation remains open beyond the confirmed 0.1.47 desktop and Steam Deck reports | M |
 | P5 | Long-session soak and performance matrix | Memory pressure on shared-memory handhelds needs evidence over time | M |
 
 ## A. Real-hardware release validation (P0)
@@ -361,34 +367,18 @@ Windows-specific.
 least three CPUs; the default does not saturate every core; the build log
 records the preset and the result.
 
-## J. Linux / Steam Deck guidance (P4)
+## J. Linux / Steam Deck guidance (historical issue #7 context, P4)
 
-**Description.** Treat issue #7 as two separate requests. The archive separator
-fix is in 0.1.36 and later. A native Linux launcher and engine build is a port,
-not a packaging change. For Steam Deck, document and test the supported path:
-build on Windows, copy the result, run under Proton, and edit `fefw.ini` as
-`docs/STEAMDECK.md` describes.
+**Historical note.** Issue #7 originally combined the archive separator fix
+and a request for a native Linux build. The archive fix shipped in 0.1.36.
+Native Linux now has a launcher, engine build and AppImage distribution target,
+and Steam Deck gameplay is confirmed by a player report for the 0.1.47 Linux
+release (2026-12-18). The Proton path remains a documented compatibility option
+for running a Windows build; it is not the native Linux target.
 
-**Why.** Users conflate "the zip extracts on Linux" with "the game runs on
-Linux". A clear, tested Proton path is useful now; a native port is a larger
-project.
-
-**Who needs it.** Linux and Steam Deck users.
-
-**Requirements.** A Steam Deck or Linux desktop with Proton; a Windows-built
-`fefw.exe`; the prefix paths; a known-good controller layout; logs from the
-Proton run.
-
-**Dependencies and risks.** Vulkan drivers, XAudio2 through Proton, case-sensitive
-paths, and anti-cheat-free single-player assumptions; a native port would need a
-new window/input/audio layer and is not scoped here.
-
-**Effort.** L for a native port; S for the documented Proton path.
-
-**Success criteria.** The Proton steps produce a boot to the title screen and a
-save load on a Steam Deck; the documentation names the tested Proton version,
-the launch options and the known failures; the issue distinguishes packaging
-from porting.
+**Current work.** Broader Linux distribution, GPU-driver and long-session
+validation remains open; see [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) and
+[STEAMDECK.md](STEAMDECK.md).
 
 ## K. Long-session soak and performance matrix (P5)
 

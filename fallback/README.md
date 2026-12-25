@@ -19,7 +19,7 @@ public assets.
 ## At a release
 
 1. Set `index.html` and `release.json` to the published stable version and the exact
-   Windows and Linux asset URLs. Note any published Linux prerelease separately and keep
+   Windows and Linux asset URLs. Note any published historical prerelease separately and keep
    `release.json` on the stable release.
 2. Commit and push the source.
 3. Deploy the asset set to the `emblemweave` Worker.
