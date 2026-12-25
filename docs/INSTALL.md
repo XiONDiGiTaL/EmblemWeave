@@ -216,9 +216,13 @@ from the start. A lock file (`tools\.toolchain.lock`) uses an operating-system f
 from unpacking into the same folder. The lock belongs to the running operation and is released automatically when it
 finishes or its process exits, so a multi-hour download stays locked and a killed process does not leave the toolchain
 blocked; the file itself stays on disk for diagnostics. If the first-run fetch or a repair is still running, **Build the
-game** is disabled and a build attempt stops with a clear wait message instead of racing the files. If an automatic
-fetch fails, the Requirements page shows **Retry download** and **Check again** also retries it. A damaged carried tool is
-reported on Requirements and Overview with a **Repair build tools** button that downloads only the damaged pieces.
+game** stays available. A build started then waits on its own job thread until the fetch or repair finishes and releases
+the tools lock. It shows the fetch progress as its current step, and logs `Waiting for another build-tool operation to
+finish…` while a repair holds the lock. It then continues in the same run instead of racing the files. The wait can be
+canceled. It stops with a message after 30 minutes. If an automatic fetch fails, the build logs why and retries the
+missing tools in its own stages; the Requirements page shows **Retry download** and **Check again** also retries it. A
+damaged carried tool is reported on Requirements and Overview with a **Repair build tools** button that downloads only the
+damaged pieces.
 
 The six CMake `FetchContent` archives (SDL3, zstd, ImGui, Vulkan-Headers, volk and VMA, 25 MB) are prepared by the
 first-run fetch and by `EmblemWeave.exe --fetch-tools`, and are also checked by the build before its CMake configure. They
