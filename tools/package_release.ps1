@@ -209,11 +209,11 @@ try {
     }
     # A dynamic-CRT Trinity.dll imports MSVCP140/VCRUNTIME140 and fails on a clean PC without the Visual C++
     # Redistributable. The bundled 0.4.0 payload is built from Trinity v0.4.0 with CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-    # and has only KERNEL32.dll in its import table, so refuse a replacement that reintroduces the runtime DLLs.
-    foreach ($runtimeName in 'MSVCP140.dll', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140_1.dll', 'MSVCP140_2.dll', 'ucrtbase.dll', 'api-ms-win-crt-') {
-        if ($trinityText.Contains($runtimeName)) {
-            throw "bundled Trinity.dll depends on $runtimeName; rebuild it from the Trinity v$trinityVersion source with CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded so players need no Visual C++ Redistributable"
-        }
+    # and has only KERNEL32.dll in its import table. Read the real PE import directory (not DLL-name strings embedded
+    # in Trinity's compatibility tables) so a replacement that reintroduces the runtime DLLs is refused.
+    & $pyCheck.Source 'tools/check_pe_imports.py' '--forbid-msvc' $trinityDll
+    if ($LASTEXITCODE -ne 0) {
+        throw "bundled Trinity.dll imports a separately installed runtime DLL; rebuild it from the Trinity v$trinityVersion source with CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded so players need no Visual C++ Redistributable"
     }
     $trinitySha = (Get-FileHash -LiteralPath $trinityDll -Algorithm SHA256).Hash.ToLowerInvariant()
     $trinityDst = Join-Path $pkg 'TrinityCore'
@@ -387,6 +387,21 @@ try {
     $py = Get-Command python -ErrorAction SilentlyContinue
     if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
     if (-not $py) { throw 'python is needed to verify the release archive (tools/verify_archive.py)' }
+    # Runtime dependency closure: none of the player-facing binaries may import the Visual C++ runtime DLLs.
+    $dependencyFiles = @(
+        (Join-Path $pkg 'EmblemWeave.exe'),
+        (Join-Path $pkg 'TrinityCore\exefs\Trinity.dll'),
+        (Join-Path $pkg 'engine\fefw-recomp\tools\build\fefw_rt.dll'),
+        (Join-Path $pkg 'engine\fefw-recomp\tools\shaders\prebuilt\win-x64\spirv_harness.exe'),
+        (Join-Path $pkg 'upscalers\ffmpeg\avcodec-62.dll'),
+        (Join-Path $pkg 'upscalers\ffmpeg\avutil-60.dll'),
+        (Join-Path $pkg 'upscalers\ffmpeg\swresample-6.dll')
+    )
+    $dependencyCheck = @('tools/check_pe_imports.py', '--forbid-msvc') + $dependencyFiles
+    & $py.Source @dependencyCheck
+    if ($LASTEXITCODE -ne 0) {
+        throw 'a player-facing binary imports the Visual C++ runtime or UCRT; the package needs no separate Visual C++ Redistributable, so fix the dependency before packing'
+    }
     $required = @(
         'EmblemWeave.exe', 'portable.txt', 'recomplauncher.json', 'README.md', 'LICENSE', 'docs/PACKAGE.md', 'docs/INSTALL.md',
         'TrinityCore/exefs/Trinity.dll', 'TrinityCore/plugin.json', 'TrinityCore/emblemweave.json',

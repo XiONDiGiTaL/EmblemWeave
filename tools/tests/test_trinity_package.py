@@ -213,8 +213,48 @@ class TrinityPackageAssetTests(unittest.TestCase):
         self.assertIn('target-feature=+crt-static', config)
         script = (ROOT / "tools" / "package_release.ps1").read_text(encoding="utf-8")
         self.assertIn("CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded", script)
-        self.assertIn("MSVCP140.dll", script)
-        self.assertIn("VCRUNTIME140.dll", script)
+        self.assertIn("check_pe_imports.py", script)
+        helper = (ROOT / "tools" / "check_pe_imports.py").read_text(encoding="utf-8")
+        for prefix in ("msvcp", "vcruntime", "concrt", "vcomp", "ucrtbase"):
+            self.assertIn(prefix, helper)
+
+    def test_pe_import_check_rejects_a_runtime_import_and_ignores_plain_strings(self):
+        script = ROOT / "tools" / "check_pe_imports.py"
+        spec = importlib.util.spec_from_file_location("check_pe_imports", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(
+            module.forbidden_imports(
+                [
+                    "KERNEL32.dll",
+                    "MSVCP140.dll",
+                    "VCRUNTIME140.dll",
+                    "api-ms-win-crt-runtime-l1-1-0.dll",
+                ]
+            ),
+            ["MSVCP140.dll", "VCRUNTIME140.dll"],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "empty.dll"
+            empty.write_bytes((ASSETS / "Trinity.dll").read_bytes())
+            # The bundled DLL embeds 'ucrtbase.dll' and 'api-ms-win-crt-' as text in its
+            # compatibility tables, but its import table names only KERNEL32.dll.
+            result = subprocess.run(
+                [sys.executable, str(script), "--forbid-msvc", str(empty)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            broken = Path(tmp) / "broken.exe"
+            broken.write_bytes(b"not a PE")
+            result = subprocess.run(
+                [sys.executable, str(script), "--forbid-msvc", str(broken)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
 
     def test_windows_packager_stages_and_requires_the_trinity_payload(self):
         script = (ROOT / "tools" / "package_release.ps1").read_text(encoding="utf-8")
