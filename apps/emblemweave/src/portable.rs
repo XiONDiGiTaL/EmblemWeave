@@ -251,13 +251,6 @@ pub const FETCH_ARCHIVES: &[FetchArchive] = &[
 const STAMP_PREFIX: &str = ".carried-";
 const LOCK_FILE: &str = ".toolchain.lock";
 
-fn lock_pid(content: &str) -> Option<u32> {
-    content
-        .lines()
-        .find_map(|line| line.strip_prefix("pid "))
-        .and_then(|value| value.trim().parse().ok())
-}
-
 fn lock_key(tools: &Path, path: &Path) -> PathBuf {
     fs::canonicalize(tools)
         .map(|dir| dir.join(LOCK_FILE))
@@ -290,13 +283,6 @@ impl Drop for InProcessClaim {
         let mut held = in_process_locks().lock().unwrap_or_else(|e| e.into_inner());
         held.remove(&self.key);
     }
-}
-
-fn in_process_lock_held(key: &Path) -> bool {
-    in_process_locks()
-        .lock()
-        .map(|held| held.contains(key))
-        .unwrap_or(false)
 }
 
 fn busy_lock_message(path: &Path) -> String {
@@ -1280,65 +1266,6 @@ pub fn fetch_in_progress() -> bool {
     fetch_status().running
 }
 
-fn fetch_guard_note(status: &FetchStatus) -> Option<String> {
-    if !status.running {
-        return None;
-    }
-    let line = status.line.trim();
-    Some(if line.is_empty() {
-        "the launcher is still preparing the build tools. Wait for that download to finish, then press Build the game again.".to_string()
-    } else {
-        format!(
-            "the launcher is still preparing the build tools ({line}). Wait for that download to finish, then press Build the game again."
-        )
-    })
-}
-
-fn lock_guard_note(tools: &Path) -> Option<String> {
-    let lock_path = tools.join(LOCK_FILE);
-    let key = lock_key(tools, &lock_path);
-    if in_process_lock_held(&key) {
-        return Some(
-            "a build-tool operation is still running in this launcher. Wait for it to finish, then press Build the game again."
-                .to_string(),
-        );
-    }
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .ok()?;
-    match file.try_lock() {
-        Ok(()) => {
-            let _ = file.unlock();
-            None
-        }
-        Err(fs::TryLockError::WouldBlock) => {
-            let pid = fs::read_to_string(&lock_path)
-                .ok()
-                .and_then(|content| lock_pid(&content));
-            Some(match pid {
-                Some(pid) if pid != 0 && pid != std::process::id() => format!(
-                    "another EmblemWeave is preparing the build tools (process {pid}). Wait for it to finish, then press Build the game again."
-                ),
-                _ => "another EmblemWeave is preparing the build tools. Wait for it to finish, then press Build the game again.".to_string(),
-            })
-        }
-        Err(fs::TryLockError::Error(_)) => None,
-    }
-}
-
-/// Why a build must wait while the first-run fetch is writing `tools`, or None when it can start.
-/// Checked before the build's damage scan so a click during the automatic download gets a clear
-/// instruction instead of reading a half-installed toolchain as damaged or failing on the lock.
-pub fn build_guard_note() -> Option<String> {
-    let status = fetch_status();
-    if let Some(note) = fetch_guard_note(&status) {
-        return Some(note);
-    }
-    dir().and_then(|tools| lock_guard_note(&tools))
-}
-
 fn finish_fetch(error: Option<String>, line: String) {
     let signal = fetch_signal();
     let _guard = signal
@@ -2110,40 +2037,6 @@ mod tests {
     }
 
     #[test]
-    fn lock_guard_note_reports_an_in_process_operation() {
-        let temp = tempfile::tempdir().unwrap();
-        assert!(
-            lock_guard_note(temp.path()).is_none(),
-            "no lock file means no operation"
-        );
-        let lock = ToolsLock::acquire(temp.path()).expect("the operation takes the lock");
-        let note = lock_guard_note(temp.path()).expect("an in-process operation blocks the build");
-        assert!(note.contains("still running"), "{note}");
-        drop(lock);
-        assert!(
-            lock_guard_note(temp.path()).is_none(),
-            "a released lock no longer blocks the build"
-        );
-    }
-
-    #[test]
-    fn lock_guard_note_reports_a_lock_held_outside_this_launcher() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join(LOCK_FILE);
-        fs::write(&path, "pid 424242\n").unwrap();
-        let held = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .unwrap();
-        held.try_lock().expect("the test takes the file lock");
-        let note = lock_guard_note(temp.path()).expect("another owner blocks the build");
-        assert!(note.contains("another EmblemWeave"), "{note}");
-        drop(held);
-        assert!(lock_guard_note(temp.path()).is_none());
-    }
-
-    #[test]
     fn a_wait_for_provisioning_can_be_canceled_and_resumes_when_the_fetch_finishes() {
         update_fetch(|status| {
             *status = FetchStatus {
@@ -2234,19 +2127,6 @@ mod tests {
             .expect("the build continues after the lock is released");
         waiter.join().unwrap();
         assert!(result.is_ok(), "{result:?}");
-    }
-
-    #[test]
-    fn a_build_guard_message_names_the_active_fetch() {
-        let note = fetch_guard_note(&FetchStatus {
-            running: true,
-            line: "downloading llvm.tar.zst — 10 of 264 MB".into(),
-            ..Default::default()
-        })
-        .expect("a running fetch blocks the build");
-        assert!(note.contains("downloading llvm.tar.zst"), "{note}");
-        assert!(note.contains("Wait for"), "{note}");
-        assert!(fetch_guard_note(&FetchStatus::default()).is_none());
     }
 
     #[test]

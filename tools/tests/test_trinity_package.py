@@ -14,6 +14,8 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from test_check_pe_imports import build_pe
+
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "assets" / "trinity"
 
@@ -29,43 +31,16 @@ def bundled_metadata() -> dict:
     return json.loads((ASSETS / "plugin.json").read_text(encoding="utf-8"))
 
 
-def pe_imports(data: bytes) -> list[str]:
-    """Names in the import directory of a 64-bit PE image."""
-    pe = int.from_bytes(data[0x3C:0x40], "little")
-    optional = pe + 24
-    if int.from_bytes(data[optional : optional + 2], "little") != 0x20B:
-        raise ValueError("not a 64-bit PE image")
-    section_count = int.from_bytes(data[pe + 6 : pe + 8], "little")
-    optional_size = int.from_bytes(data[pe + 20 : pe + 22], "little")
-    sections = optional + optional_size
-    directory = optional + 112
-    import_rva = int.from_bytes(data[directory + 8 : directory + 12], "little")
-    import_size = int.from_bytes(data[directory + 12 : directory + 16], "little")
-    if import_rva == 0 or import_size == 0:
-        return []
+def load_pe_checker():
+    script = ROOT / "tools" / "check_pe_imports.py"
+    spec = importlib.util.spec_from_file_location("check_pe_imports", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    def rva_to_offset(rva: int) -> int:
-        for index in range(section_count):
-            entry = sections + index * 40
-            virtual_size = int.from_bytes(data[entry + 8 : entry + 12], "little")
-            virtual_address = int.from_bytes(data[entry + 12 : entry + 16], "little")
-            raw_size = int.from_bytes(data[entry + 16 : entry + 20], "little")
-            raw_offset = int.from_bytes(data[entry + 20 : entry + 24], "little")
-            if virtual_address <= rva < virtual_address + max(virtual_size, raw_size):
-                return raw_offset + rva - virtual_address
-        raise ValueError(f"RVA {rva:#x} is outside every section")
 
-    names: list[str] = []
-    offset = rva_to_offset(import_rva)
-    while offset + 20 <= len(data):
-        name_rva = int.from_bytes(data[offset + 12 : offset + 16], "little")
-        if name_rva == 0:
-            break
-        name_offset = rva_to_offset(name_rva)
-        end = data.index(b"\0", name_offset)
-        names.append(data[name_offset:end].decode("ascii"))
-        offset += 20
-    return names
+# One import reader and one forbidden-runtime policy for the packaging check and these tests.
+PE_CHECKER = load_pe_checker()
 
 
 WINDOWS_SYSTEM_DLLS = {
@@ -84,18 +59,11 @@ WINDOWS_SYSTEM_DLLS = {
 
 def runtime_dependency_problem(data: bytes) -> str | None:
     """Why a bundled Windows binary would need a separately installed runtime, or None."""
-    imports = pe_imports(data)
-    if not imports:
-        return "the image has no import directory"
-    for name in imports:
-        lower = name.lower()
-        if lower.startswith(
-            ("msvcp", "vcruntime", "concrt", "vcomp", "ucrtbase", "api-ms-win-crt")
-        ):
-            return f"imports {name}, which needs the Visual C++ Redistributable or UCRT"
-        if lower not in WINDOWS_SYSTEM_DLLS:
-            return f"imports {name}, which is not a Windows system DLL in the allowed list"
-    return None
+    try:
+        imports = PE_CHECKER.pe_imports(data)
+    except ValueError as error:
+        return f"has no readable import table: {error}"
+    return PE_CHECKER.dependency_problem(imports, WINDOWS_SYSTEM_DLLS)
 
 
 def validate_windows_payload(asset_dir: Path) -> dict:
@@ -196,7 +164,7 @@ class TrinityPackageAssetTests(unittest.TestCase):
         self.assertEqual(checked["abi"], plugin["abi"])
         self.assertEqual((ASSETS / "plugin.json").read_bytes()[:1], b"{")
         self.assertTrue((ASSETS / "emblemweave.json").is_file())
-        self.assertEqual(pe_imports((ASSETS / "Trinity.dll").read_bytes()), ["KERNEL32.dll"])
+        self.assertEqual(PE_CHECKER.pe_imports((ASSETS / "Trinity.dll").read_bytes()), ["KERNEL32.dll"])
 
     def test_windows_helpers_carry_no_msvc_runtime_dependency(self):
         for rel in (
@@ -207,6 +175,18 @@ class TrinityPackageAssetTests(unittest.TestCase):
             with self.subTest(binary=rel):
                 problem = runtime_dependency_problem((ROOT / rel).read_bytes())
                 self.assertIsNone(problem, f"{rel} would fail on a clean Windows VM: {problem}")
+
+    def test_runtime_dependency_problem_uses_the_shared_checker(self):
+        problem = runtime_dependency_problem(
+            build_pe(("KERNEL32.dll", "MSVCP140.dll"), ("VCRUNTIME140.dll",))
+        )
+        self.assertIsNotNone(problem)
+        self.assertIn("MSVCP140.dll", problem)
+        self.assertIn("VCRUNTIME140.dll", problem)
+        self.assertIsNone(runtime_dependency_problem(build_pe(("KERNEL32.dll",))))
+        problem = runtime_dependency_problem(build_pe(("KERNEL32.dll", "WINMM.dll")))
+        self.assertIsNotNone(problem)
+        self.assertIn("WINMM.dll", problem)
 
     def test_launcher_build_uses_the_static_crt_on_windows(self):
         config = (ROOT / ".cargo" / "config.toml").read_text(encoding="utf-8")
@@ -220,11 +200,8 @@ class TrinityPackageAssetTests(unittest.TestCase):
 
     def test_pe_import_check_rejects_a_runtime_import_and_ignores_plain_strings(self):
         script = ROOT / "tools" / "check_pe_imports.py"
-        spec = importlib.util.spec_from_file_location("check_pe_imports", script)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
         self.assertEqual(
-            module.forbidden_imports(
+            PE_CHECKER.forbidden_imports(
                 [
                     "KERNEL32.dll",
                     "MSVCP140.dll",

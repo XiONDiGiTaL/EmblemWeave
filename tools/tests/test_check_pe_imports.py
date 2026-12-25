@@ -154,6 +154,34 @@ class CheckPeImportsTests(unittest.TestCase):
         result = self.run_checker(clean)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_dependency_problem_covers_direct_and_delay_load_imports(self):
+        data = build_pe(("KERNEL32.dll", "MSVCP140.dll"), ("VCRUNTIME140.dll",))
+        imports = self.checker.pe_imports(data)
+        problem = self.checker.dependency_problem(imports)
+        self.assertIsNotNone(problem)
+        self.assertIn("MSVCP140.dll", problem)
+        self.assertIn("VCRUNTIME140.dll", problem)
+        result = self.run_checker(data)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("MSVCP140.dll", result.stdout)
+        self.assertIn("VCRUNTIME140.dll", result.stdout)
+
+        allowed = {"kernel32.dll"}
+        self.assertIsNone(
+            self.checker.dependency_problem(
+                ["KERNEL32.dll", "api-ms-win-crt-runtime-l1-1-0.dll"], allowed
+            )
+        )
+        problem = self.checker.dependency_problem(["KERNEL32.dll", "WINMM.dll"], allowed)
+        self.assertIsNotNone(problem)
+        self.assertIn("WINMM.dll", problem)
+        self.assertIsNotNone(
+            self.checker.dependency_problem(
+                ["KERNEL32.dll", "MSVCP140.dll"], {"kernel32.dll", "msvcp140.dll"}
+            ),
+            "the forbidden runtime rule applies even when the DLL is in the allowlist",
+        )
+
     def test_delay_load_directory_with_zero_size_is_still_checked(self):
         valid = build_pe(("KERNEL32.dll",), ("MSVCP140.dll",))
         pe = struct.unpack_from("<I", valid, 0x3C)[0]

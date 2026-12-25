@@ -162,6 +162,28 @@ def forbidden_imports(imports: list[str]) -> list[str]:
     ]
 
 
+def dependency_problem(
+    imports: list[str], allowed: set[str] | frozenset[str] | None = None
+) -> str | None:
+    """Why these imports need a separately installed runtime, or None.
+
+    An MSVC runtime or UCRT DLL always fails. Windows API sets (``api-ms-win-*``)
+    are part of the operating system and are allowed. With ``allowed`` (lowercase
+    DLL names), every other import must also be in that allowlist.
+    """
+    bad = forbidden_imports(imports)
+    if bad:
+        return f"imports {', '.join(bad)}, which needs the Visual C++ Redistributable or UCRT"
+    if allowed is not None:
+        for name in imports:
+            lower = name.lower()
+            if lower.startswith("api-ms-win-"):
+                continue
+            if lower not in allowed:
+                return f"imports {name}, which is not a Windows system DLL in the allowed list"
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="+", type=Path)
@@ -186,9 +208,9 @@ def main() -> int:
             continue
         if args.print_imports:
             print(f"{path}: {', '.join(imports) if imports else '(none)'}")
-        bad = forbidden_imports(imports) if args.forbid_msvc else []
-        if bad:
-            print(f"FAIL {path}: imports separately installed runtime DLL(s): {', '.join(bad)}")
+        problem = dependency_problem(imports) if args.forbid_msvc else None
+        if problem:
+            print(f"FAIL {path}: {problem}")
             failed = True
     if failed:
         return 1
