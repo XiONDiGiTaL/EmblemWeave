@@ -30,6 +30,7 @@ def write_archive(path: Path, manifest: bytes | None) -> None:
             tar.addfile(info, io.BytesIO(manifest))
         exe = tarfile.TarInfo(f"{TOP}/EmblemWeave")
         exe.size = 3
+        exe.mode = 0o755
         tar.addfile(exe, io.BytesIO(b"ELF"))
 
 
@@ -40,7 +41,7 @@ class PublishLinuxNativeTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.repo = self.base / "repo"
         self.repo.mkdir()
-        self.manifest = b'{"format": 1, "name": "EmblemWeave"}\n'
+        self.manifest = b'{"format": 1, "name": "EmblemWeave", "start": {"program": ["EmblemWeave"]}}\n'
         (self.repo / "recomplauncher.json").write_bytes(self.manifest)
         self.saved_root = self.publisher.ROOT
         self.publisher.ROOT = self.repo
@@ -73,6 +74,25 @@ class PublishLinuxNativeTests(unittest.TestCase):
         write_archive(archive, b'{"format": 1, "name": "Old"}\n')
         said = self.check(archive)
         self.assertIn("differs", said)
+
+    def test_an_archive_with_a_schema_invalid_manifest_is_refused(self):
+        archive = self.base / ARCHIVE
+        invalid = b'{"format": 1, "name": "EmblemWeave", "start": {"program": ["EmblemWeave"]}, "inputs": [{}]}\n'
+        self.manifest = invalid
+        (self.repo / "recomplauncher.json").write_bytes(invalid)
+        write_archive(archive, invalid)
+        said = self.check(archive)
+        self.assertIn("RecompLauncher schema", said)
+        self.assertIn("inputs", said)
+
+    def test_an_archive_whose_startup_target_is_missing_is_refused(self):
+        archive = self.base / ARCHIVE
+        missing = b'{"format": 1, "name": "EmblemWeave", "start": {"program": ["MissingGame"]}}\n'
+        self.manifest = missing
+        (self.repo / "recomplauncher.json").write_bytes(missing)
+        write_archive(archive, missing)
+        said = self.check(archive)
+        self.assertIn("none of start.program", said)
 
 
 if __name__ == "__main__":

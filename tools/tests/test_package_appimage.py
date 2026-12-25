@@ -36,7 +36,17 @@ def fake_stage(root: Path, version: str = "0.1.48-beta.1") -> Path:
     (stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw").write_bytes(fake_native_engine())
     (stage / "EmblemWeave").write_bytes(b"\x7fELF" + b"\0" * 64)
     (stage / "EmblemWeave").chmod(0o755)
-    (stage / "recomplauncher.json").write_text(json.dumps({"format": 1, "name": "EmblemWeave"}) + "\n", encoding="utf-8")
+    (stage / "recomplauncher.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "name": "EmblemWeave",
+                "start": {"program": ["EmblemWeave-x86_64.AppImage"]},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     icons = stage / "share" / "icons" / "hicolor" / "256x256" / "apps"
     icons.mkdir(parents=True)
     (icons / "emblemweave.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16)
@@ -171,6 +181,29 @@ class AppDirTests(unittest.TestCase):
         (self.stage / "recomplauncher.json").unlink()
         with self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+
+    def test_schema_invalid_recomplauncher_json_is_refused(self):
+        doc = {
+            "format": 1,
+            "name": "EmblemWeave",
+            "start": {"program": ["EmblemWeave-x86_64.AppImage"]},
+            "inputs": [{}],
+        }
+        (self.stage / "recomplauncher.json").write_text(json.dumps(doc) + "\n", encoding="utf-8")
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        self.assertIn("RecompLauncher schema", err.getvalue())
+        self.assertIn("inputs", err.getvalue())
+
+    def test_windows_only_start_program_is_refused_for_an_appdir(self):
+        doc = {"format": 1, "name": "EmblemWeave", "start": {"program": ["EmblemWeave.exe"]}}
+        (self.stage / "recomplauncher.json").write_text(json.dumps(doc) + "\n", encoding="utf-8")
+        (self.stage / "EmblemWeave.exe").write_bytes(b"MZ")
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        said = err.getvalue()
+        self.assertIn("RecompLauncher", said)
+        self.assertIn("only Windows programs", said)
 
     def test_appdir_refuses_engine_without_libdav1d(self):
         """A staged engine without dav1d crashes in the Obelisk Chamber (#177); never pack it."""

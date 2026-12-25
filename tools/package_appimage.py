@@ -45,8 +45,9 @@ import tempfile
 from pathlib import Path
 
 try:
-    from tools import linux_elf
+    from tools import check_recomplauncher, linux_elf
 except ImportError:  # run as `python3 tools/package_appimage.py`
+    import check_recomplauncher
     import linux_elf
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -184,6 +185,10 @@ def build_appdir(
     verify_glibc_baseline(launcher)
     if not (stage / "recomplauncher.json").is_file():
         fail(f"the staged release has no recomplauncher.json at its root: {stage}")
+    try:
+        check_recomplauncher.parse_manifest((stage / "recomplauncher.json").read_bytes(), str(stage / "recomplauncher.json"))
+    except check_recomplauncher.ManifestError as error:
+        fail(f"the staged release has an invalid recomplauncher.json: {error}")
 
     if appdir.exists():
         shutil.rmtree(appdir)
@@ -284,6 +289,11 @@ def build_appdir(
                 resolved.relative_to(appdir.resolve())
             except ValueError:
                 fail(f"{path.relative_to(appdir)} links outside the AppDir ({raw})")
+
+    try:
+        check_recomplauncher.check_directory(appdir, "linux-appimage", expected_program="AppRun")
+    except check_recomplauncher.ManifestError as error:
+        fail(f"the AppDir failed RecompLauncher validation: {error}")
 
     return {
         "name": appdir.name,
@@ -610,6 +620,10 @@ def verify_appimage(
             fail("the extracted launcher is not executable")
         if expected_recomplauncher is not None and (extracted / "recomplauncher.json").read_bytes() != expected_recomplauncher.read_bytes():
             fail("the embedded recomplauncher.json differs from the release's recomplauncher.json")
+        try:
+            check_recomplauncher.check_directory(extracted, "linux-appimage", expected_program="AppRun")
+        except check_recomplauncher.ManifestError as error:
+            fail(f"the extracted AppImage failed RecompLauncher validation: {error}")
         for link in (extracted / "emblemweave.png", extracted / ".DirIcon"):
             if not link.is_symlink():
                 fail(f"{link.name} is not a symbolic link")
@@ -779,7 +793,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"package_appimage: update information {args.update_information}")
         print(f"package_appimage: zsync {zsync}")
 
-    release_json = ROOT / "recomplauncher.json"
+    # The AppDir's own validated manifest is the source for the embedded copy and the
+    # release-top fallback, not a fresh read of the source tree that could drift.
+    release_json = appdir / "recomplauncher.json"
     if args.manifest is not None:
         update_manifest(args.manifest, info, image, args.update_information, zsync)
 

@@ -71,8 +71,9 @@ import tempfile
 from pathlib import Path
 
 try:
-    from tools import linux_elf
+    from tools import check_recomplauncher, linux_elf
 except ImportError:  # run as `python3 tools/package_linux.py`
+    import check_recomplauncher
     import linux_elf
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -822,6 +823,11 @@ def main(argv: list[str] | None = None) -> int:
             README.format(version=args.version, engine_note=engine_note), encoding="utf-8"
         )
 
+    try:
+        check_recomplauncher.check_directory(stage, "linux", expected_program="EmblemWeave")
+    except check_recomplauncher.ManifestError as error:
+        fail(f"staged Linux package failed RecompLauncher validation: {error}")
+
     if args.stage_only:
         print(stage)
         return 0
@@ -863,6 +869,10 @@ def main(argv: list[str] | None = None) -> int:
     result = subprocess.run(command, check=False)
     if result.returncode != 0:
         fail(f"archive verification failed for {archive}")
+    try:
+        check_recomplauncher.check_tar(archive, "linux", expected_program="EmblemWeave")
+    except check_recomplauncher.ManifestError as error:
+        fail(f"packed Linux archive failed RecompLauncher validation: {error}")
 
     # The manifest the Linux updater cross-checks the download against. It names
     # this archive, its SHA-256 and size, and the commit the launcher inside it

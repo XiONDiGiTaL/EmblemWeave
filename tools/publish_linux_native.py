@@ -30,6 +30,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+try:
+    from tools import check_recomplauncher as recomplauncher_check
+except ImportError:  # run as `python3 tools/publish_linux_native.py`
+    import check_recomplauncher as recomplauncher_check
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 VERIFY = HERE / "verify_archive.py"
@@ -106,6 +111,10 @@ def check_recomplauncher(archive: Path) -> None:
         fail(f"reading {archive.name}: {error}")
     if data != wanted.read_bytes():
         fail(f"{member} in {archive.name} differs from {wanted}; rebuild the archive before publishing")
+    try:
+        recomplauncher_check.check_tar(archive, "linux", expected_program="EmblemWeave")
+    except recomplauncher_check.ManifestError as error:
+        fail(str(error))
 
 
 def main(argv: list[str] | None = None) -> int:

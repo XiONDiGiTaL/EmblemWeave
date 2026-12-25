@@ -451,6 +451,12 @@ try {
     foreach ($r in $required) { $verify += @('--require', "$name/$r") }
     & $py.Source @verify
     if ($LASTEXITCODE -ne 0) { throw "the zip failed verification: $nFiles files written, tools/verify_archive.py is unhappy" }
+    # RecompLauncher reads the manifest in the release zip/folder: check the actual
+    # staged release and the finished zip resolve EmblemWeave.exe on Windows.
+    & $py.Source 'tools/check_recomplauncher.py' '--dir' $pkg '--platform' 'windows' '--expect-program' 'EmblemWeave.exe'
+    if ($LASTEXITCODE -ne 0) { throw 'staged Windows package failed RecompLauncher validation' }
+    & $py.Source 'tools/check_recomplauncher.py' '--zip' $zip '--platform' 'windows' '--expect-program' 'EmblemWeave.exe'
+    if ($LASTEXITCODE -ne 0) { throw 'Windows release zip failed RecompLauncher validation' }
     $unpackedCount = (Get-ChildItem -LiteralPath $unpacked -Recurse -File).Count
     if ($unpackedCount -ne $nFiles) { throw "the zip holds $nFiles files but extracted $unpackedCount" }
     Write-Host "zip verified: $nFiles files, extracted and compared in $unpacked"

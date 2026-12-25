@@ -3,6 +3,7 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -619,6 +621,49 @@ class LauncherStampTests(unittest.TestCase):
         problem = self.packager.launcher_stamp_problem(self.launcher("0" * 40), new, self.repo)
         self.assertIsNotNone(problem)
         self.assertIn("does not have", problem)
+
+
+class RecompLauncherGateTests(unittest.TestCase):
+    def test_stage_aborts_on_a_schema_invalid_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            fake_repo = base / "repo"
+            for rel in ("assets/trinity", "packaging/linux"):
+                shutil.copytree(ROOT / rel, fake_repo / rel)
+            (fake_repo / "tools").mkdir(parents=True)
+            shutil.copyfile(
+                ROOT / "tools" / "install_linux_desktop.py",
+                fake_repo / "tools" / "install_linux_desktop.py",
+            )
+            shutil.copyfile(ROOT / "LICENSE", fake_repo / "LICENSE")
+            bad = {
+                "format": 1,
+                "name": "EmblemWeave",
+                "start": {"program": ["EmblemWeave"]},
+                "inputs": [{}],
+            }
+            (fake_repo / "recomplauncher.json").write_text(json.dumps(bad) + "\n", encoding="utf-8")
+            packager = load_packager()
+            saved_root = packager.ROOT
+            packager.ROOT = fake_repo
+            try:
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as caught:
+                    packager.main([
+                        "--version", "9.9.9",
+                        "--launcher", str(launcher),
+                        "--out-dir", str(base / "out"),
+                        "--source-tree", str(source),
+                        "--stage-only",
+                    ])
+            finally:
+                packager.ROOT = saved_root
+            self.assertEqual(caught.exception.code, 1)
+            said = err.getvalue()
+            self.assertIn("RecompLauncher", said)
+            self.assertIn("inputs", said)
 
 
 if __name__ == "__main__":

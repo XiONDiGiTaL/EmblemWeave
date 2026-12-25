@@ -315,6 +315,9 @@ jobs:
             --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw.rc" \
             --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw.manifest" \
             --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw.ico"
+          python tools/check_recomplauncher.py \
+            --zip "dist/EmblemWeave-v${VERSION}-windows-x64.zip" \
+            --platform windows --expect-program EmblemWeave.exe
           python tools/release_manifest.py verify \
             --archive "dist/EmblemWeave-v${VERSION}-windows-x64.zip" \
             --manifest dist/release-manifest.json
@@ -324,6 +327,9 @@ jobs:
             --require "EmblemWeave-v${VERSION}-linux-x64/README-LINUX.txt" \
             --require "EmblemWeave-v${VERSION}-linux-x64/LICENSE" \
             --require "EmblemWeave-v${VERSION}-linux-x64/recomplauncher.json"
+          python tools/check_recomplauncher.py \
+            --tar "dist/EmblemWeave-v${VERSION}-linux-x64-launcher.tar.gz" \
+            --platform linux --expect-program EmblemWeave
           (cd dist && python ../tools/release_sums.py finalize \
             --sums SHA256SUMS \
             --artifact "EmblemWeave-v${VERSION}-windows-x64.zip" \
