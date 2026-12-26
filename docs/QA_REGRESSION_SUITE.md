@@ -3,7 +3,9 @@
 Repeatable tests that drive the running game with real window input and measure what it does. The tools are in
 `tools/qa/`; the save library and the run artifacts are outside the repository. The first automated pass ran on
 2026-12-26. This page is that pass's record, and the second-pass section near the end adds the dialogue spike profile
-and the 15-cycle soak run from the same day. The suite is **not complete**: the long sessions (1 h, 2 h), the Save Editor
+and the 15-cycle soak run from the same day. The third-pass section records the suite and the soak against the
+published commit `31d2aaec`, with the engine rebuilt from a clean export; the full record, logs and screenshots are
+in [the 0.1.48 gameplay evidence page](evidence/0.1.48/GAMEPLAY_31D2AAEC_EVIDENCE.md). The suite is **not complete**: the long sessions (1 h, 2 h), the Save Editor
 copy and the in-game save → relaunch → reload check were not run (see "Not done in this pass").
 
 ## Tools
@@ -124,8 +126,8 @@ largest copy (44 MB) is on the 65.9 ms frame. These five are the only hitch line
 ## Not done in this pass
 
 - **Long sessions**: the 1 h and ≥2 h sessions with repeated transitions were not run in this time box. The 15-cycle
-  `SOAK_long` case (9.5 minutes in one hub, no map transitions) ran in the second pass below; it is not the 1 h or 2 h
-  test. Issue #37 stays open.
+  `SOAK_long` case (9.5 minutes in one hub, no map transitions) ran in the second and third passes below; it is not
+  the 1 h or 2 h test. Issue #37 stays open.
 - **Save Editor copy**: no save was generated or edited with the editor. The headless path is the ignored cargo test
   `make_isolated_editor_test_copy` (`EMBLEMWEAVE_TEST_SOURCE`/`EMBLEMWEAVE_TEST_DEST`, gold +1); it needs a launcher
   build that was not in the budget.
@@ -195,3 +197,64 @@ installed beta.2 files: `ok=True`, 153/153 steps, closed by the window, 569.5 s 
 This is 9.5 minutes in one hub with no map transition: frame rate, audio, working set, footprint and video memory are
 flat across the 15 cycles within the noise above, and the run gives no sign of the two-hour growth issue #37
 describes. It does not replace the 1 h and ≥2 h sessions with repeated scene transitions; #37 stays open.
+
+## Third pass (2026-12-26, later): suite and soak on the published commit 31d2aaec
+
+Build: `31d2aaec` exported with `git archive` and built outside the repository: runtime `fefw_rt.dll` 17,070,592
+bytes MD5 `92ced041…` (671 build steps), player `fefw.exe` 174,058,496 bytes MD5 `5f589766…` (built with the
+install's Zig 0.17.0, 850 s), `main.sites` = the commit's file plus the 158 Chore-less hook lines (MD5
+`8c8e2751…`), `main.plain` = the install's (MD5 `375b546f…`). Those engine files were swapped into the beta.2
+install for the runs and restored afterwards (MD5s match the backups: `fefw.exe` `619c6847…`, `fefw_rt.dll`
+`54807043…`); launcher, data, mods (Chore-less 74 hooks, TrinityCore 0.4.0) and the save library are the beta.2
+ones. Full record, logs and screenshots: [GAMEPLAY_31D2AAEC_EVIDENCE.md](evidence/0.1.48/GAMEPLAY_31D2AAEC_EVIDENCE.md).
+
+`hub_route_dialogue_battle.json` ran three times. Run 1 (first launch after the swap) failed the title flow in
+`DAG_cold`, `DLG_advance` and `BAT_resume` (`until timed out`), `DAG_warm` passed. Run 2 passed in steps for all
+four cases, but `DLG_advance` crashed on the host at t=47.68 s (`HOST EXCEPTION 0xC0000005`, `fefw.exe+0x8973c86`,
+reading `0xffffffffffffffff`, last guest function `f_750084c7a0`, exit code 4, 144 `E` lines, no shutdown lines).
+Run 3 is the clean full result: 0 error lines, 0 `HOST EXCEPTION` and clean shutdown in all four logs.
+
+| ID | Steps | Duration | Result |
+| --- | --- | ---: | --- |
+| `DAG_cold` | 45/45 | 118.24 s | pass; shots of the Perch hub, Base Map, Base Menu, Adventure Guide |
+| `DAG_warm` | 45/45 | 111.76 s | pass; 17 spike frames 79–88 ms with texture uploads, 2 windows below 59 fps |
+| `DLG_advance` | 51/51 | 91.26 s | pass; Tobias dialogue → Foresight "Main Battle" panel; 5 spikes (worst 70.3 ms) |
+| `BAT_resume` | 18/18 | 55.4 s | pass; battle resumed; F1 overlay opened and closed |
+
+Run 3 per case: map load 24.21 / 24.05 / 24.01 / 21.09 s; load hitch 6 / 6 / 5 / 2 frames, longest 847.8 /
+847.1 / 760.3 / 132.7 ms; frames 4234 / 4150 / 2404 / 1211; fps lines / at 60.0: 73/73, 71/52, 46/41, 15/15;
+10 s windows below 59 fps: 0, 2, 1, 0; 1% low median (min): 51.2 (50.2), 49.9 (12.0), 51.3 (43.6), 52.6 (51.5);
+worst frame 25.1 / 87.8 / 70.3 / 22.2 ms; guest footprint 4.44, 4.57→4.58, 4.49, 4.39 GB; video memory
+5.82→6.07, 6.10, 5.60, 3.35 GB; working set 8067→8108, 8072→8260, 7667→7685, 5573→5575 MB; private bytes
+10,486→10,766, 10,446→10,938, 10,329→10,593, 7930→7933 MB; audio 0 underruns, 0 dropped, 47,954–48,035
+frames/s written. Run 2 `DAG_warm` had no spikes (74/74 at 60.0, worst 26.7 ms, working set 7996→8043 MB). The
+run 3 `DAG_warm` spikes are 0.5–2 MB texture-upload frames with the game thread about 83 ms on the CPU (frame
+3284: 86.1 ms, 257 page faults) and the render thread idle. The `DLG_advance` crash was seen once in 3 launches
+of that case on this build (a separate re-run and run 3 passed 51/51); it is not fixed and its cause is not
+identified.
+
+### `SOAK_long` (15 cycles)
+
+`soak_15cycles.json`: `ok=True`, 153/153 steps, closed by the window, 597.34 s, 0 error lines, clean shutdown;
+load 24.4 s (longest load hitch 805.6 ms). The desktop was in use: other application windows cover the game at
+the cycle 5, 10 and 15 screenshots.
+
+- Play window 42.6–594.3 s (log time): 32,442 frames, 546 fps lines (499 at 60.0, min 14.2), 54 windows, 6
+  below 59 fps, 1% low median 50.6 (min 22.4), worst frame 892.9 ms, 17 hitch lines over 50 ms.
+- Spikes: 67.8 ms at t=46.6 s; 7 frames of 420.1, 132.2, 821.3, 537.6, 61.8, 119.8 and 892.9 ms between t=150.5
+  and 283.2 s (the two largest changed no tracked counter, render thread idle 804 and 877 ms; machine busy
+  53–74% of 16 processors in that period against 187–241% of one core for the game); 9 texture-upload frames of
+  80.5–90.4 ms between t=381.3 and 487.5 s.
+- Audio: 56 lines, 0 underruns, 0 dropped, 47,959–48,062 frames/s, no gap over 15 s. Footprint 4.38 → 4.52 GB
+  (peak 4.95), video memory 5.82 → 6.07 GB, pools 1495 MiB / images 7157 MiB after one load. Working set
+  7940 → 8062 MB (max 8087); private bytes 10,442 → 10,840 MB (max 10,843); handles 1281 → 1270; threads
+  87 → 80. CPU: process mean 189% (max 241%), machine mean 30% (max 74%); GPU present 0.032 ms, 3D utilization
+  31.6% mean.
+- The earlier beta.2 soak (second pass) was clean: 520 fps lines (517 at 60.0), 0 windows below 59, no hitch
+  line, worst frame 29.9 ms, machine 20.4% busy. The frame numbers of this soak are not comparable with it;
+  audio, footprint, video memory and shutdown are. Private bytes did not settle: +398 MB (beta.2 soak +285 MB).
+
+This adds engine evidence for the published commit, not a new long session: no 1 h or 2 h run, no in-game save,
+no Save Editor copy, no controller, one 1280x720 windowed configuration. The launcher was not rebuilt from
+31d2aaec (beta.2 launcher and data), both QA mods were on, and the `DLG_advance` crash and the frame spikes stay
+open.
