@@ -64,7 +64,7 @@ struct Row {
     uint32_t pid = 0;        // the save's person id; 0 when the identity record did not check
     uint16_t person = 0;     // the game's person index from identity + 0x10
     uint32_t save_max_hp = 0;  // the save's maximum HP for this person; 0 when the save does not list it
-    uint8_t source = 0;      // 1 = the game's own hook offered it, 2 = heap scan only
+    uint8_t source = 0;      // 1 = the game's own hook offered it, 2 = heap scan only, 3 = unit list walk
     uint16_t copies = 0;     // how many listed rows share this pid (0 when the pid is unknown)
     uint16_t copy_no = 0;    // this row's 1-based place among them
     char name[kName] = {};   // display name, or "Unknown Unit"
@@ -78,6 +78,10 @@ uint32_t side_for_group(uint64_t group_index, uint32_t marker);
 
 /// Display label of a side ("Player", "Enemy", "Ally", "Neutral"); empty for kSideUnknown.
 const char* side_name(uint32_t side);
+
+/// Display label of a row's source: "game" (1, the game's hook offered it), "list" (3, the walk of the unit manager's
+/// lists) or "scan" (2, the heap scan; also any unknown value).
+const char* source_name(uint8_t source);
 
 // ---- the state the launcher's Cheats page shares --------------------------------------------------------------
 // The launcher and this page must agree on the switches, or a cheat switched on in one looks off in the other. Both read and

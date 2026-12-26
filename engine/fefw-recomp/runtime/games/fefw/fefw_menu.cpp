@@ -2411,7 +2411,7 @@ void cheats_page() {
     const size_t found = nxrt::units::list_live(rows, nxrt::units::kMax);
     nxrt::units::SharedRow extra[nxrt::units::kMax];
     const size_t nextra = nxrt::units::shared_extra(extra, nxrt::units::kMax);
-    ImGui::TextDisabled(tr("%d player unit(s) on this map with a level, HP and EXP block (found without the launcher)."),
+    ImGui::TextDisabled(tr("%d unit(s) on this map with a level, HP and EXP block (found without the launcher)."),
                          static_cast<int>(found));
     if (found == 0 && nextra == 0) {
         // A loaded battle does not call the record copy the engine's hook watches, so the list starts empty. One walk of the
@@ -2489,7 +2489,7 @@ void cheats_page() {
                 ImGui::TableNextColumn();
                 ImGui::Text("%u", static_cast<unsigned>(rows[i].level));
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", rows[i].source == 1 ? tr("game") : tr("scan"));
+                ImGui::TextDisabled("%s", tr(nxrt::units::source_name(rows[i].source)));
                 ImGui::TableNextColumn();
                 ImGui::TextDisabled("0x%012llx", static_cast<unsigned long long>(rows[i].record));
                 ImGui::TableNextColumn();
@@ -2509,13 +2509,13 @@ void cheats_page() {
                                      "story units and save copies are then skipped. Click a unit to pick it; the buttons above act on it. The name comes from the "
                                      "game's own person id, read live; a record whose identity does not check says Unknown Unit. Copies of one "
                                      "character share a name and are numbered, and Restore HP writes all of them. Max is the save's maximum "
-                                     "HP, raised to the highest HP seen; game means the game's own hook offered the record, scan means only a "
-                                     "heap scan found it."));
+                                     "HP, raised to the highest HP seen; game means the game's own hook offered the record, list means the walk "
+                                     "of the unit manager's lists found it, scan means the heap scan found it."));
     }
     if (nextra) {
         ImGui::Spacing();
-        ImGui::TextDisabled("%s", tr("From the launcher: %d unit(s) this engine cannot check, so it shows their switches and leaves the "
-                                     "writes to the launcher."),
+        ImGui::TextDisabled(tr("From the launcher: %d unit(s) this engine cannot check, so it shows their switches and leaves the "
+                                "writes to the launcher."),
                             static_cast<int>(nextra));
         if (ImGui::BeginTable("##units-extra", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn(tr("Record"));

@@ -582,6 +582,16 @@ NXTEST(unit_layout_constants_match_the_live_build) {
     CHECK_EQ(units::kGroupMax, size_t(32));
 }
 
+NXTEST(source_label_names_the_hook_the_list_walk_and_the_scan) {
+    // The F1 Cheats tab shows this label in its Source column. The unit list walk (walk_groups) is the normal path in a real
+    // battle, so it must not read "scan" (the heap scan) any more.
+    CHECK_EQ(std::string(units::source_name(1)), std::string("game"));
+    CHECK_EQ(std::string(units::source_name(3)), std::string("list"));
+    CHECK_EQ(std::string(units::source_name(2)), std::string("scan"));
+    CHECK_EQ(std::string(units::source_name(0)), std::string("scan"));
+    CHECK_EQ(std::string(units::source_name(9)), std::string("scan"));
+}
+
 NXTEST(side_classification_reads_the_marker_first_then_the_list_index) {
     // The per-unit marker at +0x568 is checked first: 1 is the player's party and 4 an enemy, whatever list the unit is in.
     for (uint64_t gi = 0; gi < 9; ++gi) {

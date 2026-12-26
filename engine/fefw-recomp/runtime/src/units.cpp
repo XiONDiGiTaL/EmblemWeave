@@ -118,6 +118,14 @@ const char* side_name(uint32_t side) {
     }
 }
 
+const char* source_name(uint8_t source) {
+    switch (source) {
+        case 1: return "game";
+        case 3: return "list";
+        default: return "scan";
+    }
+}
+
 namespace {
 // A real map signal from the game's own unit hook: the party list a unit arrives in differs from the list the table was built from, or
 // the known list's head/tail changed. The page asks for a scan when this is set, so a new map with reused record addresses still
@@ -2210,7 +2218,7 @@ bool walk_groups() {
             r.group = e;
             r.group_index = static_cast<uint32_t>(gi);
             r.side = side_for_group(gi, r.team_marker);
-            r.source = 2;
+            r.source = 3;   // the walk of the unit manager's lists, not the hook and not the heap scan
             insert(r);
             ++found;
             uint64_t next = 0;
