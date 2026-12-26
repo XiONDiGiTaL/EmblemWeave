@@ -97,7 +97,8 @@ scanner's own tests cover it, but the Find units button does not call it.
 The engine's `scan_run` also walks the same table (`walk_groups`) whenever the heap reservation is larger than 256 MiB,
 that is on the real game. The full heap scan remains only for the small synthetic heaps of the unit tests. Rows carry a
 source: `1` (`game`) when the game's hook offered the row, `3` (`list`) when this walk found it, `2` (`scan`) for the
-heap scan; `units::source_name()` gives the label the F1 Cheats tab shows. The walk
+heap scan. `insert()` keeps the value it is given and defaults to 2 only when none is given; `units::source_name()`
+gives the label the F1 Cheats tab shows. The walk
 keeps the units of every side; the list with the most save-known people is recorded only as the player's party list for
 the hook's map-change signal. `read_live_roster` repeats the same walk without storing rows; it is authoritative only
 when all nine entries read cleanly and every non-empty list is valid and closed. If the table is partial, callers fall

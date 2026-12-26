@@ -382,10 +382,11 @@ on a copy, and the byte-identical restore. On 2026-12-26 the F1 → Cheats tab w
 live Ch.4 battle (run 14, `docs/MOD_COMPATIBILITY.md`): it listed 9 units from the unit
 manager's lists, 5 player (Theodora, Lilian, Lysander, Bonaventure, Tobias), 3 enemy
 (Striped Wolf 1–3) and 1 neutral (Citizen, held at 999/4 HP by Infinite HP), with three of the
-heroes at EXP 599/499/499 held by the EXP +99 switch. The walk took 0.23 ms; the game stayed
+heroes at EXP 599/499/499 (Lv 6 / Lv 5 / Lv 5 in that one snapshot) held by the EXP
++99 switch. The walk took 0.23 ms; the game stayed
 at 60.0 fps with a 26.9 ms worst frame in that window. That run also showed that the tab
 called every row "player" and every list-walk row `scan`; that text is corrected in commit
-`35b5dd54` (not yet seen in a rebuilt game). Seen only in tests or a build: the other cheat
+`35b5dd54` and `d35b8a09` (not yet seen in a rebuilt game). Seen only in tests or a build: the other cheat
 paths. Still open: the Infinite HP switch-off, Set Level 10, a hit taken with Infinite HP
 on, the game loading an edited slot, and a live run of the launcher's Find units button.
 None of the failed checks is claimed as fixed.
