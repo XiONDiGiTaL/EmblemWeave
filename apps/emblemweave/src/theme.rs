@@ -1196,18 +1196,17 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for s in Scheme::ALL.iter().filter(|s| **s != Scheme::Light) {
             assert!(
-                seen.insert(s.palette().logo.as_ptr()),
+                seen.insert(s.palette().logo),
                 "{} reuses another scheme's artwork",
                 s.label()
             );
         }
         let light = Scheme::Light.palette();
         assert_eq!(
-            light.logo.as_ptr(),
-            crate::logo::LOGO_XION.as_ptr(),
+            light.logo,
+            crate::logo::LOGO_XION,
             "the Light (white) scheme draws the primary logo-xion.png wordmark"
         );
-        assert_eq!(light.logo.len(), crate::logo::LOGO_XION.len());
     }
 
     /// FE has to read as its own theme: royal blue over darker blues, gold as
