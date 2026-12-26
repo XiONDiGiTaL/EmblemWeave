@@ -1077,36 +1077,19 @@ fn memory_word_file(segs: &[Segment], word: u64) -> Option<(u64, u64)> {
     None
 }
 
-/// Check the active plan against main's NSO segment table and the instruction sites the lift will use (`main.sites` plus
-/// the installed mods' `.sites`). Returns every problem with the patch file and record address, or `Ok(())`. This is
-/// checked before anything is written, so a patch that would be refused cannot leave a partially patched `main`.
-pub fn check_plan(ins: &Inspection, main: &Path, sites: &[SiteRef]) -> Result<(), String> {
-    if !ins.can_build() {
-        return Err(ins.refusal());
-    }
+/// Every problem with the active plan's records: not wholly inside one file-backed segment, or writing the instruction
+/// word at an active hook site. Empty when the plan can be applied as it is; `apply` and `check_plan` both use this.
+fn plan_problems(ins: &Inspection, segs: &[Segment], sites: &[SiteRef]) -> Vec<String> {
     let active: Vec<&Patch> = ins
         .patches
         .iter()
         .filter(|p| p.error.is_none() && !p.records.is_empty())
         .collect();
-    if active.is_empty() {
-        return Ok(());
-    }
-    use std::io::Read;
-    let mut file = std::fs::File::open(main).map_err(|e| format!("reading {}: {e}", main.display()))?;
-    let file_len = file
-        .metadata()
-        .map_err(|e| format!("reading {}: {e}", main.display()))?
-        .len();
-    let mut header = vec![0u8; NSO_HEADER];
-    file.read_exact(&mut header)
-        .map_err(|e| format!("reading {}: {e}", main.display()))?;
-    let segs = nso_segments(&header, file_len)?;
     let mut problems: Vec<String> = Vec::new();
     for p in active {
         for r in &p.records {
             let end = r.offset.saturating_add(r.bytes.len());
-            match record_memory_range(&segs, r) {
+            match record_memory_range(segs, r) {
                 Err(why) => problems.push(format!(
                     "{}: record 0x{:X}-0x{:X} {why}",
                     p.label(),
@@ -1147,6 +1130,30 @@ pub fn check_plan(ins: &Inspection, main: &Path, sites: &[SiteRef]) -> Result<()
             }
         }
     }
+    problems
+}
+
+/// Check the active plan against main's NSO segment table and the instruction sites the lift will use (`main.sites` plus
+/// the installed mods' `.sites`). Returns every problem with the patch file and record address, or `Ok(())`. This is
+/// checked before anything is written, so a patch that would be refused cannot leave a partially patched `main`.
+pub fn check_plan(ins: &Inspection, main: &Path, sites: &[SiteRef]) -> Result<(), String> {
+    if !ins.can_build() {
+        return Err(ins.refusal());
+    }
+    if !ins.patches.iter().any(|p| p.error.is_none() && !p.records.is_empty()) {
+        return Ok(());
+    }
+    use std::io::Read;
+    let mut file = std::fs::File::open(main).map_err(|e| format!("reading {}: {e}", main.display()))?;
+    let file_len = file
+        .metadata()
+        .map_err(|e| format!("reading {}: {e}", main.display()))?
+        .len();
+    let mut header = vec![0u8; NSO_HEADER];
+    file.read_exact(&mut header)
+        .map_err(|e| format!("reading {}: {e}", main.display()))?;
+    let segs = nso_segments(&header, file_len)?;
+    let problems = plan_problems(ins, &segs, sites);
     if problems.is_empty() {
         Ok(())
     } else {
@@ -1359,11 +1366,13 @@ fn corrupted_relocated_pointer(
     None
 }
 
-/// Apply the active plan to the launcher's uncompressed copy. The output is
+/// Apply the active plan to the launcher's uncompressed copy. Every active record is first checked against main's NSO
+/// segment table and `sites` (the engine's and the installed mods' hook sites) with the same rules as `check_plan`, so a
+/// plan that would be refused writes nothing even when a caller did not run `check_plan` itself. The output is
 /// written to a temporary file and renamed into place, so an interrupted write
 /// cannot leave a half-patched executable. The audit is written whether or not
 /// there are patches, so a support report can see exactly what the build used.
-pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
+pub fn apply(ins: &Inspection, main: &Path, sites: &[SiteRef]) -> Result<Applied, String> {
     if !ins.can_build() {
         return Err(format!(
             "the active code patches cannot be applied:\n{}",
@@ -1389,6 +1398,10 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
         ));
     }
     let segs = nso_segments(&original, original.len() as u64)?;
+    let problems = plan_problems(ins, &segs, sites);
+    if !problems.is_empty() {
+        return Err(format!("{}; nothing was written", problems.join("\n")));
+    }
     let original_sha = hash(&original);
     let mut bytes = original.clone();
     let mut count = 0;
@@ -1763,7 +1776,7 @@ mod tests {
         bytes[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes()); // text: file offset
         bytes[0x18..0x1C].copy_from_slice(&0x1F00u32.to_le_bytes()); // text: size
         std::fs::write(&main, &bytes).unwrap();
-        assert_eq!(apply(&i, &main).unwrap().count, 1);
+        assert_eq!(apply(&i, &main, &[]).unwrap().count, 1);
         bytes[0x1000..0x1002].copy_from_slice(&[0xCC, 0xDD]);
         assert_eq!(std::fs::read(&main).unwrap(), bytes);
 
@@ -1908,7 +1921,7 @@ mod tests {
         bytes[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes()); // text: file offset
         bytes[0x18..0x1C].copy_from_slice(&0x1F00u32.to_le_bytes()); // text: size
         std::fs::write(&main, &bytes).unwrap();
-        assert_eq!(apply(&i, &main).unwrap().count, 3);
+        assert_eq!(apply(&i, &main, &[]).unwrap().count, 3);
         let after = std::fs::read(&main).unwrap();
         assert_eq!(&after[0x120..0x122], &[0x11, 0x22]);
         assert_eq!(&after[0x130..0x132], &[33, 44]);
@@ -1971,7 +1984,7 @@ mod tests {
         std::fs::rename(&source, &target).unwrap();
         let ins = inspect(&mods, Some(bid.clone()), Some(0x400));
         assert!(ins.can_build(), "{:?}", ins.errors());
-        let applied = apply(&ins, &main).unwrap();
+        let applied = apply(&ins, &main, &[]).unwrap();
         assert_eq!(applied.count, 1);
         assert_eq!(applied.plain_ranges, vec![(0x20, 0x24)]); // file 0x120 - text file 0x100 = memory 0x20
         assert_ne!(applied.original_sha256, applied.patched_sha256);
@@ -2002,7 +2015,7 @@ mod tests {
             main_build_id(&main),
             Some(bytes.len() as u64),
         );
-        let error = apply(&ins, &main).unwrap_err();
+        let error = apply(&ins, &main, &[]).unwrap_err();
         assert!(error.contains("compressed NSO"), "{error}");
         assert!(error.contains("left unchanged"), "{error}");
         assert_eq!(
@@ -2058,7 +2071,7 @@ mod tests {
         std::fs::write(&file, ips(0x5F0, &cave, false)).unwrap();
         let plan = ins();
         assert!(plan.can_build(), "{:?}", plan.errors());
-        let why = apply(&plan, &main).unwrap_err();
+        let why = apply(&plan, &main, &[]).unwrap_err();
         assert!(why.contains(&format!("Cave / {id}.ips")), "{why}");
         assert!(why.contains("0x5F0-0x610"), "{why}");
         assert!(why.contains("0x608"), "{why}");
@@ -2075,7 +2088,7 @@ mod tests {
         cave[0x18..0x20].copy_from_slice(&0x200u64.to_le_bytes());
         std::fs::write(&file, ips(0x5F0, &cave, false)).unwrap();
         let plan = ins();
-        let applied = apply(&plan, &main).unwrap();
+        let applied = apply(&plan, &main, &[]).unwrap();
         assert_eq!(applied.count, 1);
         let mut want = bytes.clone();
         want[0x5F0..0x610].copy_from_slice(&cave);
@@ -2085,7 +2098,7 @@ mod tests {
         std::fs::write(&main, &bytes).unwrap();
         cave[0x10..0x18].copy_from_slice(&0x800u64.to_le_bytes());
         std::fs::write(&file, ips(0x5F0, &cave, false)).unwrap();
-        let why = apply(&ins(), &main).unwrap_err();
+        let why = apply(&ins(), &main, &[]).unwrap_err();
         assert!(
             why.contains("0x600") && why.contains("0x500") && why.contains("0x800"),
             "{why}"
@@ -2282,7 +2295,7 @@ mod tests {
         let (_d, ins) = one_patch(id, &format!("{head}122 5A\n160 11223344\n"));
         assert!(ins.can_build(), "{:?}", ins.errors());
         assert!(check_plan(&ins, &main, &[]).is_ok());
-        let applied = apply(&ins, &main).unwrap();
+        let applied = apply(&ins, &main, &[]).unwrap();
         assert_eq!(applied.plain_ranges, vec![(0x1000, 0x1004), (0x2000, 0x2004)]);
         let after = std::fs::read(&main).unwrap();
         assert_eq!(after[0x222], 0x5A);
@@ -2296,7 +2309,7 @@ mod tests {
         std::fs::write(&main, segmented_main()).unwrap();
         let head = format!("@nsobid-{id}\n@flag offset_shift 0x100\n");
         let (_d, ins) = one_patch(id, &format!("{head}10 0102\n12 0304\n14 05060708\n18 09\n"));
-        let applied = apply(&ins, &main).unwrap();
+        let applied = apply(&ins, &main, &[]).unwrap();
         assert_eq!(applied.plain_ranges, vec![(0x10, 0x1C)]);
         let path = main.with_file_name("main.plain");
         assert_eq!(write_plain_ranges(&path, &applied.plain_ranges).unwrap().as_deref(), Some(path.as_path()));
@@ -2331,6 +2344,18 @@ mod tests {
             from: "main.sites".into(),
         };
         assert!(check_plan(&ins, &main, &[away]).is_ok());
+        // apply() runs the same check itself, so calling it without check_plan cannot write past a hook site.
+        let before = std::fs::read(&main).unwrap();
+        let why = apply(&ins, &main, &[hit.clone()]).unwrap_err();
+        assert!(
+            why.contains("record 0x112-0x113") && why.contains("; nothing was written"),
+            "{why}"
+        );
+        assert_eq!(
+            std::fs::read(&main).unwrap(),
+            before,
+            "a refused apply must leave main unchanged"
+        );
         // A base main.sites patch/hook at that instruction is a collision too, named as such.
         let mut base = hit;
         base.kind = "patch".into();

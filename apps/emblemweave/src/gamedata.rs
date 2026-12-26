@@ -4879,7 +4879,7 @@ done
                     Some(std::fs::metadata(&copy).unwrap().len()),
                 );
                 assert!(ins.can_build(), "{name}: {:?}", ins.errors());
-                let applied = crate::patches::apply(&ins, &copy).unwrap();
+                let applied = crate::patches::apply(&ins, &copy, &[]).unwrap();
                 assert_eq!(applied.count, 2, "{name} did not write both records");
                 outcomes.push((
                     *name,

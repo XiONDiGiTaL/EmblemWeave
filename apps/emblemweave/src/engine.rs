@@ -5923,13 +5923,17 @@ pub(crate) fn patch_lifted_exefs(
     if !plan.can_build() {
         return Err(PatchStop::Refused(plan.refusal()));
     }
-    if plan.has_active() {
+    let sites = if plan.has_active() {
         // A patch must not write an instruction the lift hooks or patches (main.sites or an installed mod's .sites): the
-        // hook was generated for the unpatched instruction. Check before apply so a refused set leaves main unpatched.
+        // hook was generated for the unpatched instruction. apply() repeats this check, so no caller can skip it; here it
+        // is done first to report a refusal as a refused plan (not a write failure) before anything is touched.
         let sites = crate::sites::conflict_sites(root, mods_dir).map_err(PatchStop::Refused)?;
         crate::patches::check_plan(&plan, &main, &sites).map_err(PatchStop::Refused)?;
-    }
-    let applied = crate::patches::apply(&plan, &main).map_err(PatchStop::Failed)?;
+        sites
+    } else {
+        Vec::new()
+    };
+    let applied = crate::patches::apply(&plan, &main, &sites).map_err(PatchStop::Failed)?;
     Ok((plan, applied))
 }
 

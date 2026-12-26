@@ -39,7 +39,8 @@ Chore-less file is in this repository.
 | Package | `mods/Chore-less/exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips` (391,019 bytes; IPS32 records under the `.ips` name; SHA-256 `2dc33ce1…a670f13`), `exefs/Customizer.dll` (648,704 bytes), `exefs/Customizer.sites` (3,601 bytes; 158 sites: 152 midhook, 6 entryhook), `romfs/` (4,784 files: Character, Customizer, GameData, Layout, Msg, Script). |
 | Install | Installed through the launcher's Mods page as `Chore-less`: one IPS patch for build `DB93…FE77`, one code-mod DLL with its `.sites` file, and the RomFS overlay. |
 | Patch audit (`data/play/patch-audit.json`) | 1 patch, `name: Chore-less`, `format: IPS32`, `build_id` matches `main`, **39,101 ranges**, `status: applied`, **`conflicts: []`** (0). `original_sha256 980c9be0…a2a3736` → `patched_sha256 f70b5537…d8e07e4`. |
-| Rebuild (launcher build log, 2026-12-25 20:23–20:48) | `game\dump\exefs ready + 39101 patch record(s)`; 8,131 ranges in `work/build/fefw-mod-sites/main.plain` (functions holding patched bytes are lifted without the flags/tregs optimizations); merged hook sites 130 engine + 158 Chore-less = **288** (`fefw.sites`); `fefw.exe` 174,056,960 bytes (MD5 `619c6847…`), linked at 20:48–20:50 after 1,373 s. |
+| Patch landing (unit test, 2026-12-26) | `engine::tests::real_ips32_lands_on_the_lifted_copy_word_for_word` run with the real IPS32 and the original `main` (SHA-256 `980c9be0…`): the IPS32 has 39,101 records, all 4-byte words inside the text, rodata and data segments; `apply` wrote all 39,101 records, 8,132 merged word ranges, and the lifted copy matched the expected words byte for byte with SHA-256 `f70b5537…d8e07e4`, the same as the copy the launcher built and played. |
+| Rebuild (launcher build log, 2026-12-25 20:23–20:48) | `game\dump\exefs ready + 39101 patch record(s)`; 8,132 ranges in `work/build/fefw-mod-sites/main.plain` (functions holding patched bytes are lifted without the flags/tregs optimizations); merged hook sites 130 engine + 158 Chore-less = **288** (`fefw.sites`); `fefw.exe` 174,056,960 bytes (MD5 `619c6847…`); `fefw.exe is ready (1373 s)` logged at 20:46:53, `build_completed` at 20:48:43; a second build at 20:50:13–20:50:44 (31 s) reused the lift. |
 | Mod load (log, `fefw.mods.json`) | `mods folder …: 2 installed`; `mods: Chore-less: exefs patches are left out (the game code is compiled ahead of time)`; `mod 'Chore-less': 4784 file(s) from RomFS`; `Customizer: Tables.bin loaded and verified`; `Customizer Regular (FEFW only): 74 hooks and 10 callbacks ready, combined Variable.bin`; `code mod started (74 hooks)`. `fefw.mods.json`: Chore-less `status: started`, `midhook 68`, `entryhook 6`, `missing_sites 0`; TrinityCore 0.4.0 `panel 1`. |
 | Save resume | The pre-mod save (`save-before-choreless/Auto`, 207,107 bytes) resumes to the Ch.4 "Unlikely Allegiances" battle map at Dagsion in both builds (3 enemies, 5 party units). The title screen resumes an `Auto` save only after a mouse click on the window; keys at the "press any button" prompt only cycle the class-reel screen. The baseline behaved the same way. |
 
@@ -79,8 +80,11 @@ folder was moved out of `mods/` (only `TrinityCore` left), and the same `save-be
   seen in play. The EmblemWeave F1 cheat panel was not exercised in these sessions.
 - **Inventory → Customize:** not reached. The Customizer is verified only as loaded (`Tables.bin loaded and verified`,
   74 hooks, combined Variable.bin); its editor UI was not opened.
-- **Convoy contents:** the convoy panel read 0/999 before the store; after the sequence Theodora's item list changed,
-  but the convoy was not reopened to confirm the stored item or any stacking.
+- **Inventory and Reclass screens:** the Chore-less build listed Inventory and Reclass in the Base Menu but opened
+  neither screen there; Reclass was opened only in the baseline run.
+- **Convoy contents and Trade:** the convoy panel read 0/999 before the store; after the sequence Theodora's item list
+  changed, but the convoy was not reopened to confirm the stored item or any stacking. The item popup's **Trade**
+  action was not used.
 - **Player-commanded move and attack:** not performed. The battle resolved by itself exactly as in the baseline (EXP
   ticks, enemy removals, Theodora's level-up); no move command, combat forecast or confirm was issued in the
   Chore-less build.
