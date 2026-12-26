@@ -22,7 +22,7 @@ if str(TOOLS) not in sys.path:
 
 import recolor_logo  # noqa: E402
 
-THEMES = ("xion", "fe", "ember", "verdant", "frost", "arcade", "light")
+THEMES = ("xion", "fe", "ember", "verdant", "frost", "arcade")
 WORDMARK_SIZE = (855, 265)
 MASTER_EMBLEM_SHA256 = "834975965df5f1fced070c834928fadada43c2de686bf1fce60be68514db2028"
 MASTER_WORDMARK_SHA256 = "98a1b4d22947a6997fdf7922c39ca94c947ebac95914a63f9f66868e731fb790"
@@ -124,7 +124,7 @@ class BrandingAssetTests(unittest.TestCase):
     def test_theme_recipes_use_theme_palette_tokens(self):
         theme = (ROOT / "apps" / "emblemweave" / "src" / "theme.rs").read_text(encoding="utf-8")
         blocks = {}
-        for name, arm in (("arcade", "Arcade"), ("fe", "Fe"), ("ember", "Ember"), ("verdant", "Verdant"), ("frost", "Frost"), ("light", "Light")):
+        for name, arm in (("arcade", "Arcade"), ("fe", "Fe"), ("ember", "Ember"), ("verdant", "Verdant"), ("frost", "Frost")):
             start = theme.index(f"Scheme::{arm} => Palette {{")
             end = theme.index("logo: crate::logo::", start)
             blocks[name] = theme[start:end]

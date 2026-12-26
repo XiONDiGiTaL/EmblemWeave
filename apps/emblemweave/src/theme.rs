@@ -14,11 +14,13 @@
 //! * **Ember**: forge fire, ember orange and molten gold over oxblood steel.
 //! * **Verdant**: deep forest, emerald and pale gold over moss-black.
 //! * **Frost**: cold steel, glacier blue and ice silver over midnight.
-//! * **Light**: daylight porcelain surfaces, signature blue and an ink wordmark,
-//!   used when the desktop prefers a light appearance or reports none.
+//! * **Light**: daylight porcelain surfaces, signature blue and the primary
+//!   EmblemWeave wordmark, used when the desktop prefers a light appearance or
+//!   reports none.
 //!
-//! Each scheme carries its own colourway of the logo artwork. A fresh
-//! installation follows the desktop's light/dark preference (see
+//! Each dark scheme carries its own colourway of the logo artwork; the Light
+//! (white) scheme draws the primary `logo-xion.png` wordmark, as XiØN does. A
+//! fresh installation follows the desktop's light/dark preference (see
 //! [`system_scheme`]); an explicit saved scheme is kept.
 
 use eframe::egui::{self, Color32, FontFamily, FontId, TextStyle};
@@ -156,7 +158,7 @@ impl Scheme {
             Scheme::Ember => "Forge fire: ember orange and molten gold over oxblood steel",
             Scheme::Verdant => "Deep forest: emerald and pale gold over moss-black",
             Scheme::Frost => "Cold steel: glacier blue and ice silver over midnight",
-            Scheme::Light => "Daylight: porcelain surfaces, signature blue and an ink wordmark",
+            Scheme::Light => "Daylight: porcelain surfaces, signature blue and the primary wordmark",
         }
     }
 
@@ -326,7 +328,10 @@ impl Scheme {
                 grid: false,
             },
             // Daylight: porcelain surfaces, dark ink text and the same
-            // signature blue as XiØN, tuned darker for contrast on white.
+            // signature blue as XiØN, tuned darker for contrast on white. The
+            // wordmark is the primary `logo-xion.png` artwork, as in XiØN: the
+            // dark recolour this scheme used before had muddy letter interiors
+            // and blue fringes on its light-metal letters.
             Scheme::Light => Palette {
                 bg: rgb(0xF3, 0xF5, 0xF9),
                 bg_deep: rgb(0xE7, 0xEB, 0xF2),
@@ -347,7 +352,7 @@ impl Scheme {
                 glow: rgba(0x25, 0x63, 0xEB, 24),
                 nav_glow: rgba(0x25, 0x63, 0xEB, 22),
                 gold: rgb(0x33, 0x41, 0x55),
-                logo: crate::logo::LOGO_LIGHT,
+                logo: crate::logo::LOGO_XION,
                 ok: rgb(0x15, 0x80, 0x3D),
                 warn: rgb(0xB4, 0x53, 0x09),
                 bad: rgb(0xB4, 0x23, 0x18),
@@ -1187,15 +1192,22 @@ mod tests {
     }
 
     #[test]
-    fn every_scheme_has_its_own_colourway() {
+    fn every_dark_scheme_has_its_own_colourway_and_light_uses_the_master() {
         let mut seen = std::collections::HashSet::new();
-        for s in Scheme::ALL {
+        for s in Scheme::ALL.iter().filter(|s| **s != Scheme::Light) {
             assert!(
                 seen.insert(s.palette().logo.as_ptr()),
                 "{} reuses another scheme's artwork",
                 s.label()
             );
         }
+        let light = Scheme::Light.palette();
+        assert_eq!(
+            light.logo.as_ptr(),
+            crate::logo::LOGO_XION.as_ptr(),
+            "the Light (white) scheme draws the primary logo-xion.png wordmark"
+        );
+        assert_eq!(light.logo.len(), crate::logo::LOGO_XION.len());
     }
 
     /// FE has to read as its own theme: royal blue over darker blues, gold as
