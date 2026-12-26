@@ -10,7 +10,7 @@ use eframe::egui::{self, Vec2};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
-    let header = crate::i18n::tr("{} coordinated schemes. Each preview uses its own palette and logo colourway; the choice is saved.")
+    let header = crate::i18n::tr("{} coordinated schemes. Each preview uses its own palette and wordmark; the choice is saved.")
         .replace("{}", &Scheme::ALL.len().to_string());
     widgets::page_header(ui, &p, "Appearance", &header);
     ui.add_space(2.0);

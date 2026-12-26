@@ -2473,7 +2473,7 @@
   "{} bytes, matches the header": "{} バイト、ヘッダにマッチ",
   "{} bytes, no header to compare": "{} バイト、ヘッダは比較しません",
   "{} commit free": "{} コミット空き",
-  "{} coordinated schemes. Each preview uses its own palette and logo colourway; the choice is saved.": "{} 調整されたスキーム。 各プレビューは、独自のパレットとロゴカラーウェイを使用します。選択は保存されます。",
+  "{} coordinated schemes. Each preview uses its own palette and wordmark; the choice is saved.": "{} 調整されたスキーム。 各プレビューは、独自のパレットとワードマークを使用します。選択は保存されます。",
   "{} days ago": "{} 日前",
   "{} entries": "{}エントリ",
   "{} entries, {} instructions": "{} エントリ、{} 指示",

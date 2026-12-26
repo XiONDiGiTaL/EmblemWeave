@@ -2473,7 +2473,7 @@
   "{} bytes, matches the header": "{} bytes, match the header",
   "{} bytes, no header to compare": "{} bytes, no header to compare",
   "{} commit free": "{} de commit libre",
-  "{} coordinated schemes. Each preview uses its own palette and logo colourway; the choice is saved.": "{} esquemas coordinados. Cada vista previa utiliza su propia paleta y color de logotipo; la elección se guarda.",
+  "{} coordinated schemes. Each preview uses its own palette and wordmark; the choice is saved.": "{} esquemas coordinados. Cada vista previa utiliza su propia paleta y logotipo; la elección se guarda.",
   "{} days ago": "Hace {} días",
   "{} entries": "{} entradas",
   "{} entries, {} instructions": "{} entradas, {} instrucciones",

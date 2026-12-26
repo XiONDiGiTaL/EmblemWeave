@@ -2473,7 +2473,7 @@
   "{} bytes, matches the header": "{} octets, correspond à l'en-tête",
   "{} bytes, no header to compare": "{} octets, aucun en-tête à comparer",
   "{} commit free": "{} de commit libre",
-  "{} coordinated schemes. Each preview uses its own palette and logo colourway; the choice is saved.": "{} plans coordonnés. Chaque aperçu utilise sa propre palette et sa propre déclinaison de couleurs du logo ; le choix est enregistré.",
+  "{} coordinated schemes. Each preview uses its own palette and wordmark; the choice is saved.": "{} plans coordonnés. Chaque aperçu utilise sa propre palette et son propre logotype ; le choix est enregistré.",
   "{} days ago": "Il y a {} jours",
   "{} entries": "{} entrées",
   "{} entries, {} instructions": "{} entrées, {} instructions",

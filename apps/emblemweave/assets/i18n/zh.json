@@ -2473,7 +2473,7 @@
   "{} bytes, matches the header": "{} 字节, 匹配标题",
   "{} bytes, no header to compare": "{} 字节, 无信头比较",
   "{} commit free": "{} 提交空间空闲",
-  "{} coordinated schemes. Each preview uses its own palette and logo colourway; the choice is saved.": "{} 套协调配色。每个预览使用自己的调色板和标志配色；选择会被保存。",
+  "{} coordinated schemes. Each preview uses its own palette and wordmark; the choice is saved.": "{} 套协调配色。每个预览使用自己的调色板和文字标志；选择会被保存。",
   "{} days ago": "{} 天前",
   "{} entries": "{} 条目",
   "{} entries, {} instructions": "{}条目, {} 指令",

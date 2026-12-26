@@ -2473,7 +2473,7 @@
   "{} bytes, matches the header": "{} байты, совпадает с заголовком",
   "{} bytes, no header to compare": "байты, без заголовка для сравнения",
   "{} commit free": "{} свободно в фиксируемой памяти",
-  "{} coordinated schemes. Each preview uses its own palette and logo colourway; the choice is saved.": "{} согласованных схем. Каждый предпросмотр использует свою палитру и цветовую схему логотипа; выбор сохраняется.",
+  "{} coordinated schemes. Each preview uses its own palette and wordmark; the choice is saved.": "{} согласованных схем. Каждый предпросмотр использует свою палитру и логотип; выбор сохраняется.",
   "{} days ago": "{} дней назад",
   "{} entries": "{} записи",
   "{} entries, {} instructions": "Записи, инструкции",
