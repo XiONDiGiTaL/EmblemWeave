@@ -41,6 +41,8 @@ Two Arch details matter when you build in a checkout that was copied from Window
 Keep generated files outside the source tree where practical. If an existing checkout contains build-directory symlinks, inspect them before building and set the build output variables explicitly.
 
 A native Linux desktop build and gameplay run have been recorded; see [the validation record](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md).
+The 0.1.48 development tree built the same way and ran in WSL2 on software Vulkan (`llvmpipe`); that run records
+startup, title and the start of the save load, but no gameplay: [WSL runtime evidence, 2026-12-26](evidence/0.1.48/NATIVE_LINUX_WSL_RUNTIME_EVIDENCE.md).
 
 ## 2. Dependency manifest
 

@@ -1,6 +1,6 @@
 # Linux compatibility and validation status
 
-**Last reviewed:** 2026-12-25
+**Last reviewed:** 2026-12-26
 
 **Development status:** EmblemWeave 0.1.48 is in development as the next planned full release, targeting Windows x86-64 and the Linux x86-64 AppImage. Windows x86-64 and the Linux AppImage are both official distribution targets. Linux AppImage support was introduced by the historical 0.1.48-beta.1 prerelease; 0.1.48-beta.2 was a later development build and is not the planned release target. Release verification for 0.1.48 is not complete.
 
@@ -43,6 +43,7 @@ The compatibility path launches the existing Windows engine under Proton, `umu-r
 - Vulkan behavior across NVIDIA, Intel and additional AMD drivers needs broader testing.
 - A/V lip-sync and long-duration drift need explicit measurement.
 - Linux write-watch teardown has a regression test and a fix for the worker-start/early-stop race; the focused write-watch tests passed 20 consecutive pinned-CPU runs after the fix. This does not replace full gameplay or cross-hardware validation.
+- A 2026-12-26 WSL2 run of the 0.1.48 development tree (`38a8cea4`) used the CPU Vulkan device `llvmpipe` (no GPU passthrough) at 1280x720: the native build, startup, title menu, save card and the start of the save load worked at 0.3 to 1.2 fps, and the hub load did not finish in 1,419 s; audio was silent because WSL had no audio device. This is environment-level runtime evidence, not desktop GPU or gameplay evidence. See [the WSL runtime evidence record](evidence/0.1.48/NATIVE_LINUX_WSL_RUNTIME_EVIDENCE.md).
 - A successful build, test harness or headless startup is not proof of complete gameplay compatibility.
 
 ## Maintained references
@@ -55,3 +56,4 @@ The compatibility path launches the existing Windows engine under Proton, `umu-r
 - [Steam Deck guidance](STEAMDECK.md)
 - [Native Linux gameplay evidence for 0.1.47](evidence/0.1.47/NATIVE_LINUX_GAMEPLAY_EVIDENCE.md)
 - [0.1.47 native Linux validation record](evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md)
+- [Native Linux WSL runtime evidence for the 0.1.48 development tree](evidence/0.1.48/NATIVE_LINUX_WSL_RUNTIME_EVIDENCE.md)
