@@ -47,7 +47,7 @@ Copies only, in `D:/EmblemWeave-dev/tmp/qa/saves/<id>/Auto` on the test machine;
 | `S10_dialogue_theodora_field` | `3275ffaf` | 24,467 | account `Chapter_Seo_1_2` | Theodora in a grassy field, text typing out | dialogue |
 | `S11_cutscene_balcony` | `2244c42e` | 25,845 | account `Chapter_Seo_1_4` | Wide cinematic shot of a pillared building, figure on the balcony, on-screen narration "Fourteen centuries have passed now ..." | cutscene |
 | `S12_chapter_bookmark_1_3` | `b8fd9579` | 62,712 | account `Chapter_Seo_1_3` | Not classified: the probe missed the title menu (screenshot showed "Press any button") | to retry |
-| `S13_battle_ch4_start_premod_old` | — | — | identical to `S04` | — | alias, not kept |
+| `S13_alias_battle_mid` | `1db2f2a9` | 245,799 | duplicate of `S03` | same as `S03` | alias, not a separate state |
 
 `Route_Seo` (56,653 bytes) loaded to the same Perch state as `S01` and was not kept as a separate entry. The editor was
 not used for the library: it edits existing rows in place only and cannot create new progression states (see
@@ -72,8 +72,8 @@ RX 7900 XT (19.2 GB budget), 16 cores, 32 GB RAM, Windows. Every case ended with
 
 | Metric | DAG_cold | DAG_warm | DLG_advance | BAT_resume |
 | --- | --- | --- | --- | --- |
-| Map load (`fs: save data opened` → `nvn.census: loaded`) | 24.17 s | (second launch) | 24 s class | 24 s class |
-| Load hitch frames / longest | 5 / 757 ms (t=21.4 s) | — | — | — |
+| Map load (`fs: save data opened` → `nvn.census: loaded`) | 24.17 s (t=18.1 → 42.3 s) | 23.94 s (t=17.8 → 41.8 s) | 24.00 s (t=18.1 → 42.1 s) | 21.10 s (t=19.5 → 40.6 s) |
+| Load hitch frames / longest | 5 / 757 ms (t=21.4 s) | 5 / 726 ms (t=21.1 s) | 5 / 751 ms (t=21.4 s) | 1 / 118 ms (t=20.8 s) |
 | Frames in play window | 4238 | 4234 | 2411 | 604 |
 | fps lines / at 60.0 (min) | 72 / 71 (59.0) | 72 / 72 (60.0) | 44 / 39 (55.9) | 14 / 14 (60.0) |
 | 10 s windows / below 59 fps | 7 / 0 | 7 / 0 | 4 / 0 | 1 / 0 |
