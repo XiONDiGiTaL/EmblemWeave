@@ -1,0 +1,122 @@
+# Real-gameplay regression suite
+
+Repeatable tests that drive the running game with real window input and measure what it does. The tools are in
+`tools/qa/`; the save library and the run artifacts are outside the repository. The first automated pass ran on
+2026-12-26. This page is that pass's record. The suite is **not complete**: the long sessions (1 h, 2 h), the Save Editor
+copy and the in-game save → relaunch → reload check were not run (see "Not done in this pass").
+
+## Tools
+
+| File | What it does |
+| --- | --- |
+| `tools/qa/gameplay_suite.py` | Reads a case file (JSON), copies the case's save to the test install's `Auto` slot, launches `fefw.exe --ini <install>/data/play/fefw.ini`, sends real clicks and key events to the game window, waits for log lines, takes screenshots, samples the process every second, and closes the game with `WM_CLOSE`. It keeps the `Auto` that was there before the suite and puts it back at the end. |
+| `tools/qa/gpu_sampler.ps1` | Samples `\GPU Engine(*)\Utilization Percentage` (sum of the 3D engines) once a second into a CSV while the game runs. |
+| `tools/qa/analyze_gameplay_log.py` | Turns a run's `fefw.log` plus its CSVs into one block of numbers: load time and load hitches, fps and 10-second windows, 1% low, worst frame, frame spikes with their cause, footprint, RAM, video memory, working set, handles, threads, guest pool census per map load, audio queue/underruns/dropped, CPU per core, GPU present time and utilization, error lines, shutdown lines. `--json` writes the same as JSON. |
+
+Case steps: `wait` (seconds after launch), `rel` (sleep), `click`, `key`, `hold`, `taps`, `wheel`, `until` (wait for a
+log line after the last input), `mark` (record the time and name the phase), `shot`, `close`.
+
+```
+python tools/qa/gameplay_suite.py --cases cases.json --out <runs dir> [--only ID,ID]
+python tools/qa/analyze_gameplay_log.py <run>/<id>.log --meta <run>/<id>.json \
+       --gpu <run>/<id>_gpu.csv --procs <run>/<id>_procs.csv --json <run>/<id>_analysis.json
+```
+
+The title flow the cases use (measured, not required by the game): at t = 12.8 s click the window centre (window pixel
+648,379, on "Press any button"); wait for `fs: save data opened` (Continue gets the cursor, about 0.6 s later); Enter;
+wait 2.0 s for the confirm dialog; Enter again (Yes); wait for `nvn.census: loaded`. A second Enter sent 1.0 s after
+the first is swallowed by the dialog animation and the dialog stays open (seen in the first probe run).
+
+## Save-state library
+
+Copies only, in `D:/EmblemWeave-dev/tmp/qa/saves/<id>/Auto` on the test machine; the original `Auto` slot was copied to
+`saves/_account_snapshot/` first. Every row was validated by loading the copy into the installed game through Continue
+(probe case: two screenshots at loaded + 2.5 s and + 8.5 s, clean window close).
+
+| Save id | MD5 (first 8) | Bytes | Source | What loads | Covers |
+| --- | --- | --- | --- | --- | --- |
+| `S01_hub_ch4_dagsion` | `b735a148` | 57,195 | installed `Auto` (= `save-keep-run13/Auto`) | Dagsion hub, Ch.4 "Unlikely Allegiances", 1449 3/1 Thu 17:59, 24 turns left, at the Perch; Base Menu gold 9,999,999, Divine Sand 100, Renown Lv 12★ | Dagsion exploration, cold/warm route |
+| `S02_dagsion_obelisk_hall` | `4c47cf12` | 35,500 | account slot `Route_Ism` | Dagsion obelisk hall, player before the "Wolf Obelisk" with Troy beside it | Dagsion, other location |
+| `S03_battle_ch4_mid` | `1db2f2a9` | 245,799 | `save-keep/Auto.choreless-battle` (same as `save-current-battle-2/Auto`) | Ch.4 battle in progress, 9 units, mid-fight; F1 Cheats tab 9 rows | battle, F1 overlay |
+| `S04_battle_ch4_start` | `5f0ba323` | 207,107 | `backup/save-before-choreless/.../Auto` | The same Ch.4 battle at turn 1, player phase, pre-mod; Theodora Lv 6 34/34, threat ranges shown | battle start |
+| `S05_dialogue_dagsion_base` | `6483d2ea` | 55,951 | `save-keep/save-choreless-run9-dagsion/Auto` | Dagsion Base courtyard, Tobias speaking at once (portrait, text box, 4 NPCs, player), Auto-Advance prompt | dialogue sequence |
+| `S06_early_palace_1446` | `7704e5fe` | 28,189 | account `Auto.bak` | Palace hall, 1446 2/1 Sun, objective "Head to King Sergio's room.", NPCs Hover, Kunnos, Bonaventure, Tobias with lines | early game, several speakers |
+| `S07_early_desert_1453` | `a768c311` | 22,775 | account `Chapter_Ism_0_2` | Red desert ruins, 1453 12/16 Fri, "Examine" prompt, objective "Investigate places of interest." | early game, other location |
+| `S08_dialogue_troy_desert` | `47af568f` | 25,474 | account `Chapter_Ism_0_3` | Troy speaking in the dark hall, choice "What is this place?" on screen | dialogue with a choice |
+| `S09_storybook_troy` | `c9061131` | 23,426 | account `Chapter_Seo_1_1` | Illustrated storybook narration (Troy, "the dragon called Dagda the Great ... cracked the desert egg") | narrated story scene |
+| `S10_dialogue_theodora_field` | `3275ffaf` | 24,467 | account `Chapter_Seo_1_2` | Theodora in a grassy field, text typing out | dialogue |
+| `S11_cutscene_balcony` | `2244c42e` | 25,845 | account `Chapter_Seo_1_4` | Wide cinematic shot of a pillared building, figure on the balcony, on-screen narration "Fourteen centuries have passed now ..." | cutscene |
+| `S12_chapter_bookmark_1_3` | `b8fd9579` | 62,712 | account `Chapter_Seo_1_3` | Not classified: the probe missed the title menu (screenshot showed "Press any button") | to retry |
+| `S13_battle_ch4_start_premod_old` | — | — | identical to `S04` | — | alias, not kept |
+
+`Route_Seo` (56,653 bytes) loaded to the same Perch state as `S01` and was not kept as a separate entry. The editor was
+not used for the library: it edits existing rows in place only and cannot create new progression states (see
+[SAVE_EDITOR.md](SAVE_EDITOR.md) and the doc comment on `make_isolated_editor_test_copy`).
+
+## Cases and results (2026-12-26)
+
+Build: installed `EmblemWeave-v0.1.48-beta.2` (`Z:/EW-Accept/r2-34f9c701`, `fefw.exe` MD5 `619c6847…`), test commit
+`bba2dc18` plus this tool change (no runtime code changed). 1.1.0 dump, Chore-less and TrinityCore mods on, AMD Radeon
+RX 7900 XT (19.2 GB budget), 16 cores, 32 GB RAM, Windows. Every case ended with `ok=True`, `closed_by_window=True`,
+`0` error lines and the shutdown lines (`the window was closed`, `ending the process (pass)`, `Trinity ... stopped`).
+
+| ID | Save | Actions | Expected | Actual | Result |
+| --- | --- | --- | --- | --- | --- |
+| `PROBE_*` (11 runs) | S02, S03, S04, S05, S06…S12, `Route_Seo` | title flow, 2 shots, close | the copy loads into a game state | 10 of 11 classified as in the library table; `S12` probe invalid (title not passed) | pass (10), retry (1) |
+| `DAG_cold` | S01 | load; 3 s idle; route: W×14, S×12, A×20, W×24, (S×10, D×16, W×16, A×16)×2, D×16, W×20 (42.6 s); C/Esc, Tab/Esc, R/Esc; W×16, A×16, D×16, S×16; 3 s; close | walk the town, all three menus open and close, steady 60 fps | map loaded t=42.3 s; shots show Perch, Base Menu, walked to the horned woman; 4238 frames, 71 of 72 fps lines at 60.0 | pass |
+| `DAG_warm` | S01 | same steps, second launch | same result, no higher memory | 4234 frames, 72 of 72 at 60.0; same footprint and video memory | pass |
+| `DLG_advance` | S05 | load; Enter ×30 at 1.0 s; shots at 0, 6, 12, 18, 24, 30; close | dialogue advances through voices/camera; scene changes after it | 13 presses advanced Tobias's talk (camera cut at press 12, UI prompts only); at press 13 the Foresight "Main Battle" panel replaced the dialogue; presses 14–30 stay on that panel (it needs Esc/M) | pass (part) |
+| `BAT_resume` | S03 | load; F1; 3 s; Esc; close | battle resumes; F1 Cheats tab opens over it | battle map with wolves and party; F1 list visible; 604 frames at 60.0 of 60.0 | pass |
+
+### Measurements
+
+| Metric | DAG_cold | DAG_warm | DLG_advance | BAT_resume |
+| --- | --- | --- | --- | --- |
+| Map load (`fs: save data opened` → `nvn.census: loaded`) | 24.17 s | (second launch) | 24 s class | 24 s class |
+| Load hitch frames / longest | 5 / 757 ms (t=21.4 s) | — | — | — |
+| Frames in play window | 4238 | 4234 | 2411 | 604 |
+| fps lines / at 60.0 (min) | 72 / 71 (59.0) | 72 / 72 (60.0) | 44 / 39 (55.9) | 14 / 14 (60.0) |
+| 10 s windows / below 59 fps | 7 / 0 | 7 / 0 | 4 / 0 | 1 / 0 |
+| 1% low: median (min) | 51.4 (50.5) | 50.4 (49.5) | 53.0 (50.8) | 52.8 |
+| Worst frame in windows: median / max | 21.9 / 46.3 ms | 21.4 / 24.9 ms | 33.4 / 65.9 ms | 20.5 ms |
+| Guest footprint | 4.52 → 4.59 GB (peak 5.02) | 4.51 → 4.52 GB (peak 5.01) | 4.39 GB (peak 4.92) | 4.38 GB (peak 4.61) |
+| System RAM free | 10.0 → 10.1 GB | 10.1 GB | 10.5 GB | 11.7 GB |
+| Video memory in use | 5.82 → 6.07 GB | 5.82 → 6.07 GB | 5.57 GB | 3.32 GB |
+| Process working set | 8080 → 8193 MB | 8085 → 8128 MB | 7565 → 7582 MB | 5653 → 5654 MB |
+| Handles / threads | 1310 → 1298 / 88 → 84 | 1310 → 1298 / 88 → 84 | 1311 → 1299 / 88 → 84 | 1299 / 89 |
+| Audio queue avg; underruns; dropped | 41.9–42.2 ms; 0; 0 | 41.8–42.3 ms; 0; 0 | 42.0–42.2 ms; 0; 0 | 42.0–42.1 ms; 0; 0 |
+| Audio written | 47,990–48,032 frames/s | 47,975–48,016 frames/s | 47,974–48,043 frames/s | 47,990–48,014 frames/s |
+| CPU: process % of one core (max); machine busy | 173.9% (194%); 23% | 173.6% (195%); 20.6% | 150.2% (198%); 18.2% | 116% (one sample) |
+| GPU present pass; 3D engine utilization mean / max / p95 | 0.033 ms; 35.0% / 51.1% / 38.8% | 0.033 ms; 35.2% / 48.8% / 39.4% | 0.035 ms; 22.4% / 36.0% / 34.9% | 0.041 ms; 39.4% / 45.6% |
+| Map census: guest pools; images | 1 load; 1495 MiB (+621); 7157 MiB | 1 load; 1495 MiB (+662); 7157 MiB | 1 load; 1335 MiB (+453); 6842 MiB | 1 load; 627 MiB (−4); 4524 MiB |
+| Error lines | 0 | 0 | 0 | 0 |
+
+Frame spikes in `DLG_advance`: 60.9 ms at t=52.0 s, 64.0 ms at t=56.6 s, 65.9 ms at t=57.6 s. Their hitch lines name
+`pool_mirror_copied_kb +44000`, `faults +467`, `write_faults +177`, `pipelines_created +18` and render-thread idle
+42–47 ms: the copy of 44 MB of pool mirror when the background and UI changed at the end of the talk. No other frame
+in the window is above 50 ms.
+
+### What this pass shows
+
+- Audio stayed continuous in every case: one sink line per 10 s without gaps, 0 underruns, 0 dropped, 47,974–48,043
+  frames written per second against a 48,000 rate. This measures the sink; it does not prove lip sync, which needs a
+  listening check.
+- Cold and warm launches of the same route give the same numbers within noise, and the same footprint and video
+  memory: the first visit's growth is not repeated on the second.
+- Loading the hub copies 621–662 MB of guest pools and about 7.2 GB of images; the battle starts smaller (627 MiB /
+  4.5 GB images). The census per load is the number to watch for retention on repeated transitions.
+- Handles and threads fall at the end of each run (teardown), not grow.
+
+## Not done in this pass
+
+- **Long sessions**: the 1 h and ≥2 h sessions with repeated transitions were not run in this time box. `cases_soak.json`
+  next to the run artifacts (`D:/EmblemWeave-dev/tmp/qa/cases_soak.json`, case `SOAK_long`, 15 cycles of ~38 s: walk
+  8 taps each way, Base Map open/close, every third cycle Base Menu and Adventure Guide, every fourth F1 overlay, a
+  shot every fifth) is ready to run with the same driver and analyzer. Issue #37 stays open.
+- **Save Editor copy**: no save was generated or edited with the editor. The headless path is the ignored cargo test
+  `make_isolated_editor_test_copy` (`EMBLEMWEAVE_TEST_SOURCE`/`EMBLEMWEAVE_TEST_DEST`, gold +1); it needs a launcher
+  build that was not in the budget.
+- **Save integrity (E)**: no in-game save, relaunch and reload was done. What is proven is that every library copy
+  loads and that the installed `Auto` is restored after the suite (MD5 `b735a148…` checked after the runs).
+- Only the probe screenshots exist for S02, S04, S06–S12: their dialogue/cutscene sequences were not advanced.
+- The 65 ms spikes during the dialogue end and the ~757 ms load hitch are recorded, not explained or fixed here.
