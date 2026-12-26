@@ -101,10 +101,10 @@ The embedded framework catalog (`trinity_catalog.json`) and prefix registry
 pinned commit that matches the bundled `0.4.0` release. The tests compare them
 byte-for-byte with that Trinity checkout. `integrations/sync-trinity.ps1` in
 Trinity can refresh these snapshots from a Trinity checkout during release
-preparation. The tests read the checkout at the sibling `../Trinity` folder, or
-the folder named in `TRINITY_ROOT`. On 2026-12-26, with the sibling checkout at
-an older 0.3.0, the tests failed there and passed, 5 of 5 on Windows and on
-Linux, when `TRINITY_ROOT` named a checkout of the `v0.4.0` tag (`869f78e`).
+preparation. The tests read the folder named in `TRINITY_ROOT`, or else the
+sibling `../Trinity` folder. On 2026-12-26, with the sibling checkout at an
+older 0.3.0, the tests failed there and passed, 5 of 5 on Windows and on Linux,
+when `TRINITY_ROOT` named a checkout of the `v0.4.0` tag (`869f78e`).
 
 ### Version and ABI interface
 
