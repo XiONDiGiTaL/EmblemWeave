@@ -18,7 +18,7 @@ gameplay records stand separately:
 | | |
 | --- | --- |
 | Host | Windows 11, AMD Ryzen 7 5700X3D (8 cores, 16 threads), 31.9 GB RAM, AMD Radeon RX 7900 XT |
-| Linux environment | WSL2, Ubuntu 24.04 LTS, kernel `6.6.87.2-microsoft-standard-WSL2`, x86-64, 15.0 GiB RAM |
+| Linux environment | WSL2, Ubuntu 24.04 LTS, kernel `6.6.87.2-microsoft-standard-WSL2`, x86-64, 15.6 GiB RAM (15,954 MiB) |
 | Vulkan device | `llvmpipe (LLVM 20.1.2, 256 bits)`, API 1.4.318, driverInfo `Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)` |
 | Display | Xvfb `:77`, 1280x720x24, no window manager; `DISPLAY=:77`, `WAYLAND_DISPLAY` unset; input with `xdotool` (XTEST) |
 | Compilers | clang 18.1.3, cmake 3.28.3, ninja 1.11.1, Python 3.12.3 |
@@ -71,12 +71,14 @@ NX_JOBS=16 FEFW_LIFT_JOBS=8 bash recomp/scripts/build_game.sh fefw
 The run directory is outside the source tree. `[fs] romfs`, `exefs`, `save_dir`, `mods` and `[nvn] shader_cache` point
 to it.
 
-* `fefw.ini`: keys at their defaults except the paths; no `[gfx] gpu` override (the engine selects `llvmpipe`
-  automatically); `[diag] watchdog_seconds = 30`; `[nvn] gpl = 1`, `shader_preload_threads = 2`;
-  `[audio] sink = auto`; `[fefw] fps60 = 1`.
-* `controls.ini` (copied from the beta.2 desktop file, changed keys): `window_mode = windowed`, `width = 1280`,
-  `height = 720`, `vsync = 1`, `fps_limit = 60`, `render_scale = 50`, `astc_quality = fast`, `astc_bc = bc1`,
-  `shader_prewarm = 0`.
+* `fefw.ini`: paths to the run directories and `[engine] built_by = native-linux-evidence`. Non-default keys used
+  for this software-rendering run: `[nvn] gpl_threads = 2` (default 4 on 16 CPUs), `compile_priority = idle`,
+  `compile_eco = 1`; `[diag] watchdog_seconds = 30`; `[fefw] fps60 = 1`; `[upscale] quality = native`;
+  `[dlss] upscaler = auto`. No `[gfx] gpu` override: the engine selects `llvmpipe` automatically. The other keys
+  match the documented defaults ([CONFIG.md](../../../engine/fefw-recomp/runtime/docs/CONFIG.md)).
+* `controls.ini` (beside `fefw.ini`; copied from the beta.2 desktop file, changed keys): `window_mode = windowed`,
+  `width = 1280`, `height = 720`, `vsync = 1`, `fps_limit = 60`, `render_scale = 50`, `astc_quality = fast`,
+  `astc_bc = bc1`, `shader_prewarm = 0`.
 * environment: `DISPLAY=:77`, `NXRT_GFX_LOG_FPS=1`, `NXRT_DIAG_WATCHDOG_SECONDS=30`.
 * launch: `fefw --ini <run>/fefw.ini`; the engine log is `fefw.log`, stderr is `run.out`.
 * window: `Fire Emblem: Fortune's Weave`, 1280x720 at 0,0 on the Xvfb root window.
@@ -99,7 +101,11 @@ was moved through a Windows tar archive to avoid 215k small 9p file reads. Verif
 
 ## 5. Run 2: RomFS on ext4
 
-Started about 21:40Z and stopped with SIGKILL at 22:03:47Z (log time 1419 s; 8,490 log lines).
+Started about 21:40Z and stopped with SIGKILL at 22:03:47Z (log time 1419 s; 8,493 log lines in the saved copy).
+
+Raw artifacts are kept beside this page: [fefw-run2.log.gz](fefw-run2.log.gz) (the full engine log) and
+[run2-stderr.out.gz](run2-stderr.out.gz) (stderr, with the two freeze dumps). The Run 1 log was at the same path and
+was replaced when Run 2 started; its facts are from live inspection.
 
 ### 5.1 Startup milestones
 
@@ -153,15 +159,16 @@ These lines are diagnostic only; the process continued and presented frames agai
 | Title menu and save dialog, 288 to 540 s | 183 | 1.16 | 0.70 | 1.50 |
 | Save load, 540 s to stop | 293 | 0.61 | 0.10 | 18.00 |
 
-* The 18.00 fps maximum in the load phase is one sample at the change from the title scene; the steady rate during
-  the load is 0.3 to 0.4 fps.
-* `present pass GPU` time: 4.77 ms mean (4.32 to 13.35 ms) per present. The renderer threads (`llvmpipe-0..15`) each
-  used 45 to 65 % of a CPU.
-* Game clock (`fefw: game clock: ...x real time over 10 s`): 0.029x to 0.030x on the title logo (last step 2.00
-  frames), 0.028x to 0.046x in the menu and dialog, 0.011x to 0.013x during the load. The game clock follows the
-  presented frames, so at 0.3 to 0.9 fps the game runs about 20 to 100 times slower than real time.
-* Process RSS: 5.38 GB at 20 s, about 5.7 GB around the title menu, 9.71 GB at the stop. WSL memory 15.0 GiB
-  total, 5.8 GB available at the stop.
+* The fade to black and the loading start (542.6 to 549.9 s) give eight samples above 1.5 fps (4.4, 7.5, 6.7, 13.0,
+  18.0, 12.8, 2.8, 12.4) and raise the load-phase mean and maximum. From 550 s to the stop the rate is 0.3 to 0.4 fps.
+* `present pass GPU` time: 4.77 ms mean (4.32 to 13.35 ms) per present. In one `top -H` snapshot (at 145 s) the 16
+  renderer threads (`llvmpipe-0..15`) showed 45 to 55 % CPU each.
+* Game clock (`fefw: game clock: ...x real time over 10 s`, last step 2.00 frames): 0.028x to 0.030x on the title
+  logo (33 to 343 s); 0.025x at the menu transition, then 0.038x to 0.048x on the title menu and dialog; 0.652x at
+  the fade to the load (554 s), 0.002x right after `loading end` (574 s), then 0.010x to 0.013x to the stop. The
+  clock follows the presented frames, so at 0.3 to 0.9 fps the game runs 30 to 100 times slower than real time.
+* Process RSS: 5.38 GB at 20 s, about 5.7 GB around the title menu, 9.71 GB at the stop. WSL memory 15.6 GiB
+  (15,954 MiB) in total, 5,766 MiB available at the stop.
 * Guest audio mixer against the silent host sink: `audren-use: updates 252000: max playing voices 29 (of 64),
   voice-updates by format ... pcm16=... adpcm=...`.
 
@@ -217,23 +224,22 @@ at the stop (1419 s).*
 
 **Works in this environment (runtime evidence):**
 
-* native build from the unmodified 0.1.48 development tree: six lifted modules, 0 untranslated instructions;
-* startup on `llvmpipe` with the Windows shader pack (12,009 shaders in `preload.pack`), all modules registered,
-  1280x720 `fifo` swapchain, ASTC GPU self-test pass, RomFS index built, frames presented at 3.92 s;
-* save profile opened; title logo, title menu and the QA save card with the continue dialog render with correct
-  text and layout (screenshots);
-* mouse input through XTEST: hover highlight, click to select, the Joy-Con 2 mouse mode switches on and off;
-* `Continue` → `Yes` starts the save load (`loading start` to `loading end`, 1,314 draws) and shows the loading
-  screen; the process stayed alive for 1,419 s with no crash or abort;
-* the guest audio renderer and mixer run (48 kHz, 64 voices) against a silent host sink.
+* native build from the unmodified 0.1.48 development tree (§2);
+* startup on `llvmpipe` with the Windows shader pack, all six lifted modules registered, 1280x720 `fifo` swapchain,
+  ASTC self-test pass, RomFS index built, first frame at 3.92 s (§5.1);
+* save profile opened; title logo, title menu and the QA save card with the continue dialog, with correct text and
+  layout (§5.2, §6);
+* mouse input through XTEST: hover highlight, click to select, the Joy-Con 2 mouse mode on and off (§5.2);
+* `Continue` → `Yes` starts the save load and shows the loading screen; no crash or abort in 1,419 s (§5.2);
+* the guest audio renderer and mixer run (48 kHz, 64 voices) against a silent host sink (§5.1, §5.3).
 
 **Does not work or is not verified here:**
 
 * **Hub and gameplay were not reached.** The hub load did not finish in 1,419 s (0 `nvn.census: loaded` lines;
   texture work at `nvn.texdata: texture 6410`). At 0.3 to 0.4 fps and a 0.012x game clock it needed far longer than
   the run allowed. No movement, no field or battle, no in-game menu, no save write was tested.
-  For comparison, the Windows QA run of the same QA save (`DAG_cold.log`, RX 7900 XT at 60 fps) reached
-  `nvn.census: loaded 1` at 42.30 s with 7,206 textures registered.
+  For comparison, the Windows QA run of the same QA save (`DAG_cold.log`, RX 7900 XT at 60 fps, QA mods installed)
+  reached `nvn.census: loaded 1` at 42.30 s with 7,206 textures registered. This run had no mods.
 * **No audio device in WSL.** SDL ALSA open fails (`No such file or directory`); the engine plays without sound
   and retries about every 1.1 s. Live playback is not verified on this host.
 * **Keyboard input not confirmed.** Xvfb has no window manager; `xdotool windowfocus` returned 0 but the X input
@@ -251,18 +257,23 @@ at the stop (1419 s).*
 
 ## 8. Reproduce
 
+Use the package list and build steps of [LINUX_BUILD.md](../../LINUX_BUILD.md). In short:
+
 ```sh
-# build (Ubuntu 24.04 packages, clang, cmake, ninja, Vulkan loader + mesa-vulkan-drivers, dav1d)
+# 1. Run directory: exefs/ (prepared from the dump's ExeFS; here copied from the Windows 0.1.48-beta.2 install's
+#    engine/fefw-recomp/game/dump/exefs), romfs/ on a Linux filesystem, save/, mods/, work/shaders/ (spirv/ and
+#    spirv.preload.pack from the Windows install's work/shaders), fefw.ini and controls.ini beside each other.
+# 2. Build (NXRT_DEPS_DIR is the dependency cache, default ~/.cache/nxrt/deps):
 cd engine/fefw-recomp
 NX_PYTHON=<venv>/bin/python NX_BUILD=<build>/native-fefw-build NX_GAME_BUILD=<out>/game \
 FEFW_GEN=<out>/lift/fefw FEFW_EXEFS=<run>/exefs NXRT_DEPS_DIR=<deps> \
 NX_JOBS=16 FEFW_LIFT_JOBS=8 bash recomp/scripts/build_game.sh fefw
 
-# run (headless X, software Vulkan)
+# 3. Run (headless X, software Vulkan)
 Xvfb :77 -screen 0 1280x720x24 -ac -nolisten tcp &
-DISPLAY=:77 NXRT_GFX_LOG_FPS=1 NXRT_DIAG_WATCHDOG_SECONDS=30 <out>/game/fefw --ini <run>/fefw.ini
+cd <run> && DISPLAY=:77 NXRT_GFX_LOG_FPS=1 NXRT_DIAG_WATCHDOG_SECONDS=30 <out>/game/fefw --ini <run>/fefw.ini
 ```
 
-The RomFS and the shader cache came from the dump and the Windows beta.2 install; both stay outside the repository
-and outside the build. The screenshots can be produced with `import -display :77 -window root <name>.png`; input
-with `DISPLAY=:77 xdotool mousemove X Y mousedown 1 sleep 1.2 mouseup 1`.
+Screenshots: `import -display :77 -window root <name>.png`. Input: `DISPLAY=:77 xdotool mousemove X Y mousedown 1
+sleep 1.2 mouseup 1` (hold longer than one frame at less than 1 fps). The game data and the shader cache stay
+outside the repository and outside the build.
