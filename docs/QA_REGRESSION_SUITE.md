@@ -2,7 +2,8 @@
 
 Repeatable tests that drive the running game with real window input and measure what it does. The tools are in
 `tools/qa/`; the save library and the run artifacts are outside the repository. The first automated pass ran on
-2026-12-26. This page is that pass's record. The suite is **not complete**: the long sessions (1 h, 2 h), the Save Editor
+2026-12-26. This page is that pass's record, and the second-pass section near the end adds the dialogue spike profile
+and the 15-cycle soak run from the same day. The suite is **not complete**: the long sessions (1 h, 2 h), the Save Editor
 copy and the in-game save → relaunch → reload check were not run (see "Not done in this pass").
 
 ## Tools
@@ -18,6 +19,12 @@ log line after the last input), `mark` (record the time and name the phase), `sh
 "in play" check: a click that misses the title still ends `ok=True` (as in the `S12` probe), so each run keeps its
 loaded screenshot as the check. The case files are in `tools/qa/cases/` (`hub_route_dialogue_battle.json`,
 `probe_library.json`, `soak_15cycles.json`); they name the save folders of the library below.
+
+Slow-frame profile: add `[prof] sample_hz = 500` and `hitch_ms = 20` (and `sample_out = <folded file>`) to the install's
+`fefw.ini`, run one case, then `python engine/fefw-recomp/tools/perf/prof_hitch.py <folded> --log <run log> --map
+<fefw_rt.map> --min-ms 50`. The map comes from a runtime build linked with `/MAP` (`build_fefw.ps1 ... -Target fefw_rt
+-CMakeArgs '-DCMAKE_SHARED_LINKER_FLAGS=/MAP'`). Samples are 2 ms each at 500 Hz; frames under `hitch_ms` are not
+sampled.
 
 ```
 python tools/qa/gameplay_suite.py --cases cases.json --out <runs dir> [--only ID,ID]
@@ -116,15 +123,75 @@ largest copy (44 MB) is on the 65.9 ms frame. These five are the only hitch line
 
 ## Not done in this pass
 
-- **Long sessions**: the 1 h and ≥2 h sessions with repeated transitions were not run in this time box.
-  `tools/qa/cases/soak_15cycles.json` (case `SOAK_long`, 15 cycles of ~38 s in one hub: walk 8 taps each way, Base Map
-  open/close, every third cycle Base Menu and Adventure Guide, every fourth F1 overlay, a shot every fifth) is ready to
-  run with the same driver and analyzer but has not been run. It has no map transitions and is about 10 minutes, so it
-  is not yet the 1 h or 2 h test. Issue #37 stays open.
+- **Long sessions**: the 1 h and ≥2 h sessions with repeated transitions were not run in this time box. The 15-cycle
+  `SOAK_long` case (9.5 minutes in one hub, no map transitions) ran in the second pass below; it is not the 1 h or 2 h
+  test. Issue #37 stays open.
 - **Save Editor copy**: no save was generated or edited with the editor. The headless path is the ignored cargo test
   `make_isolated_editor_test_copy` (`EMBLEMWEAVE_TEST_SOURCE`/`EMBLEMWEAVE_TEST_DEST`, gold +1); it needs a launcher
   build that was not in the budget.
 - **Save integrity (E)**: no in-game save, relaunch and reload was done. What is proven is that every library copy
   loads and that the installed `Auto` is restored after the suite (MD5 `b735a148…` checked after the runs).
 - Only the probe screenshots exist for S02, S04, S06–S12: their dialogue/cutscene sequences were not advanced.
-- The 65 ms spikes during the dialogue end and the ~757 ms load hitch are recorded, not explained or fixed here.
+- The 65 ms spikes during the dialogue end and the 740–757 ms load hitch are recorded here; the second pass below
+  profiles both. Neither is fixed.
+
+## Second pass (2026-12-26, later): dialogue spikes, load stall and soak
+
+Build: the runtime was rebuilt from `main` (`182c2733`; `fefw_rt.dll` 17,070,592 bytes, MD5 `7ed23fe2…`, linked with
+`/MAP` from `game-build/fefw/build/rtdll`) and copied over the installed beta.2 `fefw_rt.dll` for the profiled run; the
+rest of the install, its mods (Chore-less, TrinityCore) and the save library are unchanged. The soak ran on the original
+installed files.
+
+### `DLG_advance` spikes (profile)
+
+`DLG_advance` (case `S05`) ran again with the sampling profiler on in the install's `fefw.ini` (`[prof] sample_hz =
+500`, `hitch_ms = 20`, `sample_out` in the run folder), analysed with `prof_hitch.py <folded> --log <log> --map
+fefw_rt.map --min-ms 50`. One sample is 2 ms, so a 60–70 ms frame has about 20–26 main-thread samples. The run passed
+(`ok=True`, 51/51 steps), 49 fps lines in the play window (lowest 55.3), 1% low median 51.7, 0 error lines, 0 audio
+underruns, footprint 4.38 GB, guest pools 1335 MiB, images 6842 MiB, as in the first pass. It reproduced the spikes:
+six frames of 50 ms or more in the play window (65.5 ms at t=52.7 s, 63.7 at 52.8 s, 70.6 at 58.4 s, 70.7 at 58.5 s,
+59.9 at 61.2 s, 50.0 at 63.8 s), the largest pool mirror copy 43.3 MB, the render thread idle 46–54 ms in five of the
+six (33 ms in the 50.0 ms frame).
+
+| Thread | Samples in the six frames | Where the samples are |
+| --- | ---: | --- |
+| `main` (game thread) | 131: 122 busy, 9 waiting | Busy: 107 samples in lifted game code (`f_71…`), 15 in runtime or host code (`dispatch_call` 5, `import_resolve_named` 3, `count_import` 2, mod DLL `Customizer.dll` 1, `block_on_wake` 1, `host_import` 1, `run_chain` 1, exe trampoline 1). Waiting: `cond_wait_ms` 5, `Customizer.dll` 3, `block_on_wake` 1 |
+| all other threads | 4,454: 4,371 waiting, 83 at short work | waiting in `_Cnd_wait`, `wait_synchronization`, `block_on_wake`; the 83 other samples are short work between waits (largest: lifted code 11, NVN command-queue worker 9) |
+
+The game thread is the slow frame: in 6 of the 32 dialogue key presses it is busy in its own lifted code (the dialogue
+and scene setup), and the render thread waits for its next submission. The pool mirror copy is a symptom of the same frame,
+not its cause: the new scene's draws want those pages, the copy runs on the render thread (`mirror_begin_submit`
+samples are all on `nvn-render`), and its replay takes 10.9 ms on the largest copy (3.8–5.9 ms on the other five)
+against a 46–54 ms main-thread stall. The samples show no runtime lock, HLE call or audio wait holding the game
+thread (the 9 wait samples are 18 ms). The recompiler's own share is 15 of the 122 busy samples (12 %), with
+`dispatch_call` (5) the largest runtime item. Cutting these six spikes needs a faster main thread or less work on it.
+
+The 740 ms load frame (frame 724, t=19.7 s) profiled as the game thread on the CPU for 718 ms with 37,023 page
+faults: 49% of its samples are waits entered through the Chore-less mod's `Customizer.dll` (74 hooks), the rest is guest
+load code and runtime pool imports (25.3 ms). That stall is in the modded load, not in a runtime wait.
+
+### `SOAK_long` (15 cycles in the hub)
+
+`tools/qa/cases/soak_15cycles.json` (`S01`, 15 cycles of ~35 s, 519 s of play: walk, Base Map, Base Menu and Adventure
+Guide every third cycle, F1 overlay every fourth, shots at cycles 5, 10 and 15 and F1 at 4, 8 and 12) ran on the
+installed beta.2 files: `ok=True`, 153/153 steps, closed by the window, 569.5 s in all, 8 screenshots (the hub at cycle
+15; the F1 Overview at cycle 12 shows 60.0 fps and 59.6 fps 1% low).
+
+- Play window 41.9–567.7 s: 31,468 frames, 520 fps lines (517 at 60.0, two at 59.9, one at 60.1), 52 ten-second
+  windows, none below 59 fps; 1% low median 50.9 (min 46.8); worst frame in the windows 29.9 ms at most; no hitch line
+  over 50 ms.
+- Audio: 53 sink lines, 0 underruns, 0 dropped, 47,956–48,040 frames/s written, no gap over 15 s.
+- Guest footprint 4.39 → 4.40 GB (max 4.40, peak 4.70); video memory 5.82 → 6.07 GB (max 6.07); guest pools
+  1495 MiB and images 7157 MiB after the one map load.
+- Working set 8056 → 8100 MB (max 8157); mean of cycles 1–3 8075 MB, of cycles 12–15 8100 MB (+25 MB). Handles
+  1310 → 1283 (max 1311), threads 88 → 79 (max 88). No error line; clean shutdown (`the window was closed`, `ending the
+  process (pass)`, `Trinity ... stopped`).
+- Private bytes are the one number that did not settle: 10,440 → 10,725 MB. The baseline is 10,450–10,468 MB; cycles
+  carry short humps of about 55 MB. From cycle 9 (t≈330 s) the humps reach 10,724 MB, in cycle 12 and late in cycle 15
+  they reach 10,853 MB, and from t=541 s to the close the process holds 10,725 MB (+256 MB over the mid-run baseline).
+  Working set, guest footprint and video memory did not rise with it. The cause is not identified; this is the number
+  to watch in the 1–2 h run.
+
+This is 9.5 minutes in one hub with no map transition: frame rate, audio, working set, footprint and video memory are
+flat across the 15 cycles within the noise above, and the run gives no sign of the two-hour growth issue #37
+describes. It does not replace the 1 h and ≥2 h sessions with repeated scene transitions; #37 stays open.
