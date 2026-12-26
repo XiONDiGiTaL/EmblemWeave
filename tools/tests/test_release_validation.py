@@ -267,12 +267,29 @@ class ManifestTests(unittest.TestCase):
 
 
 class ReleaseValidationWorkflowTests(unittest.TestCase):
+    def workflow(self, name):
+        return (TOOLS.parent / ".github" / "workflows" / name).read_text(encoding="utf-8")
+
     def test_development_package_is_validated_as_candidate(self):
-        workflow = (TOOLS.parent / ".github" / "workflows" / "release-validation.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow = self.workflow("release-validation.yml")
         self.assertIn("$cargoVersion -ne $publishedVersion", workflow)
         self.assertIn("$pkgArgs += '-Candidate'", workflow)
+
+    def test_package_job_builds_the_bundled_runtime_before_packaging(self):
+        workflow = self.workflow("release-validation.yml")
+        release = self.workflow("release.yml")
+        # package_release.ps1 refuses to pack without fefw_rt.dll; the validation job must
+        # build it with the pinned LLVM and texture sources, as release.yml does.
+        runtime_build = "-Target fefw_rt -BuildDir build/rtdll -CMakeArgs '-DFEFW_RT_DLL=ON'"
+        self.assertIn(runtime_build, release)
+        self.assertIn(runtime_build, workflow)
+        self.assertIn("llvm-23.1.5-win64-v4", workflow)
+        self.assertIn("fetch_third_party.ps1", workflow)
+        self.assertIn("-RuntimeDir', 'engine/fefw-recomp/game-build/fefw/build/rtdll'", workflow)
+        self.assertLess(
+            workflow.index("Build the prebuilt game runtime (fefw_rt.dll)"),
+            workflow.index("Build the Windows release zip"),
+        )
 
 
 class InstallTests(unittest.TestCase):
