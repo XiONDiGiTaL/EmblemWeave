@@ -2953,8 +2953,8 @@ printf 'hash\tgroup\tstage\tuses\tstatus\n' > "$out/results.tsv"
 tail -n +2 "$batch/unique.tsv" | while IFS= read -r line; do
     block=$(printf '%s' "$line" | cut -f1)
     [ -n "$block" ] || continue
-    : > "$out/$block.spv"
-    printf '%s\t0\t0\t0\tok\n' "$block" >> "$out/results.tsv"
+    printf '\003\002\043\007\000\000\001\000\000\000\000\000\001\000\000\000\000\000\000\000' > "$out/$block.spv"
+    printf '%s\t0\t0\t0\tok\t0\t20\n' "$block" >> "$out/results.tsv"
 done
 "#,
         );

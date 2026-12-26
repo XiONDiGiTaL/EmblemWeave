@@ -2331,15 +2331,21 @@ mod tests {
         );
         assert_eq!(clang, None);
         assert!(vs.is_empty());
-        // A source checkout still gets both folders.
+        // A source checkout still gets both folders. Build the path portably so the
+        // test checks the parent lookup on Linux as well as on Windows.
+        let llvm_exe = PathBuf::from("C:")
+            .join("LLVM")
+            .join("bin")
+            .join("clang-cl.exe");
+        let llvm_bin = llvm_exe.parent().unwrap().display().to_string();
         let clang = clang_tool_dir(false, || {
             Some(Clang {
-                exe: PathBuf::from(r"C:\LLVM\bin\clang-cl.exe"),
+                exe: llvm_exe.clone(),
                 version: "23.1.5".into(),
                 major: 23,
             })
         });
-        assert_eq!(clang.as_deref(), Some(r"C:\LLVM\bin"));
+        assert_eq!(clang.as_deref(), Some(llvm_bin.as_str()));
         let vs = vs_cmake_dirs(false, || {
             vec![VsInstall {
                 path: PathBuf::from(r"C:\VS"),
