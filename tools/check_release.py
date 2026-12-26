@@ -137,8 +137,13 @@ def main(argv: list[str] | None = None) -> int:
                  f"docs/changelog/{cargo}.md does not start with '# EmblemWeave {cargo}'")
         need(f"| [{cargo}]({cargo}.md) |" in changelog_index,
              f"docs/changelog/README.md has no row for the development version {cargo}")
-        need(f"{cargo} is in development" in readme,
-             f"README.md does not say {cargo} is in development")
+        # A prerelease workspace version still develops its base release (for example
+        # 0.1.48-beta.2 while the README says 0.1.48 is in development).
+        need(
+            f"{cargo} is in development" in readme
+            or f"{base_version(cargo)} is in development" in readme,
+            f"README.md does not say {cargo} or {base_version(cargo)} is in development",
+        )
 
     if problems:
         print(f"release metadata does not agree on {target}:")
