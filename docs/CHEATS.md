@@ -121,7 +121,10 @@ The columns are **Unit**, **HP**, **Lv**, **Source**, **Record** and the two
 switches. The unit's name is the primary label, with a copy number while more
 than one record carries the same person id (`Theodora (copy 2/2)`). The address
 stays as secondary diagnostic information. **Source** is `game` when the game's
-own record copy offered the row and `scan` when only the heap walk found it.
+own record copy offered the row, `list` when the engine's walk of the unit
+manager's lists found it (the normal case in a real battle) and `scan` when the
+heap walk found it. The header gives the count of all rows, every side included,
+for example `9 unit(s) on this map`.
 
 What each column means, and what the buttons change, in the record's own terms
 (proven on a live battle, Theodora's save):
@@ -375,10 +378,17 @@ The two cheat screenshots are
 [999 HP on every row](evidence/cheats/02-infinite-hp-999.png).
 
 Seen in a running game: the named party list, Infinite HP at 999, the Save Editor round trip
-on a copy, and the byte-identical restore. Seen only in tests or a build: the other cheat
+on a copy, and the byte-identical restore. On 2026-12-26 the F1 → Cheats tab was opened on a
+live Ch.4 battle (run 14, `docs/MOD_COMPATIBILITY.md`): it listed 9 units from the unit
+manager's lists, 5 player (Theodora, Lilian, Lysander, Bonaventure, Tobias), 3 enemy
+(Striped Wolf 1–3) and 1 neutral (Citizen, held at 999/4 HP by Infinite HP), with three of the
+heroes at EXP 599/499/499 held by the EXP +99 switch. The walk took 0.23 ms; the game stayed
+at 60.0 fps with a 26.9 ms worst frame in that window. That run also showed that the tab
+called every row "player" and every list-walk row `scan`; that text is corrected in commit
+`35b5dd54` (not yet seen in a rebuilt game). Seen only in tests or a build: the other cheat
 paths. Still open: the Infinite HP switch-off, Set Level 10, a hit taken with Infinite HP
-on, the game loading an edited slot, and a frame-time measurement for the scan. None of the
-failed checks is claimed as fixed.
+on, the game loading an edited slot, and a live run of the launcher's Find units button.
+None of the failed checks is claimed as fixed.
 
 ## Diagnostics
 
