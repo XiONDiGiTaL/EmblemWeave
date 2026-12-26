@@ -15,6 +15,11 @@ namespace nxrt::play::mm {
 // ---- arithmetic -----------------------------------------------------------------------------------------------------------------
 constexpr double kUiAspect = 16.0 / 9.0;      // the aspect the front end's UI camera is authored for; on a wider display it stays centred
 
+// Picture units (0..1 across the picture) to the 1920 x 1080 layout units (0..1 across the centred 16:9 UI, which goes past 0..1 over the
+// side panels of a wider picture) and back. kx is the picture's aspect over kUiAspect when it is wider than 16:9, else 1.
+inline float picture_to_layout(float u, float kx) { return 0.5f + (u - 0.5f) * kx; }
+inline float layout_to_picture(float u, float kx) { return kx > 0.0f ? 0.5f + (u - 0.5f) / kx : u; }
+
 struct Geometry {
     int win_w = 1280, win_h = 720;            // client size in pixels
     int render_w = 1280, render_h = 720;      // internal size: the picture the present pass draws

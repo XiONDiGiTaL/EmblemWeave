@@ -92,7 +92,12 @@ supported:
 
 A patch file name (without extension) may be the build ID
 (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips`), and a subfolder of `exefs/`
-may hold it.
+may hold it. The patch must stay inside `main`'s file-backed NSO text, rodata or
+data segment; header writes, padding, `.bss` and executable segment growth are
+refused. Patched code is recompiled into the lifted game, with mod-patched
+functions lifted without the ABI flag/temporary-register optimizations, and a
+patch may not overwrite an instruction that an active `.sites` hook uses. See
+[PATCHES.md](PATCHES.md) for the full rules, conflict checks and rebuild rules.
 
 When a patch names the current game build, the mod installs switched on. When it
 names another build, the mod still installs, but **switched off**, and the Mods

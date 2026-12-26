@@ -117,6 +117,7 @@ def global_fingerprint(env, spec, lifter, image):
         repr(replace),
         repr(sorted((hex(k), [hex(c) for c in v]) for k, v in env.inline_edges.items())),
         repr(sorted((k, [hex(a) for a in v]) for k, v in getattr(cfg, 'extra_entries', {}).items())),
+        (repr(sorted((hex(a), hex(b)) for a, b in env.nonabi)) if 'tregs' in env.opt else ''),
     )
 
 
@@ -170,6 +171,8 @@ def entry_witness(env, entry, end, idx):
         j += 1
     h.update(b'h%d' % env.hot_rank.get(entry, -1))
     h.update(b'L' if end in env.ends else b'-')
+    h.update(b'p' if env.holds_plain(entry, end) else b'-')
+    h.update(b'n' if entry in env.nonabi else b'-')
     return h.hexdigest()
 
 

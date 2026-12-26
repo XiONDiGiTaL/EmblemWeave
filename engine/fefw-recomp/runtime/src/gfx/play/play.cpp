@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -152,9 +153,12 @@ public:
         hid::NpadInput& n = out.npad[0];
         n.connected = true;
         n.style = hid::NpadStyle::FullKey;
-        n.buttons = pf.buttons | kb.buttons | jc2_buttons_.load(std::memory_order_relaxed);
+        // ... and a game layer's (hid::jc2_mouse_layer_buttons: Fortune's Weave's world map pin by right click)
+        n.buttons = pf.buttons | kb.buttons | jc2_buttons_.load(std::memory_order_relaxed) | hid::jc2_mouse_layer_buttons_get();
         n.left = combine(pf.left, kb.lx, kb.ly);
-        n.right = combine(pf.right, kb.rx, kb.ry);
+        float lrx = 0, lry = 0;   // a game layer's right stick (hid::jc2_mouse_layer_stick: the forecast's weapon / art switch by mouse)
+        hid::jc2_mouse_layer_stick_get(&lrx, &lry);
+        n.right = combine(pf.right, kb.rx + lrx, kb.ry + lry);
         n.six_axis = pf.six;
         {   // the pad's orientation (the game's pointer scheme reads it): integrated from the gyro, held level by the accelerometer
             const uint64_t t = FrameLimiter::now_ns();
@@ -268,6 +272,15 @@ struct G {
     float jc2_dx = 0, jc2_dy = 0;        // mouse motion since the last feed, raw counts (relative mode) or window pixels
     bool jc2_captured = false;           // play captured the mouse for the Joy-Con 2 mouse (not for a camera)
     uint64_t jc2_click_until[2] = {};    // a click shorter than a frame still reaches the game: left (R), right (ZR) held until then
+    uint64_t jc2_click_wait[2] = {};     // a left click the game layer keeps back (hid::jc2_mouse_defer_clicks), at most until then
+    uint64_t jc2_click_gen = 0;          // hid::jc2_mouse_defer_generation when it came: it waits for a newer verdict
+    uint64_t jc2_click_released = 0;     // that click, once let go, holds the Joy-Con 2 mouse's left button until then
+    std::map<uint32_t, uint32_t> mouse_buttons;   // buttons down per SDL mouse id (several mice do not cancel each other)
+    uint32_t mouse_buttons_union() const {
+        uint32_t b = 0;
+        for (const auto& kv : mouse_buttons) b |= kv.second;
+        return b;
+    }
     uint64_t last_status_ns = 0;
     bool warned_thread = false;
 
@@ -689,21 +702,37 @@ void handle_event(const input::Event& e, uint64_t now) {
         case EventType::KeyUp:
             st.engine->key(e.u.key.scancode, false, now);
             break;
-        case EventType::MouseButtonDown:
-            if (e.u.button.button == 1) st.mouse1 = true;
-            st.jc2_buttons |= jc2_button_bit(e.u.button.button);
-            if (!menu_blocked) st.jc2_presses |= jc2_button_bit(e.u.button.button);
-            if (!menu_blocked) mm::pointer().on_button(e.u.button.button, true);
-            // While the Joy-Con 2 mouse owns the mouse in play, the left and right buttons belong to the device alone (the middle button stays
-            // the mouse-mode key). A release is always passed on: it only matters when the press was seen before the device took over.
-            if (!menu_blocked && !(jc2_owns_clicks() && (e.u.button.button == 1 || e.u.button.button == 3))) st.engine->mouse_button(e.u.button.button, true, now);
+        case EventType::MouseButtonDown: {
+            const uint32_t bit = jc2_button_bit(e.u.button.button);
+            const uint32_t before = st.jc2_buttons;
+            if (bit) st.mouse_buttons[e.u.button.which] |= bit;
+            st.jc2_buttons = st.mouse_buttons_union();
+            st.mouse1 = (st.jc2_buttons & 1u) != 0;
+            if (bit && !(before & bit)) {     // the first mouse to hold it: a second mouse does not press it twice
+                if (!menu_blocked) st.jc2_presses |= bit;
+                if (!menu_blocked) mm::pointer().on_button(e.u.button.button, true);
+                // While the Joy-Con 2 mouse owns the mouse in play, the left and right buttons belong to the device alone (the middle button
+                // stays the mouse-mode key). A release is always passed on: it only matters when the press was seen before the device took over.
+                if (!menu_blocked && !(jc2_owns_clicks() && (e.u.button.button == 1 || e.u.button.button == 3))) st.engine->mouse_button(e.u.button.button, true, now);
+            }
             break;
-        case EventType::MouseButtonUp:
-            if (e.u.button.button == 1) st.mouse1 = false;
-            st.jc2_buttons &= ~jc2_button_bit(e.u.button.button);
-            mm::pointer().on_button(e.u.button.button, false);
-            st.engine->mouse_button(e.u.button.button, false, now);
+        }
+        case EventType::MouseButtonUp: {
+            const uint32_t bit = jc2_button_bit(e.u.button.button);
+            const uint32_t before = st.jc2_buttons;
+            const auto it = st.mouse_buttons.find(e.u.button.which);
+            if (it != st.mouse_buttons.end()) {
+                it->second &= ~bit;
+                if (!it->second) st.mouse_buttons.erase(it);
+            }
+            st.jc2_buttons = st.mouse_buttons_union();
+            st.mouse1 = (st.jc2_buttons & 1u) != 0;
+            if (bit && (before & bit) && !(st.jc2_buttons & bit)) {   // the last mouse holding it let go
+                mm::pointer().on_button(e.u.button.button, false);
+                st.engine->mouse_button(e.u.button.button, false, now);
+            }
             break;
+        }
         case EventType::MouseWheel: {
             if (menu_blocked) break;
             st.jc2_wheel_x += e.u.wheel.dx;
@@ -743,7 +772,12 @@ void handle_event(const input::Event& e, uint64_t now) {
             nxrt::services::modapi::input_snapshot_clear();
             st.engine->release_all(now);
             st.mouse1 = false;
+            st.mouse_buttons.clear();
             st.jc2_buttons = 0;
+            st.jc2_presses = 0;
+            st.jc2_click_until[0] = st.jc2_click_until[1] = 0;
+            st.jc2_click_wait[0] = st.jc2_click_wait[1] = 0;
+            st.jc2_click_released = 0;
             mm::pointer().on_focus_lost();
             break;
         case EventType::WindowFocusGained:
@@ -762,6 +796,30 @@ void handle_event(const input::Event& e, uint64_t now) {
         case EventType::GamepadRemoved:
             NXLOG_I(kTag, "controller %u disconnected", static_cast<unsigned>(e.u.gamepad.id));
             break;
+        case EventType::MouseAdded:
+            NXLOG_I(kTag, "mouse %u connected", static_cast<unsigned>(e.u.mouse.id));
+            break;
+        case EventType::MouseRemoved: {
+            NXLOG_I(kTag, "mouse %u disconnected", static_cast<unsigned>(e.u.mouse.id));
+            // A mouse unplugged with buttons down must not leave them stuck. Let go of its buttons only: pads, keyboard and other mice
+            // keep their state.
+            const auto it = st.mouse_buttons.find(e.u.mouse.id);
+            if (it != st.mouse_buttons.end()) {
+                const uint32_t bits = it->second;
+                st.mouse_buttons.erase(it);
+                st.jc2_buttons = st.mouse_buttons_union();
+                st.mouse1 = (st.jc2_buttons & 1u) != 0;
+                st.jc2_presses &= ~(bits & ~st.jc2_buttons);
+                if (!(st.jc2_buttons & 1u)) st.jc2_click_wait[0] = 0;
+                for (uint8_t button = 1; button <= 5; ++button) {
+                    const uint32_t bit = jc2_button_bit(button);
+                    if (!(bits & bit) || (st.jc2_buttons & bit)) continue;   // another mouse still holds it
+                    if (!menu_blocked) mm::pointer().on_button(button, false);
+                    if (!menu_blocked) st.engine->mouse_button(button, false, now);
+                }
+            }
+            break;
+        }
         default: break;
     }
 }
@@ -1012,8 +1070,9 @@ int update_hook(::Ctx*, uint64_t, void*) {
         const bool free_ok = platform::focused() && !platform::minimized() && !overlay_visible && st.capture_state.load() == 0;
         const bool want_cam = st.capture_mouse && free_ok && playing && !hid::jc2_mouse_wants_pointer();
         // The Joy-Con 2 mouse on its surface: the game draws its own cursor and turns its camera by the motion, so the mouse is captured
-        // (raw counts, no OS cursor, no window edge) until another device lifts it ([mouse] jc2_capture).
-        const bool want_jc2 = st.settings.mouse.jc2_capture && free_ok && hid::jc2_mouse_engaged();
+        // (raw counts, no OS cursor, no window edge) until another device lifts it ([mouse] jc2_capture). Not while a game layer points with
+        // the Windows pointer (hid::jc2_mouse_request: Fortune's Weave's map cursor and menus).
+        const bool want_jc2 = st.settings.mouse.jc2_capture && free_ok && hid::jc2_mouse_engaged() && !hid::jc2_mouse_requested();
         const bool want = want_cam || want_jc2;
         if (want != platform::relative_mouse()) {
             platform::set_relative_mouse(want);
@@ -1029,7 +1088,11 @@ int update_hook(::Ctx*, uint64_t, void*) {
                 g2.display_aspect = dl2.aspect > 0 ? dl2.aspect : 0;
                 g2.keep_aspect = st.settings.display.keep_aspect;
                 const mm::Rect r = mm::picture_rect(g2);
-                const float wx = static_cast<float>(r.x + std::clamp(ru, 0.f, 1.f) * r.w), wy = static_cast<float>(r.y + std::clamp(rv, 0.f, 1.f) * r.h);
+                // The point is over the game's 1920 x 1080 UI area, which is centred in a wider picture: map it back to the picture rectangle.
+                const double aspect = g2.render_w > 0 && g2.render_h > 0 ? static_cast<double>(g2.render_w) / g2.render_h : 0.0;
+                const float kw = aspect > mm::kUiAspect + 0.01 ? static_cast<float>(aspect / mm::kUiAspect) : 1.0f;
+                const float pu = mm::layout_to_picture(std::clamp(ru, 0.f, 1.f), kw);
+                const float wx = static_cast<float>(r.x + pu * r.w), wy = static_cast<float>(r.y + std::clamp(rv, 0.f, 1.f) * r.h);
                 platform::warp_mouse(wx, wy);
                 st.mouse_x = wx;
                 st.mouse_y = wy;
@@ -1085,7 +1148,8 @@ int update_hook(::Ctx*, uint64_t, void*) {
         if (const Act a = gp && gp->menu_frame ? gp->menu_frame(menu_up, geo) : Act::None; a != Act::None) st.engine->pulse(a, now);
         if (st.overlay && st.pointer_draw) st.overlay->set_pointer(menu_up && ptr.enabled() && ptr.cursor_visible(menu_up), ptr.x(), ptr.y(), true);
         // With the Joy-Con 2 mouse on its surface the game draws its own cursor: the OS cursor is hidden (unless the overlay is up).
-        const bool game_cursor = !overlay_visible && hid::jc2_mouse_engaged();
+        // A game layer that points with the Windows pointer (hid::jc2_mouse_request: Fortune's Weave's map cursor and menus) keeps it visible.
+        const bool game_cursor = !overlay_visible && hid::jc2_mouse_engaged() && !hid::jc2_mouse_requested();
         if (st.window && !platform::relative_mouse())
             platform::set_cursor_visible(!game_cursor && (overlay_visible || !(ptr.enabled() && menu_up) || ptr.cursor_visible(menu_up)));
         if (st.window) {   // the Joy-Con 2 mouse (hid): the motion, the buttons and the wheel
@@ -1101,10 +1165,40 @@ int update_hook(::Ctx*, uint64_t, void*) {
             if (focused && inside) {
                 hm.dx = st.jc2_dx * k;
                 hm.dy = st.jc2_dy * k;
+                hm.raw_dx = st.jc2_dx;
+                hm.raw_dy = st.jc2_dy;
                 hm.wake = std::sqrt(st.jc2_dx * st.jc2_dx + st.jc2_dy * st.jc2_dy);
             }
             hm.buttons = overlay_visible ? 0u : st.jc2_buttons;
             hm.presses = focused && inside ? st.jc2_presses : 0u;
+            // A left click the game layer keeps back (hid::jc2_mouse_defer_clicks: what is under the pointer is not the game's selection
+            // yet) is pressed once it lets go, at most 600 ms later; meanwhile neither the mouse's button nor npad R shows it. While the
+            // layer points with the Windows pointer every click waits for its verdict on the pointer fed with the click (the last one
+            // was made before the pointer moved there). A right click or the Back button (the menu's Back), or the layer asking for it
+            // (the menu closed), drops a waiting click, so it never lands on the screen beneath.
+            const bool click_cancel = hid::jc2_mouse_take_click_cancel();
+            if (hid::jc2_mouse_engaged() && focused) {
+                const uint64_t gen = hid::jc2_mouse_defer_generation();
+                const bool deferred = hid::jc2_mouse_clicks_deferred();
+                if (st.jc2_click_wait[0] && (click_cancel || (hm.presses & ((1u << 1) | (1u << 4))))) st.jc2_click_wait[0] = 0;
+                if ((hm.presses & 1u) && (deferred || hid::jc2_mouse_requested())) {
+                    st.jc2_click_wait[0] = now + 600 * kMs;
+                    st.jc2_click_gen = gen;
+                    hm.presses &= ~1u;
+                }
+                if (st.jc2_click_wait[0]) {
+                    if ((gen != st.jc2_click_gen && !deferred) || now >= st.jc2_click_wait[0]) {
+                        st.jc2_click_wait[0] = 0;
+                        hm.presses |= 1u;
+                        st.jc2_click_until[0] = st.jc2_click_released = now + 50 * kMs;
+                    } else {
+                        hm.buttons &= ~1u;
+                    }
+                }
+                if (now < st.jc2_click_released) hm.buttons |= 1u;     // a click let go late is held 50 ms for the game to see
+            } else {
+                st.jc2_click_wait[0] = st.jc2_click_released = 0;
+            }
             hm.wheel_x = st.jc2_wheel_x;
             hm.wheel_y = st.jc2_wheel_y;
             hm.focused = focused;
@@ -1123,9 +1217,14 @@ int update_hook(::Ctx*, uint64_t, void*) {
             if (engaged && focused) {
                 constexpr uint32_t kBits[2] = {1u << 0, 1u << 1};
                 const uint64_t kNpad[2] = {hid::btn(hid::kBtnR), hid::btn(hid::kBtnZR)};
+                const uint32_t held = hid::jc2_mouse_held_buttons();     // a game layer takes the button for itself (hid::jc2_mouse_hold_buttons)
                 for (int i = 0; i < 2; ++i) {
-                    if (hm.presses & kBits[i]) st.jc2_click_until[i] = now + 50 * kMs;
-                    if ((st.jc2_buttons & kBits[i]) || now < st.jc2_click_until[i]) clicks |= kNpad[i];
+                    if (held & kBits[i]) {
+                        st.jc2_click_until[i] = 0;
+                        continue;
+                    }
+                    if (hm.presses & kBits[i]) st.jc2_click_until[i] = std::max(st.jc2_click_until[i], now + 50 * kMs);
+                    if ((hm.buttons & kBits[i]) || now < st.jc2_click_until[i]) clicks |= kNpad[i];
                 }
             } else {
                 st.jc2_click_until[0] = st.jc2_click_until[1] = 0;

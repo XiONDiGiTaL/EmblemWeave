@@ -37,6 +37,22 @@ endif()
 # a copy beside the libraries: the game build puts it next to the exe as <exe>.sites, the list the runtime checks code mods'
 # hooks and sites against (runtime/src/services/mods_dll.cpp)
 configure_file("${FEFW_SITES}" "${CMAKE_BINARY_DIR}/main.sites" COPYONLY)
+# A launcher that applied IPS/IPS32/PCHTXT patches to main before lifting names the file with the memory ranges of the patched bytes
+# (hex `lo hi` per line, offsets from the module base) in FEFW_PLAIN. Functions holding any of them are lifted without the flags and
+# tregs optimizations: hand-written mod code need not follow the ABI for conditions and x8..x17. Like FEFW_SITES, this is one run only.
+set(FEFW_PLAIN "" CACHE FILEPATH "ranges of patched bytes in main (--plain); empty for an unpatched main")
+if(DEFINED ENV{FEFW_PLAIN} AND NOT "$ENV{FEFW_PLAIN}" STREQUAL "")
+    set(FEFW_PLAIN "$ENV{FEFW_PLAIN}")
+endif()
+set(FEFW_PLAIN_ARG "")
+if(FEFW_PLAIN AND EXISTS "${FEFW_PLAIN}")
+    configure_file("${FEFW_PLAIN}" "${CMAKE_BINARY_DIR}/main.plain" COPYONLY)
+    set(FEFW_PLAIN_ARG "${CMAKE_BINARY_DIR}/main.plain")
+endif()
+set(FEFW_PLAIN_DEP "")
+if(FEFW_PLAIN_ARG)
+    set(FEFW_PLAIN_DEP PLAIN "${FEFW_PLAIN_ARG}")
+endif()
 # the lifts run one at a time, each with FEFW_LIFT_JOBS processes, and every compile waits for all of them (target fefw_lift)
 set(FEFW_LIFT_JOBS 10 CACHE STRING "lifter processes")
 # The launcher's ConcurrencyCalculator knows the machine's memory and cores and names the build's job count in NX_JOBS; a lifter
@@ -48,7 +64,7 @@ endif()
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS fefw_lift=1)
 
 nxrecomp_add_module(fefw_main INPUT "${FEFW_EXEFS}/main" NAME main INDEX 0 BASE 0x7100000000 GAME fefw SHARDS ${FEFW_SHARDS_MAIN}
-                    SITES "${FEFW_SITES}" JOBS ${FEFW_LIFT_JOBS} JOB_POOL fefw_lift OUTDIR "${FEFW_GEN}/main")
+                    SITES "${FEFW_SITES}" ${FEFW_PLAIN_DEP} JOBS ${FEFW_LIFT_JOBS} JOB_POOL fefw_lift OUTDIR "${FEFW_GEN}/main")
 nxrecomp_add_module(fefw_sdk INPUT "${FEFW_EXEFS}/sdk" NAME sdk INDEX 1 BASE 0x7500000000 GAME fefw SHARDS ${FEFW_SHARDS_SDK}
                     JOBS ${FEFW_LIFT_JOBS} JOB_POOL fefw_lift OUTDIR "${FEFW_GEN}/sdk")
 nxrecomp_add_module(fefw_subsdk0 INPUT "${FEFW_EXEFS}/subsdk0" NAME subsdk0 INDEX 2 BASE 0x7600000000 GAME fefw SHARDS ${FEFW_SHARDS_SUBSDK0}

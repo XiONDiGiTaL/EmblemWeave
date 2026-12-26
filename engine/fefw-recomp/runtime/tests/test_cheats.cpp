@@ -26,11 +26,14 @@ NXTEST(unit_state_files_are_not_loaded_as_cheat_codes) {
     std::error_code ec;
     fs::create_directories(dir / "cheats", ec);
     write_text(dir / "fefw.ini", "[fefw]\n");
-    // The launcher and engine keep these three files beside the cheat codes. units-meta.txt holds hex ids and words, so without a
-    // skip rule parse_file turns it into a pseudo-code and the page shows it as an unsupported code type.
+    // The launcher and engine keep these state files beside the cheat codes. units-meta.txt holds hex ids and words, and
+    // unit-config.txt holds `0x<person-id> 1 0` lines, so without a skip rule parse_file turns them into pseudo-codes and the page
+    // shows them as an unsupported code type.
     write_text(dir / "cheats" / "units.txt", "# shared unit switches\npid 1\n0x7800000000 10 10 5 4 0 0\n");
     write_text(dir / "cheats" / "units-meta.txt", "# person-id max-hp name\n0x29c382bc 48 Hong Hua\n");
     write_text(dir / "cheats" / "units-scan.txt", "scan\n");
+    write_text(dir / "cheats" / "unit-config.txt", "# saved unit switches\n0x2d72f85d 1 0\n");
+    write_text(dir / "cheats" / "suspend.txt", "pid 1\nsuspended 0\n");
     write_text(dir / "cheats" / "player.txt", "[Keep Unit Alive]\n04000000 00000000 00000001\n");
 
     const fs::path ini = dir / "fefw.ini";

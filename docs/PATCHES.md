@@ -6,8 +6,10 @@ before the recompiler lifts the game. This is **not** a runtime patch: the built
 disabling or removing a patch requires **Build the game** before **Play**.
 
 > **Status:** the patch formats in this document have shipped since 0.1.37.
-> Game version 1.1.1 has not been verified. Do not describe a patch as supported
-> on 1.1.1 until a build containing it has been validated.
+> Advanced IPS/IPS32 support for hand-written code (segment checks,
+> mod-patched function lifting and hook-site conflicts) is in the 0.1.48
+> development line. Game version 1.1.1 has not been verified. Do not describe a
+> patch as supported on 1.1.1 until a build containing it has been validated.
 
 ## What is supported
 
@@ -112,11 +114,89 @@ install, `%APPDATA%\EmblemWeave\play` otherwise):
   and one value byte. A zero-length run is refused.
 - A record that runs past the end of `main` is refused. A record that runs into
   the file's EOF marker is truncated and refused.
+- A record must lie wholly inside one file-backed NSO segment (`text`,
+  `rodata` or `data`). A record outside them, straddling a segment boundary,
+  or in the `0x100`-byte header, padding between segments, page padding or
+  `.bss` is refused with its file range and the reason. See *NSO segments* below.
 - Final-size records are **not** supported. A patch that tries to change the
   NSO's size is refused rather than truncating or extending an executable.
 - Records within one file must not overlap, even if their bytes are identical.
   Merge duplicate writes in the source patch.
 - Patch files over 16 MiB are refused.
+
+## NSO segments
+
+The uncompressed `main` is an NSO0 image. Its header at `0x100` describes three
+file-backed segments: `text`, `rodata` and `data`. Each segment entry gives its
+file offset, memory offset and size. Patch records use **file offsets**, so the
+launcher reads the segment table from the prepared `main` and maps every record
+into memory using that table before changing any byte.
+
+- A record wholly inside `text`, `rodata` or `data` maps to one memory range.
+  Data and read-only-data writes are supported; a write into executable code is
+  the one that needs the lifting treatment below.
+- A record that starts or ends inside the NSO header, a gap or page padding
+  between segments, `.bss` (memory beyond the file-backed size), or past the
+  file end is refused. A record that straddles a segment boundary is refused as
+  well. Nothing is skipped or partially written.
+- **Executable segment growth is not supported.** A patch that expects a code
+  cave in segment padding, page padding, `.bss` or an extended executable
+  segment is refused; this build does not allocate or grow executable
+  segments. This is a deliberate limitation, not a silent parse failure.
+
+## Recompilation and patched code
+
+Applying an IPS/IPS32/PCHTXT patch to `main` is only half the path: the launcher
+then lifts that patched `main` into C++ and compiles it into `fefw.exe`. The
+lifter must not assume that hand-written mod code follows the game compiler's
+AAPCS64 conventions. Mod code may:
+
+- keep condition flags (`NZCV`) live across a call or a return;
+- pass values in `x9`–`x17` through a call, or through a plain branch between
+  pieces of one routine;
+- use branches, replacement instructions or code placed in existing executable
+  space in ways the original optimized function did not.
+
+To preserve this behavior, the launcher writes the merged, word-aligned
+mod-patched memory ranges to its `main.plain` list (under the run/build folder)
+and passes it to the lifter as `--plain`. A lifted function whose code range
+contains **any** byte from that list is compiled without the `flags` and `tregs`
+optimizations:
+
+- condition flags are not dropped as dead at calls or returns; they are kept in
+  the guest context, as on an emulator;
+- `x9`–`x17` temporaries are synchronized at a plain branch that leaves a normal
+  function for another piece of code (for example a branch between lifted
+  fragments), instead of assuming the AAPCS64 call boundary;
+- the replacement instructions and branch targets are lifted from the patched
+  `main`, so the compiled game contains the patched behavior; there is no
+  runtime IPS loader and no in-memory patch table.
+
+Unmodified functions keep the normal optimized lift, so the change is limited
+to functions that actually contain patched bytes. A patch that only changes
+data or read-only data does not force executable code to be lifted in the safe
+mode unless a patched range also falls inside a function's code.
+
+## Hook sites and patch conflicts
+
+The lifter also merges the engine's `main.sites` and the matching `.sites` files
+from installed mods. A `.sites` line (`inline`, `entryhook`, `midhook` or
+`patch`) makes a hook or callout at one specific instruction. Because a hook was
+written and verified against the unpatched instruction, a patch record may not
+overwrite the 4-byte instruction word at any active site address. Before
+applying anything, the launcher checks every active record against the base
+sites and the installed mods' matching `.sites` files:
+
+- the refusal names the patch file, the record's file range, its `main` address
+  and section, the site address, the site kind and the file that declared the
+  site;
+- the whole build stops before any record is written, so no partial patched
+  `main` is left behind;
+- sites in `sdk`, other modules or outside `main` are ignored for this check.
+
+A `.sites` file with a `@nsobid` for another build does not apply to this build;
+its sites do not create a false conflict. A malformed `.sites` file is still an
+installation/build error.
 
 ## IPSwitch `.pchtxt`
 
@@ -186,6 +266,13 @@ enumeration order never decides which write wins.
 There is no “last patch wins” rule. Two mods that intentionally write the same
 range must be reconciled by disabling one or editing the patch.
 
+Every active record is also checked against `main`'s NSO segment table and the
+merged hook sites before anything is written. A record outside a file-backed
+segment or on a hook instruction refuses the whole plan; no patch is applied in
+part. The order of mod folders on disk never changes which write wins, because
+the patch list is sorted by mod name and relative path and conflicts are
+checked pairwise before application.
+
 ## Rebuild rules
 
 `patch-state.json` records the active fingerprint after a successful build. The
@@ -203,7 +290,10 @@ change does not change it.
 
 Removing the last patch is also a change: the built executable still contains
 the old bytes, so a rebuild is required to take them out. A failed build leaves
-the old state in place, so Play stays blocked until a build succeeds.
+the old state in place, so Play stays blocked until a build succeeds. The
+build's `main.plain` range list and merged hook-site list are inputs to the lift
+stamp as well, so adding, removing or editing a patch or `.sites` file cannot
+reuse an executable built from different bytes or hooks.
 
 Starting `fefw.exe` directly bypasses this guard. It runs the executable as it
 was last built; the launcher cannot change that from outside.
@@ -218,6 +308,9 @@ was last built; the launcher cannot change that from outside.
 | “the file name names build X, but this main is Y” | The patch is for another game build and this mod has no patch for this `main` | Add a patch for this `main`, or build the matching dump; do not rename to hide the mismatch |
 | “the patch targets build X but this main is Y” | The `.pchtxt` header is for another game build and this mod has no patch for this `main` | Same: add the matching patch or build the matching dump |
 | “writes into the NSO header” | The offset is below `0x100` | If the patch uses main addresses, add `@flag offset_shift 0x100`; otherwise fix the offset |
+| “straddles the start/end of main's … segment” | One record crosses from one NSO segment into a gap, header or padding | Fix the record range so it lies wholly inside one segment; do not split it across segments |
+| “is outside main's file-backed text, rodata and data segments; … code caves that grow a segment are not supported” | The record writes into a segment gap, page padding or `.bss`, or needs a larger executable segment | Move the data/code into file-backed segment bytes, or use a patch that fits this build; executable segment growth is not supported |
+| “writes the instruction at 0x…, which is a … site from …” | A patch overwrites an instruction an engine or mod hook is attached to | Disable one of the two mods, or move/rework the hook or patch; the build refused before writing anything |
 | “is past the end of main” | Wrong version, wrong offset, or a truncated patch | Check the build ID and the patch's target; do not pad the file |
 | “overlap inside one patch” | Two records in one file write the same byte range | Merge them into one record or remove the duplicate |
 | “both write ... with different bytes” | Two active patches disagree | Disable one, or edit them into one consistent patch |
@@ -234,6 +327,9 @@ was last built; the launcher cannot change that from outside.
 
 - No runtime patching. Code is recompiled ahead of time.
 - No support for patching `sdk`, `subsdk0`–`subsdk2` or `rtld`.
+- No executable segment growth or code-cave allocation in segment padding,
+  page padding or `.bss`. A patch that needs one is refused with the segment
+  reason instead of silently failing.
 - No final-size IPS extension, no `.bps`, `.xdelta` or arbitrary binary patching.
 - No automatic discovery of patches outside a mod's `exefs/` folder.
 - No claim that a patch works on 1.1.1 until that build is validated.

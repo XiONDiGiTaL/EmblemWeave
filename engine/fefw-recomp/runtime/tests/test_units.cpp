@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -69,6 +70,54 @@ void wait_scan() {
 void write_meta(const fs::path& dir, const char* text) {
     std::ofstream f(dir / "cheats" / "units-meta.txt");
     f << text;
+}
+
+/// Number of rows for `pid` in the shared `units.txt` file.
+size_t count_pid_rows(const fs::path& dir, uint32_t pid) {
+    std::ifstream f(dir / "cheats" / "units.txt");
+    std::string line;
+    size_t count = 0;
+    while (std::getline(f, line)) {
+        const size_t b = line.find_first_not_of(" \t\r");
+        if (b == std::string::npos || line[b] == '#') continue;
+        std::istringstream ls(line.substr(b));
+        std::string head;
+        ls >> head;
+        if (head == "pid") continue;
+        unsigned hp = 0, mx = 0, lv = 0, ex = 0, inf = 0, qk = 0, row_pid = 0;
+        if (!(ls >> hp >> mx >> lv >> ex >> inf >> qk >> row_pid)) continue;
+        if (row_pid == pid) ++count;
+    }
+    return count;
+}
+
+/// Writes a shared `units.txt` file for this process with rows in the given order, all at level 6 / 34 HP / 527 EXP.
+void write_shared_file(const fs::path& dir, uint32_t self, uint32_t pid, const std::vector<uint64_t>& records) {
+    std::ofstream f(dir / "cheats" / "units.txt", std::ios::trunc);
+    f << "# unit file\npid " << self << "\n";
+    for (const uint64_t record : records)
+        f << "0x" << std::hex << record << " 34 34 6 527 0 0 " << std::dec << pid << "\n";
+}
+
+/// Number of rows for `pid` in `units.txt` whose address is exactly `record`.
+size_t count_pid_record_rows(const fs::path& dir, uint32_t pid, uint64_t record) {
+    std::ifstream f(dir / "cheats" / "units.txt");
+    std::string line;
+    size_t count = 0;
+    while (std::getline(f, line)) {
+        const size_t b = line.find_first_not_of(" \t\r");
+        if (b == std::string::npos || line[b] == '#') continue;
+        std::istringstream ls(line.substr(b));
+        std::string head;
+        ls >> head;
+        if (head == "pid") continue;
+        unsigned hp = 0, mx = 0, lv = 0, ex = 0, inf = 0, qk = 0, row_pid = 0;
+        if (!(ls >> hp >> mx >> lv >> ex >> inf >> qk >> row_pid)) continue;
+        char* end = nullptr;
+        const unsigned long long row_record = std::strtoull(head.c_str(), &end, 0);
+        if (row_pid == pid && row_record == record) ++count;
+    }
+    return count;
 }
 
 uint32_t get_u32(uint64_t addr) {
@@ -516,6 +565,113 @@ NXTEST(a_reused_address_does_not_inherit_switches_and_reloads_saved_config) {
     mem::shutdown();
 }
 
+NXTEST(unit_layout_constants_match_the_live_build) {
+    // The offsets the launcher's discover_units and the engine's list walk share, pinned as literals: the fake-guest tests
+    // build their layouts from the same constants, so only checks like these would catch a changed or mistyped value.
+    CHECK_EQ(units::kRecord, 0x1ecu);
+    CHECK_EQ(units::kHp, 0x00u);
+    CHECK_EQ(units::kLevel, 0x06u);
+    CHECK_EQ(units::kExp, 0x0cu);
+    CHECK_EQ(units::kIdentity, 0x188u);
+    CHECK_EQ(units::kGroup, 0x1b8u);
+    CHECK_EQ(units::kNext, 0x1b0u);
+    CHECK_EQ(units::kTeamMarker, 0x568u);
+    CHECK_EQ(units::kGainedHp, 0x1d4u);
+    CHECK_EQ(units::kBaseHp, 0x1c2u);
+    CHECK_EQ(units::kInfiniteHp, 999u);
+    CHECK_EQ(units::kGroupMax, size_t(32));
+}
+
+NXTEST(side_classification_reads_the_marker_first_then_the_list_index) {
+    // The per-unit marker at +0x568 is checked first: 1 is the player's party and 4 an enemy, whatever list the unit is in.
+    for (uint64_t gi = 0; gi < 9; ++gi) {
+        CHECK_EQ(units::side_for_group(gi, 1), units::kSidePlayer);
+        CHECK_EQ(units::side_for_group(gi, 4), units::kSideEnemy);
+    }
+    // With marker 0 the list index names the side: 0 player, 1-2 enemy, 3 green ally, 4 and up other NPC.
+    CHECK_EQ(units::side_for_group(0, 0), units::kSidePlayer);
+    CHECK_EQ(units::side_for_group(1, 0), units::kSideEnemy);
+    CHECK_EQ(units::side_for_group(2, 0), units::kSideEnemy);
+    CHECK_EQ(units::side_for_group(3, 0), units::kSideAlly);
+    CHECK_EQ(units::side_for_group(4, 0), units::kSideNeutral);
+    CHECK_EQ(units::side_for_group(8, 0), units::kSideNeutral);
+    // Any other marker value falls back to the list index: the marker alone is not a team (a selected lord read 2 while his allies
+    // read 1 and enemies read 4).
+    CHECK_EQ(units::side_for_group(0, 2), units::kSidePlayer);
+    CHECK_EQ(units::side_for_group(1, 2), units::kSideEnemy);
+    CHECK_EQ(units::side_for_group(3, 2), units::kSideAlly);
+    CHECK_EQ(units::side_for_group(3, 7), units::kSideAlly);
+    // The numbers and labels the launcher's classify_side / side_label and the shared units file use.
+    CHECK_EQ(units::kSideUnknown, 0u);
+    CHECK_EQ(units::kSidePlayer, 1u);
+    CHECK_EQ(units::kSideEnemy, 2u);
+    CHECK_EQ(units::kSideAlly, 3u);
+    CHECK_EQ(units::kSideNeutral, 4u);
+    CHECK(std::strcmp(units::side_name(units::kSidePlayer), "Player") == 0);
+    CHECK(std::strcmp(units::side_name(units::kSideEnemy), "Enemy") == 0);
+    CHECK(std::strcmp(units::side_name(units::kSideAlly), "Ally") == 0);
+    CHECK(std::strcmp(units::side_name(units::kSideNeutral), "Neutral") == 0);
+    CHECK(std::strcmp(units::side_name(units::kSideUnknown), "") == 0);
+}
+
+NXTEST(a_reused_address_drops_the_old_owners_formula_max_hp) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, kCommit));
+    const fs::path dir = make_dir("formula");
+    write_meta(dir, "# person-id max-hp name\n0x2a 34 Theodora\n");
+
+    const uint64_t group = object_at(0x8000);
+    const uint64_t object = object_at(0x1000);
+    put_u64(group, object);
+    put_u64(group + 8, object);
+    // A title-screen roster unit at this address: 53 HP, identity base HP 50 + gained 0 = 50; the save does not name pid 99.
+    make_unit(object, group, 0, object_at(0x9000), object_at(0x9100), 99, 53, 43, 4256, 2);
+    put_u16(object_at(0x9000) + units::kBaseHp, 50);
+    units::clear();
+    units::note_unit(object, 0x1213ab8);
+    units::Row rows[units::kMax];
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].formula_max_hp, 50u);
+    CHECK_EQ(rows[0].max_hp, 53u);
+    CHECK_EQ(rows[0].group, group);
+
+    // The map deploys Theodora into the same address, now in another list: 34 HP, base 30 + gained 4 = 34. The old owner's formula
+    // (50) must not raise her maximum: the once-a-second refresh takes the formula of the record it reads now and the new owner's
+    // own list group. The test heap has no live roster or group table index, so her side stays unknown, never the old owner's.
+    const uint64_t new_group = object_at(0x8400);
+    put_u64(new_group, object);
+    put_u64(new_group + 8, object);
+    make_unit(object, new_group, 0, object_at(0x9000), object_at(0x9100), 42, 34, 6, 527, 1);
+    put_u16(object_at(0x9000) + units::kBaseHp, 30);
+    put_u16(object + units::kGainedHp, 4);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // tick_switches refreshes rows at most once a second
+    units::tick_switches();
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].pid, 42u);
+    CHECK_EQ(rows[0].hp, 34u);
+    CHECK_EQ(rows[0].formula_max_hp, 34u);
+    CHECK_EQ(rows[0].max_hp, 34u);
+    CHECK_EQ(rows[0].group, new_group);
+    CHECK_EQ(rows[0].side, units::kSideUnknown);
+    CHECK(std::strstr(rows[0].name, "Theodora") != nullptr);
+    // The shared file the launcher and F1 read carries 34 as the maximum HP, not 50.
+    std::string shared;
+    {
+        std::ifstream f(dir / "cheats" / "units.txt");
+        std::string line;
+        while (std::getline(f, line)) shared += line + "\n";
+    }
+    CHECK(shared.find(" 34 34 6 527 ") != std::string::npos);
+
+    units::clear();
+    nxrt::config_clear();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+
 NXTEST(custom_values_check_bounds_and_write_every_copy_of_a_person) {
     mem::shutdown();
     CHECK(mem::init());
@@ -591,6 +747,173 @@ NXTEST(custom_values_check_bounds_and_write_every_copy_of_a_person) {
     nxrt::config_clear();
     std::error_code ec;
     fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+
+NXTEST(record_copy_hook_copy_leaves_one_live_theodora_row) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, kCommit));
+    const fs::path dir = make_dir("copyhook");
+    write_meta(dir, "# person-id max-hp name\n0x2a 34 Theodora\n");
+
+    const uint64_t group = object_at(0x8000);
+    const uint64_t live = object_at(0x1000);
+    const uint64_t copy = object_at(0x2000);
+    put_u64(group, live);
+    put_u64(group + 8, live);
+    make_unit(live, group, 0, object_at(0x9000), object_at(0x9100), 42, 34, 6, 527, 1);
+    // The record-copy destination: same person id and a valid block/identity, but in no group list.
+    make_unit(copy, 0, 0, object_at(0x9200), object_at(0x9300), 42, 34, 6, 527, 1);
+    units::Row rows[units::kMax];
+
+    // The hook offers the temporary copy first, then the live party unit.
+    units::clear();
+    units::note_unit(copy, 0x1213ab8);
+    units::note_unit(live, 0x1213ab8);
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live + units::kRecord);
+    CHECK_EQ(rows[0].pid, 42u);
+    CHECK(std::strstr(rows[0].name, "Theodora") != nullptr);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+
+    // The live unit is offered first; the later copy must not join the table.
+    units::clear();
+    units::note_unit(live, 0x1213ab8);
+    units::note_unit(copy, 0x1213ab8);
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live + units::kRecord);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+
+    // A heap scan that sees both objects keeps both rows in the table; F1's live list and units.txt keep only the live one.
+    units::clear();
+    CHECK(units::rescan());
+    wait_scan();
+    CHECK_EQ(units::list(rows, units::kMax), size_t(2));
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live + units::kRecord);
+    CHECK_EQ(rows[0].pid, 42u);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+
+    // A stale copy row in units.txt does not enter the table or F1, and shared_push leaves one row in the file.
+    units::clear();
+    const uint32_t self = nxrt::platform::process_id();
+    {
+        std::ofstream f(dir / "cheats" / "units.txt", std::ios::trunc);
+        f << "# unit file\npid " << self << "\n";
+        f << "0x" << std::hex << (live + units::kRecord) << " 34 34 6 527 0 0 " << std::dec << 42u << "\n";
+        f << "0x" << std::hex << (copy + units::kRecord) << " 34 34 6 527 0 0 " << std::dec << 42u << "\n";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // shared_pull reads at most four times a second
+    units::shared_pull();
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live + units::kRecord);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+
+    units::clear();
+    nxrt::config_clear();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    mem::shutdown();
+}
+
+NXTEST(live_manager_roster_dedupes_stale_copy_rows) {
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(kHeapReserve));
+    CHECK(mem::heap_commit(0, 0x120000));
+    const fs::path dir = make_dir("roster");
+    write_meta(dir, "# person-id max-hp name\n0x2a 34 Theodora\n");
+
+    constexpr uint64_t kManagerGlobal = 0x7100000000ull + 0x220a350ull;
+    const uint64_t manager_page = kManagerGlobal & ~uint64_t(0xffff);
+    CHECK(mem::reserve_fixed(manager_page, 0x10000, "units-test-manager"));
+    CHECK(mem::commit(manager_page, 0x10000));
+    const uint64_t manager = object_at(0x70000);
+    const uint64_t pool = object_at(0x80000);
+    const uint64_t table = pool + 0x87be0;
+    const uint64_t live = pool;
+    const uint64_t copy = object_at(0x2000);
+    const uint64_t copy2 = object_at(0x3000);
+    put_u64(kManagerGlobal, manager);
+    put_u64(manager + 0x38, pool);
+    put_u64(table, live);
+    put_u64(table + 8, live);
+    put_u64(table + 16, 0);
+    make_unit(live, table, 0, object_at(0x110000), object_at(0x111000), 42, 34, 6, 527, 1);
+    make_unit(copy, 0, 0, object_at(0x9000), object_at(0x9100), 42, 34, 6, 527, 1);
+    make_unit(copy2, 0, 0, object_at(0x9200), object_at(0x9300), 42, 34, 6, 527, 1);
+    const uint64_t live_record = live + units::kRecord;
+    const uint32_t self = nxrt::platform::process_id();
+    units::Row rows[units::kMax];
+
+    // The manager's live roster is authoritative: a hook copy offered first resolves to the live group-list row.
+    units::clear();
+    units::note_unit(copy, 0x1213ab8);
+    units::note_unit(live, 0x1213ab8);
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live_record);
+    CHECK_EQ(rows[0].group, table);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+    CHECK_EQ(count_pid_record_rows(dir, 42, live_record), size_t(1));
+
+    // Stale copies listed before the live row in units.txt collapse to the single live row, not duplicate live rows.
+    units::clear();
+    write_shared_file(dir, self, 42, {copy + units::kRecord, copy2 + units::kRecord, live_record});
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // shared_pull reads at most four times a second
+    units::shared_pull();
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live_record);
+    CHECK_EQ(rows[0].pid, 42u);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+    CHECK_EQ(count_pid_record_rows(dir, 42, live_record), size_t(1));
+
+    // A lone stale row in units.txt is replaced by the live manager row.
+    units::clear();
+    write_shared_file(dir, self, 42, {copy + units::kRecord});
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    units::shared_pull();
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live_record);
+    CHECK_EQ(rows[0].pid, 42u);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+
+    // A live row followed by stale copies in units.txt keeps one live row.
+    units::clear();
+    write_shared_file(dir, self, 42, {live_record, copy + units::kRecord, copy2 + units::kRecord});
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    units::shared_pull();
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live_record);
+    CHECK(units::shared_push());
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+
+    // shared_push's three-way merge drops a stale copy the latest file still carries.
+    units::clear();
+    units::note_unit(live, 0x1213ab8);
+    write_shared_file(dir, self, 42, {live_record, copy + units::kRecord});
+    CHECK(units::set_switch(live_record, units::InfiniteHp, true));
+    CHECK_EQ(count_pid_rows(dir, 42), size_t(1));
+    CHECK_EQ(count_pid_record_rows(dir, 42, live_record), size_t(1));
+    CHECK(units::set_switch(live_record, units::InfiniteHp, false));
+
+    units::clear();
+    nxrt::config_clear();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    mem::release_fixed(manager_page);
     mem::shutdown();
 }
 

@@ -267,11 +267,14 @@ void reload() {
             std::string ext = u8(e.path().extension());
             for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (ext == ".txt") {
-                // The unit tab keeps its shared state in this same folder; those files are not Atmosphere codes. Loading units-meta.txt
-                // as a code made the F1 Cheats tab list it as an unsupported code type instead of the unit table it belongs to.
+                // The unit tab keeps its shared state in this same folder; those files are not Atmosphere codes. Loading
+                // units-meta.txt as a code made the F1 Cheats tab list it as an unsupported code type instead of the unit table it
+                // belongs to, and unit-config.txt (the saved per-unit switches) did the same until it joined the skip list.
                 std::string fname = u8(e.path().filename());
                 for (char& c : fname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (fname == "units.txt" || fname == "units-meta.txt" || fname == "units-scan.txt") continue;
+                if (fname == "units.txt" || fname == "units-meta.txt" || fname == "units-scan.txt" || fname == "unit-config.txt" ||
+                    fname == "suspend.txt")
+                    continue;
                 files.push_back(e.path());
             }
         }

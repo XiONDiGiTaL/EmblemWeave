@@ -417,6 +417,8 @@ struct BuildPaths {
     fefw: PathBuf,
     /// The merged hook-site list handed to the lift.
     sites: PathBuf,
+    /// The merged mod-patched byte ranges handed to the lift (`--plain`).
+    plain: PathBuf,
     /// sccache's shared cache.
     sccache: PathBuf,
     /// The folder holding `.build.lock`.
@@ -450,6 +452,11 @@ pub(crate) fn sites_path(root: &Path) -> PathBuf {
     build_paths(root).sites
 }
 
+/// Where the mod-patched byte ranges (the lift's `--plain` file) live for this install.
+pub(crate) fn plain_path(root: &Path) -> PathBuf {
+    build_paths(root).plain
+}
+
 fn build_paths_with(root: &Path, launcher: bool, data: Option<&Path>) -> BuildPaths {
     if let (true, Some(data)) = (launcher, data) {
         let build = data.join("build");
@@ -457,6 +464,7 @@ fn build_paths_with(root: &Path, launcher: bool, data: Option<&Path>) -> BuildPa
             recompile: build.join("recompile").join("fefw"),
             fefw: build.join("fefw"),
             sites: build.join("fefw-mod-sites").join("main.sites"),
+            plain: build.join("fefw-mod-sites").join("main.plain"),
             sccache: data.join("cache").join("sccache"),
             lock: build,
             launcher: true,
@@ -470,6 +478,11 @@ fn build_paths_with(root: &Path, launcher: bool, data: Option<&Path>) -> BuildPa
             .join("build")
             .join("fefw-mod-sites")
             .join("main.sites"),
+        plain: root
+            .join("work")
+            .join("build")
+            .join("fefw-mod-sites")
+            .join("main.plain"),
         sccache: root.join("work").join("build").join("sccache"),
         lock: root.join("work").join("build"),
         launcher: false,
@@ -2391,6 +2404,7 @@ fn player_build_plan(
     root: &Path,
     script: &Path,
     site_list: &Path,
+    plain_list: &Path,
     out: &Path,
     work: &Path,
     zig: &Path,
@@ -2414,6 +2428,9 @@ fn player_build_plan(
         "--cpu".into(),
         variant.to_string(),
     ];
+    if plain_list.is_file() {
+        build_args.extend(["--plain".into(), plain_list.display().to_string()]);
+    }
     let mut check_args = build_args.clone();
     check_args.insert(2, "--check".into());
     build_args.extend(["--jobs".into(), jobs.to_string()]);
@@ -2474,8 +2491,17 @@ fn player_build_code(
     ctx.log(format!("player build: Zig compiler at {}", zig.display()));
     let out = paths.fefw.join("release").join("fefw.exe");
     let work = paths.fefw.join("player");
+    let plain_list = plain_path(root);
     let plan = player_build_plan(
-        root, &rt.script, site_list, &out, &work, &zig, variant, jobs,
+        root,
+        &rt.script,
+        site_list,
+        &plain_list,
+        &out,
+        &work,
+        &zig,
+        variant,
+        jobs,
     );
     let skipped = player_build_or_skip(
         &out,
@@ -5897,6 +5923,12 @@ pub(crate) fn patch_lifted_exefs(
     if !plan.can_build() {
         return Err(PatchStop::Refused(plan.refusal()));
     }
+    if plan.has_active() {
+        // A patch must not write an instruction the lift hooks or patches (main.sites or an installed mod's .sites): the
+        // hook was generated for the unpatched instruction. Check before apply so a refused set leaves main unpatched.
+        let sites = crate::sites::conflict_sites(root, mods_dir).map_err(PatchStop::Refused)?;
+        crate::patches::check_plan(&plan, &main, &sites).map_err(PatchStop::Refused)?;
+    }
     let applied = crate::patches::apply(&plan, &main).map_err(PatchStop::Failed)?;
     Ok((plan, applied))
 }
@@ -6551,6 +6583,19 @@ fn build_steps(
         .stage_completed("exefs", true, Some(detail.clone()))
         .ok();
     ctx.end(1, StageStatus::Done, detail);
+    // The mod-patched byte ranges, for the lifter's --plain: a function that holds patched bytes is lifted without the flags
+    // and tregs optimizations, because hand-written mod code need not keep the ABI those assume. Absent when no patch wrote.
+    let plain_file = match crate::patches::write_plain_ranges(&plain_path(&root), &patch_applied.plain_ranges) {
+        Ok(path) => path,
+        Err(e) => return Err(format!("the mod-patched byte ranges could not be written for the lifter: {e}")),
+    };
+    if let Some(p) = &plain_file {
+        ctx.log(format!(
+            "exefs patches: {} mod-patched word range(s) handed to the lifter as --plain ({})",
+            patch_applied.plain_ranges.len(),
+            p.display()
+        ));
+    }
 
     // 3. Game code: ninja rebuilds only what changed.
     event_emitter
@@ -6731,6 +6776,13 @@ fn build_steps(
             .map(|rel| source_root.join(rel))
             .unwrap_or_else(|_| site_list.clone());
         let site_text = site_path.display().to_string();
+        let plain_text = plain_file.as_ref().filter(|p| p.is_file()).map(|p| {
+            p.strip_prefix(&root)
+                .map(|rel| source_root.join(rel))
+                .unwrap_or_else(|_| p.clone())
+                .display()
+                .to_string()
+        });
         let build_target: Option<&Path> = launcher_build_dir.as_deref().or(external_build);
         let build_text = build_target.map(|p| p.display().to_string());
         let mut envs: Vec<(&str, &str)> = vec![
@@ -6743,6 +6795,9 @@ fn build_steps(
             ("FEFW_SITES", site_text.as_str()),
             ("SCCACHE_DIR", sccache_dir.as_str()),
         ];
+        if let Some(plain) = &plain_text {
+            envs.push(("FEFW_PLAIN", plain.as_str()));
+        }
         if let Some(vc) = &vc_env {
             envs.push(("NX_VCVARS", vc));
         }
@@ -11727,7 +11782,8 @@ mod tests {
         let work = root.join("build").join("fefw").join("player");
         let zig = root.join("tools").join("bin").join("zig.exe");
 
-        let plan = player_build_plan(&root, &script, &sites, &out, &work, &zig, "fma", 8);
+        let plain_file = plain_path(&root);
+        let plan = player_build_plan(&root, &script, &sites, &plain_file, &out, &work, &zig, "fma", 8);
         let exefs = prepared_exefs(&root);
         assert!(
             exefs.ends_with(Path::new("game").join("dump").join("exefs")),
@@ -11847,6 +11903,8 @@ mod tests {
         std::fs::create_dir_all(lifted.parent().unwrap()).unwrap();
         let mut bytes = vec![0u8; 0x400];
         bytes[..4].copy_from_slice(b"NSO0");
+        bytes[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes()); // text: file offset
+        bytes[0x18..0x1C].copy_from_slice(&0x300u32.to_le_bytes()); // text: size
         bytes[0x40..0x54].copy_from_slice(&(0..20).map(|i| i as u8).collect::<Vec<_>>());
         std::fs::write(dump.join("main"), &bytes).unwrap();
         std::fs::copy(dump.join("main"), &lifted).unwrap();
@@ -11880,7 +11938,8 @@ mod tests {
 
     /// Real files, not committed: EW_REAL_DUMP_MAIN (an uncompressed `main`), EW_REAL_IPS (an `.ips`/IPS32 named for its
     /// build id) and EW_REAL_WORDS (a json `{"words": [{"addr": "0x71...", "new": "0x..."}]}`, one 32-bit little-endian
-    /// instruction word each, file offset = addr - 0x7100000000 + 0x100). Run with `--ignored`.
+    /// instruction word each). Each guest address is mapped back through main's NSO segment table (text, rodata or data),
+    /// so a patch with words in the data segment is checked against the right file bytes too. Run with `--ignored`.
     #[test]
     #[ignore]
     fn real_ips32_lands_on_the_lifted_copy_word_for_word() {
@@ -11911,14 +11970,46 @@ mod tests {
         let hex = |v: &serde_json::Value| {
             u64::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
         };
+        let u32_at = |at: usize| u32::from_le_bytes(original[at..at + 4].try_into().unwrap()) as u64;
+        let segs: Vec<(u64, u64, u64)> = (0..3)
+            .map(|i| {
+                let at = 0x10 + 0x10 * i;
+                (u32_at(at), u32_at(at + 4), u32_at(at + 8))
+            })
+            .collect();
+        let file_of = |addr: u64| -> usize {
+            let mem = addr - 0x71_0000_0000;
+            for &(file, moff, size) in &segs {
+                if mem >= moff && mem - moff + 4 <= size {
+                    return (file + (mem - moff)) as usize;
+                }
+            }
+            panic!("0x{addr:X} is not in main's text, rodata or data segment ({segs:?})");
+        };
+        let mut expected_plain: Vec<(u64, u64)> = Vec::new();
         for w in words {
-            let at = (hex(&w["addr"]) - 0x71_0000_0000 + 0x100) as usize;
+            let addr = hex(&w["addr"]);
+            let at = file_of(addr);
             expected[at..at + 4].copy_from_slice(&(hex(&w["new"]) as u32).to_le_bytes());
+            let mem = addr - 0x71_0000_0000;
+            expected_plain.push((mem, mem + 4));
+        }
+        expected_plain.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::new();
+        for (lo, hi) in expected_plain {
+            if let Some(last) = merged.last_mut() {
+                if lo <= last.1 {
+                    last.1 = last.1.max(hi);
+                    continue;
+                }
+            }
+            merged.push((lo, hi));
         }
 
         let (plan, applied) = patch_lifted_exefs(&root, &d.path().join("mods")).unwrap();
         assert!(plan.has_active());
         assert!(applied.count > 0);
+        assert_eq!(applied.plain_ranges, merged);
         let after = std::fs::read(&lifted).unwrap();
         assert_eq!(after.len(), original.len());
         assert!(
@@ -11932,9 +12023,10 @@ mod tests {
             "the dump copy stays untouched"
         );
         eprintln!(
-            "records {}, words {}, patched sha256 {}",
+            "records {}, words {}, plain ranges {}, patched sha256 {}",
             applied.count,
             words.len(),
+            applied.plain_ranges.len(),
             applied.patched_sha256
         );
     }

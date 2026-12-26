@@ -86,6 +86,39 @@ std::atomic<int> g_dropped{0};
 /// The list header of the player's party on this map. The scan picks the list with the most save-known people; a hook offer may set
 /// it first. Rows outside it are other teams (enemies, story units) and are not kept.
 std::atomic<uint64_t> g_player_group{0};
+/// Base of the unit manager's 10-entry list table on the current map (0 until a group walk reads it). Row +kGroup is an
+/// entry in it; the entry's index is the unit's side list (0 player, 1-2 enemy, 3 green ally, 4 other NPC).
+std::atomic<uint64_t> g_group_table{0};
+
+}  // namespace
+
+/// Side of a unit from the game's own fields. The per-unit marker at +0x568 is checked first: 1 is the player's party and 4 an
+/// enemy on live battles, so a selected or temporary copy keeps its side even when it sits in another list. With marker 0 (green
+/// allied and other NPC lists) or any other value, the list index names the side: 0 player, 1-2 enemy, 3 green ally, 4 and up
+/// other NPC. HP, level and sprite colour are never used.
+uint32_t side_for_group(uint64_t group_index, uint32_t marker) {
+    if (marker == 1) return kSidePlayer;
+    if (marker == 4) return kSideEnemy;
+    switch (group_index) {
+        case 0: return kSidePlayer;
+        case 1: case 2: return kSideEnemy;
+        case 3: return kSideAlly;
+        default: return group_index >= 4 ? kSideNeutral : kSideUnknown;
+    }
+}
+
+/// Label of a side for display names ("[Player] Name") and logs; empty for kSideUnknown.
+const char* side_name(uint32_t side) {
+    switch (side) {
+        case kSidePlayer: return "Player";
+        case kSideEnemy: return "Enemy";
+        case kSideAlly: return "Ally";
+        case kSideNeutral: return "Neutral";
+        default: return "";
+    }
+}
+
+namespace {
 // A real map signal from the game's own unit hook: the party list a unit arrives in differs from the list the table was built from, or
 // the known list's head/tail changed. The page asks for a scan when this is set, so a new map with reused record addresses still
 // refreshes the table. `g_dropped` alone only fires when an old row stops validating.
@@ -329,12 +362,15 @@ void meta_refresh_locked(int64_t now) {
         if (!(ls >> id_text >> max_hp)) continue;
         char* end = nullptr;
         const unsigned long pid = std::strtoul(id_text.c_str(), &end, 0);
-        if (!pid || pid > 0xFFFFFFFFul || (end && *end) || max_hp < 1 || max_hp > 999) continue;
+        // Maximum 0 is allowed: the launcher writes every game-data person with its name, and the save adds a maximum
+        // only where it is trustworthy. Names must resolve for enemies and allies that are in no save.
+        if (!pid || pid > 0xFFFFFFFFul || (end && *end) || max_hp > 999) continue;
         std::string name;
         std::getline(ls, name);
         const size_t nb = name.find_first_not_of(" \t");
-        name = nb == std::string::npos ? "Unknown Unit" : name.substr(nb);
-        if (name.size() > kName - 1) name.resize(kName - 1);
+        if (nb == std::string::npos) continue;
+        name = name.substr(nb);
+        if (name.size() > kName - 20) name.resize(kName - 20);
         st().meta[static_cast<uint32_t>(pid)] = {name, max_hp};
     }
 }
@@ -346,14 +382,18 @@ void apply_names_locked(Row* rows, size_t n) {
     for (size_t i = 0; i < n; ++i) {
         Row& r = rows[i];
         const auto it = r.pid ? st().meta.find(r.pid) : st().meta.end();
-        if (it == st().meta.end()) {
-            r.save_max_hp = 0;
-            std::snprintf(r.name, sizeof r.name, "Unknown Unit");
-            continue;
-        }
-        std::snprintf(r.name, sizeof r.name, "%s", it->second.first.c_str());
-        r.save_max_hp = it->second.second;
-        if (it->second.second < kInfiniteHp && it->second.second > r.max_hp) r.max_hp = it->second.second;
+        const std::string base = it == st().meta.end()
+            ? (r.pid ? "Unidentified unit (pid 0x" + [&] { char h[16]; std::snprintf(h, sizeof h, "%08x", r.pid); return std::string(h); }() + ")"
+                     : std::string("Unidentified unit (identity unreadable)"))
+            : it->second.first;
+        const char* side = side_name(r.side);
+        if (side[0])
+            std::snprintf(r.name, sizeof r.name, "[%s] %s", side, base.c_str());
+        else
+            std::snprintf(r.name, sizeof r.name, "%s", base.c_str());
+        r.save_max_hp = it == st().meta.end() ? 0 : it->second.second;
+        if (r.save_max_hp < kInfiniteHp && r.save_max_hp > r.max_hp) r.max_hp = r.save_max_hp;
+        if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > r.max_hp) r.max_hp = r.formula_max_hp;
     }
     apply_config_locked(rows, n);
 }
@@ -444,8 +484,238 @@ bool read_block(uint64_t record, Row* out) {
     out->pid = pid;
     out->person = person;
     out->source = 0;
-    std::snprintf(out->name, sizeof out->name, "Unknown Unit");
+    // Side marker, gained HP and the identity's base HP give the side and the real maximum HP even for units that are
+    // in no save (green allies, enemies, reinforcements). A failed read leaves them 0, never a guess.
+    uint32_t marker = 0;
+    int16_t gained = 0;
+    uint16_t base_hp = 0;
+    if (peek(object + kTeamMarker, &marker, 4)) out->team_marker = marker;
+    if (peek(object + kGainedHp, &gained, 2) && has_identity) {
+        uint64_t idp = 0;
+        if (peek(object + kIdentity, &idp, 8) && idp >= 0x1000 && peek(idp + kBaseHp, &base_hp, 2)) {
+            const int32_t f = static_cast<int32_t>(base_hp) + static_cast<int32_t>(gained);
+            if (f >= 1 && f <= 999) out->formula_max_hp = static_cast<uint32_t>(f);
+        }
+    }
+    // Side stays unknown until the unit's list header names its group: a synthetic record without a list (the unit test
+    // fixtures) must not pick a side from unrelated bytes at +0x568. The list walk and the hook set the side from the
+    // group index and marker together.
+    out->side = kSideUnknown;
+    std::snprintf(out->name, sizeof out->name, "Unidentified unit");
     return true;
+}
+
+/// A unit object the unit manager currently lists in one of its group lists. `record` is object + kRecordInObject; `group` is the
+/// list header (object + kGroup) and `group_index` is the header's index in the manager's 10-entry list table.
+struct LiveUnit {
+    uint64_t record = 0;
+    uint64_t group = 0;
+    uint32_t group_index = 0;
+};
+
+/// The live group lists as the game's unit manager holds them. Empty (and not authoritative) outside a battle or in the synthetic
+/// heaps of the unit tests; callers then fall back to checking each record's own list membership with `unit_group`.
+struct LiveRoster {
+    bool authoritative = false;
+    std::vector<LiveUnit> units;
+
+    bool contains(uint64_t record) const {
+        for (const LiveUnit& u : units)
+            if (u.record == record) return true;
+        return false;
+    }
+};
+
+LiveRoster read_live_roster() {
+    LiveRoster out;
+    constexpr uint64_t kManagerGlobal = 0x7100000000ull + 0x220a350ull;
+    constexpr uint64_t kSlotStride = 0x8b0ull;
+    constexpr uint64_t kSlotCount = 250ull;
+    uint64_t manager = 0, pool = 0;
+    if (!raw_read(kManagerGlobal, &manager, 8) || manager < 0x7800000000ull || manager >= 0x7c00000000ull) return out;
+    if (!raw_read(manager + 0x38, &pool, 8) || pool < 0x7800000000ull || pool >= 0x7c00000000ull) return out;
+    const uint64_t table = pool + 0x87be0ull;
+    if (table + 10 * 0x18 >= 0x7c00000000ull) return out;
+    const uint64_t lo = pool, hi = pool + kSlotCount * kSlotStride;
+    bool complete = true;
+    for (uint32_t gi = 0; gi < 9; ++gi) {
+        const uint64_t e = table + gi * 0x18;
+        uint64_t head = 0, tail = 0, idx = 0;
+        if (!raw_read(e, &head, 8) || !raw_read(e + 8, &tail, 8) || !raw_read(e + 16, &idx, 8)) {
+            complete = false;
+            continue;
+        }
+        if (!head && !tail) continue;   // an empty list slot
+        if (!head || !tail) {
+            complete = false;
+            continue;
+        }
+        if (idx != gi) {
+            complete = false;
+            continue;
+        }
+        uint64_t o = head;
+        bool closed = false;
+        for (size_t step = 0; step < 64 && o; ++step) {
+            if (o < lo || o >= hi || (o - lo) % kSlotStride != 0) break;
+            uint64_t grp = 0;
+            if (!raw_read(o + kGroup, &grp, 8) || grp != e) break;
+            Row r;
+            if (!read_block(o + kRecordInObject, &r)) break;
+            out.units.push_back({o + kRecordInObject, e, gi});
+            uint64_t next = 0;
+            if (!raw_read(o + kNext, &next, 8)) break;
+            if (!next || next == head) {
+                closed = true;
+                break;
+            }
+            if (next < lo || next >= hi || (next - lo) % kSlotStride != 0) break;
+            o = next;
+        }
+        if (!closed) complete = false;
+    }
+    // A partially walked table could classify later members as stale; leave the caller on the per-record list check instead.
+    if (!complete) out.units.clear();
+    out.authoritative = complete && !out.units.empty();
+    return out;
+}
+
+/// True when `record` is in a live group list. The manager's lists are authoritative when the game has deployed units; otherwise
+/// the object's own list header is walked (the small synthetic heaps in the tests). A record-copy temporary is in no list.
+bool record_in_live_group(uint64_t record, const LiveRoster& roster) {
+    if (roster.authoritative) return roster.contains(record);
+    if (record < kRecordInObject) return false;
+    uint64_t group = 0;
+    return unit_group(record - kRecordInObject, &group);
+}
+
+/// The list group and side of the person now at `record`. A reused address holds a new person, so the former owner's group and
+/// side are cleared first. The live roster names the group and side when it holds the record; otherwise the record's own list
+/// header does, and its table index names the side when a group walk has read the table base. Neither known leaves the side
+/// unknown, never a guess.
+void resolve_live_group(uint64_t record, uint32_t marker, Row* row) {
+    row->group = 0;
+    row->group_index = 0;
+    row->side = kSideUnknown;
+    const LiveRoster roster = read_live_roster();
+    for (const LiveUnit& u : roster.units) {
+        if (u.record != record) continue;
+        row->group = u.group;
+        row->group_index = u.group_index;
+        row->side = side_for_group(u.group_index, marker);
+        return;
+    }
+    if (roster.authoritative || record < kRecordInObject) return;
+    uint64_t group = 0;
+    if (!unit_group(record - kRecordInObject, &group)) return;
+    row->group = group;
+    const uint64_t tb = g_group_table.load(std::memory_order_relaxed);
+    if (tb && group >= tb && (group - tb) % 0x18 == 0 && (group - tb) / 0x18 < 9) {
+        row->group_index = static_cast<uint32_t>((group - tb) / 0x18);
+        row->side = side_for_group(row->group_index, marker);
+    }
+}
+
+bool read_live_unit(const LiveUnit& u, Row* out) {
+    Row r;
+    if (!read_block(u.record, &r)) return false;
+    r.group = u.group;
+    r.group_index = u.group_index;
+    r.side = side_for_group(u.group_index, r.team_marker);
+    *out = r;
+    return true;
+}
+
+bool find_live_unit_for_pid(uint32_t pid, uint64_t exclude_record, const LiveRoster& roster, LiveUnit* out) {
+    if (!pid || !roster.authoritative) return false;
+    for (const LiveUnit& u : roster.units) {
+        if (u.record == exclude_record) continue;
+        Row r;
+        if (!read_block(u.record, &r) || r.pid != pid) continue;
+        if (out) *out = u;
+        return true;
+    }
+    return false;
+}
+
+bool has_live_row_for_pid(const Row* rows, size_t n, uint32_t pid, const LiveRoster& roster) {
+    if (!pid) return false;
+    for (size_t i = 0; i < n; ++i)
+        if (rows[i].pid == pid && record_in_live_group(rows[i].record, roster)) return true;
+    return false;
+}
+
+/// Folds a duplicate of the same live record into the row that is kept: switches and the best-known maximum survive.
+void merge_duplicate_row(Row& to, const Row& from) {
+    if (from.max_hp < kInfiniteHp && from.max_hp > to.max_hp) to.max_hp = from.max_hp;
+    if (from.save_max_hp > to.save_max_hp) to.save_max_hp = from.save_max_hp;
+    to.infinite_hp = to.infinite_hp || from.infinite_hp;
+    to.quick_level = to.quick_level || from.quick_level;
+    if (!to.group && from.group) {
+        to.group = from.group;
+        to.group_index = from.group_index;
+        to.side = from.side;
+    }
+    if (!to.source && from.source) to.source = from.source;
+}
+
+/// Drops stale duplicates of a person that is already in a live group list. A stale row (a record-copy temporary or a row left in
+/// units.txt at an older address) is replaced by the manager's live group-list row for the same person id when there is one, and
+/// otherwise dropped. Duplicate rows that resolve to the same live record are folded into one, so a stale row offered before the
+/// live row cannot leave two live rows for the same person. Rows with no live group-list row are left alone, so several listed
+/// copies still keep every copy. Called with the row lock held; does not lock or apply names.
+size_t drop_stale_copies(Row* rows, size_t n, bool log) {
+    if (!rows || !n) return n;
+    const LiveRoster roster = read_live_roster();
+    if (roster.authoritative) {
+        for (size_t i = 0; i < n; ++i) {
+            if (!rows[i].pid || record_in_live_group(rows[i].record, roster)) continue;
+            LiveUnit lu;
+            if (!find_live_unit_for_pid(rows[i].pid, rows[i].record, roster, &lu)) continue;
+            Row live_row;
+            if (!read_live_unit(lu, &live_row)) continue;
+            const uint32_t keep_max = rows[i].max_hp;
+            live_row.max_hp = std::max(live_row.max_hp, keep_max < kInfiniteHp ? keep_max : 0u);
+            if (live_row.hp < kInfiniteHp && live_row.hp > live_row.max_hp) live_row.max_hp = live_row.hp;
+            live_row.save_max_hp = rows[i].save_max_hp;
+            live_row.infinite_hp = rows[i].infinite_hp;
+            live_row.quick_level = rows[i].quick_level;
+            live_row.source = rows[i].source ? rows[i].source : 2;
+            rows[i] = live_row;
+        }
+    }
+    bool live_row[kMax] = {};
+    uint32_t live_pids[kMax] = {};
+    size_t nlive = 0;
+    for (size_t i = 0; i < n; ++i) {
+        live_row[i] = rows[i].pid && record_in_live_group(rows[i].record, roster);
+        if (!live_row[i]) continue;
+        if (std::find(live_pids, live_pids + nlive, rows[i].pid) == live_pids + nlive && nlive < kMax) live_pids[nlive++] = rows[i].pid;
+    }
+    if (!nlive && n < 2) return n;
+    size_t w = 0, dropped = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const uint32_t pid = rows[i].pid;
+        if (pid && !live_row[i] && std::find(live_pids, live_pids + nlive, pid) != live_pids + nlive) {
+            ++dropped;
+            continue;
+        }
+        if (live_row[i]) {
+            bool merged = false;
+            for (size_t k = 0; k < w; ++k) {
+                if (rows[k].pid != pid || rows[k].record != rows[i].record) continue;
+                merge_duplicate_row(rows[k], rows[i]);
+                ++dropped;
+                merged = true;
+                break;
+            }
+            if (merged) continue;
+        }
+        rows[w++] = rows[i];
+    }
+    if (dropped && log)
+        NXLOG_I(kTag, "dedupe: dropped %zu stale or duplicate row(s)", dropped);
+    return w;
 }
 
 /// Re-reads every kept record once a second, so the shared file carries the HP, level and identity the game plays from right now even
@@ -471,12 +741,18 @@ bool refresh_rows() {
         old.level = r.level;
         old.pid = r.pid;
         old.person = r.person;
+        // The formula maximum and the team marker belong to the record read now, not to the row's former owner: the title roster
+        // of this game puts its class-showcase units at the addresses the map later gives the party, and the old formula (50 for
+        // Theodora's address) raised the new person's maximum HP above her real 34.
+        old.formula_max_hp = r.formula_max_hp;
+        old.team_marker = r.team_marker;
         // A held 999 is not a maximum, and a maximum seen under another person id belongs to nobody. Switches belong to the
-        // person too: an address reused by another character must not inherit the previous character's cheats.
+        // person too: an address reused by another character must not inherit the previous character's cheats, list group or side.
         if (!same_person) {
             old.max_hp = r.hp < kInfiniteHp ? r.hp : 0;
             old.infinite_hp = false;
             old.quick_level = false;
+            resolve_live_group(old.record, old.team_marker, &old);
         } else if (r.hp < kInfiniteHp && r.hp > old.max_hp) {
             old.max_hp = r.hp;
         }
@@ -484,6 +760,10 @@ bool refresh_rows() {
         if (old.save_max_hp) ++named;
         st().rows[w++] = old;
     }
+    const size_t before_dedupe = w;
+    w = drop_stale_copies(st().rows, w, true);
+    if (w != before_dedupe) changed = true;
+    if (w) apply_names_locked(st().rows, w);
     st().n = w;
     if (named) g_named.store(1, std::memory_order_relaxed);
     else if (w == 0 || !g_named.load(std::memory_order_relaxed)) g_named.store(0, std::memory_order_relaxed);
@@ -574,14 +854,14 @@ bool table_in_party_list() {
 }
 
 /// Keeps one checked record, or raises its max HP when the same record offers a higher HP. `offered` and `site` are for the log line.
-void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
+void keep(uint64_t offered, uint64_t site, const Offer& o, Row r) {
     // The hook may see any unit the game copies (a forecast can name an enemy). Once the party's list is known, a row from another
     // list is not kept; the scan's named-list choice replaces it when names are available.
     const uint64_t known_group = g_player_group.load(std::memory_order_relaxed);
     // Save-known people arriving together in a list the table is not on: the game has deployed the party there, and the rows the
     // table holds came from an earlier scene (an intro roster, whose people the save does not name). Two of them ask for a rescan;
     // that walk keeps the list with the most save-known people, so it lands on the deployed party instead of the old list.
-    if (r.group && r.pid && known_group && r.group != known_group) {
+    if (r.group && r.pid && known_group && r.group != known_group && (r.side == kSideUnknown || r.side == kSidePlayer)) {
         std::lock_guard<std::mutex> lk(st().mu);
         meta_refresh_locked(steady_ms());
         if (st().meta.count(r.pid)) {
@@ -600,7 +880,7 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
                         static_cast<unsigned long long>(r.group), cand_known);
         }
     }
-    if (r.group) {
+    if (r.group && (r.side == kSideUnknown || r.side == kSidePlayer)) {
         bool stale_relocation = false;
         if (known_group && r.group != known_group) {
             // A character the table already keeps arrives in another list: the game rebuilt its deployment. Enemies are never a kept
@@ -643,12 +923,37 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
     // switches by person id. That keeps enforcement on the unit without waiting for a full heap walk.
     if (r.pid) {
         std::lock_guard<std::mutex> lk(st().mu);
+        const LiveRoster roster = read_live_roster();
+        bool new_live = record_in_live_group(r.record, roster);
+        // A record-copy temporary can be offered before the live unit or in place of it. Resolve it to the live group-list unit of
+        // the same person id before it can become (or replace) a table row.
+        if (!new_live && roster.authoritative) {
+            LiveUnit lu;
+            if (find_live_unit_for_pid(r.pid, r.record, roster, &lu)) {
+                Row live_row;
+                if (read_live_unit(lu, &live_row)) {
+                    NXLOG_I(kTag, "unit 0x%llx for pid 0x%x is outside the live group lists; using live group unit 0x%llx",
+                            static_cast<unsigned long long>(r.record), r.pid, static_cast<unsigned long long>(lu.record));
+                    r = live_row;
+                    new_live = true;
+                }
+            }
+        }
         for (size_t i = 0; i < st().n; ++i) {
             if (st().rows[i].pid != r.pid || st().rows[i].record == r.record) continue;
             Row old_cur;
             const bool old_live = read_block(st().rows[i].record, &old_cur) && old_cur.pid == r.pid;
+            const bool old_in_live = record_in_live_group(st().rows[i].record, roster);
             const bool in_party = table_in_party_list_locked();
-            if (old_live && in_party) {
+            if (new_live && !old_in_live) {
+                NXLOG_I(kTag, "stale copy 0x%llx for pid 0x%x is replaced by live group unit 0x%llx",
+                        static_cast<unsigned long long>(st().rows[i].record), r.pid, static_cast<unsigned long long>(r.record));
+                // fall through to the rebind below
+            } else if (old_in_live && !new_live) {
+                NXLOG_I(kTag, "unit 0x%llx is a copy for pid 0x%x (was 0x%llx); the live group list holds the table, no scan",
+                        static_cast<unsigned long long>(r.record), r.pid, static_cast<unsigned long long>(st().rows[i].record));
+                return;
+            } else if (old_live && in_party) {
                 NXLOG_I(kTag, "unit 0x%llx is a copy for pid 0x%x (was 0x%llx); the party list still holds the table, no scan",
                         static_cast<unsigned long long>(r.record), r.pid, static_cast<unsigned long long>(st().rows[i].record));
                 return;
@@ -694,6 +999,8 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
                 st().rows[i].max_hp = seen;
                 st().rows[i].infinite_hp = false;
                 st().rows[i].quick_level = false;
+                // The previous owner's list group and side are not this person's; take the new person's own.
+                resolve_live_group(r.record, r.team_marker, &st().rows[i]);
             }
             if (seen > st().rows[i].max_hp) st().rows[i].max_hp = seen;
             st().rows[i].hp = r.hp;
@@ -701,12 +1008,22 @@ void keep(uint64_t offered, uint64_t site, const Offer& o, const Row& r) {
             st().rows[i].pid = r.pid;
             st().rows[i].person = r.person;
             st().rows[i].source = 1;
+            if (!new_person) {
+                st().rows[i].side = r.side;
+                st().rows[i].group = r.group ? r.group : st().rows[i].group;
+            }
+            st().rows[i].team_marker = r.team_marker;
+            st().rows[i].formula_max_hp = r.formula_max_hp;
+            if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > st().rows[i].max_hp)
+                st().rows[i].max_hp = r.formula_max_hp;
             apply_names_locked(st().rows + i, 1);
             return;
         }
         if (st().n == kMax) return;
         st().rows[st().n] = r;
         st().rows[st().n].max_hp = r.hp < kInfiniteHp ? r.hp : 0;
+        if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > st().rows[st().n].max_hp)
+            st().rows[st().n].max_hp = r.formula_max_hp;
         st().rows[st().n].source = 1;
         ++st().n;
         apply_names_locked(st().rows + st().n - 1, 1);
@@ -745,6 +1062,9 @@ void note_unit(uint64_t unit, uint64_t site) {
     Row r;
     if (read_block(record, &r)) {
         unit_group(unit, &r.group);
+        const uint64_t tb = g_group_table.load(std::memory_order_relaxed);
+        if (r.group && tb && r.group >= tb && (r.group - tb) % 0x18 == 0 && (r.group - tb) / 0x18 < 9)
+            r.side = side_for_group(static_cast<uint32_t>((r.group - tb) / 0x18), r.team_marker);
         g_offer_ms.store(steady_ms(), std::memory_order_relaxed);
         offer_log(o, true);
         return keep(unit, site, o, r);
@@ -883,6 +1203,19 @@ bool write_level_and_exp(uint64_t record, uint32_t level, uint32_t exp_into, std
         if (err) *err = "the unit has no verified person identity; find units again";
         return false;
     }
+    // read_block clears the side (it never guesses one from the record alone); the row the engine keeps carries the side from
+    // the unit's list. A record the table does not hold counts as unknown and is allowed, as before.
+    const auto kept_side = [](uint64_t rec) -> uint32_t {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i)
+            if (st().rows[i].record == rec) return st().rows[i].side;
+        return kSideUnknown;
+    };
+    const uint32_t side = kept_side(record);
+    if (side != kSideUnknown && side != kSidePlayer) {
+        if (err) *err = "experience and level changes apply only to player-controlled units";
+        return false;
+    }
     uint64_t targets[kMax];
     size_t nt = 0;
     {
@@ -900,8 +1233,10 @@ bool write_level_and_exp(uint64_t record, uint32_t level, uint32_t exp_into, std
         Row t;
         if (!read_block(targets[k], &t)) continue;
         // A known source person id requires every target copy to read back the same nonzero id; an unreadable or
-        // zero identity is never written under this person's action.
+        // zero identity is never written under this person's action. A copy on a non-player side is never written.
         if (t.pid != cur.pid) continue;
+        const uint32_t copy_side = kept_side(targets[k]);
+        if (copy_side != kSideUnknown && copy_side != kSidePlayer) continue;
         if (!poke(targets[k] + kLevel, &lv, 1) || !poke(targets[k] + kExp, &total, 4)) continue;
         ++done;
         std::lock_guard<std::mutex> lk(st().mu);
@@ -1042,8 +1377,11 @@ size_t restore_hp(uint64_t record, std::string* err) {
                 want = it->second.second;
             }
         }
+        // The game's base HP plus gained HP is a true maximum for every unit, including green allies and enemies that no
+        // save lists. The save's value can be higher (story bonuses); the highest HP seen is the last fallback.
+        if (cur.formula_max_hp < kInfiniteHp && cur.formula_max_hp > want) want = cur.formula_max_hp;
         if (!from_save) {
-            want = cur.max_hp;
+            if (cur.max_hp > want && cur.max_hp < kInfiniteHp) want = cur.max_hp;
             for (size_t i = 0; i < st().n; ++i) {
                 if (st().rows[i].record != record && !(cur.pid && st().rows[i].pid == cur.pid)) continue;
                 if (st().rows[i].max_hp > want && st().rows[i].max_hp < kInfiniteHp) want = st().rows[i].max_hp;
@@ -1051,7 +1389,7 @@ size_t restore_hp(uint64_t record, std::string* err) {
         }
     }
     if (!want || want >= kInfiniteHp) {
-        if (err) *err = "the maximum HP of this unit is not known; it is not in the save and the game has not shown it at full HP";
+        if (err) *err = "the maximum HP of this unit is not known; the game's base HP did not read and the save has no maximum";
         return 0;
     }
     if (want < cur.hp) want = cur.hp;   // never lower a character that is above its saved maximum (a level-up after the save)
@@ -1078,10 +1416,13 @@ size_t restore_hp(uint64_t record, std::string* err) {
             ++done;
             continue;
         }
-        if (poke(targets[i] + kHp, &want, 4)) ++done;
+        if (!poke(targets[i] + kHp, &want, 4)) continue;
+        // Confirm the game's memory holds the restored value before reporting success.
+        uint32_t back = 0;
+        if (peek(targets[i] + kHp, &back, 4) && back == want) ++done;
     }
     if (!done) {
-        if (err) *err = "the write was refused: the record is outside the heap's writable pages";
+        if (err) *err = "the write was refused or did not read back at the target HP";
         return 0;
     }
     {
@@ -1167,19 +1508,57 @@ struct Entry {
     uint32_t pid = 0;   // optional eighth column; 0 when an older launcher wrote the row
 };
 
+/// Applies the same live-group dedupe to shared-file entries after the three-way merge, so a stale copy row an older build or the
+/// launcher left in units.txt is not written back.
+std::vector<Entry> drop_stale_entries(std::vector<Entry> entries) {
+    if (entries.size() < 2) return entries;
+    const LiveRoster roster = read_live_roster();
+    std::vector<uint32_t> live_pids;
+    for (const Entry& e : entries) {
+        if (!e.pid || !record_in_live_group(e.record, roster)) continue;
+        if (std::find(live_pids.begin(), live_pids.end(), e.pid) == live_pids.end()) live_pids.push_back(e.pid);
+    }
+    if (live_pids.empty()) return entries;
+    const size_t before = entries.size();
+    entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                 [&](const Entry& e) {
+                                     return e.pid && std::find(live_pids.begin(), live_pids.end(), e.pid) != live_pids.end() &&
+                                            !record_in_live_group(e.record, roster);
+                                 }),
+                  entries.end());
+    if (entries.size() != before)
+        NXLOG_I(kTag, "dedupe: dropped %zu stale copy row(s) from the shared unit file", before - entries.size());
+    return entries;
+}
+
 /// The file's text. A row this engine keeps has no EXP field of its own (the scan reads it from the block), so it is read here.
+/// A stale copy of a person the live group list already holds is never written.
 std::string encode_shared(uint32_t pid, const Row* rows, size_t n, const SharedRow* extra, size_t nx) {
+    const LiveRoster roster = read_live_roster();
+    std::vector<uint32_t> live_pids;
+    const auto note_live = [&](uint64_t record, uint32_t entry_pid) {
+        if (!entry_pid || !record_in_live_group(record, roster)) return;
+        if (std::find(live_pids.begin(), live_pids.end(), entry_pid) == live_pids.end()) live_pids.push_back(entry_pid);
+    };
+    for (size_t i = 0; i < n; ++i) note_live(rows[i].record, rows[i].pid);
+    for (size_t i = 0; i < nx; ++i) note_live(extra[i].record, extra[i].pid);
+    const auto stale_copy = [&](uint64_t record, uint32_t entry_pid) {
+        return entry_pid && std::find(live_pids.begin(), live_pids.end(), entry_pid) != live_pids.end() &&
+               !record_in_live_group(record, roster);
+    };
     std::ostringstream o;
     o << "# EmblemWeave unit cheats. The launcher and the engine both read and write this file.\n";
     o << "pid " << pid << "\n";
     char line[192];
     for (size_t i = 0; i < n; ++i) {
+        if (stale_copy(rows[i].record, rows[i].pid)) continue;
         std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d %u\n", static_cast<unsigned long long>(rows[i].record), rows[i].hp,
                       rows[i].max_hp < kInfiniteHp ? rows[i].max_hp : 0, rows[i].level, exp_of(rows[i].record), rows[i].infinite_hp ? 1 : 0,
                       rows[i].quick_level ? 1 : 0, rows[i].pid);
         o << line;
     }
     for (size_t i = 0; i < nx; ++i) {
+        if (stale_copy(extra[i].record, extra[i].pid)) continue;
         std::snprintf(line, sizeof line, "0x%llx %u %u %u %u %d %d %u\n", static_cast<unsigned long long>(extra[i].record), extra[i].hp,
                       extra[i].max_hp < kInfiniteHp ? extra[i].max_hp : 0, extra[i].level, extra[i].exp, extra[i].infinite_hp ? 1 : 0,
                       extra[i].quick_level ? 1 : 0, extra[i].pid);
@@ -1325,6 +1704,7 @@ std::vector<Entry> merge_entries(const std::vector<Entry>& baseline, const std::
 bool add_exp_record(uint64_t record) {
     Row cur;
     if (!read_block(record, &cur)) return false;
+    if (cur.side != kSideUnknown && cur.side != kSidePlayer) return false;
     const uint32_t base = (cur.level - 1u) * 100u;
     uint32_t exp = 0;
     if (!peek(record + kExp, &exp, 4)) return false;
@@ -1365,9 +1745,10 @@ void shared_pull() {
     };
     // The file gives live HP, level and EXP for its own addresses. An entry that names a person id must match the live
     // identity: a stale address that now holds another character is ignored rather than trusted for its switches.
-    bool was_held[kMax] = {};
+    const LiveRoster roster = read_live_roster();
+    std::vector<std::pair<uint64_t, uint32_t>> held_records;
     for (size_t i = 0; i < st().n; ++i) {
-        was_held[i] = st().rows[i].infinite_hp;
+        if (st().rows[i].infinite_hp) held_records.push_back({st().rows[i].record, st().rows[i].pid});
         const Entry* e = find(st().rows[i].record);
         if (e && e->pid && st().rows[i].pid && e->pid != st().rows[i].pid) e = nullptr;
         st().rows[i].infinite_hp = e && e->infinite_hp;
@@ -1380,6 +1761,8 @@ void shared_pull() {
         for (size_t i = 0; i < st().n; ++i)
             if (st().rows[i].record == e.record) local = true;
         if (local) continue;
+        // A stale copy row in units.txt must not join a person the live group list already holds, nor become a launcher-only row.
+        if (e.pid && has_live_row_for_pid(st().rows, st().n, e.pid, roster) && !record_in_live_group(e.record, roster)) continue;
         Row r;
         if (read_block(e.record, &r)) {
             if (e.pid && r.pid && e.pid != r.pid) continue;   // stale address, another character now
@@ -1409,12 +1792,32 @@ void shared_pull() {
             st().extra[st().nx++] = s;
         }
     }
+    st().n = drop_stale_copies(st().rows, st().n, true);
+    if (st().n) apply_names_locked(st().rows, st().n);
+    // A launcher-only row that shares a person id with a live engine row is the same stale duplicate.
+    size_t wx = 0;
+    for (size_t i = 0; i < st().nx; ++i) {
+        const SharedRow& s = st().extra[i];
+        if (s.pid && has_live_row_for_pid(st().rows, st().n, s.pid, roster)) continue;
+        st().extra[wx++] = s;
+    }
+    st().nx = wx;
     // Saved switches by person id are the persistent truth for named rows; the units file is only this run's view.
     apply_config_locked(st().rows, st().n);
     apply_config_locked(st().extra, st().nx);
     // The switch can be turned off from the launcher or the saved configuration; give the HP back here, not on a button press.
-    for (size_t i = 0; i < st().n; ++i)
-        if (was_held[i] && !st().rows[i].infinite_hp) release_hold_locked(st().rows[i].record, st().rows[i].pid);
+    std::vector<std::pair<uint64_t, uint32_t>> to_release;
+    for (const auto& h : held_records) {
+        for (size_t i = 0; i < st().n; ++i) {
+            const Row& row = st().rows[i];
+            if (row.infinite_hp) continue;
+            if (row.record != h.first && !(h.second && row.pid == h.second)) continue;
+            const std::pair<uint64_t, uint32_t> target{row.record, row.pid};
+            if (std::find(to_release.begin(), to_release.end(), target) == to_release.end()) to_release.push_back(target);
+            break;
+        }
+    }
+    for (const auto& target : to_release) release_hold_locked(target.first, target.second);
 }
 
 bool shared_push() {
@@ -1443,7 +1846,7 @@ bool shared_push() {
                 NXLOG_W(kTag, "could not read the saved unit switches while saving the shared state");
                 return cheat_files::UpdateAction::Error;
             }
-            const std::vector<Entry> merged = merge_entries(baseline, local, latest, config);
+            const std::vector<Entry> merged = drop_stale_entries(merge_entries(baseline, local, latest, config));
             out_text = encode_entries(self, merged);
             *next = out_text;
             return cheat_files::UpdateAction::Write;
@@ -1556,8 +1959,13 @@ bool shared_switch(uint64_t record, Switch which) {
 size_t shared_extra(SharedRow* out, size_t cap) {
     if (!out || !cap) return 0;
     std::lock_guard<std::mutex> lk(st().mu);
-    const size_t n = st().nx < cap ? st().nx : cap;
-    std::memcpy(out, st().extra, n * sizeof *out);
+    const LiveRoster roster = read_live_roster();
+    size_t n = 0;
+    for (size_t i = 0; i < st().nx && n < cap; ++i) {
+        const SharedRow& s = st().extra[i];
+        if (s.pid && has_live_row_for_pid(st().rows, st().n, s.pid, roster)) continue;
+        out[n++] = s;
+    }
     return n;
 }
 
@@ -1578,13 +1986,14 @@ void tick_switches() {
     static int64_t last_quick = 0;
     const int64_t now = steady_ms();
     bool quick_any = false;
+    const auto exp_allowed = [](const Row& r) { return r.side == kSideUnknown || r.side == kSidePlayer; };
     for (size_t i = 0; i < n; ++i)
-        if (rows[i].quick_level) quick_any = true;
+        if (rows[i].quick_level && exp_allowed(rows[i])) quick_any = true;
     const bool quick_due = quick_any && now - last_quick >= 250;
     size_t held = 0, gained = 0;
     for (size_t i = 0; i < n; ++i) {
         if (rows[i].infinite_hp && first_protected(rows, n, i)) held += hold_character(rows, n, rows[i]);
-        if (quick_due && rows[i].quick_level && add_exp_record(rows[i].record)) ++gained;
+        if (quick_due && rows[i].quick_level && exp_allowed(rows[i]) && add_exp_record(rows[i].record)) ++gained;
     }
     if (quick_due) last_quick = now;
     // The launcher's Cheats page lists units from this file. Pushing it while the rows are known means its Find units can
@@ -1655,20 +2064,45 @@ size_t list_live(Row* out, size_t cap) {
         const bool same_person = r.pid == snap[i].pid || !r.pid || !snap[i].pid;
         // A held 999 is not a maximum: the remembered maximum must stay the unit's real HP, or turning the switch off would put 999 back.
         const uint32_t seen = r.hp < kInfiniteHp ? r.hp : 0;
-        r.max_hp = same_person ? (snap[i].max_hp > seen ? snap[i].max_hp : seen) : seen;
+        r.max_hp = same_person && snap[i].max_hp > seen ? snap[i].max_hp : seen;
         r.infinite_hp = snap[i].infinite_hp;
         r.quick_level = snap[i].quick_level;
         r.source = snap[i].source ? snap[i].source : 2;
         // The group and the save's maximum come from the kept row: read_block knows neither, and this refresh used to wipe the group
         // on every frame, which left the scan's party choice at 0 while the page was open.
         r.group = snap[i].group;
+        r.group_index = snap[i].group_index;
+        if (r.group) r.side = side_for_group(r.group_index, r.team_marker);
+        // A record whose address now holds another person takes that person's own list group and side, not the former owner's.
+        // This runs before the once-a-second refresh, which would then see the new person id already stored and keep a stale side.
+        if (!same_person) resolve_live_group(r.record, r.team_marker, &r);
         r.save_max_hp = snap[i].save_max_hp;
+        if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > r.max_hp) r.max_hp = r.formula_max_hp;
         live[kept++] = r;
     }
+    kept = drop_stale_copies(live, kept, false);
     {
         std::lock_guard<std::mutex> lk(st().mu);
         // The name comes from the identity just read, never from the row's previous owner; the table's max HP raises the seen one.
         apply_names_locked(live, kept);
+        // Three enemies can share one localized name. Give distinct people a stable ordinal within the displayed list so
+        // the F1 rows can be told apart without reading addresses.
+        char base_names[kMax][kName] = {};
+        for (size_t i = 0; i < kept; ++i) std::snprintf(base_names[i], kName, "%s", live[i].name);
+        for (size_t i = 0; i < kept; ++i) {
+            if (!live[i].pid) continue;
+            bool shared = false;
+            for (size_t j = 0; j < kept; ++j)
+                if (std::strcmp(base_names[j], base_names[i]) == 0 && live[j].pid && live[j].pid != live[i].pid) shared = true;
+            if (!shared) continue;
+            std::vector<uint32_t> pids;
+            for (size_t j = 0; j < kept; ++j) {
+                if (std::strcmp(base_names[j], base_names[i]) != 0 || !live[j].pid) continue;
+                if (std::find(pids.begin(), pids.end(), live[j].pid) == pids.end()) pids.push_back(live[j].pid);
+            }
+            const size_t pos = static_cast<size_t>(std::find(pids.begin(), pids.end(), live[i].pid) - pids.begin()) + 1;
+            std::snprintf(live[i].name, sizeof live[i].name, "%s %zu", base_names[i], pos);
+        }
         // Duplicates are the same person id, not the same HP or a nearby address.
         for (size_t i = 0; i < kept; ++i) live[i].copies = 0, live[i].copy_no = 0;
         for (size_t i = 0; i < kept; ++i) {
@@ -1725,19 +2159,97 @@ void insert(const Row& r) {
         st().rows[i].person = r.person;
         if (r.group) st().rows[i].group = r.group;   // a hook row kept before the list was readable gets its group here
         if (!st().rows[i].source) st().rows[i].source = 2;
+        if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > st().rows[i].max_hp)
+            st().rows[i].max_hp = r.formula_max_hp;
         apply_names_locked(st().rows + i, 1);
         return;
     }
     st().rows[st().n] = r;
     st().rows[st().n].max_hp = r.hp < kInfiniteHp ? r.hp : 0;
+    if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > st().rows[st().n].max_hp)
+        st().rows[st().n].max_hp = r.formula_max_hp;
     st().rows[st().n].source = 2;
     apply_names_locked(st().rows + st().n, 1);
     ++st().n;
 }
 
+/// Direct discovery from the game's own unit manager: `[main + 0x220a350]` -> manager, `[manager + 0x38]` -> pool, and
+/// `pool + 0x87be0` is the 10-entry list table (0 player, 1-2 enemy, 3 green ally, 4 other NPC, 9 free placeholders).
+/// Walking nine short lists reads about 15 KB for a full battle and completes in milliseconds, so it replaces the heap walk
+/// that stalled audio and frames (issue #76). Every candidate still passes read_block and is checked against its list header.
+bool walk_groups() {
+    constexpr uint64_t kManagerGlobal = 0x7100000000ull + 0x220a350ull;
+    constexpr uint64_t kSlotStride = 0x8b0ull;
+    constexpr uint64_t kSlotCount = 250ull;
+    uint64_t manager = 0, pool = 0;
+    if (!raw_read(kManagerGlobal, &manager, 8) || manager < 0x7800000000ull || manager >= 0x7c00000000ull) return false;
+    if (!raw_read(manager + 0x38, &pool, 8) || pool < 0x7800000000ull || pool >= 0x7c00000000ull) return false;
+    const uint64_t table = pool + 0x87be0ull;
+    if (table + 10 * 0x18 >= 0x7c00000000ull) return false;
+    g_group_table.store(table, std::memory_order_relaxed);
+    std::vector<Row> prev;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        prev.assign(st().rows, st().rows + st().n);
+        st().n = 0;
+    }
+    const uint64_t lo = pool, hi = pool + kSlotCount * kSlotStride;
+    size_t found = 0;
+    for (uint64_t gi = 0; gi < 9; ++gi) {
+        const uint64_t e = table + gi * 0x18;
+        uint64_t head = 0, tail = 0, idx = 0;
+        if (!raw_read(e, &head, 8) || !raw_read(e + 8, &tail, 8) || !raw_read(e + 16, &idx, 8)) continue;
+        if (!head || !tail || idx != gi) continue;
+        uint64_t o = head;
+        for (size_t step = 0; step < 64 && o; ++step) {
+            if (o < lo || o >= hi || (o - lo) % kSlotStride != 0) break;
+            Row r;
+            if (!read_block(o + kRecordInObject, &r)) break;
+            uint64_t grp = 0;
+            if (!raw_read(o + kGroup, &grp, 8) || grp != e) break;
+            r.group = e;
+            r.group_index = static_cast<uint32_t>(gi);
+            r.side = side_for_group(gi, r.team_marker);
+            r.source = 2;
+            insert(r);
+            ++found;
+            uint64_t next = 0;
+            if (!raw_read(o + kNext, &next, 8) || next == head) break;
+            o = next;
+        }
+    }
+    if (!found) return false;
+    size_t named = 0;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (size_t i = 0; i < st().n; ++i) {
+            Row& cur = st().rows[i];
+            for (const Row& p : prev) {
+                if (p.record != cur.record || (p.pid != cur.pid && p.pid && cur.pid)) continue;
+                if (p.max_hp < kInfiniteHp && p.max_hp > cur.max_hp) cur.max_hp = p.max_hp;
+                cur.infinite_hp = p.infinite_hp;
+                cur.quick_level = p.quick_level;
+            }
+            if (cur.side != kSidePlayer && cur.side != kSideUnknown) cur.quick_level = false;
+            apply_names_locked(st().rows + i, 1);
+            if (cur.save_max_hp) ++named;
+        }
+        g_named.store(named ? 1 : 0, std::memory_order_relaxed);
+        NXLOG_I(kTag, "unit list walk: %zu unit(s) from %llu lists (%zu with save names)", found,
+                static_cast<unsigned long long>(9), named);
+    }
+    return true;
+}
+
 /// One walk of the heap's primary view. Only pages the heap page table says are committed read-write are read, and every
 /// record is checked with the same padding, HP, level and EXP rules the hook path uses.
 void scan_run() {
+    // A real game heap is gigabytes; the direct group walk answers from the unit manager in milliseconds. The old heap walk
+    // remains only for the small synthetic heaps of the unit tests.
+    if (mem::heap_reserved() > 256ull * 1024ull * 1024ull) {
+        if (!walk_groups()) NXLOG_I(kTag, "unit list walk: no deployed units (no active battle or the unit manager is not loaded)");
+        return;
+    }
     // Each scan rebuilds the table: the blocks of a title screen or an earlier map are not units of the map now loaded. The
     // highest HP seen for a record is carried over, though: a scan taken while a unit is damaged must not lower its max seen,
     // or Restore HP would have only the damaged HP to write back.
@@ -1808,13 +2320,8 @@ void scan_run() {
                 chosen = g;
             }
         }
-        if (chosen) {
-            size_t w = 0;
-            for (size_t i = 0; i < st().n; ++i)
-                if (st().rows[i].group == chosen) st().rows[w++] = st().rows[i];
-            st().n = w;
-            g_player_group.store(chosen, std::memory_order_relaxed);
-        }
+        // All sides stay listed now. The chosen group is only recorded as the player's list for the hook's map-change signal.
+        if (chosen) g_player_group.store(chosen, std::memory_order_relaxed);
     }
     const size_t now = count();
     {
@@ -1925,7 +2432,7 @@ bool rescan_if_stale() {
     if (scanning()) return false;
     // One walk at most every 20 s, whether it was asked for by an open or by a map change: a record that keeps dropping out must
     // not turn into a scan every frame.
-    const bool quiet = now - g_done_ms.load(std::memory_order_relaxed) >= 20000;
+    const bool quiet = now - g_done_ms.load(std::memory_order_relaxed) >= 250;
     // A map change reaches the page two ways: the game's unit hook saw a new party list or a new list head/tail (g_map_changed),
     // or a kept record stopped validating and was dropped (g_dropped). Either one asks for a fresh walk.
     const bool dropped = g_dropped.exchange(0, std::memory_order_relaxed) != 0;

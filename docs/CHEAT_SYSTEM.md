@@ -26,7 +26,7 @@ The folder is `cheats` beside the game's `fefw.ini` (normally the game run folde
 | `suspend.txt` | Launcher and engine | `pid <game process id>` then `suspended <0/1>`. Suspension belongs to that run only. A different process id or a missing file means not suspended. |
 | `units-meta.txt` | Launcher | Person id, save maximum HP and display name, collected from the player's saves and game data. Used by the engine to name rows and to know the real maximum HP. |
 | `units-scan.txt` | Launcher request, engine consumes | Writing it asks the engine to walk the heap once. The engine polls it twice a second and removes it after starting the scan. |
-| `units-meta.txt`, `unit-config.txt`, `suspend.txt`, `units.txt` case-insensitive names | Launcher file loader | These state files are skipped when loading Atmosphere code files, so they are never shown as broken cheat codes. |
+| `units.txt`, `units-meta.txt`, `units-scan.txt`, `unit-config.txt`, `suspend.txt` case-insensitive names | Launcher file loader and engine code loader | These state files are skipped when loading Atmosphere code files, so they are never shown as broken cheat codes. |
 
 While a save is in progress, the writer holds an empty sidecar lock file (`units.txt.lock`, `unit-config.txt.lock`, or
 `suspend.txt.lock`). The operating system releases the lock if the process exits. Each target file is replaced in one step
@@ -63,10 +63,88 @@ record.
 ### Copies and the party list
 
 Player units on a map share a linked list: object `+0x1B8` points to the list header (head, tail), and object `+0x1B0`
-links the next member. The engine uses the list with the most save-known people to select the party. Temporary copies,
-such as the level-up screen's copy, are not kept while the original record still checks and remains in the party list.
-A heap scan can keep both copies if both are in the scanned list, and one-shot actions write every kept copy with the
-same person id.
+links the next member. The engine walks the unit manager's group lists and checks each record against them. Rows are
+deduped by person id against those live lists: when a person has a live group-list row, any row for that person that is
+not in a live list (the record-copy hook's temporary copy, or a stale address left in `units.txt`) is replaced by the
+live row or dropped, and rows that resolve to the same live record are folded into one, before `units.txt` and F1's
+list are written. A hook offer for a copy resolves to the live group-list row for the same person id, so a copy offered
+first cannot become the table's row. If the manager's lists are partial or not readable, the record's own list membership
+is used instead. One-shot actions still write every kept copy with the same person id.
+
+### Group-list discovery
+
+Both sides find units by walking the game's own per-side lists in the unit manager instead of reading the heap. The
+layout (live-validated on the 131072 build) is:
+
+- `[main + 0x220A350]` is the unit manager pointer, `[manager + 0x38]` is the unit pool, and `pool + 0x87BE0` is the
+  10-entry list table. Each entry is 0x18 bytes: head pointer, tail pointer and the entry's own index (0 to 9).
+- Lists 0 to 8 are walked (list 9 holds free placeholders): list 0 player, lists 1 and 2 enemy, list 3 green ally,
+  list 4 other NPC. A unit object sits in the pool's 250 slots of 0x8B0 bytes, `object + 0x1B8` is its list header (it
+  must equal the table entry being walked), and `object + 0x1B0` links the next member. A walk stops at 64 members.
+- Every member must pass the object header, stat block and identity checks above. A unit with no group list (a save copy,
+  or a free slot) is never listed.
+
+The launcher's **Find units** button calls `cheats::discover_units` in `cheats.rs`. It reads the manager, the list table
+and one object per unit (about 15 KB for a nine-unit battle, a few milliseconds) and returns every unit on every walked
+list with its side, list index, team marker, person id, HP, level, EXP and maximum HP. The maximum HP is the identity
+record's base HP (identity + 0x1C2) plus the signed gained HP (object + 0x1D4); it is 0 when that sum is outside 1 to
+999. The status line names the count per side and the walk time, for example `Found 9 unit(s): 3 player, 3 enemy, ...
+walked the game's unit lists in 0.3 ms, no heap scan`. When the manager is not loaded, the table is not ready, the lists
+are empty or a read fails, the button shows that reason and keeps the earlier list. The heap scan (`cheats::scan_units`,
+with the supervised helper process in `scan_helper.rs`) still exists: the playtest command calls it directly and the
+scanner's own tests cover it, but the Find units button does not call it.
+
+The engine's `scan_run` also walks the same table (`walk_groups`) whenever the heap reservation is larger than 256 MiB,
+that is on the real game. The full heap scan remains only for the small synthetic heaps of the unit tests. The walk
+keeps the units of every side; the list with the most save-known people is recorded only as the player's party list for
+the hook's map-change signal. `read_live_roster` repeats the same walk without storing rows; it is authoritative only
+when all nine entries read cleanly and every non-empty list is valid and closed. If the table is partial, callers fall
+back to the record's own list header (`unit_group`).
+
+### Side classification
+
+The launcher's `classify_side` and the engine's `side_for_group` apply the same rule to the team marker (u32 at
+`object + 0x568`) and the list index:
+
+| Team marker | List index | Side |
+| --- | --- | --- |
+| 1 | any | Player (1) |
+| 4 | any | Enemy (2) |
+| anything else | 0 | Player (1) |
+| anything else | 1 or 2 | Enemy (2) |
+| anything else | 3 | Ally (3), the green allied list |
+| anything else | 4 and up | Neutral (4), other NPCs |
+
+The marker is checked first so a selected or temporary copy keeps its side in another list. On live battles the player's
+party reads 1 and enemies read 4; green allied and other NPC lists read 0, so their side comes from the list index. A
+selected lord read 2 while his allies read 1, so the marker alone is not a team. HP, level, address and sprite colour
+are never used. A record with no list header has side Unknown (0) in the engine and is not returned by the launcher's
+walk. The numbers 0 to 4 and the labels `Player`, `Enemy`, `Ally` and `Neutral` are shared: the engine prefixes a row's
+name with `[Player]` and so on (`side_name`); the launcher shows the label per row (`side_label`, unknown shows `NPC`).
+
+### Allied restore and player-only EXP
+
+- **Restore HP works for allied rows too.** It is identity-based and not limited to the player's party: the launcher
+  keeps the Restore HP button enabled for every selected row, including green allies and other NPCs; the click checks
+  the person id and a known maximum and refuses without them. The maximum is the higher of the save's value (when the
+  save lists the person) and the formula base HP plus gained HP, which is a true maximum for units no save lists
+  (allies and enemies). The highest HP seen is the last fallback (the launcher uses it whenever it is higher). Restore
+  HP only raises, never lowers, a unit above its maximum. In the engine, `restore_hp` writes every kept copy of the
+  person id and has no side restriction.
+- **EXP +99 and level changes are for player-controlled units only.** The allowed sides are Player and Unknown (a record
+  whose side was never established is treated as the selected person's, as before). The engine enforces the rule for
+  its own rows: `tick_switches` adds EXP only for rows whose side is Player or Unknown (`exp_allowed`), `walk_groups`
+  clears a carried-over EXP +99 switch on any other side, and `write_level_and_exp` refuses level and EXP writes when
+  the kept row for the record, or for a copy, is not on the player side ("experience and level changes apply only to
+  player-controlled units"). Infinite HP has no side restriction. On the launcher the rule is a page rule: the EXP +99
+  switch is shown only on player-controlled rows; any other row shows `—` with the reason "EXP +99 applies only to
+  player-controlled units. Restore HP works for allied units." and the level and EXP buttons are greyed out with
+  "Level and EXP actions apply to player-controlled units only; Restore HP is available for allied units." The Faster
+  progression and Player advantage presets skip other rows; the turn-off preset still turns both switches off for
+  every listed row. The launcher's background cheat thread applies the flags it is handed (and Find units inserts the
+  saved `unit-config.txt` flags for the row's person id), so the thread does not check sides itself: a saved EXP +99
+  flag for a person now on another side is still applied by the launcher after Find units, until the engine's walk
+  clears the flag in the shared file.
 
 ## Dynamic references and turn transitions
 
@@ -77,15 +155,21 @@ An address is treated as a cache of the person's current record, never as the id
   party list, the row is **rebound** to the new record in place. The saved maximum HP, the saved switches for that person
   and the row's list group are carried over, and the party list head/tail and chosen group are updated. No full heap walk
   is needed for this case.
-- **Address reused by another person**: when a live read shows a different person id at the same address, the old
-  maximum HP and both switches are cleared. The new person gets only their own saved configuration. Values from the old
-  owner are never carried to the new owner.
+- **Address reused by another person**: when a live read shows a different person id at the same address (the title
+  screen's class-showcase roster sits at the addresses the map later gives the party), the old maximum HP and both
+  switches are cleared, and the refresh takes the formula maximum HP and team marker of the record it reads now. The new
+  person gets only their own saved configuration, their own base+gained maximum (Theodora 34, not the 50 of the title
+  unit at that address) and their live list side. The same rule runs in the hook offer, in the once-a-second refresh
+  (`refresh_rows`) and in the per-frame list refresh (`list_live`), through one helper (`resolve_live_group`): it reads
+  the live roster first and falls back to the record's own list header. Values from the old owner are never carried to the
+  new owner.
 - **Stale row detection**: `refresh_rows` re-reads each row once a second, drops records that no longer validate, and
   raises the dropped signal. `tick_switches` consumes that signal and asks for a fresh heap walk even when neither the
   launcher page nor the F1 page is open.
 - **Empty table with saved switches**: when no rows are kept but `unit-config.txt` has saved switches, `tick_switches`
   asks for a walk at most every 20 seconds. This restores named cheats after loading a save without opening a menu.
-- **Launcher Find units**: candidates are filtered with the full live check, not only the 0x20 record shape. The shared
+- **Launcher Find units**: `discover_units` walks the unit manager's group lists; a member must pass the object header,
+  stat block, list-header match, slot alignment and identity checks before it is returned with its side. The shared
   poll validates rows against the expected person id. A row whose live identity differs is ignored and its switch state
   is not trusted.
 - **One-shot actions**: every action re-reads the record, object header and person id before the first write. Level and
@@ -101,7 +185,7 @@ is covered by synthetic engine tests; it has not been validated in a live gamepl
 | Switch | Enforcement | Details |
 | --- | --- | --- |
 | Infinite HP | Continuous hold | Every enforcement tick writes 999 current HP to each protected record that is below 999. The game still applies damage first; this is damage correction, not immunity, and a single hit of 999 or more can still defeat the unit. Switching it off restores the real maximum HP when known (save maximum, otherwise highest HP seen before the hold); 999 is never treated as a maximum. |
-| EXP +99 | Periodic | Adds 99 EXP every 250 ms, capped at the end of the current level (`base + 99`). It never writes the level; the game's own level-up routine moves the level. |
+| EXP +99 | Periodic | Adds 99 EXP every 250 ms, capped at the end of the current level (`base + 99`). It never writes the level; the game's own level-up routine moves the level. Player-controlled rows only: `tick_switches` applies it only when the row's side is Player or Unknown (`exp_allowed`), and `walk_groups` clears the flag on any other side. |
 
 The launcher thread and the engine both run their enforcement only after a live check. A refused write increments the
 rejection counter; the launcher reports how many live writes were refused instead of pretending the switch still works.
@@ -135,12 +219,12 @@ Category, target, parameters and enforcement strategy for the implemented cheats
 
 | Cheat | Category | Target | Parameters | Strategy | Verification |
 | --- | --- | --- | --- | --- | --- |
-| Find units | Discovery | Player party rows from hook and heap scan | none | Hook offers plus heap walk; full live check | Launcher and engine tests pass; live gameplay unverified |
+| Find units | Discovery | Units on every side from the unit manager's group lists (heap scan only for the tests' small heaps) | none | Group-list walk (`discover_units` in the launcher, `walk_groups` in the engine); full live check | Launcher tests (fake guest and Linux `/proc` walk) and engine tests pass; live gameplay unverified |
 | Infinite HP | Unit statistics | Selected person, every kept copy | on/off | Continuous validated hold at 999, restore real max on off | Engine tests cover hold, identity refusal, relocation, config reload; full live turn/combat validation unverified |
-| EXP +99 | Progression | Selected person, every kept copy | on/off | Periodic +99 capped at level end, never writes level | Engine tests cover cap, config reload, address reuse; live level-up display validation unverified |
-| Restore HP | Unit statistics | Selected person, every copy | target HP from save or seen max | One-shot, refuses lowering and conflicts | Launcher logic tests; live unverified |
-| Level +1 / Set level / Set Level 10 | Progression | Selected person, every copy | level 1 to 99 | One-shot write of level byte and consistent EXP total | Engine and launcher tests; live level-up/stat recalculation unverified |
-| Reset level and EXP | Progression | Selected person, every copy | none | One-shot level 1, EXP 0, stat gains untouched | Existing tests; live unverified |
+| EXP +99 | Progression | Player-controlled person (side Player or Unknown), every kept copy | on/off | Periodic +99 capped at level end, never writes level; skipped on every other side | Engine tests cover cap, config reload, address reuse; live level-up display validation unverified |
+| Restore HP | Unit statistics | Selected person, every copy (any side; allied units included) | target HP: higher of save max and base + gained formula; seen max as fallback | One-shot, refuses lowering and conflicts | Launcher logic tests; live unverified |
+| Level +1 / Set level / Set Level 10 | Progression | Player-controlled person (side Player or Unknown), every copy | level 1 to 99 | One-shot write of level byte and consistent EXP total; refused on other sides | Engine and launcher tests; live level-up/stat recalculation unverified |
+| Reset level and EXP | Progression | Player-controlled person (side Player or Unknown), every copy | none | One-shot level 1, EXP 0, stat gains untouched | Existing tests; live unverified |
 | Set current HP | Unit statistics | Selected person, every copy | 0 to 999 | One-shot validated write, refuses when Infinite HP is on | Launcher and engine tests |
 | Set EXP into level | Progression | Selected person, every copy | 0 to 99 | One-shot validated write, refuses when EXP +99 is on | Launcher and engine tests |
 | Suspend / Resume | Control | Whole run | on/off | Shared per-process suspension file | Engine test covers own-process parsing and resume; launcher compiles |
@@ -160,8 +244,10 @@ The "unit can move again" option remains unavailable because the moved flag's lo
 - `unit-config.txt` stores per-person switches across launcher and game restarts. On the launcher, a row's switches are
   loaded from this file for the row's live person id. On the engine, named rows read the same file, including when a
   person is first found by a new heap walk.
-- **Faster progression** preset turns on EXP +99 for every named listed unit and preserves other switches.
-- **Player advantage** preset turns on Infinite HP for every named listed unit and preserves other switches.
+- **Faster progression** preset turns on EXP +99 for every named listed player-controlled unit (side Player or Unknown)
+  and preserves other switches; rows of other sides are skipped.
+- **Player advantage** preset turns on Infinite HP for every named listed player-controlled unit and preserves other
+  switches; rows of other sides are skipped.
 - **Turn off listed unit cheats** turns both switches off for the listed units.
 - Every preset asks for a second press (`Confirm preset`) and lists what it will change. It does not touch unnamed rows or
   persons not currently listed.
@@ -216,8 +302,12 @@ custom values.
   across turns, combat, animations, class changes, map and chapter transitions, save reload or every current code path.
   The latest shared-file refactor is covered by automated tests; it has not been represented as a full live gameplay pass.
 - **Linux process access is implemented, but Linux cheat gameplay is not yet validated.** The launcher uses
-  `/proc/<pid>/mem` and `/proc/<pid>/maps` on native Linux, subject to ptrace permissions. The supervised scanner helper
-  is Windows-specific; do not assume its cancellation and timeout guarantees apply to Linux.
+  `/proc/<pid>/mem` and `/proc/<pid>/maps` on native Linux, subject to ptrace permissions. On Linux the nxrt runtime
+  builds with clang and its unit tests pass (`units` and `cheats` groups), the launcher builds, and Find units
+  (`discover_units`) is covered by a test that walks the unit lists of a real second process through
+  `/proc/<pid>/mem`. Those checks use a guest-shaped test process, not the game; no live game session on Linux has
+  been checked for cheat enforcement. The supervised scanner helper is Windows-specific; do not assume its
+  cancellation and timeout guarantees apply to Linux.
 - **Runtime stat fields are not verified** in the unit record, so custom stats and most of the proposed categories are
   intentionally absent.
 - **The engine hook keeps one row per person while the original remains live**; duplicate copies come from heap walks.
@@ -233,12 +323,28 @@ custom values.
 
 Run from the repository root:
 
-- `target/engine-build/nxrt-tests/nxrt_tests units` (12 tests): rescan maximum persistence, defeated and level-one units,
+- `target/engine-build/nxrt-tests/nxrt_tests units` (17 tests): rescan maximum persistence, defeated and level-one units,
   held 999 never treated as maximum, relocation rebind with switch and max preservation, address reuse with saved-config
-  reload, custom HP/level/EXP bounds and multi-copy writes, dropped-row rescan with saved switch reapplication, suspension
+  reload, address reuse that drops the old owner's formula maximum HP and list group, unit layout constants pinned to
+  literals, side classification from the team marker and the list index (`side_for_group`, `side_name`), custom
+  HP/level/EXP bounds and multi-copy writes, dropped-row rescan with saved switch reapplication, suspension
   file parsing for own and other processes, recent-offer cache, concurrent config-save merge, shared-push merge with a
   launcher row and saved switch, and concurrent switches across processes.
 - `target/engine-build/nxrt-tests/nxrt_tests cheats` (1 test): state files are not loaded as cheat codes.
+- Native Linux (`engine/fefw-recomp/runtime/scripts/build_linux.sh --tests`, clang + CMake + Ninja): builds the runtime
+  and runs the full ctest suite, including `nxrt_tests units` (17 tests) and `nxrt_tests cheats` (1 test).
+- `cargo test -p emblemweave --bin EmblemWeave -- cheats::tests::classify_side` — side classification from the team
+  marker first (1 Player, 4 Enemy in any list) and then the list index (0 Player, 1-2 Enemy, 3 Ally, 4 and up
+  Neutral), any other marker falling back to the index, plus the shared side numbers and labels.
+- `cargo test -p emblemweave --bin EmblemWeave -- cheats::tests::discover_units` — direct group-list discovery through a
+  fake guest memory: lists 0, 1, 3 and 4 in link order with side, marker, group index, person id, HP, base plus gained
+  maximum HP, level and EXP; skipped units with a wrong self pointer, nonzero padding, bad `PID_` string, EXP outside
+  the level range, wrong list header, wrong table index or unaligned head; list 9 not walked; the error messages for a
+  missing manager, missing pool, unreadable table and empty lists; and the group-list layout constants pinned to
+  literal values (`MANAGER_GLOBAL` 0x710220A350, `POOL_GROUP_TABLE` 0x87BE0, `SLOT_STRIDE` 0x8B0, and the rest).
+- `cargo test -p emblemweave --bin EmblemWeave cheats::tests::find_units -- --nocapture` (Linux): Find units walks the
+  unit lists of a real second process through `/proc/<pid>/mem`: two player units in list 0 and one enemy in list 1,
+  checked for person id, side, group index, HP, base plus gained maximum HP, level and EXP.
 - `cargo test -p emblemweave --bin EmblemWeave cheats::unit_config::tests -- --test-threads=1` (includes concurrent
   switch saves across threads and processes).
 - `cargo test -p emblemweave --bin EmblemWeave cheats::shared::tests -- --test-threads=1` (includes concurrent saves

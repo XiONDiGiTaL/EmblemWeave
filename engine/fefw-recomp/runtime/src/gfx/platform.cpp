@@ -31,6 +31,7 @@ bool g_quit = false;
 // case, so this flag is what separates a close the player asked for from an outside quit signal.
 bool g_close_requested = false;
 SDL_Window* g_window = nullptr;
+SDL_Cursor* g_cursor = nullptr;   // set_cursor_images' cursor: SDL uses it while it is set, so it lives until replaced (SDL_Quit frees it)
 bool g_borderless_only = false;
 
 struct OpenPad {
@@ -209,6 +210,27 @@ void gamepad_closed(SDL_JoystickID id, uint64_t ts) {
     }
 }
 
+// ---- mice --------------------------------------------------------------------------------------------------------
+// Adds or replaces a mouse in the input table. Returns true for a mouse not seen yet (SDL repeats ADDED for one already listed).
+bool mouse_added(uint32_t id) {
+    input::MouseInfo info;
+    info.id = id;
+    const char* name = SDL_GetMouseNameForID(static_cast<SDL_MouseID>(id));
+    const char* shown = name && *name ? name : "mouse";
+    const size_t n = std::strlen(shown) < sizeof info.name - 1 ? std::strlen(shown) : sizeof info.name - 1;
+    std::memcpy(info.name, shown, n);
+    info.name[n] = '\0';
+    const bool is_new = input::mouse_set_info(info);
+    if (is_new) NXLOG_I(kTag, "mouse %u added: \"%s\" (mice: %zu)", static_cast<unsigned>(id), info.name, input::mouse_count());
+    return is_new;
+}
+
+bool mouse_removed(uint32_t id) {
+    const bool had = input::mouse_remove_info(id);
+    if (had) NXLOG_I(kTag, "mouse %u removed (mice: %zu)", static_cast<unsigned>(id), input::mouse_count());
+    return had;
+}
+
 // Turns one SDL event into zero or one nxrt input events and updates the quit flag.
 void translate(const SDL_Event& ev) {
     const uint64_t ts = ev.common.timestamp;
@@ -258,6 +280,7 @@ void translate(const SDL_Event& ev) {
             const float d = pixel_density();
             input::Event e = make_event(input::EventType::MouseMotion, ts);
             e.flags = static_cast<uint8_t>(rel ? input::kFlagRelative : 0);
+            e.u.motion.which = static_cast<uint32_t>(ev.motion.which);
             e.u.motion.dx = ev.motion.xrel;
             e.u.motion.dy = ev.motion.yrel;
             e.u.motion.x = ev.motion.x * d;
@@ -274,6 +297,7 @@ void translate(const SDL_Event& ev) {
                 ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? input::EventType::MouseButtonDown : input::EventType::MouseButtonUp,
                 ts);
             e.mods = SDL_GetModState();
+            e.u.button.which = static_cast<uint32_t>(ev.button.which);
             e.u.button.button = ev.button.button;
             e.u.button.clicks = ev.button.clicks;
             e.u.button.x = ev.button.x * d;
@@ -284,9 +308,30 @@ void translate(const SDL_Event& ev) {
 
         case SDL_EVENT_MOUSE_WHEEL: {
             input::Event e = make_event(input::EventType::MouseWheel, ts);
+            e.u.wheel.which = static_cast<uint32_t>(ev.wheel.which);
             e.u.wheel.dx = ev.wheel.x;
             e.u.wheel.dy = ev.wheel.y;
             input::queue_push(e);
+            break;
+        }
+
+        case SDL_EVENT_MOUSE_ADDED: {
+            const uint32_t id = static_cast<uint32_t>(ev.mdevice.which);
+            if (mouse_added(id)) {
+                input::Event e = make_event(input::EventType::MouseAdded, ts);
+                e.u.mouse.id = id;
+                input::queue_push(e);
+            }
+            break;
+        }
+
+        case SDL_EVENT_MOUSE_REMOVED: {
+            const uint32_t id = static_cast<uint32_t>(ev.mdevice.which);
+            if (mouse_removed(id)) {
+                input::Event e = make_event(input::EventType::MouseRemoved, ts);
+                e.u.mouse.id = id;
+                input::queue_push(e);
+            }
             break;
         }
 
@@ -422,6 +467,13 @@ bool init(const InitOptions& opt) {
     const int v = SDL_GetVersion();
     NXLOG_I(kTag, "SDL %d.%d.%d initialised (gamepads %s)", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
             SDL_VERSIONNUM_MICRO(v), opt.gamepads ? "on" : "off");
+    {   // Mice present at start are available at once; hot-plug arrives as SDL_EVENT_MOUSE_ADDED / REMOVED.
+        int count = 0;
+        SDL_MouseID* mice = SDL_GetMice(&count);
+        for (int i = 0; mice && i < count; ++i) mouse_added(static_cast<uint32_t>(mice[i]));
+        SDL_free(mice);
+        NXLOG_I(kTag, "mice at start: %zu", input::mouse_count());
+    }
     g_pad_rescan = opt.gamepads ? 0 : std::size(kPadRescanAfterMs);
     g_pad_rescan_from = SDL_GetTicks();
     g_pad_snapshot_at = opt.gamepads ? g_pad_rescan_from + kPadSnapshotAfterMs : 0;
@@ -441,6 +493,12 @@ void shutdown() {
         input::gamepad_remove_info(p.id);
     }
     g_pads.clear();
+    {
+        std::vector<input::MouseInfo> mice(input::mouse_count());
+        const size_t n = input::mouse_list(mice.data(), mice.size());
+        for (size_t i = 0; i < n; ++i) input::mouse_remove_info(mice[i].id);
+    }
+    g_cursor = nullptr;
     SDL_Quit();
     g_inited = false;
     NXLOG_I(kTag, "shutdown");
@@ -587,7 +645,7 @@ int display_count() { return static_cast<int>(display_ids().size()); }
 
 bool display_name(int number, char* out, int cap) {
     if (!out || cap <= 0) return false;
-    out[0] = ' ';
+    out[0] = '\0';
     const std::vector<SDL_DisplayID> ids = display_ids();
     if (number < 1 || number > static_cast<int>(ids.size())) return false;
     const SDL_DisplayID id = ids[static_cast<size_t>(number - 1)];
@@ -641,6 +699,42 @@ void set_cursor_visible(bool on) {
     if (on == SDL_CursorVisible()) return;
     if (on) SDL_ShowCursor();
     else SDL_HideCursor();
+}
+
+bool set_cursor_images(const uint8_t* const* rgba, const int* sizes, int count, int hot_x, int hot_y) {
+    if (!g_inited) return false;
+    SDL_Cursor* cursor = nullptr;
+    if (count > 0) {
+        SDL_Surface* base = nullptr;
+        bool ok = true;
+        for (int i = 0; i < count && ok; ++i) {
+            const int n = sizes[i];
+            // SDL_PIXELFORMAT_RGBA32 is R, G, B, A bytes in memory whatever the byte order; duplicated so SDL owns the pixels
+            SDL_Surface* view = SDL_CreateSurfaceFrom(n, n, SDL_PIXELFORMAT_RGBA32, const_cast<uint8_t*>(rgba[i]), n * 4);
+            SDL_Surface* img = view ? SDL_DuplicateSurface(view) : nullptr;
+            SDL_DestroySurface(view);
+            if (!img) { ok = false; break; }
+            if (!base) { base = img; continue; }
+            ok = SDL_AddSurfaceAlternateImage(base, img);
+            SDL_DestroySurface(img);   // the base holds its own reference
+        }
+        if (ok && base) cursor = SDL_CreateColorCursor(base, hot_x, hot_y);
+        SDL_DestroySurface(base);
+        if (!cursor) {
+            NXLOG_W(kTag, "set_cursor_images: %s", SDL_GetError());
+            return false;
+        }
+        if (!SDL_SetCursor(cursor)) {
+            NXLOG_W(kTag, "SDL_SetCursor failed: %s", SDL_GetError());
+            SDL_DestroyCursor(cursor);
+            return false;
+        }
+    } else {
+        SDL_SetCursor(SDL_GetDefaultCursor());
+    }
+    if (g_cursor) SDL_DestroyCursor(g_cursor);
+    g_cursor = cursor;
+    return true;
 }
 
 void warp_mouse(float x, float y) {

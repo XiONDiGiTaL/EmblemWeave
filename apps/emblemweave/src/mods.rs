@@ -363,9 +363,11 @@ pub fn exefs_dirs(path: &Path) -> Vec<PathBuf> {
 
 /// Whether a code library the host would load cannot run on this build: a
 /// Windows `exefs/*.dll` imports [`crate::compat::UNSHIPPED_RUNTIME_DLL`],
-/// which this single-executable build does not ship. On a Linux host a `.so`
-/// the runtime loads is not blocked by a Windows DLL left beside it; a mod
-/// that has only the DLL is.
+/// which a single-executable developer build does not ship (the runtime is
+/// linked into fefw.exe). A player build carries `fefw_rt.dll` beside
+/// `fefw.exe` (`player_build::runtime`), so the DLL can load there. On a Linux
+/// host a `.so` the runtime loads is not blocked by a Windows DLL left beside
+/// it; a mod that has only the DLL is.
 pub fn uses_unshipped_runtime_dll(path: &Path) -> bool {
     let has = |dir: &Path, ext: &str| {
         std::fs::read_dir(dir)
@@ -396,7 +398,11 @@ pub fn uses_unshipped_runtime_dll(path: &Path) -> bool {
         return false;
     }
     if cfg!(windows) {
-        return true;
+        // A player build ships fefw_rt.dll in engine/fefw-recomp/tools/build and copies it beside fefw.exe, exporting the
+        // names these mod DLLs import (call_indirect, guest_trap, stx_diag, ...). Only a single-executable developer build
+        // without that payload cannot load them.
+        return !crate::engine::root()
+            .is_some_and(|root| crate::player_build::runtime(&root).is_some());
     }
     // On Linux the runtime loads `.so` code mods and ignores a Windows DLL left beside one.
     !exefs.iter().any(|d| has(d, "so")) && lib_dirs(path).is_empty()

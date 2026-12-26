@@ -3345,9 +3345,10 @@ pub mod meta {
 
         #[test]
         fn a_broken_line_costs_only_that_line() {
-            let map = parse("# c\n0xzz 34 Theodora\n0xf1cdd1a8 34 Theodora\n0x4a4e5dcb 0 Lilian\n");
-            assert_eq!(map.len(), 1);
+            let map = parse("# c\n0xzz 34 Theodora\n0xf1cdd1a8 34 Theodora\n0x4a4e5dcb 1000 Lilian\n0x4a4e5dcb 0 Lilian\n");
+            assert_eq!(map.len(), 2);
             assert_eq!(map[&0xF1CD_D1A8].name, "Theodora");
+            assert_eq!(map[&0x4A4E_5DCB].max_hp, 0);
         }
     }
 }
@@ -3444,6 +3445,214 @@ pub fn unit_pid(mem: &dyn Memory, record: u64) -> Option<u32> {
         return None;
     }
     Some(pid)
+}
+
+// ------------------------------------------------------------------ direct unit discovery
+
+/// Who controls a unit on the current map. The game keeps one linked list per side in its unit manager; the lists are walked
+/// directly, so discovery reads a few hundred bytes instead of the 11 GB heap the old scan read.
+pub const SIDE_UNKNOWN: u8 = 0;
+pub const SIDE_PLAYER: u8 = 1;
+pub const SIDE_ENEMY: u8 = 2;
+pub const SIDE_ALLY: u8 = 3;
+pub const SIDE_NEUTRAL: u8 = 4;
+
+/// The label shown for a side in both the launcher and the engine.
+pub fn side_label(side: u8) -> &'static str {
+    match side {
+        SIDE_PLAYER => "Player",
+        SIDE_ENEMY => "Enemy",
+        SIDE_ALLY => "Ally",
+        SIDE_NEUTRAL => "Neutral",
+        _ => "NPC",
+    }
+}
+
+/// Classifies a unit from the game's own fields. The per-unit marker at +0x568 is 1 for the player's party and 4 for
+/// enemies on live battles; the list index separates the green allied list (3) from the neutral/other NPC list (4). HP or
+/// sprite colour is never used. The marker is checked first so a selected or temporary copy keeps its side.
+pub fn classify_side(group_index: u8, marker: u32) -> u8 {
+    match marker {
+        1 => SIDE_PLAYER,
+        4 => SIDE_ENEMY,
+        _ => match group_index {
+            0 => SIDE_PLAYER,
+            1 | 2 => SIDE_ENEMY,
+            3 => SIDE_ALLY,
+            4 => SIDE_NEUTRAL,
+            _ => SIDE_NEUTRAL,
+        },
+    }
+}
+
+/// One unit found by the direct walk of the game's unit manager.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveryUnit {
+    /// The stat block address (object + 0x1EC), the same address the rest of the cheat page uses.
+    pub record: u64,
+    pub object: u64,
+    pub group: u64,
+    pub group_index: u8,
+    pub team_marker: u32,
+    pub side: u8,
+    pub pid: u32,
+    pub person: u16,
+    pub hp: u32,
+    /// Maximum HP from the game's unit definition base HP plus the unit's gained HP; 0 when unknown.
+    pub max_hp: u32,
+    pub level: u16,
+    pub exp: u32,
+}
+
+/// Live addresses, read from the validated unit manager on the running 131072 build. They are guest addresses relative to
+/// the runtime layout: `[main + 0x220a350]` is the manager, its +0x38 is the unit pool, and the pool's +0x87be0 is the
+/// 10-entry list table (0 player, 1 enemy, 3 green ally, 4 other NPC, 9 free placeholders).
+const MANAGER_GLOBAL: u64 = MAIN_BASE + 0x220_A350;
+const MANAGER_POOL: u64 = 0x38;
+const POOL_GROUP_TABLE: u64 = 0x87_BE0;
+const SLOT_STRIDE: u64 = 0x8B0;
+const SLOT_COUNT: u64 = 250;
+const NEXT_IN_OBJECT: u64 = 0x1B0;
+const GROUP_IN_OBJECT: usize = 0x1B8;
+const GAINED_IN_OBJECT: u64 = 0x1D4;
+const TEAM_MARKER_IN_OBJECT: u64 = 0x568;
+const BASE_HP_IN_IDENTITY: u64 = 0x1C2;
+const GROUP_TABLE_COUNT: usize = 10;
+const GROUP_STRIDE: u64 = 0x18;
+
+fn rd_u16(mem: &dyn Memory, addr: u64) -> Option<u16> {
+    let mut b = [0u8; 2];
+    mem.read(addr, &mut b).then(|| u16::from_le_bytes(b))
+}
+
+fn rd_u32(mem: &dyn Memory, addr: u64) -> Option<u32> {
+    let mut b = [0u8; 4];
+    mem.read(addr, &mut b).then(|| u32::from_le_bytes(b))
+}
+
+fn rd_u64(mem: &dyn Memory, addr: u64) -> Option<u64> {
+    let mut b = [0u8; 8];
+    mem.read(addr, &mut b).then(|| u64::from_le_bytes(b))
+}
+
+/// Finds every deployed unit by walking the game's own per-side unit lists. This is the fast path used by Find units in both
+/// the launcher and the engine: it reads the manager pointer, the small list table and one object per unit (about 15 KB for
+/// a nine-unit battle), so it completes in a few milliseconds instead of scanning the heap.
+///
+/// No unit is accepted from shape alone: the object header, the stat block, the identity record and its `PID_` string must
+/// all check, and the list entry must be inside the pool at a real slot address. A unit with no group list (a save copy or
+/// a placeholder in the free pool) is skipped, which keeps zero-identity placeholders out.
+pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
+    let manager = rd_u64(mem, MANAGER_GLOBAL)
+        .ok_or_else(|| "The game's unit manager is not available (no active battle, or the memory read was refused)".to_string())?;
+    if !(HEAP_BASE..0x7C_0000_0000).contains(&manager) {
+        return Err("No active battle: the game's unit manager is not loaded".to_string());
+    }
+    let pool = rd_u64(mem, manager + MANAGER_POOL)
+        .filter(|p| (HEAP_BASE..0x7C_0000_0000).contains(p))
+        .ok_or_else(|| "The game's unit table is not ready yet (title screen or map loading)".to_string())?;
+    let groups_at = pool + POOL_GROUP_TABLE;
+    let mut table = [0u8; GROUP_TABLE_COUNT * 0x18];
+    if !mem.read(groups_at, &mut table) {
+        return Err("Could not read the game's unit list table".to_string());
+    }
+    let pool_end = pool + SLOT_COUNT * SLOT_STRIDE;
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for gi in 0..9usize {
+        let e = gi * GROUP_STRIDE as usize;
+        let head = u64::from_le_bytes(table[e..e + 8].try_into().unwrap());
+        let tail = u64::from_le_bytes(table[e + 8..e + 16].try_into().unwrap());
+        let idx = u64::from_le_bytes(table[e + 16..e + 24].try_into().unwrap());
+        if head == 0 || tail == 0 || idx != gi as u64 {
+            continue;
+        }
+        let mut object = head;
+        for _ in 0..64usize {
+            if object < pool || object >= pool_end || (object - pool) % SLOT_STRIDE != 0 {
+                break;
+            }
+            if seen.insert(object) {
+                let mut b = vec![0u8; 0x570];
+                if !mem.read(object, &mut b) {
+                    break;
+                }
+                let first = u64::from_le_bytes(b[0..8].try_into().unwrap());
+                let own = u64::from_le_bytes(b[8..16].try_into().unwrap());
+                if !(MAIN_BASE..MAIN_RANGE.1).contains(&first) || own != object {
+                    break;
+                }
+                let rec = 0x1ECusize;
+                let block = &b[rec..rec + 0x20];
+                let hp = u32::from_le_bytes(block[0..4].try_into().unwrap());
+                let level = u16::from(block[6]);
+                let exp = u32::from_le_bytes(block[0x0C..0x10].try_into().unwrap());
+                let base = u32::from(level.saturating_sub(1)) * 100;
+                let header = u64::from_le_bytes(b[GROUP_IN_OBJECT..GROUP_IN_OBJECT + 8].try_into().unwrap());
+                let ok_block = block[4] == 0
+                    && block[5] == 0
+                    && block[8..12] == [0, 0, 0, 0]
+                    && hp <= unit::MAX_HP
+                    && (1..=99).contains(&level)
+                    && exp >= base
+                    && exp <= base + 99
+                    && header == groups_at + (gi as u64) * GROUP_STRIDE;
+                let id = u64::from_le_bytes(b[IDENTITY_IN_OBJECT as usize..IDENTITY_IN_OBJECT as usize + 8].try_into().unwrap());
+                let identity = if ok_block && id >= 0x1000 {
+                    let mut idb = [0u8; 0x20];
+                    let text = rd_u64(mem, id + 8).unwrap_or(0);
+                    let mut tag = [0u8; 4];
+                    if mem.read(id, &mut idb) && text >= 0x1000 && mem.read(text, &mut tag) && &tag == b"PID_" {
+                        let pid = u32::from_le_bytes(idb[0..4].try_into().unwrap());
+                        let person = u16::from_le_bytes(idb[0x10..0x12].try_into().unwrap());
+                        (pid != 0).then_some((pid, person, id))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((pid, person, id)) = identity {
+                    let marker = u32::from_le_bytes(b[TEAM_MARKER_IN_OBJECT as usize..TEAM_MARKER_IN_OBJECT as usize + 4].try_into().unwrap());
+                    let gained = i16::from_le_bytes(b[GAINED_IN_OBJECT as usize..GAINED_IN_OBJECT as usize + 2].try_into().unwrap());
+                    let base_hp = rd_u16(mem, id + BASE_HP_IN_IDENTITY).unwrap_or(0);
+                    let formula = i32::from(base_hp) + i32::from(gained);
+                    let max_hp = if (1..=999).contains(&formula) { formula as u32 } else { 0 };
+                    out.push(DiscoveryUnit {
+                        record: object + unit::RECORD_IN_OBJECT,
+                        object,
+                        group: header,
+                        group_index: gi as u8,
+                        team_marker: marker,
+                        side: classify_side(gi as u8, marker),
+                        pid,
+                        person,
+                        hp,
+                        max_hp,
+                        level,
+                        exp,
+                    });
+                }
+            }
+            let next = u64::from_le_bytes(b_next(mem, object));
+            if next == 0 || next == head {
+                break;
+            }
+            object = next;
+        }
+    }
+    if out.is_empty() {
+        return Err("The unit lists are empty: no battle is deployed or the map is still loading".to_string());
+    }
+    Ok(out)
+}
+
+fn b_next(mem: &dyn Memory, object: u64) -> [u8; 8] {
+    let mut b = [0u8; 8];
+    if !mem.read(object + NEXT_IN_OBJECT, &mut b) {
+        b = [0u8; 8];
+    }
+    b
 }
 
 /// The unit cheats state both the launcher's Cheats page and the engine's F1 Cheats tab share.
@@ -5704,6 +5913,611 @@ unregistersymbol(diet)
         assert!(scan_outcome(vec![HEAP_BASE + 1], &prog)
             .unwrap_err()
             .contains("game closed"));
+    }
+
+    // ---- group-list discovery and side classification ----
+
+    /// A guest for `discover_units`: the main module page that holds the manager pointer and a heap block that holds the
+    /// unit manager, its pool, the pool's list table and the unit slots.
+    struct Guest(Mutex<GuestMem>);
+
+    struct GuestMem {
+        heap: Vec<u8>,
+        main: Vec<u8>,
+    }
+
+    const GUEST_POOL_OFF: u64 = 0x1_0000;
+    const GUEST_MANAGER_OFF: u64 = 0x2_0000;
+    const GUEST_IDENTITY_OFF: u64 = 0x18_0000;
+    const GUEST_TEXT_OFF: u64 = 0x1A_0000;
+
+    /// One unit for `Guest`: identity (person id, person index, name), stat block, and the values the game keeps beside it.
+    struct GuestUnit {
+        pid: u32,
+        person: u16,
+        name: &'static str,
+        hp: u32,
+        level: u8,
+        exp_into: u8,
+        base_hp: u16,
+        gained: i16,
+        marker: u32,
+    }
+
+    fn guest_offset(m: &GuestMem, a: u64, len: usize) -> Option<(bool, usize)> {
+        let main_page = MANAGER_GLOBAL & !0xFFF;
+        let n = len as u64;
+        if a >= main_page && a - main_page + n <= m.main.len() as u64 {
+            return Some((true, (a - main_page) as usize));
+        }
+        if a >= HEAP_BASE && a - HEAP_BASE + n <= m.heap.len() as u64 {
+            return Some((false, (a - HEAP_BASE) as usize));
+        }
+        None
+    }
+
+    impl Memory for Guest {
+        fn read(&self, a: u64, b: &mut [u8]) -> bool {
+            let m = self.0.lock().unwrap();
+            match guest_offset(&m, a, b.len()) {
+                Some((true, o)) => {
+                    b.copy_from_slice(&m.main[o..o + b.len()]);
+                    true
+                }
+                Some((false, o)) => {
+                    b.copy_from_slice(&m.heap[o..o + b.len()]);
+                    true
+                }
+                None => false,
+            }
+        }
+        fn write(&self, a: u64, d: &[u8]) -> bool {
+            let mut m = self.0.lock().unwrap();
+            match guest_offset(&m, a, d.len()) {
+                Some((true, o)) => {
+                    m.main[o..o + d.len()].copy_from_slice(d);
+                    true
+                }
+                Some((false, o)) => {
+                    m.heap[o..o + d.len()].copy_from_slice(d);
+                    true
+                }
+                None => false,
+            }
+        }
+        fn regions(&self, _lo: u64, _hi: u64) -> Vec<(u64, u64)> {
+            vec![]
+        }
+    }
+
+    impl Guest {
+        /// A guest with a manager and a pool, and an empty list table.
+        fn new() -> Self {
+            let g = Guest(Mutex::new(GuestMem {
+                heap: vec![0; 0x20_0000],
+                main: vec![0; 0x1000],
+            }));
+            g.put_u64(MANAGER_GLOBAL, HEAP_BASE + GUEST_MANAGER_OFF);
+            g.put_u64(
+                HEAP_BASE + GUEST_MANAGER_OFF + MANAGER_POOL,
+                HEAP_BASE + GUEST_POOL_OFF,
+            );
+            g
+        }
+
+        fn put(&self, addr: u64, bytes: &[u8]) {
+            let mut m = self.0.lock().unwrap();
+            let (main, o) = guest_offset(&m, addr, bytes.len()).expect("inside the guest");
+            if main {
+                m.main[o..o + bytes.len()].copy_from_slice(bytes);
+            } else {
+                m.heap[o..o + bytes.len()].copy_from_slice(bytes);
+            }
+        }
+        fn put_u16(&self, addr: u64, v: u16) {
+            self.put(addr, &v.to_le_bytes());
+        }
+        fn put_u32(&self, addr: u64, v: u32) {
+            self.put(addr, &v.to_le_bytes());
+        }
+        fn put_u64(&self, addr: u64, v: u64) {
+            self.put(addr, &v.to_le_bytes());
+        }
+        fn put_i16(&self, addr: u64, v: i16) {
+            self.put(addr, &v.to_le_bytes());
+        }
+
+        fn pool(&self) -> u64 {
+            HEAP_BASE + GUEST_POOL_OFF
+        }
+        fn slot_address(&self, slot: u64) -> u64 {
+            self.pool() + slot * SLOT_STRIDE
+        }
+        fn text_address(&self, slot: u64) -> u64 {
+            HEAP_BASE + GUEST_TEXT_OFF + slot * 0x20
+        }
+        fn table_entry(&self, group_index: u8) -> u64 {
+            self.pool() + POOL_GROUP_TABLE + u64::from(group_index) * GROUP_STRIDE
+        }
+
+        /// Writes one unit object into pool slot `slot` with its identity, `PID_` string and stat block; the list header and
+        /// next pointer stay 0 until `list` sets them.
+        fn object(&self, slot: u64, u: &GuestUnit) -> u64 {
+            let object = self.slot_address(slot);
+            let identity = HEAP_BASE + GUEST_IDENTITY_OFF + slot * 0x200;
+            self.put_u64(object, MAIN_BASE + 0x1000);
+            self.put_u64(object + 8, object);
+            self.put_u64(object + IDENTITY_IN_OBJECT, identity);
+            self.put_i16(object + GAINED_IN_OBJECT, u.gained);
+            self.put_u32(object + TEAM_MARKER_IN_OBJECT, u.marker);
+            let record = object + unit::RECORD_IN_OBJECT;
+            self.put_u32(record + unit::HP, u.hp);
+            self.put(record + unit::LEVEL, &[u.level]);
+            self.put_u32(
+                record + unit::EXP,
+                u32::from(u.level - 1) * 100 + u32::from(u.exp_into),
+            );
+            self.put_u32(identity, u.pid);
+            self.put_u64(identity + 8, self.text_address(slot));
+            self.put_u16(identity + 0x10, u.person);
+            self.put_u16(identity + BASE_HP_IN_IDENTITY, u.base_hp);
+            let mut text = b"PID_".to_vec();
+            text.extend_from_slice(u.name.as_bytes());
+            self.put(self.text_address(slot), &text);
+            object
+        }
+
+        /// Publishes `members` (in link order) as the list of `group_index`: entry head, tail and index, each member's list
+        /// header and next pointer. Returns the table entry address.
+        fn list(&self, group_index: u8, members: &[u64]) -> u64 {
+            let entry = self.table_entry(group_index);
+            self.put_u64(entry, members[0]);
+            self.put_u64(entry + 8, *members.last().unwrap());
+            self.put_u64(entry + 16, u64::from(group_index));
+            for (i, &object) in members.iter().enumerate() {
+                self.put_u64(object + GROUP_IN_OBJECT as u64, entry);
+                self.put_u64(object + NEXT_IN_OBJECT, members.get(i + 1).copied().unwrap_or(0));
+            }
+            entry
+        }
+    }
+
+    #[test]
+    fn discover_units_layout_constants_match_the_live_build() {
+        // The addresses and offsets of the group-list walk, pinned as literals: the fake guest and the Linux child process
+        // build their layouts from these same constants, so only this test would catch a changed or mistyped value.
+        assert_eq!(MAIN_BASE, 0x71_0000_0000);
+        assert_eq!(HEAP_BASE, 0x78_0000_0000);
+        assert_eq!(MAIN_RANGE, (0x71_0000_0000, 0x71_0200_0000));
+        assert_eq!(MANAGER_GLOBAL, MAIN_BASE + 0x220_A350);
+        assert_eq!(MANAGER_GLOBAL, 0x71_0220_A350);
+        assert_eq!(MANAGER_POOL, 0x38);
+        assert_eq!(POOL_GROUP_TABLE, 0x87_BE0);
+        assert_eq!(GROUP_TABLE_COUNT, 10);
+        assert_eq!(GROUP_STRIDE, 0x18);
+        assert_eq!(SLOT_STRIDE, 0x8B0);
+        assert_eq!(SLOT_COUNT, 250);
+        assert_eq!(unit::RECORD_IN_OBJECT, 0x1EC);
+        assert_eq!(IDENTITY_IN_OBJECT, 0x188);
+        assert_eq!(GROUP_IN_OBJECT as u64, 0x1B8);
+        assert_eq!(NEXT_IN_OBJECT, 0x1B0);
+        assert_eq!(TEAM_MARKER_IN_OBJECT, 0x568);
+        assert_eq!(GAINED_IN_OBJECT, 0x1D4);
+        assert_eq!(BASE_HP_IN_IDENTITY, 0x1C2);
+    }
+
+    #[test]
+    fn classify_side_reads_the_team_marker_first_then_the_list_index() {
+        // Marker 1 is the player's party and marker 4 an enemy, whatever list the unit is in: a selected or temporary copy
+        // keeps its side.
+        for gi in 0..9u8 {
+            assert_eq!(classify_side(gi, 1), SIDE_PLAYER, "marker 1 in list {gi}");
+            assert_eq!(classify_side(gi, 4), SIDE_ENEMY, "marker 4 in list {gi}");
+        }
+        // With marker 0 the list index names the side: 0 player, 1-2 enemy, 3 green ally, 4 and up other NPC.
+        let by_list = [
+            (0u8, SIDE_PLAYER),
+            (1, SIDE_ENEMY),
+            (2, SIDE_ENEMY),
+            (3, SIDE_ALLY),
+            (4, SIDE_NEUTRAL),
+            (5, SIDE_NEUTRAL),
+            (8, SIDE_NEUTRAL),
+        ];
+        for (gi, side) in by_list {
+            assert_eq!(classify_side(gi, 0), side, "marker 0 in list {gi}");
+            // Any other marker value falls back to the list index: the marker alone is not a team (a selected lord read 2).
+            assert_eq!(classify_side(gi, 2), side, "marker 2 in list {gi}");
+            assert_eq!(classify_side(gi, 7), side, "marker 7 in list {gi}");
+        }
+        // Numbers and labels shared with the engine's side_for_group / side_name and the shared units file.
+        assert_eq!(
+            (SIDE_UNKNOWN, SIDE_PLAYER, SIDE_ENEMY, SIDE_ALLY, SIDE_NEUTRAL),
+            (0, 1, 2, 3, 4)
+        );
+        assert_eq!(side_label(SIDE_PLAYER), "Player");
+        assert_eq!(side_label(SIDE_ENEMY), "Enemy");
+        assert_eq!(side_label(SIDE_ALLY), "Ally");
+        assert_eq!(side_label(SIDE_NEUTRAL), "Neutral");
+        assert_eq!(side_label(SIDE_UNKNOWN), "NPC");
+    }
+
+    #[test]
+    fn discover_units_walks_the_manager_lists_and_classifies_each_side() {
+        let g = Guest::new();
+        let theodora = g.object(
+            1,
+            &GuestUnit { pid: 0x2a, person: 1, name: "theodora", hp: 34, level: 6, exp_into: 27, base_hp: 30, gained: 4, marker: 1 },
+        );
+        let lilian = g.object(
+            2,
+            &GuestUnit { pid: 0x4a4e_5dcb, person: 7, name: "lilian", hp: 25, level: 5, exp_into: 99, base_hp: 26, gained: -1, marker: 1 },
+        );
+        let wolf = g.object(
+            3,
+            &GuestUnit { pid: 0x66c6_d186, person: 11, name: "wolf", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 4 },
+        );
+        let ally = g.object(
+            4,
+            &GuestUnit { pid: 0x1111, person: 3, name: "ally", hp: 20, level: 3, exp_into: 50, base_hp: 21, gained: 0, marker: 0 },
+        );
+        let npc = g.object(
+            5,
+            &GuestUnit { pid: 0x2222, person: 4, name: "npc", hp: 12, level: 2, exp_into: 10, base_hp: 12, gained: 0, marker: 0 },
+        );
+        let player_list = g.list(0, &[theodora, lilian]);
+        let enemy_list = g.list(1, &[wolf]);
+        let ally_list = g.list(3, &[ally]);
+        let npc_list = g.list(4, &[npc]);
+
+        let found = discover_units(&g).expect("all four lists are walked");
+        // Lists are read in index order, each in its link order; the side comes from the marker first, then the list index.
+        let order: Vec<(u32, u8, u8)> = found.iter().map(|u| (u.pid, u.group_index, u.side)).collect();
+        assert_eq!(
+            order,
+            vec![
+                (0x2a, 0, SIDE_PLAYER),
+                (0x4a4e_5dcb, 0, SIDE_PLAYER),
+                (0x66c6_d186, 1, SIDE_ENEMY),
+                (0x1111, 3, SIDE_ALLY),
+                (0x2222, 4, SIDE_NEUTRAL),
+            ],
+            "{found:#?}"
+        );
+        // The first row in full: addresses, list header, marker, side, identity, HP, base + gained maximum, level and EXP.
+        let first = &found[0];
+        assert_eq!(first.object, theodora);
+        assert_eq!(first.record, theodora + unit::RECORD_IN_OBJECT);
+        assert_eq!(first.group, player_list);
+        assert_eq!((first.team_marker, first.side, first.group_index), (1, SIDE_PLAYER, 0));
+        assert_eq!((first.pid, first.person), (0x2a, 1));
+        assert_eq!((first.hp, first.max_hp, first.level, first.exp), (34, 34, 6, 527));
+        // Lilian: base HP 26 + gained -1 = 25, so the signed gained HP lowers the maximum.
+        let second = &found[1];
+        assert_eq!(second.group, player_list);
+        assert_eq!((second.pid, second.person), (0x4a4e_5dcb, 7));
+        assert_eq!((second.hp, second.max_hp, second.level, second.exp), (25, 25, 5, 499));
+        // The enemy is in list 1 with marker 4; the green ally (list 3) and the other NPC (list 4) carry marker 0, so their side
+        // comes from the list index.
+        let enemy = &found[2];
+        assert_eq!((enemy.group, enemy.team_marker, enemy.side), (enemy_list, 4, SIDE_ENEMY));
+        assert_eq!((enemy.hp, enemy.max_hp, enemy.level, enemy.exp, enemy.person), (15, 15, 4, 300, 11));
+        let green = &found[3];
+        assert_eq!((green.group, green.team_marker, green.side), (ally_list, 0, SIDE_ALLY));
+        assert_eq!((green.hp, green.max_hp, green.level, green.exp), (20, 21, 3, 250));
+        let other = &found[4];
+        assert_eq!((other.group, other.team_marker, other.side), (npc_list, 0, SIDE_NEUTRAL));
+        assert_eq!((other.hp, other.max_hp, other.level, other.exp), (12, 12, 2, 110));
+    }
+
+    #[test]
+    fn discover_units_skips_a_unit_that_fails_the_header_block_or_identity_checks() {
+        let g = Guest::new();
+        // List 0: the first unit is good; the second one's self pointer is wrong, so the list walk stops there.
+        let theodora = g.object(
+            1,
+            &GuestUnit { pid: 0x2a, person: 1, name: "theodora", hp: 34, level: 6, exp_into: 27, base_hp: 30, gained: 4, marker: 1 },
+        );
+        let broken = g.object(
+            2,
+            &GuestUnit { pid: 0x4a4e_5dcb, person: 7, name: "lilian", hp: 25, level: 5, exp_into: 99, base_hp: 26, gained: 0, marker: 1 },
+        );
+        g.put_u64(broken + 8, broken + 8);
+        g.list(0, &[theodora, broken]);
+        // List 1: the first enemy has a nonzero padding byte at +4 of the record (skipped, the walk continues); the second is good.
+        let padded = g.object(
+            3,
+            &GuestUnit { pid: 0x66c6_d186, person: 11, name: "wolf", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 4 },
+        );
+        g.put(padded + unit::RECORD_IN_OBJECT + 4, &[1]);
+        let wolf2 = g.object(
+            6,
+            &GuestUnit { pid: 0x66c6_d187, person: 12, name: "wolf2", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 4 },
+        );
+        g.list(1, &[padded, wolf2]);
+        // List 2: the first unit's string does not start with `PID_` (skipped); the second is good and carries marker 1, so it is a
+        // player unit even in the enemy list 2.
+        let bad_tag = g.object(
+            7,
+            &GuestUnit { pid: 0x7777, person: 20, name: "nope", hp: 20, level: 3, exp_into: 0, base_hp: 20, gained: 0, marker: 0 },
+        );
+        g.put(g.text_address(7), b"BAD_nope");
+        let marked = g.object(
+            8,
+            &GuestUnit { pid: 0x3333, person: 21, name: "marked", hp: 20, level: 3, exp_into: 50, base_hp: 20, gained: 2, marker: 1 },
+        );
+        g.list(2, &[bad_tag, marked]);
+        // List 3: the ally's EXP total is outside its level range, so the block is rejected.
+        let ally = g.object(
+            9,
+            &GuestUnit { pid: 0x1111, person: 3, name: "ally", hp: 20, level: 3, exp_into: 50, base_hp: 21, gained: 0, marker: 0 },
+        );
+        g.put_u32(ally + unit::RECORD_IN_OBJECT + unit::EXP, 999);
+        g.list(3, &[ally]);
+        // List 4: the unit's list header points at list 0's entry, not the entry being walked.
+        let mislabeled = g.object(
+            10,
+            &GuestUnit { pid: 0x4441, person: 22, name: "mislabeled", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 0 },
+        );
+        g.list(4, &[mislabeled]);
+        g.put_u64(mislabeled + GROUP_IN_OBJECT as u64, g.table_entry(0));
+        // List 5: the entry's index is not its own, so the entry is not a list.
+        let wrong_idx = g.object(
+            11,
+            &GuestUnit { pid: 0x4442, person: 23, name: "wrongidx", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 0 },
+        );
+        g.list(5, &[wrong_idx]);
+        g.put_u64(g.table_entry(5) + 16, 6);
+        // List 6: the head is not at a slot address in the pool.
+        g.put_u64(g.table_entry(6), g.pool() + 1);
+        g.put_u64(g.table_entry(6) + 8, g.pool() + 1);
+        g.put_u64(g.table_entry(6) + 16, 6);
+        // List 8 (the last walked list): a valid unit with marker 0 is a neutral NPC.
+        let kid = g.object(
+            12,
+            &GuestUnit { pid: 0x4444, person: 30, name: "kid", hp: 12, level: 2, exp_into: 10, base_hp: 12, gained: 0, marker: 0 },
+        );
+        g.list(8, &[kid]);
+        // List 9 (free placeholders): a valid unit there is never returned, because the walk stops at list 8.
+        let free = g.object(
+            13,
+            &GuestUnit { pid: 0x5555, person: 31, name: "free", hp: 10, level: 1, exp_into: 0, base_hp: 10, gained: 0, marker: 0 },
+        );
+        let entry9 = g.table_entry(9);
+        g.put_u64(entry9, free);
+        g.put_u64(entry9 + 8, free);
+        g.put_u64(entry9 + 16, 9);
+        g.put_u64(free + GROUP_IN_OBJECT as u64, entry9);
+
+        let found = discover_units(&g).expect("the valid units are found");
+        let rows: Vec<(u32, u8, u8, u64)> = found
+            .iter()
+            .map(|u| (u.pid, u.group_index, u.side, u.group))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (0x2a, 0, SIDE_PLAYER, g.table_entry(0)),
+                (0x66c6_d187, 1, SIDE_ENEMY, g.table_entry(1)),
+                (0x3333, 2, SIDE_PLAYER, g.table_entry(2)),
+                (0x4444, 8, SIDE_NEUTRAL, g.table_entry(8)),
+            ],
+            "{found:#?}"
+        );
+        let second = &found[1];
+        assert_eq!(second.object, wolf2);
+        assert_eq!(
+            (second.person, second.hp, second.max_hp, second.level, second.exp, second.team_marker),
+            (12, 15, 15, 4, 300, 4)
+        );
+        let third = &found[2];
+        assert_eq!(third.object, marked);
+        assert_eq!((third.team_marker, third.max_hp), (1, 22), "marker 1 keeps a player unit in list 2 on the player side");
+    }
+
+    #[test]
+    fn discover_units_reports_why_no_unit_can_be_read() {
+        // A manager pointer that reads as zero, or one outside the heap: no battle is deployed.
+        let g = Guest::new();
+        g.put_u64(MANAGER_GLOBAL, 0);
+        let none = discover_units(&g).unwrap_err();
+        assert!(none.contains("not loaded"), "{none}");
+        g.put_u64(MANAGER_GLOBAL, 0x1000);
+        let outside = discover_units(&g).unwrap_err();
+        assert!(outside.contains("not loaded"), "{outside}");
+        // The manager is there but its pool pointer is zero: the table is not built yet (title screen or map loading).
+        g.put_u64(MANAGER_GLOBAL, HEAP_BASE + GUEST_MANAGER_OFF);
+        g.put_u64(HEAP_BASE + GUEST_MANAGER_OFF + MANAGER_POOL, 0);
+        let not_ready = discover_units(&g).unwrap_err();
+        assert!(not_ready.contains("not ready yet"), "{not_ready}");
+        // A pool so high that the list table lies past the mapped heap: the table cannot be read.
+        g.put_u64(HEAP_BASE + GUEST_MANAGER_OFF + MANAGER_POOL, HEAP_BASE + 0x1F_0000);
+        let no_table = discover_units(&g).unwrap_err();
+        assert!(no_table.contains("Could not read the game's unit list table"), "{no_table}");
+        // A ready manager and pool with no list entries: nothing is deployed.
+        let empty = Guest::new();
+        let nothing = discover_units(&empty).unwrap_err();
+        assert!(nothing.contains("unit lists are empty"), "{nothing}");
+    }
+
+    /// The helper half of the Linux Find units test. The parent test starts it as a child process with `--ignored` and
+    /// `EW_FIND_UNITS_CHILD` set: it maps a guest layout at the game's addresses ([main + 0x220a350] manager, manager pool,
+    /// list table, two player units and one enemy) and waits to be read. It is ignored, so a normal run does not count it
+    /// as a passing test; without the variable it only returns.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "helper process for find_units_walks_the_lists_of_a_child_process_through_proc"]
+    fn find_units_guest_layout_child() {
+        if std::env::var_os("EW_FIND_UNITS_CHILD").is_none() {
+            return;
+        }
+        use std::io::Write;
+        let page = |addr: u64, len: usize| unsafe {
+            let p = libc::mmap(
+                addr as *mut libc::c_void,
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                -1,
+                0,
+            );
+            assert_eq!(
+                p as u64,
+                addr,
+                "map {addr:#x}: {}",
+                std::io::Error::last_os_error()
+            );
+        };
+        let put = |addr: u64, bytes: &[u8]| unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), addr as *mut u8, bytes.len());
+        };
+        // The manager pointer lives in the main module's data; the pool and its list table live in the heap.
+        let main_page = MANAGER_GLOBAL & !0xFFF;
+        page(main_page, 0x1000);
+        let heap = HEAP_BASE;
+        page(heap, 0x20_0000);
+        let pool = heap + 0x10_000;
+        let manager = heap + 0x20_000;
+        let groups_at = pool + POOL_GROUP_TABLE;
+        put(MANAGER_GLOBAL, &manager.to_le_bytes());
+        put(manager + MANAGER_POOL, &pool.to_le_bytes());
+        // (group index, pid, person, HP, base HP, gained HP, level, EXP, team marker, PID_ text)
+        let units: [(u64, u32, u16, u32, u16, i16, u8, u32, u32, &str); 3] = [
+            (0, 0x2a, 1, 34, 30, 4, 6, 527, 1, "PID_theodora"),
+            (0, 0x4a4e_5dcb, 7, 25, 24, 1, 5, 499, 1, "PID_lilian"),
+            (1, 0x66c6_d186, 11, 15, 15, 0, 4, 300, 4, "PID_wolf"),
+        ];
+        let mut first = [0u64; 2];
+        let mut last = [0u64; 2];
+        for (i, (gi, pid, person, hp, base_hp, gained, level, exp, marker, text)) in
+            units.iter().enumerate()
+        {
+            let group = *gi as usize;
+            let object = pool + (i as u64 + 1) * SLOT_STRIDE;
+            let id = pool + 0x10_0000 + (i as u64 + 1) * 0x400;
+            let tag = id + 0x200;
+            put(tag, text.as_bytes());
+            put(id, &pid.to_le_bytes());
+            put(id + 8, &tag.to_le_bytes());
+            put(id + 0x10, &person.to_le_bytes());
+            put(id + BASE_HP_IN_IDENTITY, &base_hp.to_le_bytes());
+            put(object, &(MAIN_BASE + 0x1000).to_le_bytes());
+            put(object + 8, &object.to_le_bytes());
+            put(object + IDENTITY_IN_OBJECT, &id.to_le_bytes());
+            put(
+                object + GROUP_IN_OBJECT as u64,
+                &(groups_at + group as u64 * GROUP_STRIDE).to_le_bytes(),
+            );
+            put(object + GAINED_IN_OBJECT, &gained.to_le_bytes());
+            let rec = object + unit::RECORD_IN_OBJECT;
+            put(rec, &hp.to_le_bytes());
+            put(rec + 6, &[*level]);
+            put(rec + 0x0C, &exp.to_le_bytes());
+            put(object + TEAM_MARKER_IN_OBJECT, &marker.to_le_bytes());
+            if last[group] != 0 {
+                put(last[group] + NEXT_IN_OBJECT, &object.to_le_bytes());
+            }
+            if first[group] == 0 {
+                first[group] = object;
+            }
+            last[group] = object;
+        }
+        for gi in 0..2u64 {
+            let e = groups_at + gi * GROUP_STRIDE;
+            put(e, &first[gi as usize].to_le_bytes());
+            put(e + 8, &last[gi as usize].to_le_bytes());
+            put(e + 16, &gi.to_le_bytes());
+        }
+        println!("READY pool={pool:#x} groups={groups_at:#x}");
+        let _ = std::io::stdout().flush();
+        // Keep the mapping alive while the parent reads it; the parent kills this process when it is done.
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+
+    /// Find units walks the unit lists of a real second process on Linux. The child of this test maps a guest layout at the
+    /// game's addresses, and the parent runs the same discovery the Find units button runs, which reads the child through
+    /// `/proc/<pid>/mem`: two player units in list 0 and one enemy in list 1, each named by its own identity record.
+    /// Kills the helper process when the test ends, also when an assertion unwinds.
+    #[cfg(target_os = "linux")]
+    struct KillOnDrop(std::process::Child);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn find_units_walks_the_lists_of_a_child_process_through_proc() {
+        use std::io::BufRead;
+        let exe = std::env::current_exe().expect("the test binary");
+        let mut child = std::process::Command::new(exe)
+            // The helper is the only ignored test with this name; the substring filter finds it without the module path,
+            // which libtest prints without the crate name for a binary target.
+            .args(["find_units_guest_layout_child", "--ignored", "--nocapture"])
+            .env("EW_FIND_UNITS_CHILD", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
+            .spawn()
+            .expect("start the helper process");
+        let stdout = child.stdout.take().expect("the helper's stdout");
+        let child = KillOnDrop(child);
+        let mut lines = std::io::BufReader::new(stdout).lines();
+        let mut ready = false;
+        while let Some(line) = lines.next() {
+            if line.expect("a line from the helper").contains("READY") {
+                ready = true;
+                break;
+            }
+        }
+        assert!(ready, "the helper did not map its guest layout");
+        let game = process::Process::open(child.0.id()).expect("the helper is a process");
+        assert_eq!(
+            game.attach_error(),
+            None,
+            "the launcher, as the parent, may read the helper's memory"
+        );
+        let found = discover_units(&game).expect("the unit lists of the helper are walked");
+
+        let said: Vec<String> = found
+            .iter()
+            .map(|u| {
+                format!(
+                    "record {:#x} pid {:#x} person {} side {} group {} hp {}/{} lv {} exp {}",
+                    u.record, u.pid, u.person, u.side, u.group_index, u.hp, u.max_hp, u.level, u.exp
+                )
+            })
+            .collect();
+        println!(
+            "find units through /proc: {} unit(s)\n  {}",
+            found.len(),
+            said.join("\n  ")
+        );
+        assert_eq!(found.len(), 3, "{said:?}");
+        assert_eq!(
+            (found[0].pid, found[0].person, found[0].side, found[0].group_index),
+            (0x2a, 1, SIDE_PLAYER, 0)
+        );
+        assert_eq!(
+            (found[0].hp, found[0].max_hp, found[0].level, found[0].exp),
+            (34, 34, 6, 527),
+            "Theodora: base 30 + gained 4"
+        );
+        assert_eq!(
+            (found[1].pid, found[1].side, found[1].group_index),
+            (0x4a4e_5dcb, SIDE_PLAYER, 0)
+        );
+        assert_eq!((found[1].hp, found[1].max_hp, found[1].level, found[1].exp), (25, 25, 5, 499));
+        assert_eq!(
+            (found[2].pid, found[2].side, found[2].group_index),
+            (0x66c6_d186, SIDE_ENEMY, 1)
+        );
+        assert_eq!((found[2].hp, found[2].max_hp, found[2].level, found[2].exp), (15, 15, 4, 300));
+        assert_eq!(found[0].record, found[0].object + unit::RECORD_IN_OBJECT);
+        assert_eq!(found[2].group, found[0].group + GROUP_STRIDE, "the enemy sits in the next list");
     }
 }
 /// Live Find Units probe (#76): runs the real scan against a running `fefw.exe`, times every read and, when a read

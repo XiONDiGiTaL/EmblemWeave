@@ -1908,6 +1908,11 @@ fn level_sig(p: &[u8], b: usize) -> Option<(u16, u8)> {
     if (5..=999).contains(&hp16) && p[b + 7] == 0 && p[b + 8] == 0 {
         return Some((hp16, 2));
     }
+    // A one-byte HP field: the low value is a real low-HP ally (the Theodora rescue Citizen has 1 HP), so accept it
+    // when the three following bytes are zero instead of requiring 5. High values keep the old range check.
+    if p[b + 5] >= 1 && p[b + 6] == 0 && p[b + 7] == 0 && p[b + 8] == 0 {
+        return Some((p[b + 5] as u16, 1));
+    }
     (p[b + 5] >= 5 && p[b + 6] >= 5).then_some((p[b + 5] as u16, 1))
 }
 

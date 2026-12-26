@@ -2,11 +2,12 @@
 
 What this covers: every GameBanana mod for Fire Emblem: Fortune's Weave that mentions EmblemWeave, **what was
 actually verified**, and where the limits of that verification are. The inventory is the complete result set of the
-GameBanana search for "EmblemWeave" in game 26274 (14 mods, one page) plus the Character Loader it belongs to. One
-reported mod outside that inventory, Firebird's Weave (issue #151), is recorded separately below.
+GameBanana search for "EmblemWeave" in game 26274 (14 mods, one page) plus the Character Loader it belongs to. Two
+mods outside that inventory, Firebird's Weave (issue #151) and Chore-less (GameBanana 756081), are recorded separately
+below.
 
-Last tested: **2026-12-06** · EmblemWeave **0.1.47** · bundled Trinity **0.3.0**
-(`apps/emblemweave/src/trinity_bundle.rs:13`) · game update **131072**, main build ID
+Last tested: **2026-12-26** · EmblemWeave **0.1.48-beta.2** · bundled Trinity **0.4.0**
+(`assets/trinity/emblemweave.json`) · game update **131072**, main build ID
 `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`.
 
 Native Linux re-check: **2026-12-17**. The native Linux runtime now loads ELF `.so` code mods from `exefs/` and `lib/`
@@ -14,10 +15,85 @@ Native Linux re-check: **2026-12-17**. The native Linux runtime now loads ELF `.
 DLL mod in this table can be verified on native Linux yet**. The rows below are launcher-level results on the Windows
 runtime and still stand.
 
-Latest in-game check (Windows): **2026-12-23** · EmblemWeave **0.1.48-beta.1** (commit `9965e66c`, installed
-Windows build) · game update **131072** · Firebird's Weave **1.00.05**. That check covers Firebird's Weave only, a mod
-reported in issue #151 that is not in the 14-mod inventory; see *Firebird's Weave (issue #151)* below. No mod in the
-inventory has an in-game result yet.
+Latest in-game check (Windows): **2026-12-26** · EmblemWeave **0.1.48-beta.2** (installed Windows build) · game
+update **131072** · Chore-less **V1.5** (GameBanana 756081). That check covers Chore-less, a package outside the 14-mod
+inventory; see *Chore-less (mod 756081, V1.5)* below. The previous check, **2026-12-23** · EmblemWeave
+**0.1.48-beta.1** (commit `9965e66c`) · Firebird's Weave **1.00.05**, covers Firebird's Weave (issue #151), also outside
+the inventory; see *Firebird's Weave (issue #151)* below. No mod in the inventory has an in-game result yet.
+
+## Chore-less (mod 756081, V1.5): IPS32 patch in-game check, 2026-12-26
+
+**Compatible in the tested flow.** The launcher applies Chore-less's IPS32 code patch to `main` and lifts the patched
+code into the rebuilt game. The built game loads the mod and its Customizer, and the mod's own "how to see that it
+worked" check passes in play: in Dagsion free time, holding + opens the **Quick Menu**. The Pale Raven's Perch menu
+lists **Boons of Salvation**, and the pre-mod save resumes in both the Chore-less build and the unmodified baseline.
+
+Chore-less is not in the 14-mod inventory above: its page does not mention EmblemWeave. It is tested here because it is
+the primary target of the IPS/IPS32 compatibility work (GameBanana [756081](https://gamebanana.com/mods/756081),
+package `v15_obelisk.zip`, 202,456,117 bytes, MD5 `a3b6bb5c8860ad4fdff085637480c805`, `README.txt` and `PATCHNOTES.txt`
+dated 2026-12-18, "FEFW Chore-less V1.5"). The archive was read only for testing; it is not redistributed and no
+Chore-less file is in this repository.
+
+| Property | Result |
+| --- | --- |
+| Package | `mods/Chore-less/exefs/DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips` (391,019 bytes; IPS32 records under the `.ips` name; SHA-256 `2dc33ce1…a670f13`), `exefs/Customizer.dll` (648,704 bytes), `exefs/Customizer.sites` (3,601 bytes; 158 sites: 152 midhook, 6 entryhook), `romfs/` (4,784 files: Character, Customizer, GameData, Layout, Msg, Script). |
+| Install | Installed through the launcher's Mods page as `Chore-less`: one IPS patch for build `DB93…FE77`, one code-mod DLL with its `.sites` file, and the RomFS overlay. |
+| Patch audit (`data/play/patch-audit.json`) | 1 patch, `name: Chore-less`, `format: IPS32`, `build_id` matches `main`, **39,101 ranges**, `status: applied`, **`conflicts: []`** (0). `original_sha256 980c9be0…a2a3736` → `patched_sha256 f70b5537…d8e07e4`. |
+| Rebuild (launcher build log, 2026-12-25 20:23–20:48) | `game\dump\exefs ready + 39101 patch record(s)`; 8,131 ranges in `work/build/fefw-mod-sites/main.plain` (functions holding patched bytes are lifted without the flags/tregs optimizations); merged hook sites 130 engine + 158 Chore-less = **288** (`fefw.sites`); `fefw.exe` 174,056,960 bytes (MD5 `619c6847…`), linked at 20:48–20:50 after 1,373 s. |
+| Mod load (log, `fefw.mods.json`) | `mods folder …: 2 installed`; `mods: Chore-less: exefs patches are left out (the game code is compiled ahead of time)`; `mod 'Chore-less': 4784 file(s) from RomFS`; `Customizer: Tables.bin loaded and verified`; `Customizer Regular (FEFW only): 74 hooks and 10 callbacks ready, combined Variable.bin`; `code mod started (74 hooks)`. `fefw.mods.json`: Chore-less `status: started`, `midhook 68`, `entryhook 6`, `missing_sites 0`; TrinityCore 0.4.0 `panel 1`. |
+| Save resume | The pre-mod save (`save-before-choreless/Auto`, 207,107 bytes) resumes to the Ch.4 "Unlikely Allegiances" battle map at Dagsion in both builds (3 enemies, 5 party units). The title screen resumes an `Auto` save only after a mouse click on the window; keys at the "press any button" prompt only cycle the class-reel screen. The baseline behaved the same way. |
+
+**What was exercised in the Chore-less build (Windows, 2026-12-26; two sessions with the same build, 2026-12-25
+20:50).**
+
+| Check | Result |
+| --- | --- |
+| Battle map and unit action menu | Resumed battle map; Theodora (Soldier Lv 6, HP 34/34) selected; action menu: **Blaze Arts, Gambit, Items, Storage, Combat Arts (dimmed), Wait**. |
+| Items and Blaze Arts lists | Items screen (Mahadu's Spear 20/20, Bronze Spear 15/15, Unequip popup); Blaze Arts list (Earthen Throw, HP cost 4, Phys 35, Hit 87, Rng 1–5, Blaze 2); Battle Settings pane opens, adjusts and closes (earlier session, same build). |
+| Storage (Convoy) | `Storage — Rearrange your inventory.` opens from the unit menu: Theodora's items on the left (Mahadu's Spear 20/20, Bronze Spear 15/15), convoy panel `0/999` on the right; item popup **Store / Trade / Unequip**. After the test sequence, Theodora's item list showed Mahadu's Spear only. |
+| Battle resolution | The battle then resolved as in the baseline: EXP ticks, unit count 8 → 7 → 6 → 5 on the map, new enemy record level 1 HP 20, Theodora Lv 6 (34/34) → Lv 7 (35/35) on the map panel; `Begin Free Time` (Goal: Fight in the first qualifier, Left 24 turns) → tutorials → hub dialogue → `Gained funds Gold 3,000` → post-battle dialogue → Dagsion free-time hub (1449 3/1 Thu 16:00; "Fight in the first qualifier. Left: 24 turn(s). Location Dagsion. Deadline 3/7 Wed 12:00"). |
+| Autosave | At battle end the game rewrote `Auto`: 207,107 → 55,951 bytes (2026-12-26 04:24), the free-time state. |
+| **Dagsion Quick Menu (README check)** | **Opens on hold +**: `Quick Menu` with Main Quest, Shops, Facilities, Temples, Exploration; footer `Pin 5/5`, `R Toggle Info`, `C Base Menu`. The patch note's "how to see that it worked" test passes. |
+| Base Map and Base Menu | Releasing + shows the Base Map (Arena Plaza, Upper Temple Row, Lower Temple Row, Hightown, Saramis Guesthouse, Entertainment District, Jurah's Temple; facilities Arena, Dungeon Guide, Main Quest, Clashes). The Base Menu (ZR) lists Inventory, Reclass, Information, Map, Navigate, Save, Tutorials, System; header Divine Sand 100 / Gold 9,999,999 / Renown Lv 12★. |
+| Pale Raven's Perch | The Perch menu lists Feed Pale Raven, Foresight, **Obelisk Chamber** (TrinityCore 0.4.0 panel), Notable Deeds, **Boons of Salvation**, Restart Chapter; Karma Shards 99,999. `Feed Pale Raven` ally picker lists the party: Theodora Soldier Lv 8, HP 36/36, Mov 4, Phys 29, Hit 100, Prt 11, Rsl 7; Lilian Hunter Lv 6, HP 25/25, Phys 13, Hit 87, Prt 6, Rsl 6. |
+
+**Baseline comparison (same save, 2026-12-26).** The engine build saved before the Chore-less install
+(`fefw.baseline.exe`, 171,386,368 bytes, 2026-12-25 20:16, built without the patch) was put back, the `Chore-less`
+folder was moved out of `mods/` (only `TrinityCore` left), and the same `save-before-choreless` save was restored.
+
+| Check | Baseline (no Chore-less) | Chore-less build |
+| --- | --- | --- |
+| Mods at start (`fefw.mods.json`) | `mods folder …: 1 installed`; only `TrinityCore` (0.4.0, panel 1) | `2 installed`: Chore-less + TrinityCore |
+| Patch records | None: the build was made before the patch | 39,101 IPS32 records applied; 158 hook sites merged |
+| Save resume and flow | Same: Ch.4 battle map → battle resolves (8 → 7 → 6 → 5 units, new record level 1 HP 20, same save writes) → Begin Free Time → Gold 3,000 → dialogue → Dagsion hub (1449 3/1 Thu) | Same flow; Theodora Lv 6 34/34 on the map → Lv 7 35/35 |
+| Dagsion menus | Base Menu (8 entries: Inventory, Reclass, Information, Map, Navigate, Save, Tutorials, System); Reclass screen Theodora Soldier Lv 8 36/36, Phys 29, Hit 100, Prt 11, Rsl 7, Mahadu's Spear 20/20. No Chore-less entry was present on the screens checked (the Perch menu and the Quick Menu were not opened in the baseline run) | Base Menu: the same 8 entries; Perch menu adds `Boons of Salvation`; hold + opens the Quick Menu; the Perch ally data matches (Theodora Lv 8 36/36, Phys 29, Hit 100, Prt 11, Rsl 7) |
+| Log note | The baseline run's log line `this build's hook sites: 288 (fefw.sites)` reads the `fefw.sites` file left beside the exe, not the baseline exe | 288 merged sites in the rebuilt exe and its `fefw.sites` |
+
+**Not verified (stated plainly).**
+
+- **Boons of Salvation list:** the entry is on the Perch menu; the list itself (Boons, Banes, Cheats and Game Rules
+  together) was not opened, so its contents, the toggles and their effects are unverified. The split lists in the
+  Obelisk Chamber were not checked.
+- **Cheats, Banes, Rules:** no cheat (including the new Mind over Matter and Weightless Rings), no bane (Skilled
+  Enemies, Skill Mayhem, Powercrept Enemies) and no game rule (Clash to Skirmishes, Undeploy guests) was enabled or
+  seen in play. The EmblemWeave F1 cheat panel was not exercised in these sessions.
+- **Inventory → Customize:** not reached. The Customizer is verified only as loaded (`Tables.bin loaded and verified`,
+  74 hooks, combined Variable.bin); its editor UI was not opened.
+- **Convoy contents:** the convoy panel read 0/999 before the store; after the sequence Theodora's item list changed,
+  but the convoy was not reopened to confirm the stored item or any stacking.
+- **Player-commanded move and attack:** not performed. The battle resolved by itself exactly as in the baseline (EXP
+  ticks, enemy removals, Theodora's level-up); no move command, combat forecast or confirm was issued in the
+  Chore-less build.
+- **Other V1.5 features not tested:** Retreat in a Clash and Restart from before Battle in a Skirmish, Squad Officer
+  dispatch, Bond endings (X in the tavern's Supports), the Quick Menu's sub-menus (Shops, Facilities, Temples,
+  Exploration), shops, temples, arena and tavern.
+- **Stability:** a 33-minute session (run 9, 1,957 s) and an earlier session with the same build (run 7); no host
+  exception lines appear in either log. No long soak or multi-battle session was run.
+- **Linux:** Chore-less ships a Windows DLL and a patch for the Windows build. The native Linux runtime was not used
+  for it, and the IPS32 patch path was not run on Linux.
+- **How the session was driven:** real mouse clicks and key presses at the game window (posted window messages reached
+  only the title screen), so some menu navigation was unreliable and several states were captured as screenshots and
+  logs instead of completed flows.
 
 ## Firebird's Weave (issue #151): in-game check, 2026-12-23
 
@@ -192,6 +268,11 @@ verified. See *Native Linux* below.
 in the inventory. Its result is **Incompatible**: the DLL failed to load and the game crashed at the title screen with
 the overlay loaded. The restored build reached the title screen with no crash. See *Firebird's Weave (issue #151)*
 above. The inventory mods remain without an in-game result.
+
+**Update 2026-12-26:** an in-game check ran on Windows for Chore-less V1.5 (GameBanana 756081), also outside the
+inventory, on EmblemWeave 0.1.48-beta.2. Its IPS32 patch was built into the game, the mod and Customizer load, the
+Dagsion Quick Menu opens on hold +, and the Perch menu lists Boons of Salvation; the same save was also run in the
+unmodified baseline. See *Chore-less (mod 756081, V1.5)* above. The inventory mods remain without an in-game result.
 
 ## Native Linux
 
@@ -496,6 +577,7 @@ What its features actually rest on, from its own log strings and the call sites 
 | Static read of #2 (source + DLL cross-check), #3, #6, #9, #12 (DLL exports, imports, strings, entry prologues) | Done; nothing executed |
 | Game run, any inventory mod (2026-12-04/06 audit) | **Blocked**: no decoded data or engine build on the audit machine |
 | Game run, Firebird's Weave 1.00.05 (Windows, EmblemWeave 0.1.48-beta.1, 2026-12-23) | **Incompatible**: `G0.dll` failed to load (Windows error 126; imports `fefw_rt.dll`); crash at the title screen with the 158-file RomFS overlay loaded without the DLL; the restored build reaches the title screen with no crash |
+| Game run, Chore-less V1.5 (Windows, EmblemWeave 0.1.48-beta.2, 2026-12-26) | **Compatible in the tested flow**: 39,101 IPS32 records applied with 0 conflicts, 288 merged hook sites, mod and Customizer load with 0 missing sites, Quick Menu opens on + in Dagsion, Perch menu lists Boons of Salvation, pre-mod save resumes; Boons list, Customize, cheats/rules and Retreat untested (see the Chore-less section) |
 
 Package hashes used: Character Loader 1.2.0 `5aea091fcb3587306fec962e3b726746`; Claude pack (1918728)
 `b5053ceec546d8b6a8a9ddf107268cb8`; Edelgard pack (1918729) `0a6ce2e6433816057ac6522ad04e8637`; Bust Slider
@@ -511,14 +593,19 @@ binary was executed outside the game. Sources were read directly where published
 the DLL's export and import tables, strings and `nxmod_init` prologue were read. Launcher-level verification used the
 real packages against `mods::prepare`/`finish` and the site/build-state functions in tests, not against a live game.
 On 2026-12-23 the real Firebird's Weave package was installed through the launcher and launched in the game on Windows;
-the engine, hook sites, config and mods were restored afterwards.
+the engine, hook sites, config and mods were restored afterwards. On 2026-12-26 the real Chore-less V1.5 package was
+installed through the launcher's Mods page, the launcher rebuilt the game with its IPS32 patch, and the game was played
+on Windows; the same save was then run in the build saved before the install, with Chore-less removed, for the baseline
+comparison. The acceptance install was restored afterwards (Chore-less build, both mods, the saved battle state, factory
+`controls.ini`).
 
 Limits, stated plainly:
 
 - **No in-game verification of any inventory mod.** Functionality, menus, saves, input interference, rendering and
   long-session stability are all unobserved for the 14-mod inventory. A mod marked Automated is installable and
-  API-compatible by test; it is not known to work in play. The 2026-12-23 Firebird's Weave run is the only in-game
-  result; its menu and features remain unverified.
+  API-compatible by test; it is not known to work in play. The 2026-12-23 Firebird's Weave run and the 2026-12-26
+  Chore-less run are the in-game results; both are outside the 14-mod inventory. Firebird's Weave's menu and features
+  remain unverified; the Chore-less result is limited to the checks listed in its section.
 - **No combination testing.** Conflicts above are author claims.
 - **Binary reading stops at exports, imports, strings and entry prologues.** That covers Bust Slider, Inventory 9,999,
   the wardrobe, Just Take Me There and Level-Up Reroll. What runs past those prologues (hook callbacks, patched code,

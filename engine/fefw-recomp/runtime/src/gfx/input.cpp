@@ -34,6 +34,12 @@ struct PadTable {
 };
 PadTable g_pads;
 
+struct MouseTable {
+    std::mutex mu;
+    std::vector<MouseInfo> mice;
+};
+MouseTable g_mice;
+
 }  // namespace
 
 // ---- queue ------------------------------------------------------------------------------------------------------------
@@ -111,6 +117,41 @@ MouseDelta mouse_delta_take() {
 MouseDelta mouse_delta_peek() {
     std::lock_guard<std::mutex> lk(g_delta.mu);
     return g_delta.sum;
+}
+
+// ---- mice ---------------------------------------------------------------------------------------------------------
+
+size_t mouse_count() {
+    std::lock_guard<std::mutex> lk(g_mice.mu);
+    return g_mice.mice.size();
+}
+
+size_t mouse_list(MouseInfo* out, size_t max) {
+    std::lock_guard<std::mutex> lk(g_mice.mu);
+    if (!out) return 0;
+    const size_t n = std::min(max, g_mice.mice.size());
+    for (size_t i = 0; i < n; ++i) out[i] = g_mice.mice[i];
+    return n;
+}
+
+bool mouse_set_info(const MouseInfo& info) {
+    std::lock_guard<std::mutex> lk(g_mice.mu);
+    for (MouseInfo& m : g_mice.mice) {
+        if (m.id == info.id) {
+            m = info;
+            return false;
+        }
+    }
+    g_mice.mice.push_back(info);
+    return true;
+}
+
+bool mouse_remove_info(uint32_t id) {
+    std::lock_guard<std::mutex> lk(g_mice.mu);
+    const auto it = std::remove_if(g_mice.mice.begin(), g_mice.mice.end(), [id](const MouseInfo& m) { return m.id == id; });
+    if (it == g_mice.mice.end()) return false;
+    g_mice.mice.erase(it, g_mice.mice.end());
+    return true;
 }
 
 // ---- gamepads -----------------------------------------------------------------------------------------------------

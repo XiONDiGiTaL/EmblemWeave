@@ -146,6 +146,18 @@ class KeyTest(unittest.TestCase):
         env.hot_rank = {0x1000: 3}
         self.assertNotEqual(self.witness(env), before)
 
+    def test_entry_witness_covers_plain_and_nonabi(self):
+        before = self.witness(tiny_env())
+        env = tiny_env()
+        env.plain = [(0x1004, 0x1008)]                   # a mod patched a word inside this function
+        self.assertNotEqual(self.witness(env), before)
+        env = tiny_env()
+        env.nonabi = frozenset({0x1000})                 # the entry is entered by a plain branch, not a call
+        self.assertNotEqual(self.witness(env), before)
+        env = tiny_env()
+        env.nonabi = frozenset({0x2000})                 # another entry does not change this one's witness
+        self.assertEqual(self.witness(env), before)
+
     def test_shard_key_follows_its_entries_and_copies(self):
         glob, entries = 'glob', [0x1000, 0x1010]
         witnesses = ['a' * 64, 'b' * 64]

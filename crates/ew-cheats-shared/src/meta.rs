@@ -13,12 +13,13 @@ pub struct Entry {
 
 pub const NAME: &str = "units-meta.txt";
 
-/// One line per person: the id in hex, the save's maximum HP, then the display name (which may hold spaces). Copies of a person
-/// collapse to one line with the highest maximum, so a duplicate record cannot change the name a player sees.
+/// One line per person: the id in hex, the maximum HP (0 when the game data does not state one), then the display name
+/// (which may hold spaces). Copies of a person collapse to one line with the highest maximum, so a duplicate record cannot
+/// change the name a player sees.
 pub fn encode(units: &[(u32, u16, String)]) -> String {
     let mut by_pid: HashMap<u32, (u16, String)> = HashMap::new();
     for (pid, max, name) in units {
-        if *pid == 0 || *max == 0 || name.trim().is_empty() {
+        if *pid == 0 || *max > 999 || name.trim().is_empty() {
             continue;
         }
         let e = by_pid
@@ -63,7 +64,7 @@ pub fn parse(text: &str) -> HashMap<u32, Entry> {
             continue;
         };
         let name = name.trim();
-        if pid == 0 || max_hp == 0 || max_hp > 999 || name.is_empty() {
+        if pid == 0 || max_hp > 999 || name.is_empty() {
             continue;
         }
         out.insert(

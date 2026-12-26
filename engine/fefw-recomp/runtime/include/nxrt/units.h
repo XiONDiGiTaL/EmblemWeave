@@ -40,15 +40,23 @@ constexpr uint64_t kNext = 0x1b0;        // unit object + this is the next membe
 constexpr size_t kGroupMax = 32;         // a deployment is far smaller; a longer walk means the header is not a unit list
 // The u32 at +0x568 is a per-unit marker, not a team: a selected lord read 2 while his allies read 1, and enemies read 4. It is not
 // used to pick the party; the list is.
+constexpr uint64_t kGainedHp = 0x1d4;    // 9 x i16 gained stats; the first is gained HP (signed: 0xFFFF is -1)
+constexpr uint64_t kTeamMarker = 0x568;   // u32: 1 player party, 4 enemy; 0 on green allied and other NPC lists
+constexpr uint64_t kBaseHp = 0x1c2;       // the identity record's base stat table: first u16 is base HP
+constexpr uint32_t kSideUnknown = 0, kSidePlayer = 1, kSideEnemy = 2, kSideAlly = 3, kSideNeutral = 4;
 constexpr size_t kMax = 128;             // records kept; a party and its copies are far fewer
-constexpr size_t kName = 40;             // display name, including the terminating zero
+constexpr size_t kName = 56;             // display name (side prefix included), including the terminating zero
 
 struct Row {
     uint64_t record = 0;   // the stat block (unit object + kRecord)
     uint64_t group = 0;    // the unit list header this object belongs to (object + kGroup)
     uint32_t hp = 0;
-    uint32_t max_hp = 0;   // the best known maximum: the save's max HP, raised to the highest HP seen
+    uint32_t max_hp = 0;   // the best known maximum: the save's max HP, the base+gained formula, raised to the highest HP seen
     uint32_t level = 0;
+    uint32_t side = 0;        // kSide* from the unit's list index and marker
+    uint32_t group_index = 0; // 0 player, 1-2 enemy, 3 green ally, 4 other NPC
+    uint32_t team_marker = 0; // the raw u32 at +0x568
+    uint32_t formula_max_hp = 0; // base HP (identity +0x1C2) plus signed gained HP; 0 when unknown
     // The two switches, as the shared state file holds them (see shared_pull).
     bool infinite_hp = false;
     bool quick_level = false;
@@ -61,6 +69,15 @@ struct Row {
     uint16_t copy_no = 0;    // this row's 1-based place among them
     char name[kName] = {};   // display name, or "Unknown Unit"
 };
+
+/// Side of a unit from its list index (0 player, 1-2 enemy, 3 green ally, 4 and up other NPC list) and its team marker
+/// (+0x568: 1 player party, 4 enemy, 0 or other on the green allied and other NPC lists). The marker is checked first, so a
+/// selected or temporary copy keeps its side; HP, level and sprite colour are never used. The launcher's classify_side applies
+/// the same rule and both sides share the kSide* numbers.
+uint32_t side_for_group(uint64_t group_index, uint32_t marker);
+
+/// Display label of a side ("Player", "Enemy", "Ally", "Neutral"); empty for kSideUnknown.
+const char* side_name(uint32_t side);
 
 // ---- the state the launcher's Cheats page shares --------------------------------------------------------------
 // The launcher and this page must agree on the switches, or a cheat switched on in one looks off in the other. Both read and

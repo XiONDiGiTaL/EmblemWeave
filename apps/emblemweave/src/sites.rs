@@ -217,6 +217,44 @@ pub fn collect_from(installed: &[crate::mods::Mod], build_id: &str) -> Result<Ve
     Ok(out)
 }
 
+/// Every instruction site a lift of main uses: the engine's `main.sites` (all kinds except `noinline`, which does not hook or
+/// patch an instruction) plus the sites the installed mods add for this build. ExeFS patches must not write any instruction
+/// one of these sites names: the lifted hook or site was made for the unpatched instruction. A missing base list is skipped
+/// (a test fixture or an incomplete checkout); a malformed mod `.sites` file is returned as the build's own error.
+pub fn conflict_sites(root: &Path, mods: &Path) -> Result<Vec<crate::patches::SiteRef>, String> {
+    let mut out = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(base_list(root)) {
+        for line in text.lines() {
+            let t: Vec<&str> = line
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect();
+            if t.len() < 2 || t[0].eq_ignore_ascii_case("@nsobid") || t[0] == "noinline" {
+                continue;
+            }
+            if let Ok(addr) = u64::from_str_radix(t[1].trim_start_matches("0x").trim_start_matches("0X"), 16) {
+                out.push(crate::patches::SiteRef {
+                    kind: t[0].to_string(),
+                    addr,
+                    from: "main.sites".into(),
+                });
+            }
+        }
+    }
+    let bid = main_build_id(root)
+        .ok_or("main's build ID cannot be read from game\\dump\\exefs\\main")?;
+    for s in collect_from(&crate::mods::list(mods), &bid)? {
+        out.push(crate::patches::SiteRef {
+            kind: s.kind,
+            addr: s.addr,
+            from: s.from,
+        });
+    }
+    Ok(out)
+}
+
 fn has_ext(p: &Path, ext: &str) -> bool {
     p.is_file()
         && p.extension()

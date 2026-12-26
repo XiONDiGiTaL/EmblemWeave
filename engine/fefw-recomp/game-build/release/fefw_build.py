@@ -57,6 +57,9 @@ FORMAT = 2          # bump when the build layout or the stamp changes: older bui
 LIFTER = ['nxrecomp', 'include/nxrecomp', 'games/fefw/CMakeLists.txt', 'games/fefw/config.py',
           'games/fefw/hot.txt', 'games/fefw/inline.txt']
 SITES = 'games/fefw/main.sites'
+# ranges of mod-patched bytes in main (hex `lo hi` per line, module offsets), passed by EmblemWeave when it applied exefs patches;
+# empty for an unpatched main. The functions holding them are lifted without the flags and tregs optimizations.
+PLAIN = ''
 # what the link takes from sdk/ besides the lifted objects and fefw_rt.lib (stamped on its own, as 'runtime')
 SDK_FILES = ['fefw_stub.cpp', 'fefw_rt_api.h', 'fefw_fma.c', 'fefw.rc', 'fefw.manifest', 'fefw.ico']
 
@@ -136,6 +139,13 @@ def sites_hash():
     return hashlib.sha256(b'main.sites\0' + open(SITES, 'rb').read()).hexdigest()
 
 
+def plain_hash():
+    """Content hash of the mod-patched ranges, or '' when no patches were applied to main."""
+    if not PLAIN or not os.path.isfile(PLAIN):
+        return ''
+    return hashlib.sha256(b'main.plain\0' + open(PLAIN, 'rb').read()).hexdigest()
+
+
 def tree_hash(root, rels):
     """One sha256 over the files under root/rel for each rel (a file or a folder, walked in sorted order): each file's path
     relative to root and its sha256. Python's bytecode caches are left out (the lifter's own runs write them); a missing
@@ -169,7 +179,7 @@ SHADER_TRANSLATOR_VERSION = 3
 def tool_stamp(variant):
     """The part of the build stamp this package decides: a release that changes any of it rebuilds fefw.exe. The processor
     variant is in it as well, so a fefw.exe built for another one is rebuilt (the lift is kept: see main)."""
-    return {'lifter': tree_hash(RECOMP, LIFTER), 'sites': sites_hash(), 'sdk': tree_hash(SDK, SDK_FILES),
+    return {'lifter': tree_hash(RECOMP, LIFTER), 'sites': sites_hash(), 'plain': plain_hash(), 'sdk': tree_hash(SDK, SDK_FILES),
             'runtime': sha256(os.path.join(SDK, 'fefw_rt.lib')), 'cxxflags': cxxflags(variant), 'cpu': variant,
             'modules': [list(m) for m in MODULES]}
 
@@ -377,6 +387,8 @@ def lift(runner, exefs, gen, jobs):
                 '--jobs', str(jobs), '--game', 'fefw', '--index', str(index)]
         if name == 'main':
             args += ['--sites', sites]
+            if PLAIN:
+                args += ['--plain', PLAIN]
         cmd = [sys.executable, '-I', os.path.abspath(__file__), '--lift-one', json.dumps(args)]
         rc, tail = runner.run(cmd, cwd=RECOMP)
         if rc != 0:
@@ -567,10 +579,11 @@ def emblemweave_stamp(exefs, variant):
 
 def emblemweave_check(a, variant):
     """Whether --out is the current player build of the prepared ExeFS in --exefs (same release tools, same files)."""
-    global SITES, ZIG
+    global SITES, PLAIN, ZIG
     out = os.path.abspath(a.out)
     if a.sites:
         SITES = os.path.abspath(a.sites)
+    PLAIN = os.path.abspath(a.plain) if a.plain else ''
     if a.zig:
         ZIG = os.path.abspath(a.zig)
     if not os.path.isfile(out):
@@ -602,13 +615,14 @@ def emblemweave_build(a):
     """EmblemWeave player build: lift the prepared ExeFS, compile it with the managed Zig and link it against the
     prebuilt runtime library. No Visual Studio, Windows SDK, CMake or Ninja is involved. Objects and lifted sources
     stay in --work, so a stopped build resumes and a later build compiles only what changed."""
-    global SITES, ZIG
+    global SITES, PLAIN, ZIG
     out = os.path.abspath(a.out)
     work = os.path.abspath(a.work)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     os.makedirs(work, exist_ok=True)
     if a.sites:
         SITES = os.path.abspath(a.sites)
+    PLAIN = os.path.abspath(a.plain) if a.plain else ''
     if a.zig:
         ZIG = os.path.abspath(a.zig)
     if not os.path.isfile(ZIG):
@@ -628,7 +642,7 @@ def emblemweave_build(a):
         stamp = emblemweave_stamp(exefs, variant)
         # The lifted sources depend only on the lifter, the hook sites and the prepared ExeFS; the objects also depend
         # on the runtime, the compiler flags and the modules. Keep the (slow) lift when only the latter changed.
-        lift_stamp = {'lifter': tree_hash(RECOMP, LIFTER), 'sites': sites_hash(),
+        lift_stamp = {'lifter': tree_hash(RECOMP, LIFTER), 'sites': sites_hash(), 'plain': plain_hash(),
                       'exefs': stamp['exefs'], 'modules': stamp['tools']['modules']}
         state_p = os.path.join(work, 'state.json')
         state = read_json(state_p)
@@ -687,6 +701,7 @@ def main():
     ap.add_argument('--cpu', default='auto', help='the build for the processor: v3, fma, compat or auto (CPU_VARIANTS)')
     ap.add_argument('--emblemweave', action='store_true', help='EmblemWeave layout: prepared ExeFS in --exefs, output in --out, build folder in --work')
     ap.add_argument('--sites')
+    ap.add_argument('--plain', help='ranges of mod-patched bytes in main (hex `lo hi` per line, module offsets)')
     ap.add_argument('--out')
     ap.add_argument('--work')
     ap.add_argument('--zig')

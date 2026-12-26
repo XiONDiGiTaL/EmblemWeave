@@ -12,6 +12,8 @@
 #     [JOB_POOL <pool>]            Ninja job pool of the lift step (declared by the caller in the JOB_POOLS global property)
 #     [PATCHES <file>]             instruction patch list
 #     [SITES <file>]               site list: patches, inline callouts, function hooks (nxrecomp/program.py load_sites)
+#     [PLAIN <file>]               ranges of mod-patched bytes (hex `lo hi` per line, module offsets): functions holding them are
+#                                  lifted without the flags and tregs optimizations (nxrecomp/program.py Env.plain)
 #     [OUTDIR <dir>])              where the generated sources go (default: <build>/gen/<target>)
 #
 # Lifts the module with `python -m nxrecomp lift` (a build step, re-run when the input or the lifter changes) and builds
@@ -61,7 +63,7 @@ file(GLOB NX_LIFTER_SOURCES CONFIGURE_DEPENDS
      "${NXRECOMP_ROOT}/include/nxrecomp/*.h")
 
 function(nxrecomp_add_module target)
-  cmake_parse_arguments(A "" "INPUT;NAME;BASE;INDEX;GAME;KIND;SHARDS;JOBS;JOB_POOL;OUTDIR;PATCHES;SITES" "" ${ARGN})
+  cmake_parse_arguments(A "" "INPUT;NAME;BASE;INDEX;GAME;KIND;SHARDS;JOBS;JOB_POOL;OUTDIR;PATCHES;SITES;PLAIN" "" ${ARGN})
   if(NOT A_NAME)
     set(A_NAME main)
   endif()
@@ -95,6 +97,9 @@ function(nxrecomp_add_module target)
   if(A_SITES)
     list(APPEND extra --sites ${A_SITES})
   endif()
+  if(A_PLAIN)
+    list(APPEND extra --plain ${A_PLAIN})
+  endif()
   set(pool "")
   if(A_JOB_POOL)
     set(pool JOB_POOL ${A_JOB_POOL})
@@ -119,7 +124,7 @@ function(nxrecomp_add_module target)
     COMMAND "${NX_PYTHON}" -m nxrecomp lift "${A_INPUT}" "${A_OUTDIR}" --name ${A_NAME} --base ${A_BASE}
             --shards ${A_SHARDS} --jobs ${A_JOBS} ${extra}
     WORKING_DIRECTORY "${NXRECOMP_ROOT}"
-    DEPENDS "${A_INPUT}" ${A_SITES} ${NX_LIFTER_SOURCES} ${game_deps}
+    DEPENDS "${A_INPUT}" ${A_SITES} ${A_PLAIN} ${NX_LIFTER_SOURCES} ${game_deps}
     COMMENT "nxrecomp: lifting ${A_NAME} (${A_INPUT})"
     ${pool}
     VERBATIM)

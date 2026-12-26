@@ -10,8 +10,8 @@ What is in it (anything here changing must reconfigure):
   * the CMake version and the generator,
   * every CMakeLists.txt and *.cmake of the game folder, of recomp/cmake and of the repository root,
   * the compiler, linker, librarian and resource compiler (path, size, mtime) and sccache when present,
-  * the environment the game folder reads: NX_ROOT, FEFW_SITES (with its content), NX_LIFT_JOBS, FEFW_CPU_VARIANT,
-    NX_OPT, NX_EXTRA_FLAGS, NX_PYTHON, NX_LLVM, NX_NO_SCCACHE, NX_TOOLS,
+  * the environment the game folder reads: NX_ROOT, FEFW_SITES and FEFW_PLAIN (with their content), NX_LIFT_JOBS,
+    FEFW_CPU_VARIANT, NX_OPT, NX_EXTRA_FLAGS, NX_PYTHON, NX_LLVM, NX_NO_SCCACHE, NX_TOOLS,
   * every directory nxrecomp_add_module globs with CONFIGURE_DEPENDS (the lifter sources and the game's own .py), so a
     file added to or removed from one reconfigure -- CMAKE_SUPPRESS_REGENERATION means Ninja will not do it for us.
 
@@ -25,7 +25,7 @@ import sys
 
 GLOBS = ['recomp/nxrecomp/*.py', 'recomp/nxrecomp/lift/*.py', 'recomp/nxrecomp/lift/tier2/*.py',
          'recomp/include/nxrecomp/*.h', 'recomp/games/{game}/*.py']
-ENV = ['NX_ROOT', 'FEFW_SITES', 'NX_LIFT_JOBS', 'FEFW_CPU_VARIANT', 'NX_OPT', 'NX_EXTRA_FLAGS', 'NX_PYTHON',
+ENV = ['NX_ROOT', 'FEFW_SITES', 'FEFW_PLAIN', 'NX_LIFT_JOBS', 'FEFW_CPU_VARIANT', 'NX_OPT', 'NX_EXTRA_FLAGS', 'NX_PYTHON',
        'NX_LLVM', 'NX_TOOLCHAIN', 'NX_NO_SCCACHE', 'NX_TOOLS', 'NX_USE_LAUNCHER']
 
 
@@ -67,9 +67,10 @@ def main(argv):
             tools.append(sccache)
         h.update(digest([t for t in tools if os.path.exists(t)]).digest())
         h.update(b'%s\0' % b';'.join(('%s=%s' % (k, os.environ.get(k, ''))).encode('utf-8') for k in ENV))
-        sites = os.environ.get('FEFW_SITES', '')
-        if sites and os.path.exists(sites):
-            h.update(digest([sites]).digest())
+        for key in ('FEFW_SITES', 'FEFW_PLAIN'):
+            path = os.environ.get(key, '')
+            if path and os.path.exists(path):
+                h.update(digest([path]).digest())
         globbed = []
         for pattern in GLOBS:
             pattern = pattern.format(game=game)

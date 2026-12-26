@@ -947,6 +947,236 @@ pub struct Applied {
     pub original_sha256: String,
     pub patched_sha256: String,
     pub count: usize,
+    /// Merged, word-aligned patched ranges in main's memory address space (offsets from the module base), for the lifter's
+    /// `--plain`: functions that hold any of these bytes are lifted without the flags / tregs optimizations.
+    pub plain_ranges: Vec<(u64, u64)>,
+}
+
+/// An instruction site defined by `main.sites` or an installed mod's `.sites` list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteRef {
+    pub kind: String,
+    pub addr: u64,
+    pub from: String,
+}
+
+const MAIN_BASE: u64 = 0x71_0000_0000;
+const NEXT_MODULE: u64 = 0x75_0000_0000;
+
+/// One file-backed NSO segment: where it starts in the file, where it is mapped in memory, and its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Segment {
+    name: &'static str,
+    file: u64,
+    mem: u64,
+    size: u64,
+}
+
+/// The text, rodata and data segments of an uncompressed NSO header, checked against the file's length. A patch offset is a
+/// file offset in the uncompressed image (the 0x100-byte header included); this maps it to the memory offset the lifter and
+/// the runtime use. Padding between segments, page padding and `.bss` are not file-backed bytes and are refused.
+fn nso_segments(header: &[u8], file_len: u64) -> Result<Vec<Segment>, String> {
+    if header.len() < NSO_HEADER || &header[..4] != b"NSO0" {
+        return Err("not an NSO0 image, so ExeFS patch offsets cannot be mapped".into());
+    }
+    let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().expect("four bytes")) as u64;
+    let mut segs = Vec::new();
+    for (i, name) in ["text", "rodata", "data"].into_iter().enumerate() {
+        let at = 0x10 + 0x10 * i;
+        let (file, mem, size) = (u32_at(at), u32_at(at + 4), u32_at(at + 8));
+        if size == 0 {
+            continue;
+        }
+        if file < NSO_HEADER as u64 {
+            return Err(format!(
+                "main's NSO header is invalid: its {name} segment starts at file offset 0x{file:X}, inside the 0x100-byte header"
+            ));
+        }
+        let file_end = file
+            .checked_add(size)
+            .ok_or_else(|| format!("main's NSO header is invalid: the {name} segment range overflows"))?;
+        if file_end > file_len {
+            return Err(format!(
+                "main's NSO header is invalid: its {name} segment (0x{file:X}-0x{file_end:X}) runs past the end of the file ({file_len} bytes)"
+            ));
+        }
+        if mem.checked_add(size).is_none() {
+            return Err(format!("main's NSO header is invalid: the {name} segment's memory range overflows"));
+        }
+        segs.push(Segment { name, file, mem, size });
+    }
+    if segs.is_empty() {
+        return Err("main's NSO header lists no file-backed text, rodata or data segment, so ExeFS patch offsets cannot be mapped safely".into());
+    }
+    let mut by_file = segs.clone();
+    by_file.sort_by_key(|s| s.file);
+    for pair in by_file.windows(2) {
+        if pair[0].file + pair[0].size > pair[1].file {
+            return Err(format!(
+                "main's NSO header is invalid: its {} segment (0x{:X}-0x{:X}) overlaps its {} segment (0x{:X}-0x{:X}) in the file",
+                pair[0].name,
+                pair[0].file,
+                pair[0].file + pair[0].size,
+                pair[1].name,
+                pair[1].file,
+                pair[1].file + pair[1].size
+            ));
+        }
+    }
+    Ok(segs)
+}
+
+/// Map one patch record (a file range including the NSO header) to its memory range in its own segment, with a precise
+/// reason when it is not wholly inside one file-backed segment.
+fn record_memory_range<'a>(
+    segs: &'a [Segment],
+    r: &Record,
+) -> Result<(&'a Segment, u64, u64), String> {
+    let off = r.offset as u64;
+    let end = off
+        .checked_add(r.bytes.len() as u64)
+        .ok_or("the record range overflows")?;
+    for seg in segs {
+        let seg_end = seg.file + seg.size;
+        if off >= seg.file && end <= seg_end {
+            let mem_lo = seg.mem + (off - seg.file);
+            let mem_hi = mem_lo
+                .checked_add(r.bytes.len() as u64)
+                .ok_or("the record's memory range overflows")?;
+            return Ok((seg, mem_lo, mem_hi));
+        }
+    }
+    for seg in segs {
+        let seg_end = seg.file + seg.size;
+        if off < seg_end && end > seg.file {
+            if off >= seg.file && end > seg_end {
+                return Err(format!(
+                    "straddles the end of main's {} segment (file 0x{:X}-0x{:X})",
+                    seg.name, seg.file, seg_end
+                ));
+            }
+            if off < seg.file && end > seg.file {
+                return Err(format!(
+                    "straddles the start of main's {} segment (file 0x{:X})",
+                    seg.name, seg.file
+                ));
+            }
+        }
+    }
+    Err("is outside main's file-backed text, rodata and data segments; padding between segments, page padding and .bss cannot be written (code caves that grow a segment are not supported by this build)".into())
+}
+
+/// The file range of the 4-byte instruction word at memory offset `word` (already aligned down), when it is file-backed.
+fn memory_word_file(segs: &[Segment], word: u64) -> Option<(u64, u64)> {
+    for seg in segs {
+        if word >= seg.mem && word + 4 <= seg.mem + seg.size {
+            let flo = seg.file + (word - seg.mem);
+            return Some((flo, flo + 4));
+        }
+    }
+    None
+}
+
+/// Check the active plan against main's NSO segment table and the instruction sites the lift will use (`main.sites` plus
+/// the installed mods' `.sites`). Returns every problem with the patch file and record address, or `Ok(())`. This is
+/// checked before anything is written, so a patch that would be refused cannot leave a partially patched `main`.
+pub fn check_plan(ins: &Inspection, main: &Path, sites: &[SiteRef]) -> Result<(), String> {
+    if !ins.can_build() {
+        return Err(ins.refusal());
+    }
+    let active: Vec<&Patch> = ins
+        .patches
+        .iter()
+        .filter(|p| p.error.is_none() && !p.records.is_empty())
+        .collect();
+    if active.is_empty() {
+        return Ok(());
+    }
+    use std::io::Read;
+    let mut file = std::fs::File::open(main).map_err(|e| format!("reading {}: {e}", main.display()))?;
+    let file_len = file
+        .metadata()
+        .map_err(|e| format!("reading {}: {e}", main.display()))?
+        .len();
+    let mut header = vec![0u8; NSO_HEADER];
+    file.read_exact(&mut header)
+        .map_err(|e| format!("reading {}: {e}", main.display()))?;
+    let segs = nso_segments(&header, file_len)?;
+    let mut problems: Vec<String> = Vec::new();
+    for p in active {
+        for r in &p.records {
+            let end = r.offset.saturating_add(r.bytes.len());
+            match record_memory_range(&segs, r) {
+                Err(why) => problems.push(format!(
+                    "{}: record 0x{:X}-0x{:X} {why}",
+                    p.label(),
+                    r.offset,
+                    end
+                )),
+                Ok((seg, mem_lo, mem_hi)) => {
+                    if r.bytes.is_empty() {
+                        continue;
+                    }
+                    for s in sites {
+                        if !(MAIN_BASE..NEXT_MODULE).contains(&s.addr) {
+                            continue;
+                        }
+                        let word = (s.addr - MAIN_BASE) & !3;
+                        let Some((flo, fhi)) = memory_word_file(&segs, word) else {
+                            continue;
+                        };
+                        if (r.offset as u64) < fhi && (end as u64) > flo {
+                            let msg = format!(
+                                "{}: record 0x{:X}-0x{:X} (main 0x{:X}-0x{:X}, {} section) writes the instruction at 0x{:X}, which is a {} site from {}; the site and its hook were made for the unpatched instruction, so the patch and this site cannot be combined. Remove one of them or move the site.",
+                                p.label(),
+                                r.offset,
+                                end,
+                                MAIN_BASE + mem_lo,
+                                MAIN_BASE + mem_hi,
+                                seg.name,
+                                MAIN_BASE + word,
+                                s.kind,
+                                s.from
+                            );
+                            if !problems.contains(&msg) {
+                                problems.push(msg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+/// Write the ranges of bytes the active mods patched in main, as merged word-aligned `lo hi` memory offsets in hex (the
+/// lifter's `--plain` file). Removes a stale file when there are no ranges. Returns the path when written.
+pub fn write_plain_ranges(path: &Path, ranges: &[(u64, u64)]) -> Result<Option<PathBuf>, String> {
+    if ranges.is_empty() {
+        if path.exists() {
+            std::fs::remove_file(path).map_err(|e| format!("removing {}: {e}", path.display()))?;
+        }
+        return Ok(None);
+    }
+    let mut out = String::from(
+        "# bytes the installed mods patched in main (memory offsets): functions holding them are lifted without flags / tregs\n",
+    );
+    for (lo, hi) in ranges {
+        out.push_str(&format!("{lo:x} {hi:x}\n"));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+    }
+    if std::fs::read_to_string(path).ok().as_deref() == Some(out.as_str()) {
+        return Ok(Some(path.to_path_buf()));
+    }
+    std::fs::write(path, out).map_err(|e| format!("writing {}: {e}", path.display()))?;
+    Ok(Some(path.to_path_buf()))
 }
 
 fn audit_for(ins: &Inspection, original: &str, patched: &str) -> Audit {
@@ -1158,15 +1388,25 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
             main.display()
         ));
     }
+    let segs = nso_segments(&original, original.len() as u64)?;
     let original_sha = hash(&original);
     let mut bytes = original.clone();
     let mut count = 0;
+    let mut patched_memory: Vec<(u64, u64)> = Vec::new();
     for p in ins.patches.iter().filter(|p| p.error.is_none()) {
         for r in &p.records {
             let end = r
                 .offset
                 .checked_add(r.bytes.len())
                 .ok_or_else(|| format!("{}: the range overflows", p.label()))?;
+            let (_, mem_lo, mem_hi) = record_memory_range(&segs, r).map_err(|why| {
+                format!(
+                    "{}: record 0x{:X}-0x{:X} {why}; nothing was written",
+                    p.label(),
+                    r.offset,
+                    end
+                )
+            })?;
             if end > bytes.len() {
                 return Err(format!(
                     "{}: 0x{:X}-0x{:X} is past the end of {}",
@@ -1177,8 +1417,22 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
                 ));
             }
             bytes[r.offset..end].copy_from_slice(&r.bytes);
+            patched_memory.push((mem_lo, mem_hi));
             count += 1;
         }
+    }
+    patched_memory.sort_unstable();
+    let mut plain_ranges: Vec<(u64, u64)> = Vec::new();
+    for (lo, hi) in patched_memory {
+        let lo = lo & !3;
+        let hi = (hi.saturating_add(3)) & !3;
+        if let Some(last) = plain_ranges.last_mut() {
+            if lo <= last.1 {
+                last.1 = last.1.max(hi);
+                continue;
+            }
+        }
+        plain_ranges.push((lo, hi));
     }
     if let Some(why) = corrupted_relocated_pointer(ins, &original, &bytes) {
         return Err(why);
@@ -1203,6 +1457,7 @@ pub fn apply(ins: &Inspection, main: &Path) -> Result<Applied, String> {
         original_sha256: original_sha,
         patched_sha256: patched_sha,
         count,
+        plain_ranges,
     })
 }
 
@@ -1505,6 +1760,8 @@ mod tests {
         let main = d.join("main");
         let mut bytes = vec![0u8; 0x2000];
         bytes[..4].copy_from_slice(b"NSO0");
+        bytes[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes()); // text: file offset
+        bytes[0x18..0x1C].copy_from_slice(&0x1F00u32.to_le_bytes()); // text: size
         std::fs::write(&main, &bytes).unwrap();
         assert_eq!(apply(&i, &main).unwrap().count, 1);
         bytes[0x1000..0x1002].copy_from_slice(&[0xCC, 0xDD]);
@@ -1605,6 +1862,61 @@ mod tests {
     }
 
     #[test]
+    fn multiple_patches_in_a_mod_and_multiple_mods_apply_in_deterministic_order() {
+        let d = temp("multi-order");
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let mods = d.join("mods");
+        // Created out of order: filesystem enumeration must not decide the order.
+        let beta = mods.join("Beta/exefs");
+        std::fs::create_dir_all(&beta).unwrap();
+        std::fs::write(
+            beta.join("z.pchtxt"),
+            format!("@nsobid-{id}\n140 DE AD\n"),
+        )
+        .unwrap();
+        let alpha = mods.join("Alpha/exefs");
+        std::fs::create_dir_all(alpha.join("b")).unwrap();
+        std::fs::write(
+            alpha.join("a.pchtxt"),
+            format!("@nsobid-{id}\n120 11 22\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            alpha.join("b").join(format!("{id}.ips")),
+            ips(0x130, &[33, 44], false),
+        )
+        .unwrap();
+        let i = inspect(&mods, Some(id.into()), Some(0x2000));
+        assert!(i.can_build(), "{}", i.refusal());
+        let order: Vec<(&str, &str)> = i
+            .patches
+            .iter()
+            .map(|p| (p.mod_name.as_str(), p.file.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("Alpha", "a.pchtxt"),
+                ("Alpha", "b/0123456789ABCDEF0123456789ABCDEF01234567.ips"),
+                ("Beta", "z.pchtxt"),
+            ]
+        );
+        assert_eq!(i.fingerprint(), inspect(&mods, Some(id.into()), Some(0x2000)).fingerprint());
+        let main = d.join("main");
+        let mut bytes = vec![0u8; 0x2000];
+        bytes[..4].copy_from_slice(b"NSO0");
+        bytes[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes()); // text: file offset
+        bytes[0x18..0x1C].copy_from_slice(&0x1F00u32.to_le_bytes()); // text: size
+        std::fs::write(&main, &bytes).unwrap();
+        assert_eq!(apply(&i, &main).unwrap().count, 3);
+        let after = std::fs::read(&main).unwrap();
+        assert_eq!(&after[0x120..0x122], &[0x11, 0x22]);
+        assert_eq!(&after[0x130..0x132], &[33, 44]);
+        assert_eq!(&after[0x140..0x142], &[0xDE, 0xAD]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn a_patch_only_mod_is_installed_and_applied_to_the_copy() {
         let d = temp("end-to-end");
         let id = "0123456789ABCDEF0123456789ABCDEF01234567";
@@ -1633,6 +1945,8 @@ mod tests {
         let dump = d.join("dump");
         let mut bytes = vec![0u8; 0x400];
         bytes[..4].copy_from_slice(b"NSO0");
+        bytes[0x10..0x14].copy_from_slice(&0x100u32.to_le_bytes()); // text: file offset
+        bytes[0x18..0x1C].copy_from_slice(&0x300u32.to_le_bytes()); // text: size
         bytes[0x40..0x54].copy_from_slice(&(0..20).map(|i| i as u8).collect::<Vec<_>>());
         std::fs::write(&dump, &bytes).unwrap();
         std::fs::copy(&dump, &main).unwrap();
@@ -1659,6 +1973,7 @@ mod tests {
         assert!(ins.can_build(), "{:?}", ins.errors());
         let applied = apply(&ins, &main).unwrap();
         assert_eq!(applied.count, 1);
+        assert_eq!(applied.plain_ranges, vec![(0x20, 0x24)]); // file 0x120 - text file 0x100 = memory 0x20
         assert_ne!(applied.original_sha256, applied.patched_sha256);
         let after = std::fs::read(&main).unwrap();
         assert_eq!(&after[0x120..0x122], &[0xAA, 0xBB]);
@@ -1912,5 +2227,115 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("only main"));
+    }
+
+    /// An NSO header with separated text, rodata and data segments (file offsets, memory offsets, sizes):
+    /// text 0x100..0x200 -> memory 0..0x100, rodata 0x220..0x260 -> memory 0x1000..0x1040,
+    /// data 0x260..0x280 -> memory 0x2000..0x2020. The 0x200..0x220 gap is padding no patch may write.
+    fn segmented_main() -> Vec<u8> {
+        let mut b = vec![0u8; 0x280];
+        b[..4].copy_from_slice(b"NSO0");
+        b[0x40..0x54].copy_from_slice(&(0..20).map(|i| i as u8).collect::<Vec<_>>());
+        let mut seg = |i: usize, file: u32, mem: u32, size: u32| {
+            let at = 0x10 + 0x10 * i;
+            b[at..at + 4].copy_from_slice(&file.to_le_bytes());
+            b[at + 4..at + 8].copy_from_slice(&mem.to_le_bytes());
+            b[at + 8..at + 12].copy_from_slice(&size.to_le_bytes());
+        };
+        seg(0, 0x100, 0, 0x100);
+        seg(1, 0x220, 0x1000, 0x40);
+        seg(2, 0x260, 0x2000, 0x20);
+        b
+    }
+
+    fn one_patch(id: &str, pchtxt: &str) -> (PathBuf, Inspection) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let d = temp(&format!("plan-{}", NEXT.fetch_add(1, Ordering::SeqCst)));
+        let ex = d.join("mods/Patch/exefs");
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(ex.join("changes.pchtxt"), pchtxt).unwrap();
+        let ins = inspect(&d.join("mods"), Some(id.into()), Some(0x280));
+        (d, ins)
+    }
+
+    #[test]
+    fn segment_boundaries_padding_and_bss_are_refused() {
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let main = temp("segments").join("main");
+        let bytes = segmented_main();
+        std::fs::write(&main, &bytes).unwrap();
+        let head = format!("@nsobid-{id}\n@flag offset_shift 0x100\n");
+        for (line, want) in [
+            ("fe AABBCCDD", "straddles the end of main's text segment"),
+            ("110 AABB", "outside main's file-backed"),
+            ("15e AABBCCDD", "straddles the end of main's rodata segment"),
+        ] {
+            let (_d, ins) = one_patch(id, &format!("{head}{line}\n"));
+            assert!(ins.can_build(), "{line}: {:?}", ins.errors());
+            let why = check_plan(&ins, &main, &[]).unwrap_err();
+            assert!(why.contains(want), "{line}: {why}");
+            assert!(why.contains("Patch / changes.pchtxt"), "{line}: {why}");
+            assert!(why.contains("record 0x"), "{line}: {why}");
+        }
+        // A record wholly inside rodata or data is mapped through its own segment and accepted.
+        let (_d, ins) = one_patch(id, &format!("{head}122 5A\n160 11223344\n"));
+        assert!(ins.can_build(), "{:?}", ins.errors());
+        assert!(check_plan(&ins, &main, &[]).is_ok());
+        let applied = apply(&ins, &main).unwrap();
+        assert_eq!(applied.plain_ranges, vec![(0x1000, 0x1004), (0x2000, 0x2004)]);
+        let after = std::fs::read(&main).unwrap();
+        assert_eq!(after[0x222], 0x5A);
+        assert_eq!(&after[0x260..0x264], &[0x11, 0x22, 0x33, 0x44]);
+    }
+
+    #[test]
+    fn plain_ranges_merge_words_and_the_file_is_removed_when_empty() {
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let main = temp("plain").join("main");
+        std::fs::write(&main, segmented_main()).unwrap();
+        let head = format!("@nsobid-{id}\n@flag offset_shift 0x100\n");
+        let (_d, ins) = one_patch(id, &format!("{head}10 0102\n12 0304\n14 05060708\n18 09\n"));
+        let applied = apply(&ins, &main).unwrap();
+        assert_eq!(applied.plain_ranges, vec![(0x10, 0x1C)]);
+        let path = main.with_file_name("main.plain");
+        assert_eq!(write_plain_ranges(&path, &applied.plain_ranges).unwrap().as_deref(), Some(path.as_path()));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("10 1c\n"), "{text}");
+        assert!(write_plain_ranges(&path, &[]).unwrap().is_none());
+        assert!(!path.exists(), "no ranges must remove the stale file so the lifter stops using --plain");
+    }
+
+    #[test]
+    fn a_patch_that_writes_a_hook_instruction_is_refused_with_its_files_and_addresses() {
+        let id = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let main = temp("sites").join("main");
+        std::fs::write(&main, segmented_main()).unwrap();
+        let head = format!("@nsobid-{id}\n@flag offset_shift 0x100\n");
+        let (_d, ins) = one_patch(id, &format!("{head}12 FF\n"));
+        let hit = SiteRef {
+            kind: "inline".into(),
+            addr: MAIN_BASE + 0x10,
+            from: "Customizer/exefs/Customizer.sites:2".into(),
+        };
+        // Writing any byte of the instruction word at memory 0x10 (file 0x110..0x114) collides with the site.
+        let why = check_plan(&ins, &main, &[hit.clone()]).unwrap_err();
+        assert!(why.contains("Patch / changes.pchtxt"), "{why}");
+        assert!(why.contains("record 0x112-0x113"), "{why}");
+        assert!(why.contains("0x7100000010"), "{why}");
+        assert!(why.contains("inline site from Customizer/exefs/Customizer.sites:2"), "{why}");
+        // Another instruction beside it does not collide.
+        let away = SiteRef {
+            kind: "inline".into(),
+            addr: MAIN_BASE + 0x14,
+            from: "main.sites".into(),
+        };
+        assert!(check_plan(&ins, &main, &[away]).is_ok());
+        // A base main.sites patch/hook at that instruction is a collision too, named as such.
+        let mut base = hit;
+        base.kind = "patch".into();
+        base.from = "main.sites".into();
+        let why = check_plan(&ins, &main, &[base]).unwrap_err();
+        assert!(why.contains("patch site from main.sites"), "{why}");
     }
 }

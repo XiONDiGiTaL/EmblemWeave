@@ -35,6 +35,7 @@
 #include <string>
 #include <vector>
 
+#include "nxrt/input.h"
 #include "nxrt/log.h"
 #include "nxrt/mod_info.h"
 #include "nxrt/platform.h"
@@ -161,6 +162,8 @@ constexpr IniKey kIni[] = {
     {"gfx", "log_fps", "1", Norm::Bool, true, "frame rate log"},
     {"play", "log_status", "0", Norm::Bool, true, "play status log"},
     {"input", "jc2_mouse", "auto", Norm::Text, false, "mouse controls"},
+    {"fefw", "mouse_style", "pc", Norm::Text, true, "mouse style"},
+    {"fefw", "menu_pointer_commands", "0", Norm::Bool, true, "battle commands"},
     {"diag", "hitch_summary_s", "10", Norm::Number, true, "frame summary log"},
     {"perf", "enabled", "1", Norm::Bool, false, "adaptive controller"},
     {"perf", "mode", "automatic", Norm::Text, false, "controller mode"},
@@ -1781,7 +1784,8 @@ void mouse_section(UiHost& host, Menu& m) {
     section("Mouse");
     ImGui::TextWrapped("The mouse works as the game's Joy-Con 2 mouse: move it and the game switches to its mouse controls (camera in "
                        "bases and dungeons, map cursor in battle, selection in menus); press a key or use the controller and it switches back. "
-                       "The game's own speeds are the (Mouse) rows of its System > Settings; System > Mouse Controls lists every button.");
+                       "The game's own speeds are the (Mouse) rows of its System > Settings; System > Mouse Controls lists every button. "
+                       "With the PC mouse style the system pointer stays visible and the map, menus and camera follow it.");
     play::MouseSettings& ms = m.edit.mouse;
     if (begin_rows("mouse")) {
         constexpr const char* kNames[] = {"Automatic (the last device used)", "Always the mouse", "Off"};
@@ -1793,19 +1797,44 @@ void mouse_section(UiHost& host, Menu& m) {
         const std::string v = lower(ini_now(k));
         const hid::Jc2MouseMode want = v == "off" ? hid::Jc2MouseMode::Off : v == "on" ? hid::Jc2MouseMode::On : hid::Jc2MouseMode::Auto;
         if (want != hid::jc2_mouse_mode()) hid::jc2_mouse_set_mode(want);
+        const bool mouse_off = want == hid::Jc2MouseMode::Off;
+        ImGui::BeginDisabled(mouse_off);
         row(m, "Mouse speed", When::Live, "How far the game's cursor and camera move per mouse count, before the game's own speed settings.");
         if (slider(m, "##jc2s", &ms.jc2_speed, 0.25, 4.0, 0.05, "%.2fx", nullptr, ImGuiSliderFlags_Logarithmic)) apply(host, m);
-        row(m, "Wake distance", When::Live, "How far the mouse must move (counts, within a quarter second) to switch to mouse controls.");
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(want != hid::Jc2MouseMode::Auto);
+        row(m, "Wake distance", When::Live, "How far the mouse must move (counts, within a quarter second) to switch to mouse controls (Automatic mode only).");
         if (slider(m, "##jc2w", &ms.jc2_wake, 0.0, 100.0, 1.0, "%.0f")) apply(host, m);
-        row(m, "Capture the mouse", When::Live, "While the game is in its mouse controls the Windows pointer is hidden and held in the "
-            "window (the game draws its own cursor). A key, the controller, Alt+Tab or F1 frees it.");
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(mouse_off);
+        row(m, "Capture the mouse", When::Live, "While the game is in its mouse controls the system pointer is hidden and held in the "
+            "window (the game draws its own cursor). A key, the controller, Alt+Tab or F1 frees it. In the PC mouse style it stays visible.");
         if (check(m, "##jc2c", &ms.jc2_capture)) apply(host, m);
+        // [fefw] mouse_style: point and click with the Windows pointer, or the game's own mouse controls (fefw_game.h pc_mouse_style)
+        constexpr const char* kStyleNames[] = {"PC mouse (point and click)", "The game's Joy-Con 2 mouse"};
+        constexpr const char* kStyleVals[] = {"pc", "game"};
+        ini_combo_row(m, *ini_key("fefw", "mouse_style"), "Mouse style",
+                      "PC mouse: the system pointer stays visible; the map cursor goes to the space under it, menus select what it points at, "
+                      "the wheel steps through lists and the camera in bases and dungeons turns with the mouse itself. The game's Joy-Con 2 "
+                      "mouse: the game's own mouse controls, where moving the mouse works like a stick.",
+                      kStyleNames, kStyleVals, 2);
+        constexpr const char* kCommandNames[] = {"Wheel only", "Point and click"};
+        constexpr const char* kCommandVals[] = {"0", "1"};
+        ImGui::BeginDisabled(lower(ini_now(*ini_key("fefw", "mouse_style"))) == "game");
+        ini_combo_row(m, *ini_key("fefw", "menu_pointer_commands"), "Battle commands",
+                      "The unit command menu in battle (Attack, Items, Wait...) sits beside the map cursor, where the pointer passes on its way. "
+                      "Wheel only: the wheel moves its selection and a click picks it. Point and click: it follows the pointer like other menus.",
+                      kCommandNames, kCommandVals, 2);
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
         const MouseInfo mi = mouse_info();
         const hid::Jc2Stats js = hid::jc2_mouse_stats();
+        const size_t mice = input::mouse_count();
         row(m, "Now", When::Info, nullptr);
         ImGui::AlignTextToFramePadding();
-        if (!mi.valid) ImGui::TextDisabled("the game has not set up its mouse yet");
-        else ImGui::Text("%s (mouse used %llu times)", mi.mode ? "mouse controls" : "buttons", static_cast<unsigned long long>(js.engages));
+        if (!mi.valid) ImGui::TextDisabled("the game has not set up its mouse yet (%zu mouse%s detected)", mice, mice == 1 ? "" : "s");
+        else ImGui::Text("%s (mouse used %llu times; %zu mouse%s detected)", mi.mode ? "mouse controls" : "buttons",
+                         static_cast<unsigned long long>(js.engages), mice, mice == 1 ? "" : "s");
         end_rows();
     }
 }

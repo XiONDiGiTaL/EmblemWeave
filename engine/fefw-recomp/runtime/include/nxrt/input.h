@@ -13,9 +13,10 @@ enum class EventType : uint8_t {
     Quit,
     KeyDown, KeyUp,               // key: SDL scancode and keycode; flags bit0 = auto-repeat
     Text,                         // text: UTF-8, NUL terminated
-    MouseMotion,                  // motion: dx, dy = raw relative counts since the last event (valid in relative mode), x, y = pointer position in window pixels; flags bit0 = relative mode was on
-    MouseButtonDown, MouseButtonUp,   // button: 1 left, 2 middle, 3 right, 4 x1, 5 x2
-    MouseWheel,                   // wheel: dx, dy in notches (positive y = away from the user)
+    MouseMotion,                  // motion: which = SDL mouse id, dx, dy = raw relative counts since the last event (valid in relative mode), x, y = pointer position in window pixels; flags bit0 = relative mode was on
+    MouseButtonDown, MouseButtonUp,   // button: which = SDL mouse id, button 1 left, 2 middle, 3 right, 4 x1, 5 x2
+    MouseWheel,                   // wheel: which = SDL mouse id, dx, dy in notches (positive y = away from the user)
+    MouseAdded, MouseRemoved,     // mouse: id (SDL mouse instance id)
     GamepadAdded, GamepadRemoved, // gamepad: id (SDL instance id)
     GamepadButtonDown, GamepadButtonUp,   // gpbutton: id, button (SDL_GamepadButton)
     GamepadAxis,                  // gpaxis: id, axis (SDL_GamepadAxis), value -32768..32767
@@ -34,10 +35,11 @@ struct Event {
     uint64_t timestamp_ns = 0;    // SDL_GetTicksNS() of the event (nanoseconds since SDL init); 0 for synthetic events
     union {
         struct { int32_t scancode; int32_t keycode; } key;
-        struct { float dx, dy, x, y; } motion;
-        struct { uint8_t button; uint8_t clicks; float x, y; } button;
-        struct { float dx, dy; } wheel;
+        struct { float dx, dy, x, y; uint32_t which; } motion;
+        struct { uint8_t button; uint8_t clicks; float x, y; uint32_t which; } button;
+        struct { float dx, dy; uint32_t which; } wheel;
         struct { char utf8[16]; } text;
+        struct { uint32_t id; } mouse;
         struct { uint32_t id; } gamepad;
         struct { uint32_t id; uint8_t button; } gpbutton;
         struct { uint32_t id; uint8_t axis; int16_t value; } gpaxis;
@@ -63,6 +65,18 @@ struct MouseDelta { double dx = 0, dy = 0; uint64_t events = 0; };
 void mouse_delta_add(double dx, double dy);      // called by the platform for every relative motion event
 MouseDelta mouse_delta_take();                   // returns the sum since the last take and resets it
 MouseDelta mouse_delta_peek();
+
+// ---- mice -------------------------------------------------------------------------------------------------------------
+// The platform lists the mice present at start (SDL_GetMice) and adds or removes one when SDL reports a hot-plug
+// (MouseAdded / MouseRemoved). A mouse is a separate device kind: it is never opened as a gamepad and never changes g_pads.
+struct MouseInfo {
+    uint32_t id = 0;                // SDL mouse instance id, as in the events
+    char name[64] = {};
+};
+size_t mouse_count();
+size_t mouse_list(MouseInfo* out, size_t max);      // returns the number written
+bool mouse_set_info(const MouseInfo& info);         // platform use: add (returns true) or replace (false) an entry
+bool mouse_remove_info(uint32_t id);                // platform use: returns true when an entry was removed
 
 // ---- gamepads ---------------------------------------------------------------------------------------------------------
 // The platform opens a gamepad when it is plugged in (GamepadAdded) and closes it when it is unplugged (GamepadRemoved).

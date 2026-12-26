@@ -1136,6 +1136,28 @@ pub fn build_shaders_only(
             exefs.display()
         ));
     }
+    // Nothing is compiled here: the packaged engine is prebuilt, so ExeFS patches cannot be folded into it. Refuse plainly
+    // instead of reporting a successful build whose game would still lack the active patches (Play would refuse it anyway).
+    let mods_dir = data.join("play").join("mods");
+    let prepared_main = crate::engine::prepared_exefs(root).join("main");
+    let patch_main = if prepared_main.is_file() {
+        prepared_main
+    } else {
+        exefs.join("main")
+    };
+    let plan = crate::patches::inspect(
+        &mods_dir,
+        crate::patches::main_build_id(&patch_main),
+        std::fs::metadata(&patch_main).ok().map(|m| m.len()),
+    );
+    if plan.has_active() || !plan.can_build() {
+        let why = if plan.has_active() {
+            "this packaged install has no recompiler sources, so it cannot compile ExeFS patches into the game. Use a source build with the native toolchain, or disable or remove the patch mods.".to_string()
+        } else {
+            plan.refusal()
+        };
+        return Err(format!("the installed ExeFS patches cannot be applied: {why}"));
+    }
     // Nothing is compiled here, so the engine the package already has is the one the shaders
     // are translated for. Without it the cache would have no reader.
     let exe = crate::engine::game_exe(root);
@@ -1281,10 +1303,65 @@ pub fn build_native(
         ));
     }
 
+    // ExeFS patches apply to the launcher-owned prepared copy exactly as in the Windows build, before lifting. The user's
+    // dump is only read (prepare_exefs.py copies it into the launcher's work folder).
+    let mods_dir = data.join("play").join("mods");
+    let (patch_plan, patch_applied) = match crate::engine::patch_lifted_exefs(root, &mods_dir) {
+        Ok(done) => done,
+        Err(crate::engine::PatchStop::Refused(why)) => {
+            ctx.end(1, StageStatus::Failed, "patches cannot be applied");
+            return Err(format!(
+                "the installed ExeFS patches cannot be applied, so the build stopped before lifting any code:\n{why}"
+            ));
+        }
+        Err(crate::engine::PatchStop::Failed(why)) => {
+            ctx.end(1, StageStatus::Failed, &why);
+            return Err(why);
+        }
+    };
+    for p in patch_plan.skipped() {
+        ctx.log(format!(
+            "exefs patches: {} skipped, it is for another game build",
+            p.label()
+        ));
+    }
+    if patch_applied.count > 0 {
+        ctx.log(format!(
+            "exefs patches: {} active file(s), {} record(s), main {} -> {}",
+            patch_plan
+                .patches
+                .iter()
+                .filter(|p| p.error.is_none() && !p.records.is_empty())
+                .count(),
+            patch_applied.count,
+            &patch_applied.original_sha256[..12],
+            &patch_applied.patched_sha256[..12]
+        ));
+    } else {
+        ctx.log("exefs patches: none active");
+    }
+    let plain_file = match crate::patches::write_plain_ranges(
+        &crate::engine::plain_path(root),
+        &patch_applied.plain_ranges,
+    ) {
+        Ok(path) => path,
+        Err(e) => {
+            return Err(format!(
+                "the mod-patched byte ranges could not be written for the lifter: {e}"
+            ))
+        }
+    };
+    if let Some(p) = &plain_file {
+        ctx.log(format!(
+            "exefs patches: {} mod-patched word range(s) handed to the lifter as --plain ({})",
+            patch_applied.plain_ranges.len(),
+            p.display()
+        ));
+    }
+
     // Hook sites code mods bring (sites.rs): main is lifted with main.sites
     // plus theirs, exactly as in the Windows build. A mod's .sites files are
     // merged before the build so the native engine gets the same site list.
-    let mods_dir = data.join("play").join("mods");
     let output = crate::engine::output_root(root);
     let sites = crate::engine::sites_path(&output);
     let (site_list, mod_sites) = crate::sites::prepare_at(root, &mods_dir, &sites)?;
@@ -1322,6 +1399,9 @@ pub fn build_native(
             "FEFW_CPU_VARIANT",
             forced_cpu.map(|c| c.key()).unwrap_or("fma"),
         );
+    if let Some(p) = &plain_file {
+        cmd.env("FEFW_PLAIN", p);
+    }
     if output != root {
         cmd.env("FEFW_EXEFS", &prepared_exefs)
             .env("FEFW_GEN", output.join("work/lift/fefw"));
@@ -1398,6 +1478,11 @@ pub fn build_native(
         StageStatus::Done,
         format!("{}", run_dir.join("fefw.ini").display()),
     );
+    if let Err(e) = crate::patches::record(&patch_plan, &patch_applied) {
+        ctx.log(format!(
+            "the patch state could not be recorded: {e}; Play will ask for a rebuild"
+        ));
+    }
     Ok(crate::jobs::JobResult::Engine(run_dir))
 }
 

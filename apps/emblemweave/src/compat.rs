@@ -597,15 +597,24 @@ impl Report {
 /// launcher and a plugin read one report. When no module is present, or it
 /// cannot answer, the tool does the work.
 pub fn analyze(path: &Path, host_build: Option<&str>) -> Result<Report, String> {
-    if let Some(module) = crate::compat_runtime::module() {
+    let mut report = if let Some(module) = crate::compat_runtime::module() {
         if let Some(report) = crate::compat_runtime::report(&module, path, host_build) {
-            return Ok(report);
+            report
+        } else {
+            own_report(path, host_build)?
         }
-    }
-    let mut report = tool_analyze(path, host_build)?;
+    } else {
+        own_report(path, host_build)?
+    };
     if crate::engine::root().is_some_and(|root| crate::player_build::runtime(&root).is_some()) {
         report.mark_runtime_shipped();
     }
+    Ok(report)
+}
+
+/// The bundled tool's answer, marked as coming from the tool.
+fn own_report(path: &Path, host_build: Option<&str>) -> Result<Report, String> {
+    let mut report = tool_analyze(path, host_build)?;
     report.source = Source::Tool;
     Ok(report)
 }
