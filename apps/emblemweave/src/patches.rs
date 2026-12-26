@@ -2352,7 +2352,7 @@ mod tests {
             from: "Customizer/exefs/Customizer.sites:2".into(),
         };
         // Writing any byte of the instruction word at memory 0x10 (file 0x110..0x114) collides with the site.
-        let why = check_plan(&ins, &main, &[hit.clone()]).unwrap_err();
+        let why = check_plan(&ins, &main, std::slice::from_ref(&hit)).unwrap_err();
         assert!(why.contains("Patch / changes.pchtxt"), "{why}");
         assert!(why.contains("record 0x112-0x113"), "{why}");
         assert!(why.contains("0x7100000010"), "{why}");
@@ -2369,7 +2369,7 @@ mod tests {
         assert!(check_plan(&ins, &main, &[away]).is_ok());
         // apply() runs the same check itself, so calling it without check_plan cannot write past a hook site.
         let before = std::fs::read(&main).unwrap();
-        let why = apply(&ins, &main, &[hit.clone()]).unwrap_err();
+        let why = apply(&ins, &main, std::slice::from_ref(&hit)).unwrap_err();
         assert!(
             why.contains("record 0x112-0x113") && why.contains("; nothing was written"),
             "{why}"
