@@ -23,7 +23,7 @@ from pathlib import Path
 RE_LINE = re.compile(r"^\[\s*([0-9.]+)\s+(\w)\s+t(\d+) (\S+)\] (.*)$")
 RE_FPS = re.compile(r"^gfx: fps ([0-9.]+), present pass GPU ([0-9.]+) ms avg")
 RE_WIN = re.compile(r"^hitch: (\d+) frames in ([0-9.]+) s: mean ([0-9.]+) fps, 1% low ([0-9.]+) fps, worst ([0-9.]+) ms, (\d+) over")
-RE_FRAME = re.compile(r"^hitch: frame (\d+) took ([0-9.]+) ms \(t=([0-9.]+) s\); during it: (.*)")
+RE_FRAME = re.compile(r"^hitch: frame (\d+) took ([0-9.]+) ms \(t=([0-9.]+) s\); (?:during it: |(nothing tracked))?(.*)")
 RE_FOOT = re.compile(r"memory: footprint ([0-9.]+) GB \(peak ([0-9.]+) GB")
 RE_SYS = re.compile(r"memory: system: RAM ([0-9.]+) GB free of ([0-9.]+) GB, commit ([0-9.]+) GB free of ([0-9.]+) GB(?:; video memory: ([0-9.]+) GB in use of a ([0-9.]+) GB budget.*driver allocations ([0-9.]+) GB)?")
 RE_AUDIO = re.compile(r"audio: sink xaudio2: queue avg ([0-9.]+) ms \(([0-9.]+)\.\.([0-9.]+) ms\), underruns \+(\d+) \((\d+)\), dropped \+(\d+), written (\d+) frames/s")
@@ -68,11 +68,12 @@ def analyze(log_path: Path, meta: dict | None, gpu_csv: Path | None, procs_csv: 
             continue
         mm = RE_FRAME.match(msg)
         if mm:
-            during = mm.group(4)
-            fields = re.findall(r"([a-z_]+) ([+-]?\d+(?:\.\d+)?)", during)
+            during = mm.group(5)
+            fields = [] if mm.group(4) else re.findall(r"([a-z_]+) ([+-]?\d+(?:\.\d+)?)", during)
             top = sorted(((k, float(v)) for k, v in fields if abs(float(v)) > 0), key=lambda kv: -abs(kv[1]))[:6]
             rep = re.search(r"render thread ms: idle ([0-9.]+), replay ([0-9.]+)", msg)
-            frames.append({"t": t, "ms": float(mm.group(2)), "cause": ", ".join(f"{k} {v:+g}" for k, v in top), "replay_ms": float(rep.group(2)) if rep else None})
+            cause = "nothing tracked" if mm.group(4) else ", ".join(f"{k} {v:+g}" for k, v in top)
+            frames.append({"t": t, "ms": float(mm.group(2)), "cause": cause, "replay_ms": float(rep.group(2)) if rep else None})
             continue
         mm = RE_FOOT.search(msg)
         if mm:
@@ -201,7 +202,7 @@ def analyze(log_path: Path, meta: dict | None, gpu_csv: Path | None, procs_csv: 
             "loads": len(cen),
             "first_pools": cen[0]["pools"] if cen else None, "last_pools": cen[-1]["pools"] if cen else None,
             "first_images": cen_vid[0]["images"] if cen_vid else None, "last_images": cen_vid[-1]["images"] if cen_vid else None,
-            "deltas_pools": [c["d_pools"] for c in cen], "deltas_images": [c["d_images"] if "d_images" in c else None for c in cen],
+            "deltas_pools": [c["d_pools"] for c in cen], "images_per_load": [c["images"] for c in cen_vid],
             "series": [{"n": c["n"], "t": c["t"], "pools_mib": c["pools"], "d_pools": c["d_pools"]} for c in cen],
         },
         "audio": {
@@ -235,9 +236,6 @@ def analyze(log_path: Path, meta: dict | None, gpu_csv: Path | None, procs_csv: 
         "events": {"units_walk": [f"{t:.2f} {msg}" for t, msg in events if "unit" in msg][:6],
                    "save_lines": [f"{t:.2f} {msg}" for t, msg in events if "save" in msg.lower()][:10]},
     }
-    # VRAM delta across the run, from the census video memory lines.
-    if len(cen_vid) >= 1:
-        res["census"]["deltas_images"] = [c["images"] for c in cen_vid]
     if gpu_csv and gpu_csv.exists():
         vals = []
         for i, line in enumerate(gpu_csv.read_text(encoding="ascii", errors="replace").splitlines()):

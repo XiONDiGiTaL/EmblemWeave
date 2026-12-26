@@ -14,7 +14,10 @@ copy and the in-game save → relaunch → reload check were not run (see "Not d
 | `tools/qa/analyze_gameplay_log.py` | Turns a run's `fefw.log` plus its CSVs into one block of numbers: load time and load hitches, fps and 10-second windows, 1% low, worst frame, frame spikes with their cause, footprint, RAM, video memory, working set, handles, threads, guest pool census per map load, audio queue/underruns/dropped, CPU per core, GPU present time and utilization, error lines, shutdown lines. `--json` writes the same as JSON. |
 
 Case steps: `wait` (seconds after launch), `rel` (sleep), `click`, `key`, `hold`, `taps`, `wheel`, `until` (wait for a
-log line after the last input), `mark` (record the time and name the phase), `shot`, `close`.
+log line after the last input), `mark` (record the time and name the phase), `shot`, `close`. The driver has no positive
+"in play" check: a click that misses the title still ends `ok=True` (as in the `S12` probe), so each run keeps its
+loaded screenshot as the check. The case files are in `tools/qa/cases/` (`hub_route_dialogue_battle.json`,
+`probe_library.json`, `soak_15cycles.json`); they name the save folders of the library below.
 
 ```
 python tools/qa/gameplay_suite.py --cases cases.json --out <runs dir> [--only ID,ID]
@@ -30,8 +33,8 @@ the first is swallowed by the dialog animation and the dialog stays open (seen i
 ## Save-state library
 
 Copies only, in `D:/EmblemWeave-dev/tmp/qa/saves/<id>/Auto` on the test machine; the original `Auto` slot was copied to
-`saves/_account_snapshot/` first. Every row was validated by loading the copy into the installed game through Continue
-(probe case: two screenshots at loaded + 2.5 s and + 8.5 s, clean window close).
+`saves/_account_snapshot/` first. Twelve of the thirteen copies loaded into the state shown (probe case: Continue, two
+screenshots at loaded + 2.5 s and + 8.5 s, clean window close); `S12` did not pass the title and is not validated.
 
 | Save id | MD5 (first 8) | Bytes | Source | What loads | Covers |
 | --- | --- | --- | --- | --- | --- |
@@ -65,7 +68,7 @@ RX 7900 XT (19.2 GB budget), 16 cores, 32 GB RAM, Windows. Every case ended with
 | `PROBE_*` (11 runs) | S02, S03, S04, S05, S06…S12, `Route_Seo` | title flow, 2 shots, close | the copy loads into a game state | 10 of 11 classified as in the library table; `S12` probe invalid (title not passed) | pass (10), retry (1) |
 | `DAG_cold` | S01 | load; 3 s idle; route: W×14, S×12, A×20, W×24, (S×10, D×16, W×16, A×16)×2, D×16, W×20 (42.6 s); C/Esc, Tab/Esc, R/Esc; W×16, A×16, D×16, S×16; 3 s; close | walk the town, all three menus open and close, steady 60 fps | map loaded t=42.3 s; shots show Perch, Base Menu, walked to the horned woman; 4238 frames, 71 of 72 fps lines at 60.0 | pass |
 | `DAG_warm` | S01 | same steps, second launch | same result, no higher memory | 4234 frames, 72 of 72 at 60.0; same footprint and video memory | pass |
-| `DLG_advance` | S05 | load; Enter ×30 at 1.0 s; shots at 0, 6, 12, 18, 24, 30; close | dialogue advances through voices/camera; scene changes after it | 13 presses advanced Tobias's talk (camera cut at press 12, UI prompts only); at press 13 the Foresight "Main Battle" panel replaced the dialogue; presses 14–30 stay on that panel (it needs Esc/M) | pass (part) |
+| `DLG_advance` | S05 | load; Enter ×30 at 1.0 s; shots at 0, 6, 12, 18, 24, 30; close | dialogue advances through voices/camera; scene changes after it | shots: press 0 = Tobias's portrait and text; press 12 = courtyard view, no text box, UI prompts only (talk over); press 18 and later = the Foresight "Main Battle" panel. The panel replaced the scene between press 13 and press 18, and presses up to 30 stay on it (it needs Esc/M) | pass (part) |
 | `BAT_resume` | S03 | load; F1; 3 s; Esc; close | battle resumes; F1 Cheats tab opens over it | battle map with wolves and party; F1 list visible; 604 frames at 60.0 of 60.0 | pass |
 
 ### Measurements
@@ -91,28 +94,33 @@ RX 7900 XT (19.2 GB budget), 16 cores, 32 GB RAM, Windows. Every case ended with
 | Map census: guest pools; images | 1 load; 1495 MiB (+621); 7157 MiB | 1 load; 1495 MiB (+662); 7157 MiB | 1 load; 1335 MiB (+453); 6842 MiB | 1 load; 627 MiB (−4); 4524 MiB |
 | Error lines | 0 | 0 | 0 | 0 |
 
-Frame spikes in `DLG_advance`: 60.9 ms at t=52.0 s, 64.0 ms at t=56.6 s, 65.9 ms at t=57.6 s. Their hitch lines name
-`pool_mirror_copied_kb +44000`, `faults +467`, `write_faults +177`, `pipelines_created +18` and render-thread idle
-42–47 ms: the copy of 44 MB of pool mirror when the background and UI changed at the end of the talk. No other frame
-in the window is above 50 ms.
+Frame spikes in `DLG_advance` (play window): 63.6 ms at t=51.0 s (hitch line: nothing tracked), 60.9 ms at t=52.0 s
+(`pool_mirror_copied_kb +5464`, `write_faults +36`, `pipelines_created +11`), 64.0 ms at t=56.6 s (`pool_mirror_copied_kb
++212`, `write_faults +6`), 65.9 ms at t=57.6 s (`pool_mirror_copied_kb +44000`, `write_faults +177`,
+`pipelines_created +18`), 57.9 ms at t=59.4 s (`pool_mirror_copied_kb +1172`, `write_faults +13`,
+`pipelines_created +2`). Render-thread idle is 42–49 ms in all of them. Four of the five copy pool mirror bytes; the
+largest copy (44 MB) is on the 65.9 ms frame. These five are the only hitch lines between the play window start
+(t=42.1 s) and the close at 86.5 s.
 
 ### What this pass shows
 
 - Audio stayed continuous in every case: one sink line per 10 s without gaps, 0 underruns, 0 dropped, 47,974–48,043
   frames written per second against a 48,000 rate. This measures the sink; it does not prove lip sync, which needs a
   listening check.
-- Cold and warm launches of the same route give the same numbers within noise, and the same footprint and video
-  memory: the first visit's growth is not repeated on the second.
+- Cold and warm launches of the same route give the same numbers within noise: same video memory steps (5.82 →
+  6.07 GB in both), footprint 4.52 → 4.59 GB cold and 4.51 → 4.52 GB warm, working set within 70 MB. The route did
+  not run long enough to tell a plateau from slow growth.
 - Loading the hub copies 621–662 MB of guest pools and about 7.2 GB of images; the battle starts smaller (627 MiB /
   4.5 GB images). The census per load is the number to watch for retention on repeated transitions.
 - Handles and threads fall at the end of each run (teardown), not grow.
 
 ## Not done in this pass
 
-- **Long sessions**: the 1 h and ≥2 h sessions with repeated transitions were not run in this time box. `cases_soak.json`
-  next to the run artifacts (`D:/EmblemWeave-dev/tmp/qa/cases_soak.json`, case `SOAK_long`, 15 cycles of ~38 s: walk
-  8 taps each way, Base Map open/close, every third cycle Base Menu and Adventure Guide, every fourth F1 overlay, a
-  shot every fifth) is ready to run with the same driver and analyzer. Issue #37 stays open.
+- **Long sessions**: the 1 h and ≥2 h sessions with repeated transitions were not run in this time box.
+  `tools/qa/cases/soak_15cycles.json` (case `SOAK_long`, 15 cycles of ~38 s in one hub: walk 8 taps each way, Base Map
+  open/close, every third cycle Base Menu and Adventure Guide, every fourth F1 overlay, a shot every fifth) is ready to
+  run with the same driver and analyzer but has not been run. It has no map transitions and is about 10 minutes, so it
+  is not yet the 1 h or 2 h test. Issue #37 stays open.
 - **Save Editor copy**: no save was generated or edited with the editor. The headless path is the ignored cargo test
   `make_isolated_editor_test_copy` (`EMBLEMWEAVE_TEST_SOURCE`/`EMBLEMWEAVE_TEST_DEST`, gold +1); it needs a launcher
   build that was not in the budget.
