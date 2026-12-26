@@ -23,10 +23,12 @@ the inventory; see *Firebird's Weave (issue #151)* below. No mod in the inventor
 
 ## Chore-less (mod 756081, V1.5): IPS32 patch in-game check, 2026-12-26
 
-**Compatible in the tested flow.** The launcher applies Chore-less's IPS32 code patch to `main` and lifts the patched
-code into the rebuilt game. The built game loads the mod and its Customizer, and the mod's own "how to see that it
-worked" check passes in play: in Dagsion free time, holding + opens the **Quick Menu**. The Pale Raven's Perch menu
-lists **Boons of Salvation**, and the pre-mod save resumes in both the Chore-less build and the unmodified baseline.
+**Compatible in the tested flow, with one crash.** The launcher applies Chore-less's IPS32 code patch to `main` and
+lifts the patched code into the rebuilt game. The built game loads the mod and its Customizer, and the mod's own "how
+to see that it worked" check passes in play: in Dagsion free time, holding + opens the **Quick Menu**. The Pale Raven's
+Perch menu lists **Boons of Salvation**; the combined list opens, its toggles work and one rule's effect is visible in
+the hub. **The Customizer's editor UI (Inventory → Customize) crashes the game** (2 of 2 runs, see below). The pre-mod
+save resumes in both the Chore-less build and the unmodified baseline.
 
 Chore-less is not in the 14-mod inventory above: its page does not mention EmblemWeave. It is tested here because it is
 the primary target of the IPS/IPS32 compatibility work (GameBanana [756081](https://gamebanana.com/mods/756081),
@@ -56,7 +58,7 @@ Chore-less file is in this repository.
 | Autosave | At battle end the game rewrote `Auto`: 207,107 → 55,951 bytes (2026-12-26 04:24), the free-time state. |
 | **Dagsion Quick Menu (README check)** | **Opens on hold +**: `Quick Menu` with Main Quest, Shops, Facilities, Temples, Exploration; footer `Pin 5/5`, `R Toggle Info`, `C Base Menu`. The patch note's "how to see that it worked" test passes. |
 | Base Map and Base Menu | Releasing + shows the Base Map (Arena Plaza, Upper Temple Row, Lower Temple Row, Hightown, Saramis Guesthouse, Entertainment District, Jurah's Temple; facilities Arena, Dungeon Guide, Main Quest, Clashes). The Base Menu (ZR) lists Inventory, Reclass, Information, Map, Navigate, Save, Tutorials, System; header Divine Sand 100 / Gold 9,999,999 / Renown Lv 12★. |
-| Pale Raven's Perch | The Perch menu lists Feed Pale Raven, Foresight, **Obelisk Chamber** (TrinityCore 0.4.0 panel), Notable Deeds, **Boons of Salvation**, Restart Chapter; Karma Shards 99,999. `Feed Pale Raven` ally picker lists the party: Theodora Soldier Lv 8, HP 36/36, Mov 4, Phys 29, Hit 100, Prt 11, Rsl 7; Lilian Hunter Lv 6, HP 25/25, Phys 13, Hit 87, Prt 6, Rsl 6. |
+| Pale Raven's Perch | The Perch menu lists Feed Pale Raven, Foresight, **Obelisk Chamber** (starts Fortuna's dialog and warps to the Obelisk Chamber map; see the follow-up sessions below), Notable Deeds, **Boons of Salvation**, Restart Chapter; Karma Shards 99,999. `Feed Pale Raven` ally picker lists the party: Theodora Soldier Lv 8, HP 36/36, Mov 4, Phys 29, Hit 100, Prt 11, Rsl 7; Lilian Hunter Lv 6, HP 25/25, Phys 13, Hit 87, Prt 6, Rsl 6. |
 
 **Baseline comparison (same save, 2026-12-26).** The engine build saved before the Chore-less install
 (`fefw.baseline.exe`, 171,386,368 bytes, 2026-12-25 20:16, built without the patch) was put back, the `Chore-less`
@@ -70,34 +72,50 @@ folder was moved out of `mods/` (only `TrinityCore` left), and the same `save-be
 | Dagsion menus | Base Menu (8 entries: Inventory, Reclass, Information, Map, Navigate, Save, Tutorials, System); Reclass screen Theodora Soldier Lv 8 36/36, Phys 29, Hit 100, Prt 11, Rsl 7, Mahadu's Spear 20/20. No Chore-less entry was present on the screens checked (the Perch menu and the Quick Menu were not opened in the baseline run) | Base Menu: the same 8 entries; Perch menu adds `Boons of Salvation`; hold + opens the Quick Menu; the Perch ally data matches (Theodora Lv 8 36/36, Phys 29, Hit 100, Prt 11, Rsl 7) |
 | Log note | The baseline run's log line `this build's hook sites: 288 (fefw.sites)` reads the `fefw.sites` file left beside the exe, not the baseline exe | 288 merged sites in the rebuilt exe and its `fefw.sites` |
 
+### Follow-up sessions in the same installed build (runs 10–12, 2026-12-26)
+
+The same installed Windows build (`fefw.exe` MD5 `619c6847…`), the same save and the same mods were used. Run 10
+(06:49) and run 11 (06:53–06:57) reproduced one crash; run 12 (07:01:54–08:03:20, 3,686 s = 61 min 26 s) was the
+extended session. Screenshots and logs are kept in the test folder (`run10`/`run11` crash logs, `run12` log
+`play-choreless-run12-soak.log`).
+
+| Check | Result |
+| --- | --- |
+| **Inventory → Customize** | **Crash, 2 of 2 runs.** Base Menu → Inventory (cloud view) → Theodora → the unit rows are Items, Trade, Abilities, Combat Arts, Assign, Customize. Moving the cursor down from Assign wraps to Items; the Assign row shows the "Assign/Battalion" info card. Pressing A there starts the Customizer, and about 0.6 s later the game stops with `HOST EXCEPTION 0xC0000005` at `fefw.exe+0x45f2bd4`, reading address `0x18`, thread main; guest stack top `f_710149bf30` (callers `f_710149f780`, `f_7101430640`, `f_71013b7000`, `f_7100c296e0`); host stack `+0x45f2bd4, +0x4616f5f, +0x44986d5, +0x433f3bb, +0x2c3a85b, +0x86bf3ef`, `fefw_rt.dll+0x5950db`. The last log lines are `Customizer: menu callback 27b8 reached`, `6344be0 reached`, `6344c78 reached`. The Customizer's editor UI therefore does not open in this runtime; the cause was not identified. |
+| Inventory screens | Inventory opens (Base Menu → Inventory): unit page (HP, Lv, Mov, Bld, Phys/Mys, Hit, Prt, Rsl, equipped and held items), unit strip of 5, X Store All, Z Optimize for All, R Stats, C Toggle Display. C switches to the table view with tabs Status, Skills, Combat Stats, Basic Stats (Q/E switch pages). Party at this save: Theodora Soldier Lv 8, Lilian Hunter Lv 6, Lysander Ornius Rider Lv 6, Bonaventure Noble Lv 5, Tobias Noble Lv 5. |
+| Trade between units | **Works.** Theodora → Trade → partner list (E cycles the 5 deployed units; no convoy row) → Lilian → item pick Bronze Spear → target slot in Lilian's list. Result: Theodora had Mahadu's Spear only; Lilian had Bronze Bow 15/15 and Bronze Spear 15/15. The change was still there after leaving and reopening Inventory. |
+| X Store All | Pressed on Lilian's Items page with the cursor on the unit strip; no visible change. |
+| Quick Menu submenus | Quick Menu (hold +) opened with Main Quest, Shops, Facilities, Temples, Exploration. Facilities opened a scrollable list (Arena, Exam Proctor, City Inn, Theater, Thermae, Farmer, Fisherman, more below the scrollbar). Only opened; no facility was entered. |
+| **Boons of Salvation list** | **Opens.** Perch → Boons of Salvation: header "Boons of Salvation — Select a boon to receive.", columns Name, Karma Shards, Status; Karma Shards 99,999; every row shows `Received`; 44 rows: 6 boons, 22 banes, 9 rules, 7 cheats. R flips the selected row, L/R change slider values, the mouse wheel scrolls one row per notch. |
+| List contents | **Boons (6):** Increased Exp 50%, Increased Weapon EXP +3, Increased Skill EXP +3, Weapons Discount 30%, Items Discount 30%, Gifts Discount 30%. **Banes (22):** Thin Purse, Slow Learning, Empty Shelves, Obscurity, Dagsion Bankruptcy, Expensive Certifications, Amateur Gambler, Greedy Questgivers, Ungrateful Questgivers, Meager Supplies, No Salvation Guard, No Salvation Assist, Stronger Bosses, Competitive Clashes, Enemy Weapons +1, Afraid of Weakness, Afraid of Normalcy, Afraid of Excellence, Persistent Deaths, Lesser Blessings, Powercrept Enemies (+5% shown; slider), Skilled Enemies. **Rules (9):** Clash to Skirmishes, Divine classes unlocked, early Aswan and Tahonia, free Part 3 recruits, Klapka and Tahonia unlocked, Part 3 chapter deployments, Part 3 section deployments, route classes unlocked, undeploy guests. **Cheats (7):** All units available, Facilities open all day, Free blessings, Horselover, Mind over Matter, More class and weapon EXP (x2/x3/x5 slider), More EXP. The patch notes' **Bane of Skill Mayhem** and **Weightless Rings** cheat were not found among the 44 rows. |
+| Toggles and persistence | Rule: Clash to Skirmishes, Bane of Skilled Enemies, Rule: undeploy guests, Cheat: All units available (OFF then ON) and Cheat: Mind over Matter each changed between `OFF` and `ON` in the list. No confirmation dialog appeared when a Rule, a Cheat or the Bane were switched on. The states persisted through the game's autosave on the Obelisk Chamber warp and the hub reload: after the first reload the Clash rule, undeploy guests, All units available and Skilled Enemies were still on; after toggling the Clash rule off and enabling Mind over Matter, a second warp and reload kept undeploy guests, All units available and Mind over Matter on and the Clash rule off. The game rewrote `Auto` on each warp (35,375 bytes at 07:50, MD5 `b735a148…` after the second). |
+| Rule: Clash to Skirmishes effect | **Visible in the hub.** Chapter tasks on the hub: **Clashes 3** with the rule off and **Clashes 4** with it on; toggled on → 4, off → 3, reload with it off → 3. The Skirmish battles themselves were not entered and the clash list was not opened. |
+| Cheat: Mind over Matter effect | **Not visible.** Bonaventure (Noble; Magic 14, Str 7) shows Bld 1 with the cheat off and still Bld 1 with it on, before and after a save/reload. No change was seen in the Inventory stat panel; the battle-time effect was not tested. |
+| Other toggles | Boons, the other banes (including the Powercrept Enemies slider), the other rules and cheats were only seen as OFF/ON states; their effects were not tested. |
+| **Obelisk Chamber** | Perch → Obelisk Chamber opens Fortuna's dialog ("Oh? Would you like to return to the Obelisk Chamber?" Yes/No). Yes → "Very well. Come with me." → the **Obelisk Chamber map loads**: the party stands at the Wolf Obelisk, Fortuna stands to the right, prompts `Wolf Obelisk A` and `Eagle Obelisk`. A at the Wolf Obelisk opens the route page "Wolf Obelisk — Theodora, Breaker of Armies — Resume Theodora's Path / Replay from Any Chapter". W/A/S/D holds did not move the character there. No separate Boons/Banes/Cheats/Rules list menu was seen in the chamber. Resume Theodora's Path → "Resume from Chapter 4?" → Yes reloads the Dagsion hub from the autosave, so the warp is reversible. The runtime's accepted prefix `obeliskchamber.ui.panel` is a TrinityCore panel prefix; no separate Obelisk Chamber host is installed. |
+| Extended session (run 12) | 61 min 26 s (3,686 s), 16,901 log lines, **0 host exception lines**, no crash file written. `gfx: fps 60.0` in 3,523 of 3,570 fps lines (60.1 ×27, 59.9 ×16, 59.8 and 59.7 ×2 each); 365 hitch lines: mean fps median 60.0 (lowest 48.7; 4 lines below 55, during start-up and loads), 1% low mean 53.5 fps (highest 57.6; one 6.2 at start-up), worst frame 650.5 ms at t=4.0 s during start-up. Memory at the last sample: footprint 4.66 GB, peak 5.14 GB; working set 7.4–8.8 GB (tasklist). Closed through the window close: `platform: the window was closed: ending the game` → `play: ending the process (pass): window closed` → `TrinityCore/Trinity.dll: nxmod_shutdown`, `shutdown`, `stopped`. |
+| Trinity startup in run 12 | `Trinity Core 0.4.0 on emblemweave (nxmod-api-7), host prefix emblemweave., capabilities 0x000077ff`; `nxp.notice available: host-rendered player notices enabled`; `prefix accepted: trinity.core.panel`, `nxp.ui`, `emblemweave.ui.panel`, `fefw-recomp.ui.panel`, `obeliskchamber.ui.panel`; `prefix rejected: other.ui.panel`; `published trinity.compat v1`; `panel registered`; `code mod started (0 hooks)`. `fefw.mods.json`: Chore-less `started` (midhook 68, entryhook 6, missing sites 0), TrinityCore `started` (panel 1, missing sites 0), api 7, 288 sites. |
+
+### Post-change test suites (2026-12-26, commits `df63a573` and `6024660d`)
+
+| Suite | Result |
+| --- | --- |
+| Windows `cargo test --workspace` | Main crate 1,517 passed, **2 failed**, 39 ignored (76.88 s); all other crates passed. The 2 failures are the Trinity drift tests against the stale sibling checkout (`../Trinity` 0.3.0). Re-run with `TRINITY_ROOT` set to a Trinity v0.4.0 checkout (`869f78e90e47…`, tag `v0.4.0`): `pages::trinity::tests` **5 passed, 0 failed**. |
+| Linux `cargo test --workspace` (WSL) | 1,552 passed, **4 failed**, 31 ignored (13.95 s). Failures: the two Trinity drift tests (same cause; pass with `TRINITY_ROOT` at v0.4.0: 5 passed), `gamedata::tests::translate_missing_shaders_refreshes_a_missing_romfs_overlay` and `toolchain::tests::a_player_build_never_probes_clang_or_visual_studio_for_its_path` (Windows-toolchain and shader-harness assumptions). All other crates passed. |
+| Windows runtime `ctest` | 184 of 197 passed, 13 failed, none in a code path changed by the two commits: `svc_audren_sys` (real-time queue timing), `write_watch_linux` (Linux-only list entry), `extras_output` (11 cases, `VK_LAYER_KHRONOS_validation is not installed`), `gfx_device`, `gfx_nvn_gpl` (timeout 300 s), `gfx_nvn_layered_target`, `gfx_nvn_prepare` (shader cache lacks `shader_order.txt` entries), `gfx_nvn_mask_clear`, `gfx_nvn_present_pass`, `gfx_nvn_subgroup`, `gfx_nvn_texdata`, `fefw_menu` (`0xc0000409`, ImGui assertion in `header_draws_the_logo_image` with validation on), `launcher_pad_capture`. `mod_api`, `mod_extensions`, `loader`, `units`, `native_mouse`, `native_mouse_live`, `fefw_mouse` passed. |
+| Linux runtime `ctest` | 79 of 79 passed (26.54 s). |
+| Linux recompiler | `recomp/tests/test_plain.py` 6 of 6 passed (plain ranges from patched bytes, flags kept for modded functions, no fuse, temporary-register sync). |
+| Linux with Chore-less | Not runnable: the package ships a Windows DLL (`Customizer.dll`) and an IPS32 patch for the Windows build. On native Linux only the patch pipeline was verified by tests: IPS32 parse, validation, plain-range generation and the recompiler's handling of mod-patched bytes and non-ABI siblings. The full package is not native-Linux verified. |
+| Trinity review | **No shared implementation change is required.** The bundled payload is Trinity 0.4.0 (`869f78e`); its `trinity.compat` v1 runtime interface is published by TrinityCore 0.4.0 in the run-12 log, and the launcher's embedded `trinity-compat` answers match the v0.4.0 shared files (catalog and prefix registry tests pass). Patch application, plain-range generation and lifting stay host-side; there is no runtime IPS loader and nothing in the Chore-less results needs a shared patch-metadata ABI. One mirror lag was found: Trinity v0.4.0's `integrations/launcher-plugins/mod_compat.rs` does not yet carry EmblemWeave's `73dfab4a` change (a padded 64-digit `@nsobid-` PCHTXT build ID), reported by `tools/check_mod_compat.py --trinity <v0.4.0 checkout>`. That is a Trinity-side copy sync, not a change to the runtime or to the IPS32 work. |
+
 **Not verified (stated plainly).**
 
-- **Boons of Salvation list:** the entry is on the Perch menu; the list itself (Boons, Banes, Cheats and Game Rules
-  together) was not opened, so its contents, the toggles and their effects are unverified. The split lists in the
-  Obelisk Chamber were not checked.
-- **Cheats, Banes, Rules:** no cheat (including the new Mind over Matter and Weightless Rings), no bane (Skilled
-  Enemies, Skill Mayhem, Powercrept Enemies) and no game rule (Clash to Skirmishes, Undeploy guests) was enabled or
-  seen in play. The EmblemWeave F1 cheat panel was not exercised in these sessions.
-- **Inventory → Customize:** not reached. The Customizer is verified only as loaded (`Tables.bin loaded and verified`,
-  74 hooks, combined Variable.bin); its editor UI was not opened.
-- **Inventory and Reclass screens:** the Chore-less build listed Inventory and Reclass in the Base Menu but opened
-  neither screen there; Reclass was opened only in the baseline run.
-- **Convoy contents and Trade:** the convoy panel read 0/999 before the store; after the sequence Theodora's item list
-  changed, but the convoy was not reopened to confirm the stored item or any stacking. The item popup's **Trade**
-  action was not used.
-- **Player-commanded move and attack:** not performed. The battle resolved by itself exactly as in the baseline (EXP
-  ticks, enemy removals, Theodora's level-up); no move command, combat forecast or confirm was issued in the
-  Chore-less build.
-- **Other V1.5 features not tested:** Retreat in a Clash and Restart from before Battle in a Skirmish, Squad Officer
-  dispatch, Bond endings (X in the tavern's Supports), the Quick Menu's sub-menus (Shops, Facilities, Temples,
-  Exploration), shops, temples, arena and tavern.
-- **Stability:** a 33-minute session (run 9, 1,957 s) and an earlier session with the same build (run 7); no host
-  exception lines appear in either log. No long soak or multi-battle session was run.
-- **Linux:** Chore-less ships a Windows DLL and a patch for the Windows build. The native Linux runtime was not used
-  for it, and the IPS32 patch path was not run on Linux.
-- **How the session was driven:** real mouse clicks and key presses at the game window (posted window messages reached
-  only the title screen), so some menu navigation was unreliable and several states were captured as screenshots and
-  logs instead of completed flows.
+- **Customize:** the editor UI crashes (2 of 2 runs), so appearance customization is unverified and unusable in this runtime. The Customizer is otherwise verified only as loaded (`Tables.bin loaded and verified`, 74 hooks, combined Variable.bin).
+- **Obelisk Chamber split lists:** the chamber map loads, but no Boons, Banes, Cheats or Rules list was opened there; the "lists stay split" patch note was not checked. Movement in the chamber was not achieved with W/A/S/D.
+- **Toggles:** only the Clash to Skirmishes count (hub) and the Mind over Matter display value (unchanged) were looked for in play. Weightless Rings, Skill Mayhem (neither found in the 44-row Perch list), the other cheats, the other banes (including the Powercrept Enemies slider), and all other rules were not tested for effect. The Bane warning text was not seen.
+- **Not entered:** Clash and Skirmish battles, shops, temples, Facilities entries (Arena, Inn, Theater, Thermae, Farmer, Fisherman, …), the Convoy page, Reclass in the Chore-less build, Squad Officer, Bond endings, Retreat in a Clash and Restart from before Battle in a Skirmish, and player-commanded move and attack in battle. The EmblemWeave F1 cheat panel was not exercised in these sessions.
+- **Stability:** one 61-minute single-map session (run 12) with menus, a save/reload cycle and two map changes, plus the 33-minute run 9; no multi-battle or 90-minute session was run.
+- **How the sessions were driven:** real mouse clicks and key presses at the game window. Mouse clicks were reliable on the Perch prompt and the Perch menu but not on the Base Map or the list toggles (R was used for the toggles); some screens were captured as screenshots instead of completed flows.
 
 ## Firebird's Weave (issue #151): in-game check, 2026-12-23
 
