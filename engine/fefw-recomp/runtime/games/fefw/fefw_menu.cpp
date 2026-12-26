@@ -2505,8 +2505,8 @@ void cheats_page() {
         ImGui::EndChild();
         if (ImGui::Button(tr("Look for units again"))) nxrt::units::rescan();
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", tr("The player's party list on the current map is listed when the game exposes it: enemies, off-map "
-                                     "story units and save copies are then skipped. Click a unit to pick it; the buttons above act on it. The name comes from the "
+        ImGui::TextDisabled("%s", tr("The list holds the units of every side on the current map: the player's party, enemies, green "
+                                     "allies and other units (save copies and off-map story units are skipped). Click a unit to pick it; the buttons above act on it. The name comes from the "
                                      "game's own person id, read live; a record whose identity does not check says Unknown Unit. Copies of one "
                                      "character share a name and are numbered, and Restore HP writes all of them. Max is the save's maximum "
                                      "HP, raised to the highest HP seen; game means the game's own hook offered the record, list means the walk "

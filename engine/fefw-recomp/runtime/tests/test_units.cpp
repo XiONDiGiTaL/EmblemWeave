@@ -592,6 +592,59 @@ NXTEST(source_label_names_the_hook_the_list_walk_and_the_scan) {
     CHECK_EQ(std::string(units::source_name(9)), std::string("scan"));
 }
 
+NXTEST(the_unit_list_walk_stores_source_list_and_the_hook_stores_game) {
+    // walk_groups() is the normal path in a real battle (the heap is larger than 256 MiB), so its rows must reach the F1
+    // Cheats tab as "list" (3). insert() used to force every stored row to 2 (the heap scan).
+    mem::shutdown();
+    CHECK(mem::init());
+    CHECK(mem::heap_create(257ull << 20));   // above 256 MiB: scan_run takes the list walk, not the heap scan
+    CHECK(mem::heap_commit(0, 0x120000));
+    const fs::path dir = make_dir("walk-source");
+    write_meta(dir, "# person-id max-hp name\n0x2a 34 Theodora\n");
+
+    constexpr uint64_t kManagerGlobal = 0x7100000000ull + 0x220a350ull;
+    const uint64_t manager_page = kManagerGlobal & ~uint64_t(0xffff);
+    CHECK(mem::reserve_fixed(manager_page, 0x10000, "units-test-manager"));
+    CHECK(mem::commit(manager_page, 0x10000));
+    const uint64_t manager = object_at(0x70000);
+    const uint64_t pool = object_at(0x80000);
+    const uint64_t table = pool + 0x87be0;
+    const uint64_t live = pool;
+    put_u64(kManagerGlobal, manager);
+    put_u64(manager + 0x38, pool);
+    put_u64(table, live);
+    put_u64(table + 8, live);
+    put_u64(table + 16, 0);
+    make_unit(live, table, 0, object_at(0x110000), object_at(0x111000), 42, 34, 6, 527, 1);
+    const uint64_t live_record = live + units::kRecord;
+    units::Row rows[units::kMax];
+
+    // The walk of the unit manager's lists stores its row with source 3, and list_live() keeps it.
+    units::clear();
+    CHECK(units::rescan());
+    wait_scan();
+    CHECK_EQ(units::list_live(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live_record);
+    CHECK_EQ(rows[0].pid, 42u);
+    CHECK_EQ(rows[0].source, uint8_t(3));
+    CHECK_EQ(std::string(units::source_name(rows[0].source)), std::string("list"));
+
+    // A row the game's own hook offers is "game" (1).
+    units::clear();
+    units::note_unit(live, 0x1213ab8);
+    CHECK_EQ(units::list(rows, units::kMax), size_t(1));
+    CHECK_EQ(rows[0].record, live_record);
+    CHECK_EQ(rows[0].source, uint8_t(1));
+    CHECK_EQ(std::string(units::source_name(rows[0].source)), std::string("game"));
+
+    units::clear();
+    nxrt::config_clear();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    mem::release_fixed(manager_page);
+    mem::shutdown();
+}
+
 NXTEST(side_classification_reads_the_marker_first_then_the_list_index) {
     // The per-unit marker at +0x568 is checked first: 1 is the player's party and 4 an enemy, whatever list the unit is in.
     for (uint64_t gi = 0; gi < 9; ++gi) {

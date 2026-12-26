@@ -2166,7 +2166,8 @@ void insert(const Row& r) {
         st().rows[i].pid = r.pid;
         st().rows[i].person = r.person;
         if (r.group) st().rows[i].group = r.group;   // a hook row kept before the list was readable gets its group here
-        if (!st().rows[i].source) st().rows[i].source = 2;
+        // Keep the caller's source (3 for the unit list walk, 1 for the hook); 2 only when none was given.
+        if (!st().rows[i].source) st().rows[i].source = r.source ? r.source : 2;
         if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > st().rows[i].max_hp)
             st().rows[i].max_hp = r.formula_max_hp;
         apply_names_locked(st().rows + i, 1);
@@ -2176,7 +2177,7 @@ void insert(const Row& r) {
     st().rows[st().n].max_hp = r.hp < kInfiniteHp ? r.hp : 0;
     if (r.formula_max_hp < kInfiniteHp && r.formula_max_hp > st().rows[st().n].max_hp)
         st().rows[st().n].max_hp = r.formula_max_hp;
-    st().rows[st().n].source = 2;
+    st().rows[st().n].source = r.source ? r.source : 2;   // 3 from walk_groups, 2 from the heap scan
     apply_names_locked(st().rows + st().n, 1);
     ++st().n;
 }
