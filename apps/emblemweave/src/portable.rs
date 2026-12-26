@@ -1422,7 +1422,8 @@ pub fn auto_start() {
                         }
                         update_fetch(|status| {
                             status.stage = "Preparing".into();
-                            status.line = "Waiting for another build-tool operation to finish…".into();
+                            status.line =
+                                "Waiting for another build-tool operation to finish…".into();
                         });
                         std::thread::sleep(std::time::Duration::from_millis(250));
                     }

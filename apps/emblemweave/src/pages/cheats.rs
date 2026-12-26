@@ -1023,7 +1023,10 @@ fn unit_labels_with_sides(
                 copies: 0,
                 copy_no: 0,
                 max_hp,
-                side: info.get(&addr).map(|d| d.side).unwrap_or(cheats::SIDE_UNKNOWN),
+                side: info
+                    .get(&addr)
+                    .map(|d| d.side)
+                    .unwrap_or(cheats::SIDE_UNKNOWN),
             }
         })
         .collect();
@@ -1142,7 +1145,13 @@ fn start_meta_load(app: &mut App) {
         let mut table: HashMap<u32, cheats::meta::Entry> = HashMap::new();
         for (&pid, name) in &ids.people {
             if pid != 0 && !name.trim().is_empty() {
-                table.insert(pid, cheats::meta::Entry { name: name.clone(), max_hp: 0 });
+                table.insert(
+                    pid,
+                    cheats::meta::Entry {
+                        name: name.clone(),
+                        max_hp: 0,
+                    },
+                );
             }
         }
         // The game resumes whichever slot the player last used, and a person id is the same in every slot: read them all, so the
@@ -1172,8 +1181,15 @@ fn start_meta_load(app: &mut App) {
                 if pid == 0 {
                     continue;
                 }
-                let name = if u.name.trim().is_empty() { format!("Unidentified unit (pid {pid:#010x})") } else { u.name.clone() };
-                let e = table.entry(pid).or_insert(cheats::meta::Entry { name: name.clone(), max_hp: 0 });
+                let name = if u.name.trim().is_empty() {
+                    format!("Unidentified unit (pid {pid:#010x})")
+                } else {
+                    u.name.clone()
+                };
+                let e = table.entry(pid).or_insert(cheats::meta::Entry {
+                    name: name.clone(),
+                    max_hp: 0,
+                });
                 if e.name.trim().is_empty() {
                     e.name = name;
                 }
@@ -1645,7 +1661,11 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         let already_listed = u.pid != 0
                             && app.cheats_ui.units.iter().any(|a| {
                                 app.cheats_ui.unit_pids.get(a).copied() == Some(u.pid)
-                                    || app.cheats_ui.unit_info.get(a).is_some_and(|d| d.pid == u.pid)
+                                    || app
+                                        .cheats_ui
+                                        .unit_info
+                                        .get(a)
+                                        .is_some_and(|d| d.pid == u.pid)
                             });
                         if !already_listed
                             && !app.cheats_ui.units.contains(&u.addr)
@@ -1919,7 +1939,9 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
             let selected_index = app.cheats_ui.units.iter().position(|&x| x == a);
             let selected_pid = selected_index.map(|i| labels[i].pid).unwrap_or(0);
             let selected_max = selected_index.map(|i| labels[i].max_hp).unwrap_or(0);
-            let selected_side = selected_index.map(|i| labels[i].side).unwrap_or(cheats::SIDE_UNKNOWN);
+            let selected_side = selected_index
+                .map(|i| labels[i].side)
+                .unwrap_or(cheats::SIDE_UNKNOWN);
             let player_only = matches!(selected_side, cheats::SIDE_PLAYER | cheats::SIDE_UNKNOWN);
             let active = app
                 .cheats_ui
@@ -2093,9 +2115,16 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         {
                             continue;
                         }
-                        let side = app.cheats_ui.unit_info.get(&addr).map(|d| d.side).unwrap_or(cheats::SIDE_UNKNOWN);
-                        if (choice == 0 || choice == 1) && !matches!(side, cheats::SIDE_PLAYER | cheats::SIDE_UNKNOWN) {
-                            continue;   // experience and player advantage belong to player-controlled units only
+                        let side = app
+                            .cheats_ui
+                            .unit_info
+                            .get(&addr)
+                            .map(|d| d.side)
+                            .unwrap_or(cheats::SIDE_UNKNOWN);
+                        if (choice == 0 || choice == 1)
+                            && !matches!(side, cheats::SIDE_PLAYER | cheats::SIDE_UNKNOWN)
+                        {
+                            continue; // experience and player advantage belong to player-controlled units only
                         }
                         let mut flags = app
                             .cheats_ui

@@ -234,7 +234,9 @@ pub fn conflict_sites(root: &Path, mods: &Path) -> Result<Vec<crate::patches::Si
             if t.len() < 2 || t[0].eq_ignore_ascii_case("@nsobid") || t[0] == "noinline" {
                 continue;
             }
-            if let Ok(addr) = u64::from_str_radix(t[1].trim_start_matches("0x").trim_start_matches("0X"), 16) {
+            if let Ok(addr) =
+                u64::from_str_radix(t[1].trim_start_matches("0x").trim_start_matches("0X"), 16)
+            {
                 out.push(crate::patches::SiteRef {
                     kind: t[0].to_string(),
                     addr,
@@ -243,8 +245,8 @@ pub fn conflict_sites(root: &Path, mods: &Path) -> Result<Vec<crate::patches::Si
             }
         }
     }
-    let bid = main_build_id(root)
-        .ok_or("main's build ID cannot be read from game\\dump\\exefs\\main")?;
+    let bid =
+        main_build_id(root).ok_or("main's build ID cannot be read from game\\dump\\exefs\\main")?;
     for s in collect_from(&crate::mods::list(mods), &bid)? {
         out.push(crate::patches::SiteRef {
             kind: s.kind,

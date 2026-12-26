@@ -979,7 +979,8 @@ fn nso_segments(header: &[u8], file_len: u64) -> Result<Vec<Segment>, String> {
     if header.len() < NSO_HEADER || &header[..4] != b"NSO0" {
         return Err("not an NSO0 image, so ExeFS patch offsets cannot be mapped".into());
     }
-    let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().expect("four bytes")) as u64;
+    let u32_at =
+        |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().expect("four bytes")) as u64;
     let mut segs = Vec::new();
     for (i, name) in ["text", "rodata", "data"].into_iter().enumerate() {
         let at = 0x10 + 0x10 * i;
@@ -992,18 +993,25 @@ fn nso_segments(header: &[u8], file_len: u64) -> Result<Vec<Segment>, String> {
                 "main's NSO header is invalid: its {name} segment starts at file offset 0x{file:X}, inside the 0x100-byte header"
             ));
         }
-        let file_end = file
-            .checked_add(size)
-            .ok_or_else(|| format!("main's NSO header is invalid: the {name} segment range overflows"))?;
+        let file_end = file.checked_add(size).ok_or_else(|| {
+            format!("main's NSO header is invalid: the {name} segment range overflows")
+        })?;
         if file_end > file_len {
             return Err(format!(
                 "main's NSO header is invalid: its {name} segment (0x{file:X}-0x{file_end:X}) runs past the end of the file ({file_len} bytes)"
             ));
         }
         if mem.checked_add(size).is_none() {
-            return Err(format!("main's NSO header is invalid: the {name} segment's memory range overflows"));
+            return Err(format!(
+                "main's NSO header is invalid: the {name} segment's memory range overflows"
+            ));
         }
-        segs.push(Segment { name, file, mem, size });
+        segs.push(Segment {
+            name,
+            file,
+            mem,
+            size,
+        });
     }
     if segs.is_empty() {
         return Err("main's NSO header lists no file-backed text, rodata or data segment, so ExeFS patch offsets cannot be mapped safely".into());
@@ -1140,11 +1148,16 @@ pub fn check_plan(ins: &Inspection, main: &Path, sites: &[SiteRef]) -> Result<()
     if !ins.can_build() {
         return Err(ins.refusal());
     }
-    if !ins.patches.iter().any(|p| p.error.is_none() && !p.records.is_empty()) {
+    if !ins
+        .patches
+        .iter()
+        .any(|p| p.error.is_none() && !p.records.is_empty())
+    {
         return Ok(());
     }
     use std::io::Read;
-    let mut file = std::fs::File::open(main).map_err(|e| format!("reading {}: {e}", main.display()))?;
+    let mut file =
+        std::fs::File::open(main).map_err(|e| format!("reading {}: {e}", main.display()))?;
     let file_len = file
         .metadata()
         .map_err(|e| format!("reading {}: {e}", main.display()))?
@@ -1177,7 +1190,8 @@ pub fn write_plain_ranges(path: &Path, ranges: &[(u64, u64)]) -> Result<Option<P
         out.push_str(&format!("{lo:x} {hi:x}\n"));
     }
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
     if std::fs::read_to_string(path).ok().as_deref() == Some(out.as_str()) {
         return Ok(Some(path.to_path_buf()));
@@ -1882,18 +1896,10 @@ mod tests {
         // Created out of order: filesystem enumeration must not decide the order.
         let beta = mods.join("Beta/exefs");
         std::fs::create_dir_all(&beta).unwrap();
-        std::fs::write(
-            beta.join("z.pchtxt"),
-            format!("@nsobid-{id}\n140 DE AD\n"),
-        )
-        .unwrap();
+        std::fs::write(beta.join("z.pchtxt"), format!("@nsobid-{id}\n140 DE AD\n")).unwrap();
         let alpha = mods.join("Alpha/exefs");
         std::fs::create_dir_all(alpha.join("b")).unwrap();
-        std::fs::write(
-            alpha.join("a.pchtxt"),
-            format!("@nsobid-{id}\n120 11 22\n"),
-        )
-        .unwrap();
+        std::fs::write(alpha.join("a.pchtxt"), format!("@nsobid-{id}\n120 11 22\n")).unwrap();
         std::fs::write(
             alpha.join("b").join(format!("{id}.ips")),
             ips(0x130, &[33, 44], false),
@@ -1914,7 +1920,10 @@ mod tests {
                 ("Beta", "z.pchtxt"),
             ]
         );
-        assert_eq!(i.fingerprint(), inspect(&mods, Some(id.into()), Some(0x2000)).fingerprint());
+        assert_eq!(
+            i.fingerprint(),
+            inspect(&mods, Some(id.into()), Some(0x2000)).fingerprint()
+        );
         let main = d.join("main");
         let mut bytes = vec![0u8; 0x2000];
         bytes[..4].copy_from_slice(b"NSO0");
@@ -2296,7 +2305,10 @@ mod tests {
         assert!(ins.can_build(), "{:?}", ins.errors());
         assert!(check_plan(&ins, &main, &[]).is_ok());
         let applied = apply(&ins, &main, &[]).unwrap();
-        assert_eq!(applied.plain_ranges, vec![(0x1000, 0x1004), (0x2000, 0x2004)]);
+        assert_eq!(
+            applied.plain_ranges,
+            vec![(0x1000, 0x1004), (0x2000, 0x2004)]
+        );
         let after = std::fs::read(&main).unwrap();
         assert_eq!(after[0x222], 0x5A);
         assert_eq!(&after[0x260..0x264], &[0x11, 0x22, 0x33, 0x44]);
@@ -2312,11 +2324,19 @@ mod tests {
         let applied = apply(&ins, &main, &[]).unwrap();
         assert_eq!(applied.plain_ranges, vec![(0x10, 0x1C)]);
         let path = main.with_file_name("main.plain");
-        assert_eq!(write_plain_ranges(&path, &applied.plain_ranges).unwrap().as_deref(), Some(path.as_path()));
+        assert_eq!(
+            write_plain_ranges(&path, &applied.plain_ranges)
+                .unwrap()
+                .as_deref(),
+            Some(path.as_path())
+        );
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("10 1c\n"), "{text}");
         assert!(write_plain_ranges(&path, &[]).unwrap().is_none());
-        assert!(!path.exists(), "no ranges must remove the stale file so the lifter stops using --plain");
+        assert!(
+            !path.exists(),
+            "no ranges must remove the stale file so the lifter stops using --plain"
+        );
     }
 
     #[test]
@@ -2336,7 +2356,10 @@ mod tests {
         assert!(why.contains("Patch / changes.pchtxt"), "{why}");
         assert!(why.contains("record 0x112-0x113"), "{why}");
         assert!(why.contains("0x7100000010"), "{why}");
-        assert!(why.contains("inline site from Customizer/exefs/Customizer.sites:2"), "{why}");
+        assert!(
+            why.contains("inline site from Customizer/exefs/Customizer.sites:2"),
+            "{why}"
+        );
         // Another instruction beside it does not collide.
         let away = SiteRef {
             kind: "inline".into(),

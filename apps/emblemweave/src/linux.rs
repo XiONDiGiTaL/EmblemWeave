@@ -1156,7 +1156,9 @@ pub fn build_shaders_only(
         } else {
             plan.refusal()
         };
-        return Err(format!("the installed ExeFS patches cannot be applied: {why}"));
+        return Err(format!(
+            "the installed ExeFS patches cannot be applied: {why}"
+        ));
     }
     // Nothing is compiled here, so the engine the package already has is the one the shaders
     // are translated for. Without it the cache would have no reader.

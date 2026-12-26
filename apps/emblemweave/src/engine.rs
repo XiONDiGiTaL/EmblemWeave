@@ -647,7 +647,11 @@ pub fn engine_exe_name() -> &'static str {
 }
 
 fn engine_exe_name_for(native: bool) -> &'static str {
-    if native { "fefw" } else { "fefw.exe" }
+    if native {
+        "fefw"
+    } else {
+        "fefw.exe"
+    }
 }
 
 /// The engine file a build on this host writes: `fefw` on Linux, where builds
@@ -4542,11 +4546,7 @@ fn shader_mtime_nanos(meta: &std::fs::Metadata) -> u128 {
         .map_or(0, |t| t.as_nanos())
 }
 
-fn collect_shader_romfs_sources(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<(String, u64, u128)>,
-) {
+fn collect_shader_romfs_sources(root: &Path, dir: &Path, out: &mut Vec<(String, u64, u128)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -4625,7 +4625,8 @@ fn shader_exefs_id(exefs: &Path) -> String {
         .filter_map(|entry| {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            let is_nso = path.is_file() && name != "main" && !name.to_ascii_lowercase().ends_with(".npdm");
+            let is_nso =
+                path.is_file() && name != "main" && !name.to_ascii_lowercase().ends_with(".npdm");
             (is_nso || (path.is_file() && name == "main")).then_some((name, path))
         })
         .collect();
@@ -4634,7 +4635,11 @@ fn shader_exefs_id(exefs: &Path) -> String {
     for (name, path) in files {
         hash.update(name.as_bytes());
         hash.update([0]);
-        hash.update(crate::dlc::sha256_file(&path).unwrap_or_else(|_| "unreadable".into()).as_bytes());
+        hash.update(
+            crate::dlc::sha256_file(&path)
+                .unwrap_or_else(|_| "unreadable".into())
+                .as_bytes(),
+        );
         hash.update([0]);
     }
     let hex = crate::dlc::hex_bytes(&hash.finalize());
@@ -4823,9 +4828,7 @@ pub(crate) fn shader_report(corpus: &Path, spirv: &Path) -> Result<ShaderReport,
             {
                 translated += 1
             }
-            Some(&(st, _)) if st == "ok" || st == "ok-retry" => {
-                missing.push((*hash).to_string())
-            }
+            Some(&(st, _)) if st == "ok" || st == "ok-retry" => missing.push((*hash).to_string()),
             Some(_) => failed += 1,
             None => missing.push((*hash).to_string()),
         }
@@ -4893,8 +4896,7 @@ fn forget_missing_results(spirv: &Path, missing: &[String]) -> Result<(), String
         }
         if dropped > 0 {
             let tmp = spirv.join("journal.tsv.tmp");
-            std::fs::write(&tmp, keep)
-                .map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+            std::fs::write(&tmp, keep).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, &journal)
                 .map_err(|e| format!("replacing {}: {e}", journal.display()))?;
         }
@@ -6047,25 +6049,22 @@ fn build_steps(
     // continues in the same job. If provisioning failed, log why and let the stages below retry the missing
     // piece, which reports its own meaningful error if it still cannot be installed.
     let mut last_fetch_line = String::new();
-    let fetch = crate::portable::wait_for_fetch(
-        &|| ctx.canceled(),
-        &mut |status| {
-            let line = if status.line.trim().is_empty() {
-                "Preparing the build tools…".to_string()
+    let fetch = crate::portable::wait_for_fetch(&|| ctx.canceled(), &mut |status| {
+        let line = if status.line.trim().is_empty() {
+            "Preparing the build tools…".to_string()
+        } else {
+            format!("Preparing the build tools: {}", status.line.trim())
+        };
+        ctx.progress(status.fraction, line);
+        if status.line != last_fetch_line {
+            last_fetch_line = status.line.clone();
+            ctx.log(if status.line.trim().is_empty() {
+                "build tools: preparing the automatic download".to_string()
             } else {
-                format!("Preparing the build tools: {}", status.line.trim())
-            };
-            ctx.progress(status.fraction, line);
-            if status.line != last_fetch_line {
-                last_fetch_line = status.line.clone();
-                ctx.log(if status.line.trim().is_empty() {
-                    "build tools: preparing the automatic download".to_string()
-                } else {
-                    format!("build tools: {}", status.line.trim())
-                });
-            }
-        },
-    )?;
+                format!("build tools: {}", status.line.trim())
+            });
+        }
+    })?;
     if let Some(error) = fetch.error.as_deref() {
         ctx.log(format!(
             "the automatic build-tool download did not finish: {error}; retrying the required tools for this build"
@@ -6589,10 +6588,15 @@ fn build_steps(
     ctx.end(1, StageStatus::Done, detail);
     // The mod-patched byte ranges, for the lifter's --plain: a function that holds patched bytes is lifted without the flags
     // and tregs optimizations, because hand-written mod code need not keep the ABI those assume. Absent when no patch wrote.
-    let plain_file = match crate::patches::write_plain_ranges(&plain_path(&root), &patch_applied.plain_ranges) {
-        Ok(path) => path,
-        Err(e) => return Err(format!("the mod-patched byte ranges could not be written for the lifter: {e}")),
-    };
+    let plain_file =
+        match crate::patches::write_plain_ranges(&plain_path(&root), &patch_applied.plain_ranges) {
+            Ok(path) => path,
+            Err(e) => {
+                return Err(format!(
+                    "the mod-patched byte ranges could not be written for the lifter: {e}"
+                ))
+            }
+        };
     if let Some(p) = &plain_file {
         ctx.log(format!(
             "exefs patches: {} mod-patched word range(s) handed to the lifter as --plain ({})",
@@ -11787,7 +11791,17 @@ mod tests {
         let zig = root.join("tools").join("bin").join("zig.exe");
 
         let plain_file = plain_path(&root);
-        let plan = player_build_plan(&root, &script, &sites, &plain_file, &out, &work, &zig, "fma", 8);
+        let plan = player_build_plan(
+            &root,
+            &script,
+            &sites,
+            &plain_file,
+            &out,
+            &work,
+            &zig,
+            "fma",
+            8,
+        );
         let exefs = prepared_exefs(&root);
         assert!(
             exefs.ends_with(Path::new("game").join("dump").join("exefs")),
@@ -11974,7 +11988,8 @@ mod tests {
         let hex = |v: &serde_json::Value| {
             u64::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
         };
-        let u32_at = |at: usize| u32::from_le_bytes(original[at..at + 4].try_into().unwrap()) as u64;
+        let u32_at =
+            |at: usize| u32::from_le_bytes(original[at..at + 4].try_into().unwrap()) as u64;
         let segs: Vec<(u64, u64, u64)> = (0..3)
             .map(|i| {
                 let at = 0x10 + 0x10 * i;
@@ -12363,11 +12378,10 @@ mod tests {
             .unwrap(),
             "the save the game reads"
         );
-        assert!(
-            new.join("account")
-                .join(format!("{}.meta", crate::saves::DEFAULT_USER))
-                .is_file()
-        );
+        assert!(new
+            .join("account")
+            .join(format!("{}.meta", crate::saves::DEFAULT_USER))
+            .is_file());
         assert!(
             user.join("000").join("Auto").is_file(),
             "the source is left alone"
@@ -12626,12 +12640,10 @@ mod tests {
             "https://reshade.me/downloads/ReShade_Setup_6.9.0_Addon.exe"
         );
         assert!(parse_reshade_download("<html>no download here</html>").is_err());
-        assert!(
-            parse_reshade_download(
-                r#"<a href="https://evil.example/downloads/ReShade_Setup_6.9.0_Addon.exe">x</a>"#
-            )
-            .is_err()
-        );
+        assert!(parse_reshade_download(
+            r#"<a href="https://evil.example/downloads/ReShade_Setup_6.9.0_Addon.exe">x</a>"#
+        )
+        .is_err());
     }
 
     fn probe_line(
@@ -12948,11 +12960,9 @@ mod tests {
         assert!(!adopt_quiver_carried_build_in(
             &install, &engine, &play, "0.1.43"
         ));
-        assert!(
-            !std::fs::read_to_string(play.join("fefw.ini"))
-                .unwrap()
-                .contains("carried_by")
-        );
+        assert!(!std::fs::read_to_string(play.join("fefw.ini"))
+            .unwrap()
+            .contains("carried_by"));
 
         // The record must name this launcher's release; a leftover record for another release does not count.
         std::fs::write(
@@ -13307,11 +13317,10 @@ mod tests {
             !sdk.fsr_framegen(),
             "an ARM64 frame-generation DLL must not be used"
         );
-        assert!(
-            sdk.rejected
-                .iter()
-                .any(|r| r.path.ends_with("amd_fidelityfx_vk.dll") && r.defect.contains("0xaa64"))
-        );
+        assert!(sdk
+            .rejected
+            .iter()
+            .any(|r| r.path.ends_with("amd_fidelityfx_vk.dll") && r.defect.contains("0xaa64")));
         write_pe_dlls(&mixed, &["amd_fidelityfx_vk.dll"], 0x8664);
         let sdk = sdk_for_dirs(&[root.path().join("mixed")]);
         assert!(sdk.fsr_framegen());
@@ -13325,11 +13334,10 @@ mod tests {
             sdk.xess.is_none(),
             "an ARM64 libxess.dll must not count as available"
         );
-        assert!(
-            sdk.rejected
-                .iter()
-                .any(|r| r.path.starts_with(&xess) && r.defect.contains("0xaa64"))
-        );
+        assert!(sdk
+            .rejected
+            .iter()
+            .any(|r| r.path.starts_with(&xess) && r.defect.contains("0xaa64")));
         write_pe_dlls(&xess, XESS_FILES, 0x8664);
         let sdk = sdk_for_dirs(std::slice::from_ref(&base));
         assert_eq!(sdk.xess, Some(xess.clone()));
@@ -13338,11 +13346,10 @@ mod tests {
         std::fs::write(xess.join("libxess.dll"), b"not a dll").unwrap();
         let sdk = sdk_for_dirs(std::slice::from_ref(&base));
         assert!(sdk.xess.is_none());
-        assert!(
-            sdk.rejected
-                .iter()
-                .any(|r| r.path.starts_with(&xess) && r.defect.contains("truncated"))
-        );
+        assert!(sdk
+            .rejected
+            .iter()
+            .any(|r| r.path.starts_with(&xess) && r.defect.contains("truncated")));
     }
 
     #[test]
@@ -13368,11 +13375,9 @@ mod tests {
         assert!(rejected.iter().any(
             |r| r.path.ends_with("amd_fidelityfx_loader_vk.dll") && r.defect.contains("0xaa64")
         ));
-        assert!(
-            rejected
-                .iter()
-                .any(|r| r.path.ends_with("libxess.dll") && r.defect.contains("0xaa64"))
-        );
+        assert!(rejected
+            .iter()
+            .any(|r| r.path.ends_with("libxess.dll") && r.defect.contains("0xaa64")));
         let details = rejected_details(&rejected);
         assert!(details.contains("0xaa64"), "{details}");
         assert!(
@@ -14365,7 +14370,10 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         std::fs::write(spirv.join("3333333333333333.spv"), test_spirv()).unwrap();
         let r = super::shader_report(&corpus, &spirv).unwrap();
         assert!(r.missing.is_empty());
-        assert_eq!(r.translated, 2, "an ok-retry block is a finished translation");
+        assert_eq!(
+            r.translated, 2,
+            "an ok-retry block is a finished translation"
+        );
 
         // An "ok" line whose file was deleted or corrupted is missing work, not a translation.
         std::fs::write(spirv.join("1111111111111111.spv"), b"not spir-v").unwrap();
@@ -14452,14 +14460,23 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             !journal.contains("result\t1111111111111111\t"),
             "the missing block's stale journal row is dropped: {journal}"
         );
-        assert!(journal.contains("2222222222222222"), "finished shaders stay cached");
-        assert!(journal.contains("3333333333333333"), "unsupported blocks are not retranslated");
+        assert!(
+            journal.contains("2222222222222222"),
+            "finished shaders stay cached"
+        );
+        assert!(
+            journal.contains("3333333333333333"),
+            "unsupported blocks are not retranslated"
+        );
         assert!(!spirv.join("1111111111111111.spv").exists());
         assert!(spirv.join("2222222222222222.spv").exists());
         // A missing block with no journal row is left for the harness to pick up.
         let missing = vec!["4444444444444444".to_string()];
         super::forget_missing_results(&spirv, &missing).unwrap();
-        assert_eq!(std::fs::read_to_string(spirv.join("journal.tsv")).unwrap(), journal);
+        assert_eq!(
+            std::fs::read_to_string(spirv.join("journal.tsv")).unwrap(),
+            journal
+        );
     }
 
     #[test]
@@ -14474,13 +14491,24 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         std::fs::write(&unrelated, b"first").unwrap();
         let first = super::shader_source_id(&romfs);
         std::fs::write(&unrelated, b"second, unrelated text").unwrap();
-        assert_eq!(super::shader_source_id(&romfs), first, "a non-shader file does not invalidate shaders");
+        assert_eq!(
+            super::shader_source_id(&romfs),
+            first,
+            "a non-shader file does not invalidate shaders"
+        );
         std::fs::write(&shader, b"second shader archive with other content").unwrap();
         let changed = super::shader_source_id(&romfs);
-        assert_ne!(changed, first, "a replaced shader archive invalidates the corpus");
+        assert_ne!(
+            changed, first,
+            "a replaced shader archive invalidates the corpus"
+        );
         let moved = d.path().join("romfs-other");
         std::fs::rename(&romfs, &moved).unwrap();
-        assert_ne!(super::shader_source_id(&moved), changed, "a different package path is not reused");
+        assert_ne!(
+            super::shader_source_id(&moved),
+            changed,
+            "a different package path is not reused"
+        );
     }
 
     #[test]
@@ -14493,9 +14521,17 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         std::fs::write(exefs.join("main.npdm"), b"metadata one").unwrap();
         let first = super::shader_exefs_id(&exefs);
         std::fs::write(exefs.join("main.npdm"), b"metadata changed").unwrap();
-        assert_eq!(super::shader_exefs_id(&exefs), first, "npdm metadata is not a shader source");
+        assert_eq!(
+            super::shader_exefs_id(&exefs),
+            first,
+            "npdm metadata is not a shader source"
+        );
         std::fs::write(exefs.join("main"), b"main two with changed code").unwrap();
-        assert_ne!(super::shader_exefs_id(&exefs), first, "a changed prepared main invalidates the corpus");
+        assert_ne!(
+            super::shader_exefs_id(&exefs),
+            first,
+            "a changed prepared main invalidates the corpus"
+        );
     }
 
     #[test]
@@ -14725,7 +14761,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
 
     #[test]
     fn automatic_recovery_changes_one_thing_at_a_time() {
-        use super::{BuildOptions, BuildRepair, RecoveryHistory, next_build_step};
+        use super::{next_build_step, BuildOptions, BuildRepair, RecoveryHistory};
 
         let mut options = BuildOptions::new(16);
         let mut history = RecoveryHistory::default();
@@ -14774,7 +14810,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
 
     #[test]
     fn a_recompile_failure_recovers_path_and_workers_but_not_pch_or_deps() {
-        use super::{BuildOptions, BuildRepair, BuildStage, RecoveryHistory, next_build_step};
+        use super::{next_build_step, BuildOptions, BuildRepair, BuildStage, RecoveryHistory};
 
         let options = BuildOptions::for_recompile(16);
         assert_eq!(options.stage, BuildStage::Recompile);
@@ -15087,27 +15123,23 @@ exit /b 0
 
     #[test]
     fn a_plain_compiler_error_or_an_empty_log_is_not_retried() {
-        use super::{BuildOptions, RecoveryHistory, next_build_step};
+        use super::{next_build_step, BuildOptions, RecoveryHistory};
 
         let options = BuildOptions::new(16);
         let history = RecoveryHistory::default();
-        assert!(
-            next_build_step(
-                &options,
-                "clang-cl: error: no member named 'x' in 'Y'",
-                &history
-            )
-            .is_none()
-        );
+        assert!(next_build_step(
+            &options,
+            "clang-cl: error: no member named 'x' in 'Y'",
+            &history
+        )
+        .is_none());
         assert!(next_build_step(&options, "", &history).is_none());
-        assert!(
-            next_build_step(
-                &options,
-                "`cmd` failed (exit code: 1) and printed nothing at all",
-                &history
-            )
-            .is_none()
-        );
+        assert!(next_build_step(
+            &options,
+            "`cmd` failed (exit code: 1) and printed nothing at all",
+            &history
+        )
+        .is_none());
     }
 
     #[test]
@@ -15194,7 +15226,7 @@ exit /b 0
 
     #[test]
     fn the_pch_fallback_uses_a_separate_build_folder() {
-        use super::{BuildOptions, fefw_build_args};
+        use super::{fefw_build_args, BuildOptions};
 
         let root = std::path::Path::new(r"C:\EmblemWeave\engine\fefw-recomp");
         let normal = fefw_build_args(&BuildOptions::new(8), root, None);
@@ -15301,11 +15333,9 @@ exit /b 0
             assert_eq!(build.source, source);
             assert!(build.bytes >= 4, "the nested object is measured");
         }
-        assert!(
-            super::list_external_builds_in(&base.join("missing"))
-                .unwrap()
-                .is_empty()
-        );
+        assert!(super::list_external_builds_in(&base.join("missing"))
+            .unwrap()
+            .is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -15454,7 +15484,7 @@ exit /b 0
 
     #[test]
     fn launcher_fefw_args_use_the_data_build_and_lib_dirs() {
-        use super::{BuildOptions, build_paths_with, fefw_build_args_with};
+        use super::{build_paths_with, fefw_build_args_with, BuildOptions};
 
         let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
         let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
@@ -15488,7 +15518,7 @@ exit /b 0
 
     #[test]
     fn the_external_fallback_gets_its_own_build_dir() {
-        use super::{BuildOptions, fefw_build_args};
+        use super::{fefw_build_args, BuildOptions};
 
         let root = std::path::Path::new(r"C:\EmblemWeave\engine\fefw-recomp");
         let external = std::path::Path::new(
@@ -15529,7 +15559,7 @@ exit /b 0
 
     #[test]
     fn a_refused_junction_builds_fefw_externally_and_copies_only_the_exe() {
-        use super::{BuildOptions, ShortRoot, fefw_stage_attempt};
+        use super::{fefw_stage_attempt, BuildOptions, ShortRoot};
 
         let root = std::env::temp_dir().join(format!("ew-ext-stage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -15585,16 +15615,12 @@ exit /b 0
         assert_eq!(built_in.as_deref(), Some(external_release.as_path()));
         assert_eq!(active, external);
         assert!(matches!(&short_root, Some(ShortRoot::External(path)) if path == &external));
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.contains("short junction could not be made: forced junction refusal"))
-        );
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.contains("short external build succeeded"))
-        );
+        assert!(messages
+            .iter()
+            .any(|m| m.contains("short junction could not be made: forced junction refusal")));
+        assert!(messages
+            .iter()
+            .any(|m| m.contains("short external build succeeded")));
 
         assert_eq!(
             std::fs::read(normal.join("fefw.exe")).unwrap(),
@@ -15752,7 +15778,7 @@ exit /b 0
 
     #[test]
     fn stale_or_missing_ninja_state_is_reconfigured() {
-        use super::{BuildOptions, BuildRepair, RecoveryHistory, next_build_step};
+        use super::{next_build_step, BuildOptions, BuildRepair, RecoveryHistory};
 
         for text in [
             "ninja: error: loading 'build.ninja': The system cannot find the file specified",
@@ -16189,18 +16215,16 @@ exit /b 0
         g.postfx_saturation = 1.2;
         g.postfx_black = -0.02;
         let mut applied = Values::new();
-        assert!(
-            write_settings(
-                &dir,
-                &g,
-                &crate::config::Audio::default(),
-                &crate::config::Performance::default(),
-                "en-US",
-                false,
-                &mut applied
-            )
-            .unwrap()
-        );
+        assert!(write_settings(
+            &dir,
+            &g,
+            &crate::config::Audio::default(),
+            &crate::config::Performance::default(),
+            "en-US",
+            false,
+            &mut applied
+        )
+        .unwrap());
         let fefw = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
         let ctl = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
         assert!(fefw.contains("effect = retro_crt"), "{fefw}");
@@ -16248,18 +16272,16 @@ exit /b 0
             ..crate::config::Audio::default()
         };
         let mut applied = Values::new();
-        assert!(
-            write_settings(
-                &dir,
-                &g,
-                &a,
-                &crate::config::Performance::default(),
-                "en-US",
-                false,
-                &mut applied
-            )
-            .unwrap()
-        );
+        assert!(write_settings(
+            &dir,
+            &g,
+            &a,
+            &crate::config::Performance::default(),
+            "en-US",
+            false,
+            &mut applied
+        )
+        .unwrap());
         let controls = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
         assert!(
             controls.contains("[audio]\nvolume = 1.85"),
@@ -16622,11 +16644,9 @@ exit /b 0
         assert_eq!(choose_jobs(8, None, None).0, 6);
         assert_eq!(choose_jobs(16, Some(2 * GIB), Some(12)).0, 12);
         assert_eq!(choose_jobs(16, Some(64 * GIB), Some(0)).0, 14);
-        assert!(
-            choose_jobs(16, Some(8 * GIB), None)
-                .1
-                .contains("1.5 GiB per compiler")
-        );
+        assert!(choose_jobs(16, Some(8 * GIB), None)
+            .1
+            .contains("1.5 GiB per compiler"));
     }
 
     #[test]
@@ -16975,22 +16995,16 @@ exit /b 0
         assert_eq!(pe_machine(&arm64), Ok(0xaa64));
         assert_eq!(pe_machine(&x86), Ok(0x014c));
         assert_eq!(pe_x64_defect(&x64), None);
-        assert!(
-            pe_x64_defect(&arm64)
-                .expect("ARM64 is not x64")
-                .contains("0xaa64")
-        );
-        assert!(
-            pe_x64_defect(&x86)
-                .expect("x86 is not x64")
-                .contains("0x014c")
-        );
+        assert!(pe_x64_defect(&arm64)
+            .expect("ARM64 is not x64")
+            .contains("0xaa64"));
+        assert!(pe_x64_defect(&x86)
+            .expect("x86 is not x64")
+            .contains("0x014c"));
         assert!(pe_machine(&truncated).unwrap_err().contains("truncated"));
-        assert!(
-            pe_machine(&truncated_optional)
-                .unwrap_err()
-                .contains("optional header")
-        );
+        assert!(pe_machine(&truncated_optional)
+            .unwrap_err()
+            .contains("optional header"));
         assert!(pe_machine(&no_pe).unwrap_err().contains("PE signature"));
         assert!(pe_machine(&no_mz).unwrap_err().contains("MZ header"));
     }
@@ -17038,11 +17052,9 @@ exit /b 0
         );
         #[cfg(not(target_os = "linux"))]
         assert!(problem.contains("Build the game"), "{problem}");
-        assert!(
-            launch_problem(&dir.path().join("missing.exe"))
-                .unwrap()
-                .contains("not built yet")
-        );
+        assert!(launch_problem(&dir.path().join("missing.exe"))
+            .unwrap()
+            .contains("not built yet"));
     }
 
     #[test]

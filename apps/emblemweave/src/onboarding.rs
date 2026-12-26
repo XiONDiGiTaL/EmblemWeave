@@ -3,10 +3,10 @@
 //! halfway through resumes in the same place. The guide never claims a step is
 //! done because the player pressed Continue.
 
-use crate::App;
 use crate::jobs::JobKind;
 use crate::theme;
 use crate::widgets::{self, Tone};
+use crate::App;
 use eframe::egui::{self};
 
 const STEP_BUILD: u8 = 3;
@@ -1040,7 +1040,11 @@ fn guide_step(
 /// How many numbered screens the guide has on this platform. The tools screen is not one of them
 /// where the launcher does not build.
 fn screen_count(build_host: bool) -> u8 {
-    if build_host { 4 } else { 3 }
+    if build_host {
+        4
+    } else {
+        3
+    }
 }
 
 /// The number shown for a screen, with the skipped tools screen left out of the count.

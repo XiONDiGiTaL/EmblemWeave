@@ -3550,7 +3550,9 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
     }
     let pool = rd_u64(mem, manager + MANAGER_POOL)
         .filter(|p| (HEAP_BASE..0x7C_0000_0000).contains(p))
-        .ok_or_else(|| "The game's unit table is not ready yet (title screen or map loading)".to_string())?;
+        .ok_or_else(|| {
+            "The game's unit table is not ready yet (title screen or map loading)".to_string()
+        })?;
     let groups_at = pool + POOL_GROUP_TABLE;
     let mut table = [0u8; GROUP_TABLE_COUNT * 0x18];
     if !mem.read(groups_at, &mut table) {
@@ -3588,7 +3590,8 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
                 let level = u16::from(block[6]);
                 let exp = u32::from_le_bytes(block[0x0C..0x10].try_into().unwrap());
                 let base = u32::from(level.saturating_sub(1)) * 100;
-                let header = u64::from_le_bytes(b[GROUP_IN_OBJECT..GROUP_IN_OBJECT + 8].try_into().unwrap());
+                let header =
+                    u64::from_le_bytes(b[GROUP_IN_OBJECT..GROUP_IN_OBJECT + 8].try_into().unwrap());
                 let ok_block = block[4] == 0
                     && block[5] == 0
                     && block[8..12] == [0, 0, 0, 0]
@@ -3597,12 +3600,20 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
                     && exp >= base
                     && exp <= base + 99
                     && header == groups_at + (gi as u64) * GROUP_STRIDE;
-                let id = u64::from_le_bytes(b[IDENTITY_IN_OBJECT as usize..IDENTITY_IN_OBJECT as usize + 8].try_into().unwrap());
+                let id = u64::from_le_bytes(
+                    b[IDENTITY_IN_OBJECT as usize..IDENTITY_IN_OBJECT as usize + 8]
+                        .try_into()
+                        .unwrap(),
+                );
                 let identity = if ok_block && id >= 0x1000 {
                     let mut idb = [0u8; 0x20];
                     let text = rd_u64(mem, id + 8).unwrap_or(0);
                     let mut tag = [0u8; 4];
-                    if mem.read(id, &mut idb) && text >= 0x1000 && mem.read(text, &mut tag) && &tag == b"PID_" {
+                    if mem.read(id, &mut idb)
+                        && text >= 0x1000
+                        && mem.read(text, &mut tag)
+                        && &tag == b"PID_"
+                    {
                         let pid = u32::from_le_bytes(idb[0..4].try_into().unwrap());
                         let person = u16::from_le_bytes(idb[0x10..0x12].try_into().unwrap());
                         (pid != 0).then_some((pid, person, id))
@@ -3613,11 +3624,23 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
                     None
                 };
                 if let Some((pid, person, id)) = identity {
-                    let marker = u32::from_le_bytes(b[TEAM_MARKER_IN_OBJECT as usize..TEAM_MARKER_IN_OBJECT as usize + 4].try_into().unwrap());
-                    let gained = i16::from_le_bytes(b[GAINED_IN_OBJECT as usize..GAINED_IN_OBJECT as usize + 2].try_into().unwrap());
+                    let marker = u32::from_le_bytes(
+                        b[TEAM_MARKER_IN_OBJECT as usize..TEAM_MARKER_IN_OBJECT as usize + 4]
+                            .try_into()
+                            .unwrap(),
+                    );
+                    let gained = i16::from_le_bytes(
+                        b[GAINED_IN_OBJECT as usize..GAINED_IN_OBJECT as usize + 2]
+                            .try_into()
+                            .unwrap(),
+                    );
                     let base_hp = rd_u16(mem, id + BASE_HP_IN_IDENTITY).unwrap_or(0);
                     let formula = i32::from(base_hp) + i32::from(gained);
-                    let max_hp = if (1..=999).contains(&formula) { formula as u32 } else { 0 };
+                    let max_hp = if (1..=999).contains(&formula) {
+                        formula as u32
+                    } else {
+                        0
+                    };
                     out.push(DiscoveryUnit {
                         record: object + unit::RECORD_IN_OBJECT,
                         object,
@@ -3642,7 +3665,10 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
         }
     }
     if out.is_empty() {
-        return Err("The unit lists are empty: no battle is deployed or the map is still loading".to_string());
+        return Err(
+            "The unit lists are empty: no battle is deployed or the map is still loading"
+                .to_string(),
+        );
     }
     Ok(out)
 }
@@ -6076,7 +6102,10 @@ unregistersymbol(diet)
             self.put_u64(entry + 16, u64::from(group_index));
             for (i, &object) in members.iter().enumerate() {
                 self.put_u64(object + GROUP_IN_OBJECT as u64, entry);
-                self.put_u64(object + NEXT_IN_OBJECT, members.get(i + 1).copied().unwrap_or(0));
+                self.put_u64(
+                    object + NEXT_IN_OBJECT,
+                    members.get(i + 1).copied().unwrap_or(0),
+                );
             }
             entry
         }
@@ -6132,7 +6161,13 @@ unregistersymbol(diet)
         }
         // Numbers and labels shared with the engine's side_for_group / side_name and the shared units file.
         assert_eq!(
-            (SIDE_UNKNOWN, SIDE_PLAYER, SIDE_ENEMY, SIDE_ALLY, SIDE_NEUTRAL),
+            (
+                SIDE_UNKNOWN,
+                SIDE_PLAYER,
+                SIDE_ENEMY,
+                SIDE_ALLY,
+                SIDE_NEUTRAL
+            ),
             (0, 1, 2, 3, 4)
         );
         assert_eq!(side_label(SIDE_PLAYER), "Player");
@@ -6147,23 +6182,73 @@ unregistersymbol(diet)
         let g = Guest::new();
         let theodora = g.object(
             1,
-            &GuestUnit { pid: 0x2a, person: 1, name: "theodora", hp: 34, level: 6, exp_into: 27, base_hp: 30, gained: 4, marker: 1 },
+            &GuestUnit {
+                pid: 0x2a,
+                person: 1,
+                name: "theodora",
+                hp: 34,
+                level: 6,
+                exp_into: 27,
+                base_hp: 30,
+                gained: 4,
+                marker: 1,
+            },
         );
         let lilian = g.object(
             2,
-            &GuestUnit { pid: 0x4a4e_5dcb, person: 7, name: "lilian", hp: 25, level: 5, exp_into: 99, base_hp: 26, gained: -1, marker: 1 },
+            &GuestUnit {
+                pid: 0x4a4e_5dcb,
+                person: 7,
+                name: "lilian",
+                hp: 25,
+                level: 5,
+                exp_into: 99,
+                base_hp: 26,
+                gained: -1,
+                marker: 1,
+            },
         );
         let wolf = g.object(
             3,
-            &GuestUnit { pid: 0x66c6_d186, person: 11, name: "wolf", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 4 },
+            &GuestUnit {
+                pid: 0x66c6_d186,
+                person: 11,
+                name: "wolf",
+                hp: 15,
+                level: 4,
+                exp_into: 0,
+                base_hp: 15,
+                gained: 0,
+                marker: 4,
+            },
         );
         let ally = g.object(
             4,
-            &GuestUnit { pid: 0x1111, person: 3, name: "ally", hp: 20, level: 3, exp_into: 50, base_hp: 21, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x1111,
+                person: 3,
+                name: "ally",
+                hp: 20,
+                level: 3,
+                exp_into: 50,
+                base_hp: 21,
+                gained: 0,
+                marker: 0,
+            },
         );
         let npc = g.object(
             5,
-            &GuestUnit { pid: 0x2222, person: 4, name: "npc", hp: 12, level: 2, exp_into: 10, base_hp: 12, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x2222,
+                person: 4,
+                name: "npc",
+                hp: 12,
+                level: 2,
+                exp_into: 10,
+                base_hp: 12,
+                gained: 0,
+                marker: 0,
+            },
         );
         let player_list = g.list(0, &[theodora, lilian]);
         let enemy_list = g.list(1, &[wolf]);
@@ -6172,7 +6257,10 @@ unregistersymbol(diet)
 
         let found = discover_units(&g).expect("all four lists are walked");
         // Lists are read in index order, each in its link order; the side comes from the marker first, then the list index.
-        let order: Vec<(u32, u8, u8)> = found.iter().map(|u| (u.pid, u.group_index, u.side)).collect();
+        let order: Vec<(u32, u8, u8)> = found
+            .iter()
+            .map(|u| (u.pid, u.group_index, u.side))
+            .collect();
         assert_eq!(
             order,
             vec![
@@ -6189,25 +6277,52 @@ unregistersymbol(diet)
         assert_eq!(first.object, theodora);
         assert_eq!(first.record, theodora + unit::RECORD_IN_OBJECT);
         assert_eq!(first.group, player_list);
-        assert_eq!((first.team_marker, first.side, first.group_index), (1, SIDE_PLAYER, 0));
+        assert_eq!(
+            (first.team_marker, first.side, first.group_index),
+            (1, SIDE_PLAYER, 0)
+        );
         assert_eq!((first.pid, first.person), (0x2a, 1));
-        assert_eq!((first.hp, first.max_hp, first.level, first.exp), (34, 34, 6, 527));
+        assert_eq!(
+            (first.hp, first.max_hp, first.level, first.exp),
+            (34, 34, 6, 527)
+        );
         // Lilian: base HP 26 + gained -1 = 25, so the signed gained HP lowers the maximum.
         let second = &found[1];
         assert_eq!(second.group, player_list);
         assert_eq!((second.pid, second.person), (0x4a4e_5dcb, 7));
-        assert_eq!((second.hp, second.max_hp, second.level, second.exp), (25, 25, 5, 499));
+        assert_eq!(
+            (second.hp, second.max_hp, second.level, second.exp),
+            (25, 25, 5, 499)
+        );
         // The enemy is in list 1 with marker 4; the green ally (list 3) and the other NPC (list 4) carry marker 0, so their side
         // comes from the list index.
         let enemy = &found[2];
-        assert_eq!((enemy.group, enemy.team_marker, enemy.side), (enemy_list, 4, SIDE_ENEMY));
-        assert_eq!((enemy.hp, enemy.max_hp, enemy.level, enemy.exp, enemy.person), (15, 15, 4, 300, 11));
+        assert_eq!(
+            (enemy.group, enemy.team_marker, enemy.side),
+            (enemy_list, 4, SIDE_ENEMY)
+        );
+        assert_eq!(
+            (enemy.hp, enemy.max_hp, enemy.level, enemy.exp, enemy.person),
+            (15, 15, 4, 300, 11)
+        );
         let green = &found[3];
-        assert_eq!((green.group, green.team_marker, green.side), (ally_list, 0, SIDE_ALLY));
-        assert_eq!((green.hp, green.max_hp, green.level, green.exp), (20, 21, 3, 250));
+        assert_eq!(
+            (green.group, green.team_marker, green.side),
+            (ally_list, 0, SIDE_ALLY)
+        );
+        assert_eq!(
+            (green.hp, green.max_hp, green.level, green.exp),
+            (20, 21, 3, 250)
+        );
         let other = &found[4];
-        assert_eq!((other.group, other.team_marker, other.side), (npc_list, 0, SIDE_NEUTRAL));
-        assert_eq!((other.hp, other.max_hp, other.level, other.exp), (12, 12, 2, 110));
+        assert_eq!(
+            (other.group, other.team_marker, other.side),
+            (npc_list, 0, SIDE_NEUTRAL)
+        );
+        assert_eq!(
+            (other.hp, other.max_hp, other.level, other.exp),
+            (12, 12, 2, 110)
+        );
     }
 
     #[test]
@@ -6216,55 +6331,145 @@ unregistersymbol(diet)
         // List 0: the first unit is good; the second one's self pointer is wrong, so the list walk stops there.
         let theodora = g.object(
             1,
-            &GuestUnit { pid: 0x2a, person: 1, name: "theodora", hp: 34, level: 6, exp_into: 27, base_hp: 30, gained: 4, marker: 1 },
+            &GuestUnit {
+                pid: 0x2a,
+                person: 1,
+                name: "theodora",
+                hp: 34,
+                level: 6,
+                exp_into: 27,
+                base_hp: 30,
+                gained: 4,
+                marker: 1,
+            },
         );
         let broken = g.object(
             2,
-            &GuestUnit { pid: 0x4a4e_5dcb, person: 7, name: "lilian", hp: 25, level: 5, exp_into: 99, base_hp: 26, gained: 0, marker: 1 },
+            &GuestUnit {
+                pid: 0x4a4e_5dcb,
+                person: 7,
+                name: "lilian",
+                hp: 25,
+                level: 5,
+                exp_into: 99,
+                base_hp: 26,
+                gained: 0,
+                marker: 1,
+            },
         );
         g.put_u64(broken + 8, broken + 8);
         g.list(0, &[theodora, broken]);
         // List 1: the first enemy has a nonzero padding byte at +4 of the record (skipped, the walk continues); the second is good.
         let padded = g.object(
             3,
-            &GuestUnit { pid: 0x66c6_d186, person: 11, name: "wolf", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 4 },
+            &GuestUnit {
+                pid: 0x66c6_d186,
+                person: 11,
+                name: "wolf",
+                hp: 15,
+                level: 4,
+                exp_into: 0,
+                base_hp: 15,
+                gained: 0,
+                marker: 4,
+            },
         );
         g.put(padded + unit::RECORD_IN_OBJECT + 4, &[1]);
         let wolf2 = g.object(
             6,
-            &GuestUnit { pid: 0x66c6_d187, person: 12, name: "wolf2", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 4 },
+            &GuestUnit {
+                pid: 0x66c6_d187,
+                person: 12,
+                name: "wolf2",
+                hp: 15,
+                level: 4,
+                exp_into: 0,
+                base_hp: 15,
+                gained: 0,
+                marker: 4,
+            },
         );
         g.list(1, &[padded, wolf2]);
         // List 2: the first unit's string does not start with `PID_` (skipped); the second is good and carries marker 1, so it is a
         // player unit even in the enemy list 2.
         let bad_tag = g.object(
             7,
-            &GuestUnit { pid: 0x7777, person: 20, name: "nope", hp: 20, level: 3, exp_into: 0, base_hp: 20, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x7777,
+                person: 20,
+                name: "nope",
+                hp: 20,
+                level: 3,
+                exp_into: 0,
+                base_hp: 20,
+                gained: 0,
+                marker: 0,
+            },
         );
         g.put(g.text_address(7), b"BAD_nope");
         let marked = g.object(
             8,
-            &GuestUnit { pid: 0x3333, person: 21, name: "marked", hp: 20, level: 3, exp_into: 50, base_hp: 20, gained: 2, marker: 1 },
+            &GuestUnit {
+                pid: 0x3333,
+                person: 21,
+                name: "marked",
+                hp: 20,
+                level: 3,
+                exp_into: 50,
+                base_hp: 20,
+                gained: 2,
+                marker: 1,
+            },
         );
         g.list(2, &[bad_tag, marked]);
         // List 3: the ally's EXP total is outside its level range, so the block is rejected.
         let ally = g.object(
             9,
-            &GuestUnit { pid: 0x1111, person: 3, name: "ally", hp: 20, level: 3, exp_into: 50, base_hp: 21, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x1111,
+                person: 3,
+                name: "ally",
+                hp: 20,
+                level: 3,
+                exp_into: 50,
+                base_hp: 21,
+                gained: 0,
+                marker: 0,
+            },
         );
         g.put_u32(ally + unit::RECORD_IN_OBJECT + unit::EXP, 999);
         g.list(3, &[ally]);
         // List 4: the unit's list header points at list 0's entry, not the entry being walked.
         let mislabeled = g.object(
             10,
-            &GuestUnit { pid: 0x4441, person: 22, name: "mislabeled", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x4441,
+                person: 22,
+                name: "mislabeled",
+                hp: 15,
+                level: 4,
+                exp_into: 0,
+                base_hp: 15,
+                gained: 0,
+                marker: 0,
+            },
         );
         g.list(4, &[mislabeled]);
         g.put_u64(mislabeled + GROUP_IN_OBJECT as u64, g.table_entry(0));
         // List 5: the entry's index is not its own, so the entry is not a list.
         let wrong_idx = g.object(
             11,
-            &GuestUnit { pid: 0x4442, person: 23, name: "wrongidx", hp: 15, level: 4, exp_into: 0, base_hp: 15, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x4442,
+                person: 23,
+                name: "wrongidx",
+                hp: 15,
+                level: 4,
+                exp_into: 0,
+                base_hp: 15,
+                gained: 0,
+                marker: 0,
+            },
         );
         g.list(5, &[wrong_idx]);
         g.put_u64(g.table_entry(5) + 16, 6);
@@ -6275,13 +6480,33 @@ unregistersymbol(diet)
         // List 8 (the last walked list): a valid unit with marker 0 is a neutral NPC.
         let kid = g.object(
             12,
-            &GuestUnit { pid: 0x4444, person: 30, name: "kid", hp: 12, level: 2, exp_into: 10, base_hp: 12, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x4444,
+                person: 30,
+                name: "kid",
+                hp: 12,
+                level: 2,
+                exp_into: 10,
+                base_hp: 12,
+                gained: 0,
+                marker: 0,
+            },
         );
         g.list(8, &[kid]);
         // List 9 (free placeholders): a valid unit there is never returned, because the walk stops at list 8.
         let free = g.object(
             13,
-            &GuestUnit { pid: 0x5555, person: 31, name: "free", hp: 10, level: 1, exp_into: 0, base_hp: 10, gained: 0, marker: 0 },
+            &GuestUnit {
+                pid: 0x5555,
+                person: 31,
+                name: "free",
+                hp: 10,
+                level: 1,
+                exp_into: 0,
+                base_hp: 10,
+                gained: 0,
+                marker: 0,
+            },
         );
         let entry9 = g.table_entry(9);
         g.put_u64(entry9, free);
@@ -6307,12 +6532,23 @@ unregistersymbol(diet)
         let second = &found[1];
         assert_eq!(second.object, wolf2);
         assert_eq!(
-            (second.person, second.hp, second.max_hp, second.level, second.exp, second.team_marker),
+            (
+                second.person,
+                second.hp,
+                second.max_hp,
+                second.level,
+                second.exp,
+                second.team_marker
+            ),
             (12, 15, 15, 4, 300, 4)
         );
         let third = &found[2];
         assert_eq!(third.object, marked);
-        assert_eq!((third.team_marker, third.max_hp), (1, 22), "marker 1 keeps a player unit in list 2 on the player side");
+        assert_eq!(
+            (third.team_marker, third.max_hp),
+            (1, 22),
+            "marker 1 keeps a player unit in list 2 on the player side"
+        );
     }
 
     #[test]
@@ -6331,9 +6567,15 @@ unregistersymbol(diet)
         let not_ready = discover_units(&g).unwrap_err();
         assert!(not_ready.contains("not ready yet"), "{not_ready}");
         // A pool so high that the list table lies past the mapped heap: the table cannot be read.
-        g.put_u64(HEAP_BASE + GUEST_MANAGER_OFF + MANAGER_POOL, HEAP_BASE + 0x1F_0000);
+        g.put_u64(
+            HEAP_BASE + GUEST_MANAGER_OFF + MANAGER_POOL,
+            HEAP_BASE + 0x1F_0000,
+        );
         let no_table = discover_units(&g).unwrap_err();
-        assert!(no_table.contains("Could not read the game's unit list table"), "{no_table}");
+        assert!(
+            no_table.contains("Could not read the game's unit list table"),
+            "{no_table}"
+        );
         // A ready manager and pool with no list entries: nothing is deployed.
         let empty = Guest::new();
         let nothing = discover_units(&empty).unwrap_err();
@@ -6487,7 +6729,15 @@ unregistersymbol(diet)
             .map(|u| {
                 format!(
                     "record {:#x} pid {:#x} person {} side {} group {} hp {}/{} lv {} exp {}",
-                    u.record, u.pid, u.person, u.side, u.group_index, u.hp, u.max_hp, u.level, u.exp
+                    u.record,
+                    u.pid,
+                    u.person,
+                    u.side,
+                    u.group_index,
+                    u.hp,
+                    u.max_hp,
+                    u.level,
+                    u.exp
                 )
             })
             .collect();
@@ -6498,7 +6748,12 @@ unregistersymbol(diet)
         );
         assert_eq!(found.len(), 3, "{said:?}");
         assert_eq!(
-            (found[0].pid, found[0].person, found[0].side, found[0].group_index),
+            (
+                found[0].pid,
+                found[0].person,
+                found[0].side,
+                found[0].group_index
+            ),
             (0x2a, 1, SIDE_PLAYER, 0)
         );
         assert_eq!(
@@ -6510,14 +6765,24 @@ unregistersymbol(diet)
             (found[1].pid, found[1].side, found[1].group_index),
             (0x4a4e_5dcb, SIDE_PLAYER, 0)
         );
-        assert_eq!((found[1].hp, found[1].max_hp, found[1].level, found[1].exp), (25, 25, 5, 499));
+        assert_eq!(
+            (found[1].hp, found[1].max_hp, found[1].level, found[1].exp),
+            (25, 25, 5, 499)
+        );
         assert_eq!(
             (found[2].pid, found[2].side, found[2].group_index),
             (0x66c6_d186, SIDE_ENEMY, 1)
         );
-        assert_eq!((found[2].hp, found[2].max_hp, found[2].level, found[2].exp), (15, 15, 4, 300));
+        assert_eq!(
+            (found[2].hp, found[2].max_hp, found[2].level, found[2].exp),
+            (15, 15, 4, 300)
+        );
         assert_eq!(found[0].record, found[0].object + unit::RECORD_IN_OBJECT);
-        assert_eq!(found[2].group, found[0].group + GROUP_STRIDE, "the enemy sits in the next list");
+        assert_eq!(
+            found[2].group,
+            found[0].group + GROUP_STRIDE,
+            "the enemy sits in the next list"
+        );
     }
 }
 /// Live Find Units probe (#76): runs the real scan against a running `fefw.exe`, times every read and, when a read

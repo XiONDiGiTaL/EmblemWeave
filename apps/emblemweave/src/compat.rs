@@ -936,21 +936,17 @@ mod tests {
         let dir = std::env::temp_dir().join("emblemweave-compat-install");
         let _ = std::fs::remove_dir_all(&dir);
         let message = install_in(&dir, bytes).expect("the tool is written");
-        assert!(
-            message
-                .unwrap_or_default()
-                .starts_with("trinity-compat installed")
-        );
+        assert!(message
+            .unwrap_or_default()
+            .starts_with("trinity-compat installed"));
         assert_eq!(std::fs::read(dir.join(exe_name())).unwrap(), bytes);
         // A second run finds the same bytes and writes nothing.
         assert!(install_in(&dir, bytes).unwrap().is_none());
         // A different copy is replaced, and the old one is not left behind.
         let message = install_in(&dir, b"MZ a newer build").expect("the tool is replaced");
-        assert!(
-            message
-                .unwrap_or_default()
-                .starts_with("trinity-compat updated")
-        );
+        assert!(message
+            .unwrap_or_default()
+            .starts_with("trinity-compat updated"));
         assert_eq!(
             std::fs::read(dir.join(exe_name())).unwrap(),
             b"MZ a newer build"
