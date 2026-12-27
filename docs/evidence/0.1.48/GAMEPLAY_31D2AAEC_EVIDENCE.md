@@ -70,15 +70,20 @@ the first two did not give a clean full result.
 
 | Run | DAG_cold | DAG_warm | DLG_advance | BAT_resume |
 | --- | --- | --- | --- | --- |
-| 1 (`attempt1-suite`), first launch after the file swap | failed, 7/45 steps: `until timed out: nvn\.census: loaded \d+` (53.4 s) | pass, 45/45 (117.7 s) | failed, 2/51 steps: `until timed out: fs: save data opened` (20.9 s) | failed, 2/18 steps: `until timed out: fs: save data opened` (20.9 s) |
+| 1 (`attempt1-suite`), first launch after the file swap | failed, 7/45 steps: title flow ran (`fs: save data opened` at 12.6 s), load reached `loading end` at 43.0 s, but no `nvn.census: loaded` line came before the wait timed out (53.4 s) | pass, 45/45 (117.7 s) | failed, 2/51 steps: `until timed out: fs: save data opened` (20.9 s) | failed, 2/18 steps: `until timed out: fs: save data opened` (20.9 s) |
 | 2 (`suite`) | pass, 45/45 (120.1 s) | pass, 45/45 (120.3 s) | **host crash** at t=47.68 s; harness 51/51 (93.8 s), exit code 4 | pass, 18/18 (54.2 s) |
 | 3 (`suite2`), final | pass, 45/45 (118.2 s) | pass, 45/45 (111.8 s) | pass, 51/51 (91.3 s) | pass, 18/18 (55.4 s) |
 
-In all three runs every case that ended was `closed_by_window=True`. Run 1 ran directly after the 6 engine files
-were replaced; the title flow (click at 12.8 s, Enter, Enter; see QA_REGRESSION_SUITE.md) missed the title in
-three cases. A single `DAG_cold` probe after run 1 passed 45/45, and runs 2 and 3 passed the title flow in all
-cases; the cause of run 1's misses was not identified further. (Z: is a slow drive and the freshly written
-`fefw.exe` was cold.)
+Every case in the suite summaries has `closed_by_window=True`; for the run 2 `DLG_advance` crash the harness
+saw the window already gone and still reported `ok=True` (§2.3). Run 1 ran directly after the six engine files
+were replaced. In `DLG_advance` and `BAT_resume` the title flow missed: no `fs: save data opened` line came
+after the click, and the harness closed the window at 18.6 s (2 steps done). In `DAG_cold` the title flow ran
+(`fs: save data opened` at 12.6 s), but the load was late (`nvn.census: load start 1` at 40.5 s,
+`nvn.replay: loading end` at 43.0 s; in run 3 `loading end` is at 21.7 s and `nvn.census: loaded` at 42.5 s),
+and the wait for `nvn.census: loaded` timed out before the harness closed the window at 50.9 s (7 steps done). A
+single `DAG_cold` probe after run 1 passed 45/45, and runs 2 and 3 passed the title flow and reached
+`nvn.census: loaded` in all cases. The cause of run 1's misses was not identified further (Z: is a slow drive
+and the freshly written `fefw.exe` was cold).
 
 ### 2.1 Run 3 (`suite2`): phases
 
@@ -99,7 +104,7 @@ closed`, `ending the process (pass)`, `Trinity ... stopped`).
 | Map load (`fs: save data opened` → `nvn.census: loaded`) | 24.21 s | 24.05 s | 24.01 s | 21.09 s |
 | Load hitch frames / longest | 6 / 847.8 ms | 6 / 847.1 ms | 5 / 760.3 ms | 2 / 132.7 ms |
 | Frames in play window | 4234 | 4150 | 2404 | 1211 |
-| fps lines / at 60.0 (min) | 73 / 73 (59.9) | 71 / 52 (50.9) | 46 / 41 (55.5) | 15 / 15 (60.0) |
+| fps lines; at exactly 60.0; within 59.5–60.5 (min) | 73; 69; 73 (59.9) | 71; 51; 52 (50.9) | 46; 39; 41 (55.5) | 15; 15; 15 (60.0) |
 | 10 s windows / below 59 fps | 7 / 0 | 7 / 2 | 4 / 1 | 2 / 0 |
 | 1% low: median (min) | 51.2 (50.2) | 49.9 (12.0) | 51.3 (43.6) | 52.6 (51.5) |
 | Worst frame in windows: median / max | 21.3 / 25.1 ms | 25.5 / 87.8 ms | 35.5 / 70.3 ms | 20.9 / 22.2 ms |
@@ -116,16 +121,17 @@ closed`, `ending the process (pass)`, `Trinity ... stopped`).
 | Map census: guest pools; images | 1 load; 1495 MiB; 7157 MiB | 1 load; 1495 MiB; 7157 MiB | 1 load; 1335 MiB; 6842 MiB | 1 load; 627 MiB; 4524 MiB |
 | Error lines | 0 | 0 | 0 | 0 |
 
-**`DAG_warm` spikes in run 3.** Run 3 `DAG_warm` has 17 hitch lines in the play window, all texture-upload
-frames of 79.4–87.8 ms between t=48.8 s and t=79.0 s (0.5–2 MB each: `staging_ring_kb`, `rt_prep_kb`,
-`rt_untile_kb`, `texture_upload_kb` +512 to +2048 KB, 1–3 uploads; the analyzer's spike list shows the top 12).
-In frame 3284 (t=62.3 s, 86.1 ms) the render thread was idle 69.0 ms, the game thread spent 82.6 ms on the CPU
-with 257 page faults. This gives 2 windows below 59 fps, a 1% low minimum of 12.0 and a working set of
-8071.9 → 8259.5 MB
-(private 10,446 → 10,938 MB). Run 2 `DAG_warm` had none of this: 74 of 74 fps lines at 60.0, 0 windows below 59,
-no hitch line, 1% low 51.0 (min 49.3), worst frame 26.7 ms, working set 7995.7 → 8043.1 MB, private
-10,454 → 10,740 MB. The same texture-upload frame pattern appears in run 2 `DLG_advance` at t=46.6 s (83.2 ms,
-`rt_prep_kb +1536`) and in the soak below. Why it appears in some runs and not others is not identified.
+**`DAG_warm` spikes in run 3.** Run 3 `DAG_warm` has 17 hitch lines in the play window. The first (frame
+2480 at t=48.8 s, 83.0 ms) is a pool-mirror copy frame (`pool_mirror_copied_kb +2500`, replay 71.5 ms, render
+thread idle 0.0 ms, game gap between presents 21.3 ms). The other 16 are texture-upload frames of 79.4–87.8 ms
+between t=49.8 s and t=79.0 s (0.5–2.0 MB each: `rt_prep_kb` / `rt_untile_kb` / `texture_upload_kb` +512 to
++2048 KB, 1–4 uploads; the analyzer's spike list shows the top 12). In frame 3284 (t=62.3 s, 86.1 ms) the render
+thread was idle 69.0 ms, the game thread spent 82.6 ms on the CPU with 257 page faults. This gives 2 windows
+below 59 fps, a 1% low minimum of 12.0 and a working set of 8071.9 → 8259.5 MB (private 10,446 → 10,938 MB).
+Run 2 `DAG_warm` had none of this: 74 fps lines (72 at exactly 60.0, min 60.0), 0 windows below 59, no hitch
+line, 1% low 51.0 (min 49.3), worst frame 26.7 ms, working set 7995.7 → 8043.1 MB, private 10,454 → 10,740 MB.
+The same texture-upload frame pattern appears in run 2 `DLG_advance` at t=46.6 s (83.2 ms, `rt_prep_kb +1536`)
+and in the soak below. Why it appears in some runs and not others is not identified.
 
 **Other cases.** `DAG_cold` in run 3 matches run 2 and the beta.2 pass (load 24.21 s, 0 windows below 59 fps,
 1% low 51.2, audio continuous). `DLG_advance` in run 3 has 5 spike frames (worst 70.3 ms) and 1 window below
@@ -168,9 +174,9 @@ screenshots (cycles 5, 10, 15; F1 at 4, 8, 12; start and end). Log: 0 `E` lines,
 
 * **Load:** 24.4 s; 6 load hitch frames, longest 805.6 ms at t=21.5 s (the same modded-load stall as in the
   earlier passes).
-* **Play window** (`nvn.census: loaded` at 42.6 s to close): 32,442 frames; 546 fps lines, 499 at 60.0 (min
-  14.2); 54 ten-second windows, 6 below 59 fps; 1% low median 50.6 (min 22.4); worst frame 892.9 ms; 17 hitch
-  lines over 50 ms.
+* **Play window** (`nvn.census: loaded` at 42.6 s to close): 32,442 frames; 546 fps lines (471 at exactly
+  60.0, 499 within 59.5–60.5, 18 below 59, min 14.2); 54 ten-second windows, 6 below 59 fps; 1% low median
+  50.6 (min 22.4); worst frame 892.9 ms; 17 hitch lines over 50 ms.
 * **Audio:** 56 sink lines, queue 41.6–42.1 ms, 0 underruns, 0 dropped, 47,959–48,062 frames/s written, no gap
   over 15 s.
 * **Memory:** guest footprint 4.38 → 4.52 GB (max 4.52, peak 4.95); video memory 5.82 → 6.07 GB; guest pools
@@ -182,7 +188,7 @@ screenshots (cycles 5, 10, 15; F1 at 4, 8, 12; start and end). Log: 0 `E` lines,
 
 **Frame spikes (17 frames over 50 ms in the play window):**
 
-* 1 frame: 67.8 ms at t=46.6 s, at the start of the play window.
+* 1 frame: 67.8 ms at t=46.6 s, early in the play window (4 s after `nvn.census: loaded`).
 * 7 frames between t=150.5 and 283.2 s: 420.1 ms (t=150.5), 132.2 (151.5), 821.3 (152.5), 537.6 (174.4),
   61.8 (175.4), 119.8 (281.7), 892.9 (283.2). The 821.3 ms and 892.9 ms frames changed no tracked counter;
   the render thread was idle 804 ms and 877 ms of them and the game thread's gap between presents was 829 ms
@@ -191,8 +197,8 @@ screenshots (cycles 5, 10, 15; F1 at 4, 8, 12; start and end). Log: 0 `E` lines,
   171.3 s show the machine 53%, 74% and 64% busy across 16 processors while the game used 187–241% of one
   core, so other processes were using about 7–9 cores in that period.
 * 9 frames of 80.5–90.4 ms between t=381.3 and 487.5 s: texture upload frames (`rt_prep_kb` / `rt_untile_kb` /
-  `texture_upload_kb` +512 to +1536 KB, 1–3 uploads per frame, render thread idle about 65–70 ms), the same
-  pattern as the run 3 `DAG_warm` spikes.
+  `texture_upload_kb` +512 to +1536 KB, 1–3 uploads per frame, render thread idle 64.6–71.7 ms), the same
+  pattern as the run 3 `DAG_warm` texture-upload frames.
 
 The soak is therefore **not** a clean 60 fps soak in this session. The earlier beta.2 soak (second pass) had
 520 fps lines (517 at 60.0, the others 59.9–60.1), 0 windows below 59 fps, 0 hitch lines, 1% low median 50.9
@@ -239,13 +245,12 @@ exams before the match."), Text Log / Hide UI / Auto-Advance prompts.*
 
 **Shows:**
 
-* The engine files built from a clean export of `31d2aaec` (runtime `fefw_rt.dll` and player `fefw.exe`
-  rebuilt; hook-site files for this install) run the whole gameplay suite on Windows: cold and warm hub
-  launches with the scripted route and all three menus, dialogue advance through the scene change to the
-  Foresight panel, and battle resume with the F1 overlay; all steps of all four cases ran, every run 3 log has
-  0 error lines and a clean shutdown, and the screenshots show the expected game states.
-* The 15-cycle soak ran to the end and closed cleanly: 153/153 steps, audio continuous (0 underruns, 0
-  dropped), same guest footprint, video memory and one-map-load census as before.
+* The engine files built from a clean export of `31d2aaec` run the full suite on Windows: hub routes with
+  Base Map, Base Menu and Adventure Guide, dialogue advance to the Foresight panel, and battle resume with
+  the F1 overlay. In run 3 all steps ran, every log has 0 error lines and a clean shutdown, and the
+  screenshots show the expected game states.
+* The 15-cycle soak ran to the end and closed cleanly (153/153 steps; same guest footprint, video memory and
+  one-map-load census as before).
 * Audio stayed continuous in every run (0 underruns, 0 dropped, 47,954–48,062 frames/s written against a
   48,000 rate). This measures the sink; it does not prove lip sync.
 
@@ -256,12 +261,13 @@ exams before the match."), Text Log / Hide UI / Auto-Advance prompts.*
   beta.2 install). This is the engine of `31d2aaec` in the beta.2 package, not a rebuilt installer.
 * **Intermittent crash:** `DLG_advance` crashed once on the host (`0xC0000005`, `fefw.exe+0x8973c86`,
   `rax` = -1) in 3 launches on this build; two re-runs passed. Not fixed, cause not identified.
-* **Frame spikes:** run 3 `DAG_warm` had 17 frames of 79–88 ms with texture uploads and 2 windows below
-  59 fps; run 2 `DAG_warm` had none. The soak had 17 frames over 50 ms (largest 892.9 ms) with the machine
-  busy up to 74% by other desktop programs. Neither is fixed; the frame-rate numbers of the soak are not
-  comparable with the clean beta.2 soak.
-* **Title-flow timing:** run 1 failed the title flow in 3 of 4 cases right after the file swap; runs 2 and 3
-  passed. The harness has no positive in-play check and reported `ok=True` for the crashed run 2
+* **Frame spikes:** run 3 `DAG_warm` had 17 frames over 50 ms (one 83.0 ms pool-mirror copy frame and 16
+  texture-upload frames of 79–88 ms) and 2 windows below 59 fps; run 2 `DAG_warm` had none. The soak had 17
+  frames over 50 ms (largest 892.9 ms) while the machine was busy up to 74% with other desktop programs.
+  Neither is fixed; the frame-rate numbers of the soak are not comparable with the clean beta.2 soak.
+* **Run 1 and harness flags:** run 1, right after the file swap, missed in 3 of 4 cases: two timed out at the
+  title (`fs: save data opened`) and `DAG_cold` timed out at `nvn.census: loaded` after a late load; runs 2
+  and 3 passed. The harness has no positive in-play check and reported `ok=True` for the crashed run 2
   `DLG_advance`; the logs and screenshots are the evidence, not the harness flags alone.
 * **Mods on:** both QA mods were loaded (`Chore-less/Customizer.dll` 74 hooks, `TrinityCore/Trinity.dll`), so
   the 760–848 ms load hitch and the modded-state numbers belong to the modded setup; the game was not run

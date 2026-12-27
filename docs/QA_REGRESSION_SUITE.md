@@ -208,30 +208,42 @@ install for the runs and restored afterwards (MD5s match the backups: `fefw.exe`
 `54807043…`); launcher, data, mods (Chore-less 74 hooks, TrinityCore 0.4.0) and the save library are the beta.2
 ones. Full record, logs and screenshots: [GAMEPLAY_31D2AAEC_EVIDENCE.md](evidence/0.1.48/GAMEPLAY_31D2AAEC_EVIDENCE.md).
 
-`hub_route_dialogue_battle.json` ran three times. Run 1 (first launch after the swap) failed the title flow in
-`DAG_cold`, `DLG_advance` and `BAT_resume` (`until timed out`), `DAG_warm` passed. Run 2 passed in steps for all
-four cases, but `DLG_advance` crashed on the host at t=47.68 s (`HOST EXCEPTION 0xC0000005`, `fefw.exe+0x8973c86`,
-reading `0xffffffffffffffff`, last guest function `f_750084c7a0`, exit code 4, 144 `E` lines, no shutdown lines).
-Run 3 is the clean full result: 0 error lines, 0 `HOST EXCEPTION` and clean shutdown in all four logs.
+`hub_route_dialogue_battle.json` ran three times. Run 1 (first launch after the swap): `DAG_warm` passed 45/45;
+`DLG_advance` and `BAT_resume` timed out at the title (`fs: save data opened` after the click, 2 steps done);
+`DAG_cold` ran the title flow, reached `nvn.replay: loading end` at 43.0 s (run 3: 21.7 s, `nvn.census: loaded`
+42.5 s), and timed out waiting for `nvn.census: loaded`. Run 2 passed in steps for all four cases, but
+`DLG_advance` crashed on the host at t=47.68 s (`HOST EXCEPTION 0xC0000005`, `fefw.exe+0x8973c86`, reading
+`0xffffffffffffffff`, last guest function `f_750084c7a0`, exit code 4, 144 `E` lines, no shutdown lines). Run 3
+is the clean full result: 0 error lines, 0 `HOST EXCEPTION` and clean shutdown in all four logs.
 
 | ID | Steps | Duration | Result |
 | --- | --- | ---: | --- |
 | `DAG_cold` | 45/45 | 118.24 s | pass; shots of the Perch hub, Base Map, Base Menu, Adventure Guide |
-| `DAG_warm` | 45/45 | 111.76 s | pass; 17 spike frames 79–88 ms with texture uploads, 2 windows below 59 fps |
+| `DAG_warm` | 45/45 | 111.76 s | pass; 17 frames over 50 ms (16 texture uploads, 1 pool-mirror copy), 2 windows below 59 fps |
 | `DLG_advance` | 51/51 | 91.26 s | pass; Tobias dialogue → Foresight "Main Battle" panel; 5 spikes (worst 70.3 ms) |
 | `BAT_resume` | 18/18 | 55.4 s | pass; battle resumed; F1 overlay opened and closed |
 
-Run 3 per case: map load 24.21 / 24.05 / 24.01 / 21.09 s; load hitch 6 / 6 / 5 / 2 frames, longest 847.8 /
-847.1 / 760.3 / 132.7 ms; frames 4234 / 4150 / 2404 / 1211; fps lines / at 60.0: 73/73, 71/52, 46/41, 15/15;
-10 s windows below 59 fps: 0, 2, 1, 0; 1% low median (min): 51.2 (50.2), 49.9 (12.0), 51.3 (43.6), 52.6 (51.5);
-worst frame 25.1 / 87.8 / 70.3 / 22.2 ms; guest footprint 4.44, 4.57→4.58, 4.49, 4.39 GB; video memory
-5.82→6.07, 6.10, 5.60, 3.35 GB; working set 8067→8108, 8072→8260, 7667→7685, 5573→5575 MB; private bytes
-10,486→10,766, 10,446→10,938, 10,329→10,593, 7930→7933 MB; audio 0 underruns, 0 dropped, 47,954–48,035
-frames/s written. Run 2 `DAG_warm` had no spikes (74/74 at 60.0, worst 26.7 ms, working set 7996→8043 MB). The
-run 3 `DAG_warm` spikes are 0.5–2 MB texture-upload frames with the game thread about 83 ms on the CPU (frame
-3284: 86.1 ms, 257 page faults) and the render thread idle. The `DLG_advance` crash was seen once in 3 launches
-of that case on this build (a separate re-run and run 3 passed 51/51); it is not fixed and its cause is not
-identified.
+| Run 3 metric | DAG_cold | DAG_warm | DLG_advance | BAT_resume |
+| --- | --- | --- | --- | --- |
+| Map load | 24.21 s | 24.05 s | 24.01 s | 21.09 s |
+| Load hitch frames / longest | 6 / 847.8 ms | 6 / 847.1 ms | 5 / 760.3 ms | 2 / 132.7 ms |
+| Frames in play window | 4234 | 4150 | 2404 | 1211 |
+| fps lines / at exactly 60.0 (min; 59.5–60.5 count) | 73 / 69 (59.9; 73) | 71 / 51 (50.9; 52) | 46 / 39 (55.5; 41) | 15 / 15 (60.0; 15) |
+| 10 s windows / below 59 fps | 7 / 0 | 7 / 2 | 4 / 1 | 2 / 0 |
+| 1% low: median (min) | 51.2 (50.2) | 49.9 (12.0) | 51.3 (43.6) | 52.6 (51.5) |
+| Worst frame in windows: median / max | 21.3 / 25.1 ms | 25.5 / 87.8 ms | 35.5 / 70.3 ms | 20.9 / 22.2 ms |
+| Guest footprint | 4.44 GB | 4.57 → 4.58 GB | 4.49 GB | 4.39 GB |
+| Video memory | 5.82 → 6.07 GB | 6.10 GB | 5.60 GB | 3.35 GB |
+| Working set | 8067 → 8108 MB | 8072 → 8260 MB | 7667 → 7685 MB | 5573 → 5575 MB |
+| Private bytes | 10,486 → 10,766 MB | 10,446 → 10,938 MB | 10,329 → 10,593 MB | 7930 → 7933 MB |
+| Audio underruns; dropped | 0; 0 | 0; 0 | 0; 0 | 0; 0 |
+
+Run 2 `DAG_warm` had no hitch line (74 fps lines, 72 at exactly 60.0, worst frame 26.7 ms, working set
+7996 → 8043 MB). Run 3 `DAG_warm` has 17 frames over 50 ms: frame 2480 at t=48.8 s (83.0 ms) is a pool-mirror
+copy (`pool_mirror_copied_kb +2500`, replay 71.5 ms); the other 16 are texture-upload frames of 79.4–87.8 ms
+(0.5–2.0 MB, 1–4 uploads; e.g. frame 3284 at t=62.3 s, 86.1 ms, game thread on the CPU 82.6 ms, render thread
+idle 69.0 ms, 257 page faults). The `DLG_advance` crash was seen once in 3 launches of that case on this build
+(a separate re-run and run 3 passed 51/51); it is not fixed and its cause is not identified.
 
 ### `SOAK_long` (15 cycles)
 
@@ -239,9 +251,10 @@ identified.
 load 24.4 s (longest load hitch 805.6 ms). The desktop was in use: other application windows cover the game at
 the cycle 5, 10 and 15 screenshots.
 
-- Play window 42.6–594.3 s (log time): 32,442 frames, 546 fps lines (499 at 60.0, min 14.2), 54 windows, 6
-  below 59 fps, 1% low median 50.6 (min 22.4), worst frame 892.9 ms, 17 hitch lines over 50 ms.
-- Spikes: 67.8 ms at t=46.6 s; 7 frames of 420.1, 132.2, 821.3, 537.6, 61.8, 119.8 and 892.9 ms between t=150.5
+- Play window 42.6–594.3 s (log time): 32,442 frames, 546 fps lines (471 at exactly 60.0, 499 within
+  59.5–60.5, 18 below 59, min 14.2), 54 windows, 6 below 59 fps, 1% low median 50.6 (min 22.4), worst frame
+  892.9 ms, 17 hitch lines over 50 ms.
+- Spikes: 67.8 ms at t=46.6 s, early in the play window; 7 frames of 420.1, 132.2, 821.3, 537.6, 61.8, 119.8 and 892.9 ms between t=150.5
   and 283.2 s (the two largest changed no tracked counter, render thread idle 804 and 877 ms; machine busy
   53–74% of 16 processors in that period against 187–241% of one core for the game); 9 texture-upload frames of
   80.5–90.4 ms between t=381.3 and 487.5 s.
