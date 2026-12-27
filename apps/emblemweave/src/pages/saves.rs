@@ -64,6 +64,8 @@ pub struct Ui {
     /// The background read of the game data, and whether it is still running.
     ids_rx: Option<std::sync::mpsc::Receiver<Ids>>,
     ids_loading: bool,
+    /// The game-language code the running read was started for.
+    ids_loading_lang: Option<String>,
 }
 
 #[derive(Clone)]
@@ -742,6 +744,21 @@ pub struct Editor {
     /// Close was pressed while the session held unsaved edits: the body asks
     /// before it throws them away.
     confirm_discard: bool,
+    /// Rows ticked for a bulk edit, as unit indices.
+    bulk_selected: std::collections::BTreeSet<usize>,
+    /// Which field a bulk edit writes (see `bulk_field_at`) and the value or
+    /// class it would write.
+    bulk_field: usize,
+    bulk_value: u32,
+    bulk_class: u32,
+    /// The checked preview of the last Preview press. Apply is offered only
+    /// while it is present and only writes the changes it lists.
+    bulk_plan: Option<Vec<BulkChange>>,
+    /// The readable result of the last comparison with another save.
+    compare_result: Option<String>,
+    /// Search fields of the Advanced Data and reference panels.
+    adv_filter: String,
+    ref_filter: String,
 }
 
 impl Editor {
@@ -941,12 +958,22 @@ fn ids_for(app: &mut App) -> Arc<Ids> {
     app.saves_ui.ids.clone().unwrap_or_default()
 }
 
+/// The game's message language for the current interface language: English
+/// for languages the game has no message files for.
+fn wanted_ids_lang(app: &App) -> &'static str {
+    crate::savefile::gamedata::text_language_code(app.config.ui_language.code())
+}
+
 /// Read the game data on a worker thread. A `.nup` is the launcher's usual
 /// game source and its message tables take seconds to read, so the page never
 /// waits for them on the UI thread. Detection runs in a job too, so the
 /// package the setup page recorded is used before that job has landed.
 fn start_ids_load(app: &mut App) {
-    if app.saves_ui.ids.is_some() || app.saves_ui.ids_loading {
+    let want = wanted_ids_lang(app);
+    if app.saves_ui.ids.as_ref().is_some_and(|ids| ids.lang == want) {
+        return;
+    }
+    if app.saves_ui.ids_loading && app.saves_ui.ids_loading_lang.as_deref() == Some(want) {
         return;
     }
     let nup = app.game.nup.clone().or_else(|| {
@@ -962,31 +989,42 @@ fn start_ids_load(app: &mut App) {
     }
     let (tx, rx) = std::sync::mpsc::channel();
     app.saves_ui.ids_loading = true;
+    app.saves_ui.ids_loading_lang = Some(want.to_string());
     app.saves_ui.ids_rx = Some(rx);
     std::thread::spawn(move || {
         let ids = match dir {
-            Some(dir) => Ids::from_romfs(&dir),
-            None => nup.map(|p| Ids::from_nup(&p)).unwrap_or_default(),
+            Some(dir) => Ids::from_romfs_in(&dir, want),
+            None => nup
+                .map(|p| Ids::from_nup_in(&p, want))
+                .unwrap_or_default(),
         };
         let _ = tx.send(ids);
     });
 }
 
 /// Take a finished background read, if there is one, and show it: the profile
-/// cards and an untouched editor are rebuilt with the game's English names.
+/// cards and the open editor are rebuilt with the game's names in the selected
+/// language. A read for a language that is no longer selected is dropped.
 fn poll_ids(app: &mut App) {
     let Some(mut rx) = app.saves_ui.ids_rx.take() else {
         return;
     };
+    let want = wanted_ids_lang(app);
     match rx.try_recv() {
         Ok(ids) => {
-            app.saves_ui.ids = Some(Arc::new(ids));
             app.saves_ui.ids_loading = false;
+            app.saves_ui.ids_loading_lang = None;
+            if ids.lang != want {
+                start_ids_load(app);
+                return;
+            }
+            app.saves_ui.ids = Some(Arc::new(ids));
             app.saves_ui.profile_cache = None;
             relocalize_editor(app);
         }
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
             app.saves_ui.ids_loading = false;
+            app.saves_ui.ids_loading_lang = None;
         }
         Err(std::sync::mpsc::TryRecvError::Empty) => {
             app.saves_ui.ids_rx = Some(rx);
@@ -994,8 +1032,37 @@ fn poll_ids(app: &mut App) {
     }
 }
 
-/// Re-derive the open editor's names once the background read lands. Changes
-/// made while it was loading are kept: only an untouched editor is rebuilt.
+/// Swap the display names in one editor state for fresh ones from the same
+/// save, keeping every edited value. Units are paired by record offset and
+/// support rows by pair hash, so an edit made before a language change
+/// survives it.
+fn relocalize_state(state: &mut Edits, fresh_units: &[Unit], fresh_support: Option<&SupportTable>) {
+    // A save opened while the game data was still loading has no units yet.
+    // Take the freshly read records so an early edit to gold cannot leave the
+    // roster empty when the data lands.
+    if state.units.is_empty() && !fresh_units.is_empty() {
+        state.units = fresh_units.to_vec();
+    }
+    for u in state.units.iter_mut() {
+        if let Some(f) = fresh_units.iter().find(|f| f.at == u.at) {
+            u.name = f.name.clone();
+            u.class_name = f.class_name.clone();
+        }
+    }
+    if let (Some(table), Some(fresh)) = (state.support.as_mut(), fresh_support) {
+        for row in table.points.iter_mut() {
+            if let Some(f) = fresh.points.iter().find(|f| f.hash == row.hash) {
+                row.a = f.a.clone();
+                row.b = f.b.clone();
+            }
+        }
+    }
+}
+
+/// Re-derive the open editor's names once a background read lands or the edge
+/// language changes. Edited values are kept: only the display names change,
+/// and the saved baseline and undo history move with them so no false
+/// unsaved change appears.
 fn relocalize_editor(app: &mut App) {
     let Some(ids) = app.saves_ui.ids.clone() else {
         return;
@@ -1003,21 +1070,26 @@ fn relocalize_editor(app: &mut App) {
     let Some(ed) = app.saves_ui.editor.as_mut() else {
         return;
     };
-    if ed.dirty() {
+    let fresh_units = ed.slot.units(&ids);
+    let fresh_support = ed.slot.support_points(&ids);
+    if !ed.dirty() {
+        ed.player = ed.slot.player();
+        ed.units = fresh_units;
+        ed.name = ed.slot.character_name();
+        ed.support = fresh_support;
+        let saved = ed.edits();
+        ed.history = Session::new(saved);
         return;
     }
-    let player = ed.slot.player();
-    let units = ed.slot.units(&ids);
-    let name = ed.slot.character_name();
-    let support = ed.slot.support_points(&ids);
-    ed.player = player;
-    ed.units = units;
-    ed.name = name;
-    ed.support = support;
-    // The same values under the game's own names: the baseline moves with them,
-    // so a finished read is not an unsaved edit.
-    let saved = ed.edits();
-    ed.history = Session::new(saved);
+    // Dirty editor: rewrite names in the live state, the baseline and every
+    // undo/redo snapshot, leaving all edited numbers, ids and flags alone.
+    let mut now = ed.edits();
+    relocalize_state(&mut now, &fresh_units, fresh_support.as_ref());
+    ed.apply_edits(now);
+    relocalize_state(&mut ed.history.saved, &fresh_units, fresh_support.as_ref());
+    for step in ed.history.undo.iter_mut().chain(ed.history.redo.iter_mut()) {
+        relocalize_state(&mut step.before, &fresh_units, fresh_support.as_ref());
+    }
 }
 
 /// Open a slot in the editor. Profile slots work too: the editor writes the
@@ -1061,7 +1133,6 @@ pub fn open_slot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
     };
     app.saves_ui.editor = Some(Editor {
         history: Session::new(saved),
-        confirm_discard: false,
         slot,
         player,
         units,
@@ -1077,8 +1148,176 @@ pub fn open_slot(app: &mut App, path: &std::path::Path) -> Result<(), String> {
         support_filter: String::new(),
         support_all: false,
         restore_confirm: false,
+        confirm_discard: false,
+        bulk_selected: std::collections::BTreeSet::new(),
+        bulk_field: 0,
+        bulk_value: 0,
+        bulk_class: 0,
+        bulk_plan: None,
+        compare_result: None,
+        adv_filter: String::new(),
+        ref_filter: String::new(),
     });
     Ok(())
+}
+
+/// The fields a bulk edit can write, in the order of the picker.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BulkField {
+    Level,
+    Exp,
+    MaxHp,
+    Stat(usize),
+    Class,
+}
+
+/// Index of the class field in the bulk picker: level, experience, max HP,
+/// the nine stat gains, then class.
+const BULK_CLASS: usize = 12;
+
+fn bulk_field_at(index: usize) -> BulkField {
+    match index {
+        0 => BulkField::Level,
+        1 => BulkField::Exp,
+        2 => BulkField::MaxHp,
+        3..=11 => BulkField::Stat(index - 3),
+        _ => BulkField::Class,
+    }
+}
+
+/// What one unit in a plan will get. The plan carries the exact values the
+/// preview showed, so pressing Apply cannot write anything else.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum BulkSet {
+    Level(u8),
+    Exp(u8),
+    MaxHp(u16),
+    Stat(usize, u16),
+    Class(u32),
+}
+
+#[derive(Clone, Debug)]
+struct BulkChange {
+    index: usize,
+    line: String,
+    set: BulkSet,
+}
+
+/// Build the checked preview of a bulk edit. Every selected unit is validated
+/// against the same limits as its own field; an invalid value or an unknown
+/// class refuses the whole plan before anything is changed.
+fn bulk_plan(
+    units: &[Unit],
+    selected: &std::collections::BTreeSet<usize>,
+    field: BulkField,
+    value: u32,
+    class: u32,
+    label: &str,
+    ids: &Ids,
+) -> Result<Vec<BulkChange>, String> {
+    if selected.is_empty() {
+        return Err(crate::i18n::tr("No unit selected."));
+    }
+    match field {
+        BulkField::Level if !(1..=99).contains(&value) => {
+            return Err(crate::i18n::tr("Level must be between 1 and 99."));
+        }
+        BulkField::Exp if !(0..=99).contains(&value) => {
+            return Err(crate::i18n::tr("Experience must be between 0 and 99."));
+        }
+        BulkField::MaxHp if !(5..=999).contains(&value) => {
+            return Err(crate::i18n::tr("Max HP must be between 5 and 999."));
+        }
+        BulkField::Stat(_) if !(0..=255).contains(&value) => {
+            return Err(crate::i18n::tr("A stat gain must be between 0 and 255."));
+        }
+        BulkField::Class if !ids.classes.contains_key(&class) => {
+            return Err(crate::i18n::tr("Pick a class that the loaded game data knows."));
+        }
+        _ => {}
+    }
+    let mut plan = Vec::new();
+    for &i in selected {
+        let Some(u) = units.get(i) else {
+            return Err(crate::i18n::tr("The selected unit is no longer in this slot."));
+        };
+        if u.name == "" {
+            continue;
+        }
+        let (set, shown) = match field {
+            BulkField::Level => {
+                (BulkSet::Level(value as u8), value.to_string())
+            }
+            BulkField::Exp => (BulkSet::Exp(value as u8), value.to_string()),
+            BulkField::MaxHp => {
+                let max = if u.hp_width == 1 { 255 } else { 999 };
+                if value > max {
+                    return Err(format!(
+                        "{}: {} {max}",
+                        u.name,
+                        crate::i18n::tr("Max HP for this one-byte record is at most")
+                    ));
+                }
+                (BulkSet::MaxHp(value as u16), value.to_string())
+            }
+            BulkField::Stat(k) => (BulkSet::Stat(k, value as u16), value.to_string()),
+            BulkField::Class => {
+                let name = ids
+                    .classes
+                    .get(&class)
+                    .cloned()
+                    .unwrap_or_else(|| format!("class {class:08x}"));
+                (BulkSet::Class(class), name)
+            }
+        };
+        let old = match field {
+            BulkField::Level => u.level.to_string(),
+            BulkField::Exp => u.exp.to_string(),
+            BulkField::MaxHp => u.max_hp.to_string(),
+            BulkField::Stat(k) => u.stats.get(k).copied().unwrap_or(0).to_string(),
+            BulkField::Class => u.class_name.clone(),
+        };
+        plan.push(BulkChange {
+            index: i,
+            line: format!("{} — {}: {} → {}", u.name, label, old, shown),
+            set,
+        });
+    }
+    if plan.is_empty() {
+        return Err(crate::i18n::tr("No unit selected."));
+    }
+    Ok(plan)
+}
+
+/// Apply a previewed plan. The unit at each index must still be the unit the
+/// plan was made for, and every value was validated by `bulk_plan`.
+fn apply_bulk_plan(units: &mut [Unit], plan: &[BulkChange], ids: &Ids) -> usize {
+    let mut n = 0;
+    for c in plan {
+        let Some(u) = units.get_mut(c.index) else {
+            continue;
+        };
+        match c.set {
+            BulkSet::Level(v) => u.level = v,
+            BulkSet::Exp(v) => u.exp = v,
+            BulkSet::MaxHp(v) => u.max_hp = v,
+            BulkSet::Stat(k, v) => {
+                if let Some(slot) = u.stats.get_mut(k) {
+                    *slot = v;
+                }
+            }
+            BulkSet::Class(id) => {
+                u.class = id;
+                u.class_name = ids
+                    .classes
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("class {id:08x}"));
+            }
+        }
+        n += 1;
+    }
+    n
 }
 
 fn cache_key(profiles: &[Profile]) -> u64 {
@@ -3637,11 +3876,20 @@ fn editor(
     let mut want_undo = false;
     let mut want_redo = false;
     let mut clear_history = false;
+    // Save tools: language switch, JSON report and comparison are handled after
+    // the body so they do not hold a second borrow of the app.
+    let mut chosen_language: Option<crate::i18n::Language> = None;
+    let mut export_report = false;
+    let mut compare_pick = false;
+    // Set inside the panel when Apply wrote the previewed plan; the plan is
+    // already consumed then, so the stale-plan check below must not count it.
+    let mut applied_bulk = false;
     // The state this frame started with: the widgets edit `ed` in place, and the
     // difference to this snapshot becomes one undo step.
     let mut before = ed.edits();
     let named = !ids.people.is_empty();
     let ids_loading = app.saves_ui.ids_loading;
+    let app_lang = app.config.ui_language;
     let name_limit = ed.slot.character_name_limit();
     let path = ed.slot.path.clone();
     let convoy_rows: Vec<Option<u32>> = ed
@@ -3672,6 +3920,60 @@ fn editor(
         if !problems.is_empty() {
             widgets::status_line(ui, p, Tone::Warn, "Checksums", &problems.join(", "));
         }
+        // Save tools: the language of the game's names, a JSON report of the
+        // saved slot, and a comparison with another save. None of them writes
+        // the slot on disk.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(crate::i18n::text("Game names language").color(p.muted));
+            let current = app_lang;
+            egui::ComboBox::from_id_salt("editor-game-language")
+                .selected_text(current.native_label())
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for language in crate::i18n::Language::ALL {
+                        if ui
+                            .selectable_label(current == language, language.native_label())
+                            .clicked()
+                        {
+                            chosen_language = Some(language);
+                        }
+                    }
+                });
+            if current != crate::i18n::Language::English
+                && crate::savefile::gamedata::text_language_code(current.code()) == "en"
+            {
+                ui.label(
+                    crate::i18n::text("The game has no message files for this language; game names stay in English.")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+            }
+            if widgets::button(ui, p, "Export JSON report", !running).clicked() {
+                export_report = true;
+            }
+            if widgets::button(ui, p, "Compare with another save…", !running).clicked() {
+                compare_pick = true;
+            }
+        });
+        ui.label(
+            crate::i18n::text("A JSON report is not a game save; exporting it changes nothing. A comparison only lists differences in recognized fields.")
+                .size(12.0)
+                .color(p.muted),
+        );
+        if let Some(result) = ed.compare_result.as_ref() {
+            egui::CollapsingHeader::new(crate::i18n::text("Comparison result"))
+                .id_salt("compare-result")
+                .default_open(true)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(220.0)
+                        .id_salt("compare-scroll")
+                        .show(ui, |ui| {
+                            ui.label(crate::i18n::text(result).size(12.5).color(p.ink));
+                        });
+                });
+        }
+        ui.add_space(6.0);
         if dirty_at_start {
             widgets::status_line(
                 ui,
@@ -3990,6 +4292,128 @@ fn editor(
                             });
                     });
             }
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new(crate::i18n::text("Bulk edit selected units"))
+                .id_salt("bulk-edit")
+                .show(ui, |ui| {
+                    ui.label(
+                        crate::i18n::text("Tick the units to change, pick one field and one value, then press Preview changes. Nothing changes until you press Apply to selected units; the preview lists every change first and every applied change joins the undo history.")
+                            .size(12.0)
+                            .color(p.muted),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if widgets::button(ui, p, "Select all shown", true).clicked() {
+                            for n in &shown_units {
+                                ed.bulk_selected.insert(*n);
+                            }
+                            ed.bulk_plan = None;
+                        }
+                        if widgets::button(ui, p, "Clear selection", true).clicked() {
+                            ed.bulk_selected.clear();
+                            ed.bulk_plan = None;
+                        }
+                        let count = crate::i18n::tr("{} selected")
+                            .replacen("{}", &ed.bulk_selected.len().to_string(), 1);
+                        ui.label(crate::i18n::text(count).size(12.0).color(p.muted));
+                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(150.0)
+                        .id_salt("bulk-list")
+                        .show(ui, |ui| {
+                            egui::Grid::new("bulk-units").num_columns(3).spacing([10.0, 3.0]).show(ui, |ui| {
+                                for n in 0..ed.units.len() {
+                                    let mut ticked = ed.bulk_selected.contains(&n);
+                                    if ui.checkbox(&mut ticked, "").changed() {
+                                        if ticked {
+                                            ed.bulk_selected.insert(n);
+                                        } else {
+                                            ed.bulk_selected.remove(&n);
+                                        }
+                                        ed.bulk_plan = None;
+                                    }
+                                    let u = &ed.units[n];
+                                    ui.label(crate::i18n::text(&u.name).color(p.ink));
+                                    let lv = crate::i18n::tr("Lv {} · {}")
+                                        .replacen("{}", &u.level.to_string(), 1)
+                                        .replacen("{}", &u.class_name, 1);
+                                    ui.label(crate::i18n::text(lv).size(12.0).color(p.muted));
+                                    ui.end_row();
+                                }
+                            });
+                        });
+                    let labels = ["Level", "Experience", "Max HP", "HP", "Str", "Mag", "Dex", "Spd", "Lck", "Def", "Res", "Cha", "Class"];
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(crate::i18n::text("Bulk field").color(p.muted));
+                        let current = labels.get(ed.bulk_field).copied().unwrap_or("Level");
+                        egui::ComboBox::from_id_salt("bulk-field")
+                            .selected_text(crate::i18n::tr(current))
+                            .width(130.0)
+                            .show_ui(ui, |ui| {
+                                for (i, label) in labels.iter().enumerate() {
+                                    if ui.selectable_label(ed.bulk_field == i, crate::i18n::tr(label)).clicked() && ed.bulk_field != i {
+                                        ed.bulk_field = i;
+                                        ed.bulk_plan = None;
+                                    }
+                                }
+                            });
+                        if ed.bulk_field == BULK_CLASS {
+                            if !ids.classes.is_empty() && !ids.classes.contains_key(&ed.bulk_class) {
+                                ed.bulk_class = ids.classes.keys().copied().min().unwrap_or(0);
+                            }
+                            if class_picker(ui, "bulk-class", &mut ed.bulk_class, &ids.classes) {
+                                ed.bulk_plan = None;
+                            }
+                        } else {
+                            ui.label(crate::i18n::text("Value").color(p.muted));
+                            if ui
+                                .add(egui::DragValue::new(&mut ed.bulk_value).range(0..=9999))
+                                .changed()
+                            {
+                                ed.bulk_plan = None;
+                            }
+                        }
+                    });
+                    let mut preview_now = false;
+                    let mut apply_now = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if widgets::button(ui, p, "Preview changes", true).clicked() {
+                            preview_now = true;
+                        }
+                        if widgets::button(ui, p, "Apply to selected units", ed.bulk_plan.is_some()).clicked() {
+                            apply_now = true;
+                        }
+                    });
+                    if preview_now {
+                        let field = bulk_field_at(ed.bulk_field);
+                        let label = crate::i18n::tr(labels.get(ed.bulk_field).copied().unwrap_or("Level"));
+                        match bulk_plan(&ed.units, &ed.bulk_selected, field, ed.bulk_value, ed.bulk_class, &label, &ids) {
+                            Ok(plan) => ed.bulk_plan = Some(plan),
+                            Err(e) => {
+                                ed.bulk_plan = None;
+                                message = Some((e, Tone::Bad));
+                            }
+                        }
+                    }
+                    if apply_now {
+                        if let Some(plan) = ed.bulk_plan.take() {
+                            let n = apply_bulk_plan(&mut ed.units, &plan, &ids);
+                            let text = crate::i18n::tr("Applied the preview to {} units. Nothing is written until you press Save changes.")
+                                .replacen("{}", &n.to_string(), 1);
+                            message = Some((text, Tone::Ok));
+                            applied_bulk = true;
+                        }
+                    }
+                    if let Some(plan) = ed.bulk_plan.as_ref() {
+                        let preview = crate::i18n::tr("Preview: {} units will change. Press Apply to selected units to write these values into the editor session.")
+                            .replacen("{}", &plan.len().to_string(), 1);
+                        ui.label(crate::i18n::text(preview).size(12.5).color(p.accent_hi));
+                        egui::ScrollArea::vertical().max_height(160.0).id_salt("bulk-preview").show(ui, |ui| {
+                            for c in plan {
+                                ui.label(crate::i18n::text(format!("• {}", c.line)).size(12.0).color(p.ink));
+                            }
+                        });
+                    }
+                });
             ui.add_space(6.0);
             for (n, u) in ed.units.iter_mut().enumerate() {
                 if u.classes.is_empty()
@@ -4266,6 +4690,177 @@ fn editor(
                 });
         }
         ui.add_space(8.0);
+        egui::CollapsingHeader::new(crate::i18n::text("Advanced Data"))
+            .id_salt("advanced-data")
+            .show(ui, |ui| {
+                ui.label(
+                    crate::i18n::text("Read-only: the editor does not write these bytes. Unknown blocks and unmapped fields are preserved exactly as the game wrote them.")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::text("Filter").color(p.muted));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.adv_filter)
+                            .desired_width(240.0)
+                            .hint_text(crate::i18n::text("block, field, location or confidence")),
+                    );
+                });
+                let filter = ed.adv_filter.trim().to_ascii_lowercase();
+                let blocks = crate::savefile::report::block_reports(&ed.slot);
+                let shown_blocks: Vec<_> = blocks
+                    .iter()
+                    .filter(|b| {
+                        filter.is_empty()
+                            || format!("{} {} {} {}", b.name, b.hash, b.known, b.editable)
+                                .to_ascii_lowercase()
+                                .contains(&filter)
+                    })
+                    .collect();
+                let blocks_title = crate::i18n::tr("Blocks ({} known, {} unnamed; {} shown)")
+                    .replacen("{}", &blocks.iter().filter(|b| b.known).count().to_string(), 1)
+                    .replacen("{}", &blocks.iter().filter(|b| !b.known).count().to_string(), 1)
+                    .replacen("{}", &shown_blocks.len().to_string(), 1);
+                ui.label(
+                    crate::i18n::text(blocks_title)
+                        .font(theme::semibold(12.5))
+                        .color(p.muted),
+                );
+                egui::ScrollArea::vertical().max_height(170.0).id_salt("blocks-scroll").show(ui, |ui| {
+                    egui::Grid::new("blocks-grid").num_columns(5).spacing([10.0, 3.0]).striped(true).show(ui, |ui| {
+                        for h in ["Block", "Hash", "Offset", "Size", "Kind"] {
+                            ui.label(crate::i18n::text(h).font(theme::semibold(12.0)).color(p.muted));
+                        }
+                        ui.end_row();
+                        for b in shown_blocks {
+                            ui.label(crate::i18n::text(&b.name).color(p.ink));
+                            ui.label(crate::i18n::text(&b.hash).size(12.0).color(p.muted));
+                            ui.label(crate::i18n::text(format!("{:#x}", b.start)).size(12.0).color(p.muted));
+                            ui.label(crate::i18n::text(b.size.to_string()).size(12.0).color(p.muted));
+                            let kind = if b.known {
+                                crate::i18n::tr("known, preserved")
+                            } else {
+                                crate::i18n::tr("unnamed, preserved")
+                            };
+                            ui.label(crate::i18n::text(kind).size(12.0).color(p.muted));
+                            ui.end_row();
+                        }
+                    });
+                });
+                let confidence_label = |c: crate::savefile::report::Confidence| -> String {
+                    match c {
+                        crate::savefile::report::Confidence::Verified => crate::i18n::tr("Verified"),
+                        crate::savefile::report::Confidence::StronglySupported => crate::i18n::tr("Strongly supported"),
+                        crate::savefile::report::Confidence::PartiallyUnderstood => crate::i18n::tr("Partially understood"),
+                        crate::savefile::report::Confidence::Unknown => crate::i18n::tr("Unknown"),
+                    }
+                };
+                let fields: Vec<_> = crate::savefile::report::SAVE_SCHEMA
+                    .iter()
+                    .filter(|f| {
+                        filter.is_empty()
+                            || format!("{} {} {} {} {} {}", f.area, f.field, f.location, f.kind, f.range, f.basis)
+                                .to_ascii_lowercase()
+                                .contains(&filter)
+                            || confidence_label(f.confidence).to_ascii_lowercase().contains(&filter)
+                    })
+                    .collect();
+                ui.add_space(4.0);
+                let schema_title = crate::i18n::tr("Field schema ({} of {} fields shown)")
+                    .replacen("{}", &fields.len().to_string(), 1)
+                    .replacen("{}", &crate::savefile::report::SAVE_SCHEMA.len().to_string(), 1);
+                ui.label(
+                    crate::i18n::text(schema_title)
+                        .font(theme::semibold(12.5))
+                        .color(p.muted),
+                );
+                egui::ScrollArea::vertical().max_height(220.0).id_salt("schema-scroll").show(ui, |ui| {
+                    for f in fields {
+                        let state = if f.editable {
+                            crate::i18n::tr("Editable")
+                        } else {
+                            crate::i18n::tr("Read-only")
+                        };
+                        ui.label(
+                            crate::i18n::text(format!("{} — {} [{}] {}", f.area, f.field, confidence_label(f.confidence), state))
+                                .font(theme::semibold(12.0))
+                                .color(p.ink),
+                        );
+                        ui.label(crate::i18n::text(format!("{} · {} · {}", f.location, f.kind, f.range)).size(11.5).color(p.muted));
+                        ui.label(crate::i18n::text(f.basis).size(11.5).color(p.body));
+                        ui.add_space(3.0);
+                    }
+                });
+            });
+        ui.add_space(8.0);
+        egui::CollapsingHeader::new(crate::i18n::text("Game reference (offline)"))
+            .id_salt("game-reference")
+            .show(ui, |ui| {
+                ui.label(
+                    crate::i18n::text("Offline facts from Game8 and the fefw decompilation. Guide prose and images are not included. See docs/SAVE_FORMAT.md for the source list.")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::text("Search").color(p.muted));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.ref_filter)
+                            .desired_width(240.0)
+                            .hint_text(crate::i18n::text("class, character, route, likes or availability")),
+                    );
+                });
+                let hits = crate::savefile::reference::search(&ed.ref_filter);
+                let shown = hits.len().min(120);
+                let mut shown_text = crate::i18n::tr("{} reference entries shown")
+                    .replacen("{}", &shown.to_string(), 1);
+                if hits.len() > shown {
+                    shown_text.push_str("; ");
+                    shown_text.push_str(&crate::i18n::tr("refine the search"));
+                }
+                ui.label(crate::i18n::text(shown_text).size(12.0).color(p.muted));
+                egui::ScrollArea::vertical().max_height(300.0).id_salt("reference-scroll").show(ui, |ui| {
+                    for hit in hits.iter().take(shown) {
+                        match hit {
+                            crate::savefile::reference::SearchHit::Class(c) => {
+                                ui.label(crate::i18n::text(format!("{}: {} — {}", crate::i18n::tr("Class"), c.name, crate::i18n::tr(c.tier))).font(theme::semibold(12.5)).color(p.ink));
+                                ui.label(crate::i18n::text(format!("{}: {} · {}: {} · {}: {}", crate::i18n::tr("License"), c.license, crate::i18n::tr("Ideal level"), c.ideal_level, crate::i18n::tr("Renown level"), c.renown_level)).size(11.5).color(p.muted));
+                                if !c.unlock.is_empty() {
+                                    ui.label(crate::i18n::text(format!("{}: {}", crate::i18n::tr("Unlock"), c.unlock)).size(11.5).color(p.body));
+                                }
+                            }
+                            crate::savefile::reference::SearchHit::Character(c) => {
+                                ui.label(crate::i18n::text(format!("{}: {}", crate::i18n::tr("Character"), c.name)).font(theme::semibold(12.5)).color(p.ink));
+                                ui.label(crate::i18n::text(format!("{}: {}", crate::i18n::tr("Availability"), c.availability)).size(11.5).color(p.muted));
+                                if !c.likes.is_empty() {
+                                    ui.label(crate::i18n::text(format!("{}: {}", crate::i18n::tr("Likes"), c.likes.join(", "))).size(11.5).color(p.body));
+                                }
+                                if !c.interests.is_empty() {
+                                    ui.label(crate::i18n::text(format!("{}: {}", crate::i18n::tr("Interests"), c.interests.join(", "))).size(11.5).color(p.body));
+                                }
+                            }
+                            crate::savefile::reference::SearchHit::Route(r) => {
+                                ui.label(crate::i18n::text(format!("{}: {}", crate::i18n::tr("Route"), r.name)).font(theme::semibold(12.5)).color(p.ink));
+                                let mut parts = Vec::new();
+                                if let Some(code) = r.code {
+                                    parts.push(format!("{}: {code}", crate::i18n::tr("Route code")));
+                                }
+                                if let Some(lord) = r.lord {
+                                    parts.push(format!("{}: {lord}", crate::i18n::tr("Lord")));
+                                }
+                                if let Some(chapters) = r.chapters {
+                                    parts.push(format!("{}: {chapters}", crate::i18n::tr("Chapters")));
+                                }
+                                if !parts.is_empty() {
+                                    ui.label(crate::i18n::text(parts.join(" · ")).size(11.5).color(p.muted));
+                                }
+                                ui.label(crate::i18n::text(format!("{}: {}", crate::i18n::tr("Note"), r.note)).size(11.5).color(p.body));
+                            }
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+        ui.add_space(8.0);
         let dirty = ed.dirty();
         // Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A focused text field keeps
         // its own undo, so typing is not mixed into the session history.
@@ -4460,6 +5055,111 @@ fn editor(
     // A revert from this frame is one undo step, like any other edit.
     let after = ed.edits();
     ed.history.note(&before, &after);
+    // A manual roster edit after a Preview makes the old plan stale; drop it
+    // so Apply can never overwrite the newer value with the previewed one.
+    if before.units != after.units && !applied_bulk {
+        ed.bulk_plan = None;
+    }
+    // Save tools that need the whole app: language switch, report export and
+    // comparison. None of them writes the open slot.
+    if let Some(language) = chosen_language {
+        app.config.ui_language = language;
+        crate::i18n::set_language(language);
+        crate::theme::install_font_provider(ui.ctx(), language);
+        crate::theme::configure_fonts(ui.ctx(), &app.config.fonts, language);
+        app.saves_ui.ids_loading = false;
+        app.saves_ui.ids_rx = None;
+        app.saves_ui.ids_loading_lang = None;
+        start_ids_load(app);
+        ui.ctx().request_repaint();
+        message = Some((
+            format!(
+                "{} {}. {}",
+                crate::i18n::tr("Language set to"),
+                language.native_label(),
+                crate::i18n::tr("Game names reload for the new language; your edits are kept.")
+            ),
+            Tone::Neutral,
+        ));
+    }
+    if export_report {
+        let slot = app.saves_ui.editor.as_ref().map(|e| e.slot.clone());
+        if let Some(slot) = slot {
+            let base = slot
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "save".into());
+            if let Some(dest) = crate::pickers::FileDialog::new()
+                .set_title(crate::i18n::tr("Export JSON report"))
+                .add_filter("JSON", &["json"])
+                .set_file_name(format!("{base}.report.json"))
+                .save_file()
+            {
+                let result = crate::savefile::report::report_json(&slot, &ids)
+                    .and_then(|text| std::fs::write(&dest, text).map_err(|e| e.to_string()));
+                message = Some(match result {
+                    Ok(()) => (
+                        crate::i18n::tr("Report written to {}")
+                            .replacen("{}", &dest.display().to_string(), 1),
+                        Tone::Ok,
+                    ),
+                    Err(e) => (
+                        crate::i18n::tr("Could not write the report: {}")
+                            .replacen("{}", &e, 1),
+                        Tone::Bad,
+                    ),
+                });
+            }
+        }
+    }
+    if compare_pick {
+        if let Some(second) = crate::pickers::FileDialog::new()
+            .set_title(crate::i18n::tr("Choose a second save to compare"))
+            .add_filter(crate::i18n::tr("Fortune's Weave save"), &["*"])
+            .pick_file()
+        {
+            let first = app.saves_ui.editor.as_ref().map(|e| e.slot.clone());
+            let result = match (first, Slot::open(&second)) {
+                (Some(a), Ok(b)) => {
+                    let an = a
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let bn = second
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let diffs = crate::savefile::report::compare(&a, &b, &ids);
+                    let text = crate::savefile::report::compare_text(&an, &bn, &diffs);
+                    Ok((bn, diffs.len(), text))
+                }
+                (None, _) => Err(crate::i18n::tr("The editor is not open.")),
+                (_, Err(e)) => Err(e),
+            };
+            match result {
+                Ok((bn, n, text)) => {
+                    if let Some(ed) = app.saves_ui.editor.as_mut() {
+                        ed.compare_result = Some(text);
+                    }
+                    message = Some((
+                        crate::i18n::tr("Compared with {}: {} differences in recognized fields.")
+                            .replacen("{}", &bn, 1)
+                            .replacen("{}", &n.to_string(), 1),
+                        Tone::Ok,
+                    ));
+                }
+                Err(e) => {
+                    message = Some((
+                        crate::i18n::tr("The second save could not be opened: {}")
+                            .replacen("{}", &e, 1),
+                        Tone::Bad,
+                    ));
+                }
+            }
+        }
+    }
     if restore_now {
         let result = app
             .saves_ui
@@ -4503,7 +5203,9 @@ fn class_picker(
     salt: impl std::hash::Hash + Copy + std::fmt::Debug,
     id: &mut u32,
     names: &std::collections::HashMap<u32, String>,
-) {
+) -> bool {
+    let before = *id;
+    let before = *id;
     let current = names
         .get(id)
         .cloned()
@@ -4533,6 +5235,7 @@ fn class_picker(
                 }
             }
         });
+    *id != before
 }
 
 #[cfg(test)]
@@ -5168,6 +5871,96 @@ mod layout_tests {
             "clicking {label} writes an item with that name into the save record"
         );
         assert_ne!(item, original, "the picker changed the item");
+    }
+}
+
+#[cfg(test)]
+mod bulk_tests {
+    use super::*;
+
+    fn unit(level: u8, exp: u8, max_hp: u16) -> Unit {
+        Unit {
+            at: 0,
+            name: "Theodora".to_string(),
+            class: 0,
+            class_name: String::new(),
+            stats_at: 0,
+            stats: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            level_at: 0,
+            level,
+            exp,
+            max_hp,
+            hp_width: 2,
+            masteries: Vec::new(),
+            classes: Vec::new(),
+            items: Vec::new(),
+            spells: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn bulk_plan_validates_the_value_and_apply_writes_only_the_planned_units() {
+        use std::collections::BTreeSet;
+        let mut ids = crate::savefile::Ids::default();
+        ids.classes.insert(0x100, "Myrmidon".into());
+        ids.classes.insert(0x200, "Archer".into());
+        let mut units = vec![unit(5, 10, 20), unit(7, 20, 30), unit(9, 30, 40)];
+        units[0].name = "Theodora".into();
+        units[1].name = "Cai".into();
+        units[2].name = "Leda".into();
+        units[0].class = 0x100;
+        units[0].class_name = "Myrmidon".into();
+        let mut selected = BTreeSet::new();
+        selected.insert(0);
+        selected.insert(2);
+        let plan = bulk_plan(&units, &selected, BulkField::Level, 21, 0, "Level", &ids).unwrap();
+        assert_eq!(plan.len(), 2);
+        assert!(plan[0].line.contains("Theodora — Level: 5 → 21"));
+        assert_eq!(apply_bulk_plan(&mut units, &plan, &ids), 2);
+        assert_eq!((units[0].level, units[1].level, units[2].level), (21, 7, 21));
+        let plan = bulk_plan(&units, &selected, BulkField::Class, 0, 0x200, "Class", &ids).unwrap();
+        apply_bulk_plan(&mut units, &plan, &ids);
+        assert_eq!(units[2].class, 0x200);
+        assert_eq!(units[2].class_name, "Archer");
+        assert_eq!(units[1].class_name, "");
+        assert_eq!(apply_bulk_plan(&mut units, &[], &ids), 0, "an empty plan writes nothing");
+        // Range and class checks refuse the whole plan before any write.
+        assert!(bulk_plan(&units, &selected, BulkField::Level, 0, 0, "Level", &ids).is_err());
+        assert!(bulk_plan(&units, &selected, BulkField::Exp, 100, 0, "Experience", &ids).is_err());
+        assert!(bulk_plan(&units, &selected, BulkField::Class, 0, 0x999, "Class", &ids).is_err());
+        assert!(bulk_plan(&units, &BTreeSet::new(), BulkField::Level, 5, 0, "Level", &ids).is_err());
+        units[2].hp_width = 1;
+        assert!(bulk_plan(&units, &selected, BulkField::MaxHp, 300, 0, "Max HP", &ids).is_err());
+        assert!(bulk_plan(&units, &selected, BulkField::MaxHp, 255, 0, "Max HP", &ids).is_ok());
+        let plan = bulk_plan(&units, &selected, BulkField::Stat(1), 99, 0, "Str", &ids).unwrap();
+        apply_bulk_plan(&mut units, &plan, &ids);
+        assert_eq!(units[0].stats[1], 99);
+        assert_eq!(units[2].stats[1], 99);
+        assert_eq!(units[1].stats[1], 2);
+    }
+
+    #[test]
+    fn relocalizing_keeps_edited_values_and_swaps_only_names() {
+        let mut state = Edits {
+            units: vec![unit(9, 1, 20)],
+            ..Edits::default()
+        };
+        state.units[0].at = 0x500;
+        state.units[0].name = "Theodora (EN)".into();
+        state.units[0].class_name = "Fighter".into();
+        state.units[0].stats[0] = 42;
+        let mut fresh = state.units.clone();
+        fresh[0].name = "テオドラ".into();
+        fresh[0].class_name = "戦士".into();
+        fresh[0].stats[0] = 1;
+        relocalize_state(&mut state, &fresh, None);
+        assert_eq!(state.units[0].name, "テオドラ");
+        assert_eq!(state.units[0].class_name, "戦士");
+        assert_eq!(state.units[0].stats[0], 42, "an edited stat is kept");
+        assert_eq!(state.units[0].level, 9);
+        let before = state.clone();
+        relocalize_state(&mut state, &fresh, None);
+        assert_eq!(state, before, "relocalizing twice changes nothing more");
     }
 }
 

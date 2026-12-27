@@ -27,7 +27,9 @@
 //! is needed. The first time a slot is written, the untouched original is kept
 //! beside it as `<slot>.orig`.
 
-mod gamedata;
+pub mod gamedata;
+pub mod reference;
+pub mod report;
 
 use ew_format::nup::{Nup, Package, PackageKind};
 use std::collections::HashMap;
@@ -1980,6 +1982,15 @@ pub struct Ids {
     pub support_ids: Vec<String>,
     /// The same names after the game's message files are applied.
     pub support_people: Vec<String>,
+    /// The language code the display maps were read in ("en" by default).
+    pub lang: String,
+    /// English names kept beside a non-English display language, so reference
+    /// data (which is keyed by English name) still matches. Empty when the
+    /// display maps are already English.
+    pub en_people: HashMap<u32, String>,
+    pub en_classes: HashMap<u32, String>,
+    pub en_items: HashMap<u32, String>,
+    pub en_skills: HashMap<u32, String>,
     pub texts_loaded: bool,
 }
 
@@ -2018,7 +2029,16 @@ impl Ids {
     /// Collect `PID_`, `JID_`, `IID_` and `SID_` strings from `GameData/*.bin`,
     /// then read the game's own English names for them.
     pub fn from_romfs(romfs: &Path) -> Ids {
+        Self::from_romfs_in(romfs, "en")
+    }
+
+    /// The same read, with the game's names in `lang` (an EmblemWeave
+    /// language code). English names are kept for reference matching when the
+    /// language has its own message files.
+    pub fn from_romfs_in(romfs: &Path, lang: &str) -> Ids {
         let mut ids = Ids::default();
+        let code = gamedata::text_language_code(lang);
+        ids.lang = code.to_string();
         let Ok(dir) = std::fs::read_dir(romfs.join("GameData")) else {
             return ids;
         };
@@ -2035,8 +2055,12 @@ impl Ids {
                 ids.harvest_reliance(&bytes);
             }
         }
-        let texts = gamedata::Texts::load(romfs);
+        let texts = gamedata::Texts::load_lang(romfs, code);
         ids.localize(&texts);
+        if code != "en" && ids.texts_loaded {
+            let en_texts = gamedata::Texts::load_lang(romfs, "en");
+            ids.localize_english(&en_texts);
+        }
         ids
     }
 
@@ -2044,14 +2068,26 @@ impl Ids {
     /// data is usually the package itself rather than an extracted folder, so
     /// the editor reads the package's own `GameData` and message entries.
     pub fn from_nup(path: &Path) -> Ids {
+        Self::from_nup_in(path, "en")
+    }
+
+    pub fn from_nup_in(path: &Path, lang: &str) -> Ids {
+        let code = gamedata::text_language_code(lang);
+        // Record the language before any early return: a failed package read
+        // must look finished to the loader, or it would retry forever.
+        let mut ids = Ids {
+            lang: code.to_string(),
+            ..Ids::default()
+        };
         let Ok(nup) = Nup::open(path) else {
-            return Ids::default();
+            return ids;
         };
         let Some(pkg) = best_romfs_package(&nup) else {
-            return Ids::default();
+            return ids;
         };
-        let mut ids = Ids::default();
-        let (mut jp, mut en) = (Vec::new(), Vec::new());
+        let target_dirs = gamedata::text_dirs_for(code);
+        let english_dirs: &[&str] = &["EUen", "USen"];
+        let (mut jp, mut target, mut en) = (Vec::new(), Vec::new(), Vec::new());
         for (rel, index) in nup.walk(pkg.romfs) {
             let game_bin = rel
                 .strip_prefix("GameData/")
@@ -2067,15 +2103,32 @@ impl Ids {
                 if let Ok(bytes) = nup.read(index) {
                     jp.push((stem, gamedata::message_text(&bytes)));
                 }
-            } else if let Some(stem) =
-                message_stem(&rel, "Msg/EUen/").or_else(|| message_stem(&rel, "Msg/USen/"))
-            {
-                if let Ok(bytes) = nup.read(index) {
-                    en.push((stem, gamedata::message_text(&bytes)));
+            } else {
+                let in_dir = |dirs: &[&str]| -> Option<String> {
+                    dirs.iter().find_map(|d| message_stem(&rel, &format!("Msg/{d}/")))
+                };
+                if let Some(stem) = in_dir(target_dirs) {
+                    if let Ok(bytes) = nup.read(index) {
+                        target.push((stem, gamedata::message_text(&bytes)));
+                    }
+                } else if code != "en" {
+                    if let Some(stem) = in_dir(english_dirs) {
+                        if let Ok(bytes) = nup.read(index) {
+                            en.push((stem, gamedata::message_text(&bytes)));
+                        }
+                    }
                 }
             }
         }
-        if !jp.is_empty() && !en.is_empty() {
+        if !jp.is_empty() && !target.is_empty() {
+            let texts = gamedata::Texts::from_maps(jp.clone(), target);
+            ids.localize(&texts);
+            if code != "en" && !en.is_empty() {
+                ids.localize_english(&gamedata::Texts::from_maps(jp, en));
+            }
+        } else if !jp.is_empty() && code != "en" && !en.is_empty() {
+            // The package has no message folder for the selected language:
+            // fall back to its English names instead of raw Japanese ids.
             ids.localize(&gamedata::Texts::from_maps(jp, en));
         }
         ids
@@ -2178,6 +2231,59 @@ impl Ids {
             .map(|(&h, raw)| (h, gamedata::skill_name(raw, texts)))
             .collect();
         self.texts_loaded = true;
+    }
+
+    /// Keep English names beside a non-English display language. Reference
+    /// data and the class and item pickers match on English names.
+    fn localize_english(&mut self, texts: &gamedata::Texts) {
+        if !texts.loaded() {
+            return;
+        }
+        self.en_people = self
+            .raw_people
+            .iter()
+            .map(|(&h, raw)| (h, gamedata::person_name(raw, texts)))
+            .collect();
+        self.en_classes = self
+            .raw_classes
+            .iter()
+            .map(|(&h, raw)| (h, gamedata::class_name(raw, texts)))
+            .collect();
+        self.en_items = self
+            .raw_items
+            .iter()
+            .map(|(&h, raw)| (h, gamedata::item_name(raw, texts)))
+            .collect();
+        self.en_skills = self
+            .raw_skills
+            .iter()
+            .map(|(&h, raw)| (h, gamedata::skill_name(raw, texts)))
+            .collect();
+    }
+
+    /// The English name of a class id, for reference lookups. Falls back to
+    /// the display map when the English maps were not loaded.
+    pub fn class_en(&self, hash: u32) -> Option<&str> {
+        self.en_classes
+            .get(&hash)
+            .or_else(|| self.classes.get(&hash))
+            .map(String::as_str)
+    }
+
+    /// The English name of a person id, for reference lookups.
+    pub fn person_en(&self, hash: u32) -> Option<&str> {
+        self.en_people
+            .get(&hash)
+            .or_else(|| self.people.get(&hash))
+            .map(String::as_str)
+    }
+
+    /// The English name of an item id, for reference lookups.
+    pub fn item_en(&self, hash: u32) -> Option<&str> {
+        self.en_items
+            .get(&hash)
+            .or_else(|| self.items.get(&hash))
+            .map(String::as_str)
     }
 }
 
@@ -4265,6 +4371,55 @@ mod probe {
         }
     }
 
+    /// Development probe: prints the block table and editor counts for real
+    /// slots named in `EW_PROBE_SLOTS` (semicolon separated). Read-only.
+    #[test]
+    #[ignore]
+    fn probe_real_slots() {
+        let Ok(list) = std::env::var("EW_PROBE_SLOTS") else {
+            return;
+        };
+        for path in list.split(';').filter(|s| !s.is_empty()) {
+            let slot = super::Slot::open(std::path::Path::new(path)).expect("slot opens");
+            println!("== {path}\n   file {} payload {} problems {:?}", slot.raw.len(), slot.payload.len(), slot.verify());
+            println!("   header 0x104..0x124 {:02x?}", &slot.raw[0x104..0x124.min(slot.raw.len())]);
+            for b in slot.blocks() {
+                let hash = if let Some(h) = b.name.strip_prefix('#') { u32::from_str_radix(h, 16).unwrap_or(0) } else { super::fnv1_32(b.name.as_bytes()) };
+                let head: Vec<String> = slot.payload[b.start..(b.start + 24).min(b.end)].iter().map(|x| format!("{x:02x}")).collect();
+                println!("   block {:<16} hash {hash:08x} 0x{:04x}..0x{:04x} ({} bytes) head {}", b.name, b.start, b.end, b.end - b.start, head.join(" "));
+            }
+            println!("   story {:?} player {:?} name {:?}", slot.story(), slot.player(), slot.character_name());
+            let convoy = slot.convoy();
+            println!("   convoy {:?} maps {}", convoy.as_ref().map(|c| (c.at, c.count, c.slots.iter().filter(|s| s.item_at != 0).count())), slot.flag_maps().len());
+            println!("   flags_per_map {:?}", slot.flag_maps().iter().map(|m| m.flags.len()).collect::<Vec<_>>());
+            println!("   clock {:?} route_lord {:?} eshmel {:?}", slot.game_clock(), slot.route_lord(), slot.eshmel_variant());
+            if let Ok(romfs) = std::env::var("EMBLEMWEAVE_ROMFS") {
+                let ids = super::Ids::from_romfs(std::path::Path::new(&romfs));
+                let units = slot.units(&ids);
+                println!("   units {} support {:?}", units.len(), slot.support_points(&ids).map(|t| t.points.len()));
+                for u in units.iter().take(4) {
+                    println!("     {} class {} lv {} exp {} hp {} stats {:?} masteries {} classes {} items {} spells {}", u.name, u.class_name, u.level, u.exp, u.max_hp, u.stats, u.masteries.len(), u.classes.len(), u.items.len(), u.spells.len());
+                    for (id_at, id) in u.items.iter().chain(u.spells.iter()) {
+                        let a = id_at - 2;
+                        let hex: Vec<String> = slot.payload[a..(a + 13).min(slot.payload.len())].iter().map(|x| format!("{x:02x}")).collect();
+                        println!("       entry {} {}", ids.items.get(id).map(String::as_str).unwrap_or("?"), hex.join(" "));
+                    }
+                }
+                if let Some(c) = slot.convoy() {
+                    let mut shown = 0;
+                    for s in c.slots.iter().filter(|s| s.item_at != 0).take(4) {
+                        let a = c.at + s.qty_at;
+                        let size = if slot.payload[c.at + s.tag_at] == 0x61 { 15 } else { 7 };
+                        let hex: Vec<String> = slot.payload[a..(a + size).min(slot.payload.len())].iter().map(|x| format!("{x:02x}")).collect();
+                        let id = c.item_id(&slot.payload, shown).unwrap_or(0);
+                        println!("       convoy {} {}", ids.items.get(&id).map(String::as_str).unwrap_or("?"), hex.join(" "));
+                        shown += 1;
+                    }
+                }
+            }
+        }
+    }
+
     /// The same units, with the names read straight from a `.nup` package:
     /// set `FEFW_NUP` to the package the launcher is configured with.
     #[test]
@@ -4305,5 +4460,160 @@ mod probe {
                     .collect::<Vec<_>>()
             );
         }
+    }
+
+    /// Development probe: read-only JSON report, self-comparison and
+    /// comparison between the real saves named in `EW_PROBE_SLOTS` (first is
+    /// the subject, second optional). Also checks that a second language and
+    /// the English reference fallback read from the same RomFS.
+    #[test]
+    #[ignore]
+    fn probe_report_compare() {
+        let Ok(list) = std::env::var("EW_PROBE_SLOTS") else {
+            return;
+        };
+        let paths: Vec<&str> = list.split(';').filter(|s| !s.is_empty()).collect();
+        let Some(first) = paths.first() else {
+            return;
+        };
+        let a = super::Slot::open(std::path::Path::new(first)).expect("first slot opens");
+        let ids = match std::env::var("EMBLEMWEAVE_ROMFS") {
+            Ok(romfs) => super::Ids::from_romfs(std::path::Path::new(&romfs)),
+            Err(_) => super::Ids::default(),
+        };
+        let value = super::report::report_value(&a, &ids);
+        assert_eq!(value["game_save"], false);
+        let blocks = value["blocks"].as_array().unwrap();
+        let unknown = blocks.iter().filter(|b| b["known"] == false).count();
+        println!(
+            "report: {} blocks, {unknown} unnamed, {} schema fields, {} units, {} flags",
+            blocks.len(),
+            value["schema"].as_array().unwrap().len(),
+            value["units"].as_array().unwrap().len(),
+            value["flags"].as_array().map(|m| m.len()).unwrap_or(0)
+        );
+        for b in blocks.iter().filter(|b| b["known"] == false) {
+            println!(
+                "  unnamed block {} at {:#x} ({} bytes)",
+                b["name"], b["start"].as_u64().unwrap(), b["size"]
+            );
+        }
+        let json = super::report::report_json(&a, &ids).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["kind"], "EmblemWeave save report");
+        // Reading and reporting never change the save.
+        let again = super::Slot::open(std::path::Path::new(first)).unwrap();
+        assert_eq!(a.payload, again.payload);
+        let self_diff = super::report::compare(&a, &a, &ids);
+        assert!(self_diff.is_empty(), "a save must equal itself: {self_diff:?}");
+        if let Some(second) = paths.get(1) {
+            let b = super::Slot::open(std::path::Path::new(second)).expect("second slot opens");
+            let diffs = super::report::compare(&a, &b, &ids);
+            println!("compare: {} differences", diffs.len());
+            for d in diffs.iter().take(12) {
+                println!("  [{}] {}: {} -> {}", d.area, d.field, d.first, d.second);
+            }
+            assert!(!diffs.is_empty());
+            let text = super::report::compare_text("first", "second", &diffs);
+            assert!(text.contains("difference"));
+        }
+        if let Ok(romfs) = std::env::var("EMBLEMWEAVE_ROMFS") {
+            let romfs = std::path::Path::new(&romfs);
+            let de = super::Ids::from_romfs_in(romfs, "de");
+            if de.texts_loaded {
+                let class = a.units(&ids).into_iter().next().map(|u| u.class);
+                println!(
+                    "language: en {:?} / de {:?} / en-reference {:?}",
+                    class.and_then(|c| ids.classes.get(&c)),
+                    class.and_then(|c| de.classes.get(&c)),
+                    class.and_then(|c| de.class_en(c))
+                );
+                assert!(class.and_then(|c| de.class_en(c)).is_some());
+                assert_eq!(de.lang, "de");
+                let differing = ids
+                    .items
+                    .iter()
+                    .filter(|(h, en)| de.items.get(*h).is_some_and(|name| name != *en))
+                    .count();
+                println!(
+                    "language: {} items, {differing} item names differ from English; {} English reference names kept",
+                    de.items.len(),
+                    de.en_items.len()
+                );
+                assert_eq!(de.en_items.len(), ids.items.len());
+            }
+            let ru = super::Ids::from_romfs_in(romfs, "ru");
+            assert_eq!(ru.lang, "en");
+            assert_eq!(
+                ru.classes.len(),
+                super::Ids::from_romfs_in(romfs, "en").classes.len()
+            );
+        }
+    }
+
+    /// Development probe: edit a temp copy of a real save, write it with
+    /// `Slot::save`, reopen it and check that only the player fields changed
+    /// and that unnamed blocks survived byte for byte. The real save and its
+    /// folder are never written.
+    #[test]
+    #[ignore]
+    fn probe_roundtrip_copy() {
+        let Ok(list) = std::env::var("EW_PROBE_SLOTS") else {
+            return;
+        };
+        let Some(first) = list.split(';').find(|s| !s.is_empty()) else {
+            return;
+        };
+        let tmp = std::env::temp_dir().join(format!("ew-roundtrip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let copy = tmp.join("Auto");
+        std::fs::copy(first, &copy).unwrap();
+        let mut edited = super::Slot::open(&copy).unwrap();
+        let player = edited.player().expect("player record");
+        let mut new_player = player;
+        new_player.gold = if player.gold == 0 { 1 } else { player.gold - 1 };
+        new_player.renown = if player.renown == 0 { 2 } else { player.renown - 1 };
+        new_player.karma = if player.karma == 0 { 3 } else { player.karma - 1 };
+        let before = edited.payload.clone();
+        edited.set_player(&new_player);
+        let unknown = |s: &super::Slot| -> Vec<Vec<u8>> {
+            s.blocks()
+                .iter()
+                .filter(|b| b.name.starts_with('#'))
+                .map(|b| s.payload[b.start..b.end].to_vec())
+                .collect()
+        };
+        let unknown_before = unknown(&edited);
+        edited.save().unwrap();
+        let back = super::Slot::open(&copy).unwrap();
+        assert_eq!(back.player(), Some(new_player));
+        assert_eq!(back.payload.len(), before.len());
+        assert!(back.verify().is_empty(), "{:?}", back.verify());
+        assert!(
+            back.structure_problems().is_empty(),
+            "{:?}",
+            back.structure_problems()
+        );
+        back.native_check().unwrap();
+        let changed: Vec<usize> = before
+            .iter()
+            .zip(back.payload.iter())
+            .enumerate()
+            .filter(|(_, (x, y))| x != y)
+            .map(|(i, _)| i)
+            .collect();
+        let unknown_after = unknown(&back);
+        println!(
+            "round trip: {} bytes changed at {:?}; {} unnamed blocks preserved; original backup {}",
+            changed.len(),
+            changed.iter().take(12).map(|i| format!("{i:#x}")).collect::<Vec<_>>(),
+            unknown_before.len(),
+            back.has_original()
+        );
+        assert!(changed.len() <= 12, "only player fields may change: {changed:?}");
+        assert_eq!(unknown_before, unknown_after);
+        assert!(back.has_original());
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

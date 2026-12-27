@@ -10,7 +10,7 @@ the user's game data, not from a bundled ID table.
 | --- | --- |
 | Player | Gold, renown, Karma Shards |
 | Story | Chapter and in-game date; the route and the part are shown, not written |
-| Unit | Level, experience, max HP, the eight stat gains, current class, registered class history |
+| Unit | Level, experience, max HP, the nine stat gains, current class, registered class history |
 | Unit equipment | Weapon mastery values, item slots, spell slots |
 | Convoy | Quantity of each existing stack |
 | Supports | Points for each existing support pair in `GameUserData` |
@@ -25,7 +25,7 @@ removes a row, because that would move every pointer after it.
 
 Named flags are the save's `GameUserData` lists. The editor shows every entry
 it can validate (hash, list, byte or wide i32) and edits values in place. A
-byte flag accepts 0-254; a wide flag accepts the full i32 range. Adding or
+byte flag accepts 0-254; a wide flag accepts 0 to i32::MAX. Adding or
 removing a flag would resize its list and move every stored pointer after it,
 so the editor does not offer that.
 
@@ -134,11 +134,61 @@ save edit is never silently applied to memory and a runtime cheat is never silen
 ## Localization sources
 
 Names for characters, classes, items, skills and supports come from the player's game data and message files, with the
-raw game id as fallback when a name is missing. The editor's own labels, headers, hints, counts, pending preview
-headings, status states and new cheat controls use the existing EmblemWeave catalogs for German, Spanish, French,
+raw game id as fallback when a name is missing. The language picker at the top of the editor selects which of the
+game's message folders (`Msg/EUen`, `USen`, `EUde`, `EUes`, `USes`, `EUfr`, `USfr`, `EUit`, `JPja`, `CNzh`; `KRko` and
+`TWzh` are recognized by the loader) supplies those names. English names are retained for reference matching when a
+non-English language is active. The editor's own labels, headers, hints, counts, pending preview headings, status
+states, new tool labels and new cheat controls use the existing EmblemWeave catalogs for German, Spanish, French,
 Italian, Japanese, Portuguese, Russian, Turkish and Chinese. Missing keys fall back to the English source string rather
 than an empty label or a raw internal key. Internal ids and save offsets stay untranslated and separate from display
-names. Some deeply formatted save validation detail messages remain English source text with English fallback.
+names. Some deeply formatted save validation detail messages, reference values and the plain-text comparison output
+remain English source text with English fallback.
+
+## Save tools, game-name languages, bulk edit and Advanced Data
+
+The top of the editor has a **Game names language** picker. Changing it switches
+the interface language without a restart and reloads the game's own message
+files for that language. English, German, Spanish, French, Italian, Japanese
+and Simplified Chinese have game message folders; Russian, Portuguese and
+Turkish have none, so game names stay in English for those interface
+languages. Edits made before the switch are kept: only the display names of
+units, classes and support pairs change, and the saved baseline and undo
+history move with them so no false unsaved change appears. English names are
+kept beside a non-English display language so reference lookups still match.
+
+**Export JSON report** writes a pretty-printed JSON file of the slot as saved on
+disk: integrity state, blocks (including unnamed ones), story, player, units
+with their item and spell entries and `0x61` state bytes (`state_hex`), convoy
+rows, named flags, supports and the full field schema. The file says
+`"kind": "EmblemWeave save report"` and `"game_save": false`; it is not a game
+save and exporting it writes nothing else. **Compare with another save…**
+opens a second slot read-only and lists differences in recognized fields
+(player, story, name, units, convoy rows, flags, supports) under a collapsible
+result panel. The comparison does not modify either save. Its plain-text lines
+are English.
+
+**Bulk edit selected units** ticks any number of units and applies one field
+(level, experience, max HP, one of the nine stat gains or class) to all of
+them. Every value is validated with the same limits as a single edit. Press
+**Preview changes** first: the plan lists each unit's old and new value, and
+**Apply to selected units** writes only the previewed plan into the editor
+session. Applied changes are ordinary session edits, so they join **Pending
+changes** and the undo history; nothing touches the file until **Save
+changes**. Changing the selection, field or value clears the preview.
+
+**Advanced Data** is read-only. It lists every block (name, hash, offset, size,
+known or unnamed) and the field schema with location, kind, range, confidence
+level (Verified, Strongly supported, Partially understood, Unknown), editable
+state and evidence, filtered by any of those words. Unknown and unmapped data
+are never offered for editing here.
+
+**Game reference (offline)** is a searchable view over the tables in
+`src/savefile/reference.rs`: 58 classes in five tiers with licence, level and
+renown requirements; 48 characters with availability, likes and interests;
+and 8 routes and arcs. It works without a network connection. Facts are
+normalized from Game8 and cross-checked against the fefw decompilation; no
+guide text or images are included. See [SAVE_FORMAT.md](SAVE_FORMAT.md) for the
+confidence registry, source list and known gaps.
 
 ## Write safety
 
@@ -203,8 +253,17 @@ redo steps, and a single-field revert leaving every other field alone.
 `savefile::tests` covers checksums, frame decoding, names, convoy quantities,
 class-id placement, fixed-size class-history parsing and writes, flag scanning
 and in-place flag writes, support pair hashing, dense support-table scanning
-and point writes, and malformed-name rejection. `savefile::edits` has the
-ignored `make_isolated_editor_test_copy` path described above, and copies a real Auto slot to a temporary folder,
+and point writes, and malformed-name rejection. `savefile::report::tests`
+covers the schema rules (only verified fields are editable, unknown fields are
+read-only), JSON report shape, unit/convoy/flag/support differences and the
+unknown-block report; `savefile::reference::tests` checks class, character and
+route tables and search. `pages::saves::bulk_tests` covers bulk validation,
+preview-and-apply and keeping edits through a language reload. The ignored
+development probes `savefile::probe::probe_report_compare` and
+`probe_roundtrip_copy` run the report, comparison and an edited-copy round trip
+against the local real saves without writing to them.
+`savefile::edits` has the ignored `make_isolated_editor_test_copy` path
+described above, and copies a real Auto slot to a temporary folder,
 edits gold, Karma Shards, a mastery, an item, an existing class-history entry,
 a convoy quantity, an existing flag and an existing support row, saves,
 reopens, rechecks every value and rechecks the original via

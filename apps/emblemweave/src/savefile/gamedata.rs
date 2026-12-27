@@ -29,13 +29,74 @@ pub struct Texts {
     pub names: HashMap<String, String>,
 }
 
+/// Message folders the game ships, by the language code EmblemWeave uses.
+/// English, Spanish and French have separate EU and US folders; the first one
+/// that exists in the user's dump is read.
+pub const TEXT_LANGUAGES: &[(&str, &[&str])] = &[
+    ("en", &["EUen", "USen"]),
+    ("de", &["EUde"]),
+    ("es", &["EUes", "USes"]),
+    ("fr", &["EUfr", "USfr"]),
+    ("it", &["EUit"]),
+    ("ja", &["JPja"]),
+    ("zh", &["CNzh"]),
+    ("zh-TW", &["TWzh"]),
+    ("ko", &["KRko"]),
+];
+
+/// The message-folder code for a UI language. Languages the game has no
+/// message files for use English, so the editor never shows raw Japanese ids
+/// just because the interface is in Russian, Portuguese or Turkish.
+pub fn text_language_code(lang: &str) -> &'static str {
+    let lower = lang.trim().to_ascii_lowercase();
+    let base = lower.split(['-', '_']).next().unwrap_or("en");
+    match base {
+        "de" => "de",
+        "es" => "es",
+        "fr" => "fr",
+        "it" => "it",
+        "ja" => "ja",
+        "ko" => "ko",
+        "zh" => {
+            if lower.contains("tw") || lower.contains("hant") {
+                "zh-TW"
+            } else {
+                "zh"
+            }
+        }
+        _ => "en",
+    }
+}
+
+/// The RomFS `Msg/` folder names for a UI language, English as the fallback.
+pub fn text_dirs_for(lang: &str) -> &'static [&'static str] {
+    let code = text_language_code(lang);
+    TEXT_LANGUAGES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, dirs)| *dirs)
+        .unwrap_or(&["EUen", "USen"])
+}
+
 impl Texts {
     pub fn load(romfs: &Path) -> Texts {
+        Self::load_lang(romfs, "en")
+    }
+
+    /// Load the game's names in one language. `lang` is an EmblemWeave
+    /// language code; the game labels are paired against the Japanese message
+    /// files, so any folder the game ships can be the target. A language with
+    /// no folder falls back to English.
+    pub fn load_lang(romfs: &Path, lang: &str) -> Texts {
         let jp_dir = romfs.join("Msg").join("JPja");
-        let en_dir = ["EUen", "USen"]
-            .iter()
-            .map(|n| romfs.join("Msg").join(n))
-            .find(|p| p.is_dir());
+        let pick = |dirs: &[&str]| {
+            dirs.iter()
+                .map(|n| romfs.join("Msg").join(n))
+                .find(|p| p.is_dir())
+        };
+        let code = text_language_code(lang);
+        let en_dir = pick(text_dirs_for(code))
+            .or_else(|| (code != "en").then(|| pick(&["EUen", "USen"])).flatten());
         let Some(en_dir) = en_dir else {
             return Texts::default();
         };
@@ -910,6 +971,25 @@ mod tests {
         assert_eq!(item_name("鉄の剣_SC18_13", &t), "Iron Sword");
         assert_eq!(item_name("無銘の槍_戦技なし", &t), "The Nameless");
         assert_eq!(item_name("鉄の剣_チュートリアル", &t), "Iron Sword");
+    }
+
+    #[test]
+    fn language_codes_choose_the_game_message_folders_with_english_fallback() {
+        assert_eq!(text_language_code("de"), "de");
+        assert_eq!(text_language_code("fr"), "fr");
+        assert_eq!(text_language_code("ja"), "ja");
+        assert_eq!(text_language_code("zh"), "zh");
+        assert_eq!(text_language_code("zh-TW"), "zh-TW");
+        assert_eq!(text_language_code("ko"), "ko");
+        assert_eq!(text_language_code("en"), "en");
+        // No message folders in the game for these interface languages.
+        assert_eq!(text_language_code("ru"), "en");
+        assert_eq!(text_language_code("pt"), "en");
+        assert_eq!(text_language_code("tr"), "en");
+        assert_eq!(text_dirs_for("de"), &["EUde"]);
+        assert_eq!(text_dirs_for("es"), &["EUes", "USes"]);
+        assert_eq!(text_dirs_for("en"), &["EUen", "USen"]);
+        assert_eq!(text_dirs_for("ru"), &["EUen", "USen"]);
     }
 
     #[test]
