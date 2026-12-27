@@ -2876,7 +2876,7 @@ fn upscaler_line(
     auto: Option<crate::upscalers::Vendor>,
 ) {
     let job = auto.and_then(|vendor| {
-        app.running(crate::jobs::JobKind::Upscalers(vendor))
+        app.running(crate::jobs::JobKind::Upscalers { vendor, release: 0 })
             .map(|job| job.snapshot(|pr| (pr.fraction, pr.message.clone())))
     });
     ui.horizontal(|ui| {
@@ -2904,7 +2904,7 @@ fn upscaler_line(
                 ))
                 .clicked()
             {
-                app.start(crate::jobs::JobKind::Upscalers(vendor));
+                app.start(crate::jobs::JobKind::Upscalers { vendor, release: 0 });
             }
         }
         if let Some((text, url)) = download {

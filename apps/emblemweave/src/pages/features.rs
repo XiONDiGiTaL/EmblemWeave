@@ -132,6 +132,23 @@ fn install_label(status: Status) -> &'static str {
     }
 }
 
+/// Label for the main action button. When the selected release is not the
+/// installed one, the label names what the button installs, so "Update to ..."
+/// and "Restore ..." are explicit about the result.
+fn action_label(a: &Assessment, sel: usize, releases: &[crate::upscalers::Release]) -> String {
+    match (releases.get(sel), a.installed_release) {
+        (Some(rel), Some(installed)) if sel != installed => {
+            if sel < installed {
+                format!("Update to {}", rel.name)
+            } else {
+                format!("Restore {}", rel.name)
+            }
+        }
+        (Some(rel), None) => format!("Install {}", rel.name),
+        _ => install_label(a.status).to_string(),
+    }
+}
+
 /// The existing one-click ReShade flow from the Graphics page: the official
 /// setup from reshade.me, run for this build with Vulkan preselected.
 fn install_reshade(app: &mut App) {
@@ -466,24 +483,67 @@ fn card(
     ui.add(egui::Label::new(crate::i18n::text(spec.summary).size(12.5).color(p.body)).wrap());
     ui.add(egui::Label::new(crate::i18n::text(&a.reason).size(12.0).color(t.color(p))).wrap());
 
-    let job_kind = match spec.action {
-        Action::Upscaler(vendor) => Some(crate::jobs::JobKind::Upscalers(vendor)),
-        Action::VideoRuntime => Some(crate::jobs::JobKind::VideoRuntime),
-        _ => None,
+    // Version picker. The recommended release is selected first; a click
+    // selects another release for the Install / Update / Restore button.
+    let releases = components::releases_of(spec);
+    let installed_release = a.installed_release;
+    let sel_id = egui::Id::new(("feature-release", spec.id));
+    let stored_sel: Option<usize> = if releases.len() > 1 {
+        ui.ctx().data(|d| d.get_temp(sel_id))
+    } else {
+        None
     };
+    let mut sel = match stored_sel {
+        Some(idx) if idx < releases.len() => idx,
+        _ => 0,
+    };
+    if releases.len() > 1 {
+        ui.add_space(theme::SPACE_XS);
+        ui.label(crate::i18n::text("Available versions").size(11.5).color(p.muted));
+        for (idx, rel) in releases.iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                let marker = if Some(idx) == installed_release {
+                    " · installed"
+                } else {
+                    ""
+                };
+                if ui
+                    .selectable_label(sel == idx, crate::i18n::text(rel.name).size(12.5))
+                    .clicked()
+                    && sel != idx
+                {
+                    sel = idx;
+                    ui.ctx().data_mut(|d| d.insert_temp(sel_id, idx));
+                }
+                ui.label(
+                    crate::i18n::text(format!("{}  ·  {}{}", rel.date, rel.id, marker))
+                        .size(11.0)
+                        .color(p.muted),
+                );
+            });
+            if sel == idx {
+                ui.add(
+                    egui::Label::new(crate::i18n::text(rel.detail).size(11.5).color(p.muted))
+                        .wrap(),
+                );
+            }
+        }
+    }
+    let job_kind = components::install_job(spec, sel);
     let job = job_kind.and_then(|kind| {
         app.running(kind)
             .map(|j| j.snapshot(|pr| (pr.fraction, pr.message.clone())))
     });
+    let action_label = action_label(a, sel, releases);
 
     ui.add_space(theme::SPACE_S);
     ui.horizontal_wrapped(|ui| {
         match spec.action {
             Action::Upscaler(_) | Action::VideoRuntime => {
                 if a.status.installable()
-                    && widgets::button(ui, p, install_label(a.status), job.is_none())
+                    && widgets::button(ui, p, action_label.as_str(), job.is_none())
                         .on_hover_text(crate::i18n::tr(
-                            "Download the pinned official files over HTTPS, verify every SHA-256, and stage them for the runtime.",
+                            "Download the official files of the selected version over HTTPS, verify every SHA-256, and stage them for the runtime.",
                         ))
                         .clicked()
                 {
@@ -637,4 +697,49 @@ fn card(
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(status: Status, installed_release: Option<usize>) -> Assessment {
+        components::Assessment {
+            id: "fsr-upscaling",
+            name: "FSR",
+            category: components::Category::Upscaling,
+            status,
+            installed: installed_release.is_some(),
+            enabled: installed_release.is_some(),
+            active: false,
+            installed_version: None,
+            installed_release,
+            available_version: String::new(),
+            reason: String::new(),
+            requirement: String::new(),
+            runtime: String::new(),
+        }
+    }
+
+    #[test]
+    fn release_buttons_name_the_selected_version() {
+        let fsr = crate::upscalers::Vendor::Fsr.releases();
+        assert!(fsr.len() >= 2);
+        // Older release installed, latest selected: Update names the latest.
+        let a = sample(Status::UpdateAvailable, Some(1));
+        assert_eq!(action_label(&a, 0, fsr), format!("Update to {}", fsr[0].name));
+        // The installed release selected: the plain status label.
+        assert_eq!(action_label(&a, 1, fsr), "Update");
+        // Latest installed, older selected: Restore names the older release.
+        let a = sample(Status::Installed, Some(0));
+        assert_eq!(action_label(&a, 0, fsr), "Reinstall");
+        assert_eq!(action_label(&a, 1, fsr), format!("Restore {}", fsr[1].name));
+        // Nothing installed: Install names the selected release.
+        let a = sample(Status::Compatible, None);
+        assert_eq!(action_label(&a, 0, fsr), format!("Install {}", fsr[0].name));
+        assert_eq!(action_label(&a, 1, fsr), format!("Install {}", fsr[1].name));
+        // Components without a release list keep the plain install label.
+        assert!(components::releases_of(components::find("video-decoder").unwrap()).is_empty());
+        assert_eq!(action_label(&a, 0, &[]), "Install");
+    }
 }

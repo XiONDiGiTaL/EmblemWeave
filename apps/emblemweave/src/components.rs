@@ -482,6 +482,9 @@ pub struct FileFacts {
     pub mismatched: bool,
     pub verified: usize,
     pub total: usize,
+    /// Index into `vendor.releases()` when one complete verified release is
+    /// installed; `None` when files are missing, partial or unverified.
+    pub release: Option<usize>,
 }
 
 impl FileFacts {
@@ -492,8 +495,202 @@ impl FileFacts {
             mismatched: !status.mismatched().is_empty(),
             verified: status.verified(),
             total: status.files.len(),
+            release: status.release,
         }
     }
+}
+
+/// One backend's lines in the last game run's `fefw.log`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BackendRun {
+    /// Last line that shows the backend initialised.
+    pub ok: Option<String>,
+    /// Last line that shows the backend was not used or failed.
+    pub problem: Option<String>,
+    /// True when `problem` was written after `ok`.
+    pub problem_last: bool,
+    /// True when `fefw.log` was written after the installed files of this backend.
+    pub fresh: bool,
+}
+
+fn short_log_line(line: &str) -> String {
+    let line = line.trim();
+    if line.chars().count() > 150 {
+        let mut out: String = line.chars().take(147).collect();
+        out.push_str("...");
+        out
+    } else {
+        line.to_string()
+    }
+}
+
+impl BackendRun {
+    fn saw_ok(&mut self, line: &str) {
+        self.ok = Some(short_log_line(line));
+        self.problem_last = false;
+    }
+    fn saw_problem(&mut self, line: &str) {
+        self.problem = Some(short_log_line(line));
+        self.problem_last = true;
+    }
+    /// The last game run used this backend, nothing after it reported a
+    /// failure, and the log is newer than the installed files.
+    pub fn confirmed(&self) -> bool {
+        self.fresh && self.ok.is_some() && !(self.problem.is_some() && self.problem_last)
+    }
+}
+
+/// What the last game run's own log (`fefw.log` in the run folder) says about
+/// the upscaling and frame-generation backends. The runtime writes these lines
+/// with the `fsr3`, `xess`, `dlss` and `framegen` tags.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunLog {
+    pub found: bool,
+    /// Age of the log file when it was read.
+    pub age_secs: Option<u64>,
+    pub fsr: BackendRun,
+    pub xess: BackendRun,
+    pub dlss: BackendRun,
+    pub fsr_fg: BackendRun,
+    pub dlss_fg: BackendRun,
+}
+
+/// Read the backend lines out of `fefw.log` text. Split from the file read so
+/// tests can use sample logs in the runtime's line format.
+pub fn parse_run_log(text: &str) -> RunLog {
+    let mut run = RunLog {
+        found: !text.trim().is_empty(),
+        ..RunLog::default()
+    };
+    for raw in text.lines() {
+        let line = raw.trim_end_matches('\r');
+        let Some(pos) = line.find("] ") else {
+            continue;
+        };
+        let rest = &line[pos + 2..];
+        let Some(colon) = rest.find(": ") else {
+            continue;
+        };
+        let tag = &rest[..colon];
+        let msg = rest[colon + 2..].trim();
+        let m = msg.to_ascii_lowercase();
+        match tag {
+            "fsr3" => {
+                if m.contains("context made:") {
+                    run.fsr.saw_ok(msg);
+                } else if m.contains("not available")
+                    || m.contains("fsr off")
+                    || m.contains("failed")
+                    || m.contains("refused")
+                    || m.contains("could not")
+                    || m.contains("lacks")
+                {
+                    run.fsr.saw_problem(msg);
+                }
+            }
+            "xess" => {
+                if m.contains("initialised in") || m.contains("context made and its pipelines built") {
+                    run.xess.saw_ok(msg);
+                } else if m.contains("xess off")
+                    || m.contains("not available")
+                    || m.contains("cannot run")
+                    || m.contains("lacks")
+                    || m.contains("failed")
+                    || m.contains("refused")
+                {
+                    run.xess.saw_problem(msg);
+                }
+            }
+            "dlss" => {
+                if m.contains("model preset") {
+                    run.dlss.saw_ok(msg);
+                } else if m.contains("dlss off")
+                    || m.contains("not usable")
+                    || m.contains("not available")
+                    || m.contains("failed")
+                    || m.contains("no valid nvidia signature")
+                    || m.contains("not loaded")
+                    || m.contains("could not run")
+                {
+                    run.dlss.saw_problem(msg);
+                }
+            }
+            "framegen" => {
+                if m.starts_with("fsr 3 frame generation on at frame")
+                    || m.starts_with("fsr 3 frame generation: swapchain")
+                {
+                    run.fsr_fg.saw_ok(msg);
+                } else if m.contains("dlss frame generation available (") {
+                    run.dlss_fg.saw_ok(msg);
+                } else if m.contains("frame_gen = fsr3, but")
+                    || (m.contains("fsr 3 frame generation")
+                        && (m.contains("not made") || m.contains("failed") || m.contains("not usable")))
+                {
+                    run.fsr_fg.saw_problem(msg);
+                } else if m.contains("frame_gen = dlss, but")
+                    || m.contains("dlss frame generation off")
+                    || m.contains("dlss frame generation is not supported")
+                    || m.contains("dlss-g unavailable")
+                    || m.contains("dlss-g state unavailable")
+                {
+                    run.dlss_fg.saw_problem(msg);
+                }
+            }
+            _ => {}
+        }
+    }
+    run
+}
+
+fn run_log_path() -> Option<std::path::PathBuf> {
+    crate::engine::run_dir().map(|d| d.join("fefw.log"))
+}
+
+/// Read the run folder's `fefw.log`. A missing or unreadable file is an empty
+/// report: nothing is claimed from a log that is not there.
+fn read_run_log() -> RunLog {
+    let Some(path) = run_log_path() else {
+        return RunLog::default();
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return RunLog::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return RunLog::default();
+    };
+    let mut run = parse_run_log(&text);
+    run.age_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
+        .map(|d| d.as_secs());
+    run
+}
+
+/// True when `fefw.log` was written after the newest installed pinned file of
+/// `vendor` in `root`. An older log describes another set of files, so it does
+/// not confirm the current install.
+fn log_after_install(
+    log: Option<&std::path::Path>,
+    root: Option<&std::path::Path>,
+    vendor: crate::upscalers::Vendor,
+) -> bool {
+    let (Some(log), Some(root)) = (log, root) else {
+        return false;
+    };
+    let Ok(log_time) = std::fs::metadata(log).and_then(|m| m.modified()) else {
+        return false;
+    };
+    let dir = root.join(vendor.dir());
+    let mut newest: Option<std::time::SystemTime> = None;
+    for rel in vendor.releases() {
+        for f in rel.files {
+            if let Ok(t) = std::fs::metadata(dir.join(f.name)).and_then(|m| m.modified()) {
+                newest = Some(newest.map_or(t, |n| n.max(t)));
+            }
+        }
+    }
+    newest.is_some_and(|n| log_time >= n)
 }
 
 /// Everything the evaluator reads besides the hardware: installed files and
@@ -522,6 +719,8 @@ pub struct Evidence {
     pub live_controller: Option<bool>,
     /// A game is running and its perf_status.json is fresh.
     pub game_running: bool,
+    /// Backend lines from the last game run's `fefw.log`.
+    pub log: RunLog,
     /// Components whose last installation attempt failed, with the message.
     pub failures: BTreeMap<String, String>,
 }
@@ -534,6 +733,29 @@ pub fn collect(config: &Config) -> Evidence {
     let reshade = crate::engine::reshade_status();
     let live = crate::performance::runtime_status();
     let game_running = live.is_some();
+    let log_path = run_log_path();
+    let upscaler_root = crate::engine::upscalers_dir();
+    let mut log = read_run_log();
+    let fsr_fresh = log_after_install(
+        log_path.as_deref(),
+        upscaler_root.as_deref(),
+        crate::upscalers::Vendor::Fsr,
+    );
+    let dlss_fresh = log_after_install(
+        log_path.as_deref(),
+        upscaler_root.as_deref(),
+        crate::upscalers::Vendor::Dlss,
+    );
+    let xess_fresh = log_after_install(
+        log_path.as_deref(),
+        upscaler_root.as_deref(),
+        crate::upscalers::Vendor::Xess,
+    );
+    log.fsr.fresh = fsr_fresh;
+    log.fsr_fg.fresh = fsr_fresh;
+    log.dlss.fresh = dlss_fresh;
+    log.dlss_fg.fresh = dlss_fresh;
+    log.xess.fresh = xess_fresh;
     Evidence {
         fsr: FileFacts::of(&files.fsr),
         dlss: FileFacts::of(&files.dlss),
@@ -556,6 +778,7 @@ pub fn collect(config: &Config) -> Evidence {
         shader_precompile: config.graphics.shader_precompile,
         live_controller: live.as_ref().map(|s| s.enabled),
         game_running,
+        log,
         failures: BTreeMap::new(),
     }
 }
@@ -949,6 +1172,26 @@ pub fn find(id: &str) -> Option<&'static Component> {
     CATALOG.iter().find(|c| c.id == id)
 }
 
+/// The official releases offered for a component, newest first. Empty for
+/// built-in components and components without a versioned package.
+pub fn releases_of(spec: &Component) -> &'static [crate::upscalers::Release] {
+    match spec.action {
+        Action::Upscaler(vendor) => vendor.releases(),
+        _ => &[],
+    }
+}
+
+/// The background job that installs one release of a component, when the
+/// launcher owns the files. Video playback has one pinned runtime, so the
+/// release index is ignored there.
+pub fn install_job(spec: &Component, release: usize) -> Option<crate::jobs::JobKind> {
+    match spec.action {
+        Action::Upscaler(vendor) => Some(crate::jobs::JobKind::Upscalers { vendor, release }),
+        Action::VideoRuntime => Some(crate::jobs::JobKind::VideoRuntime),
+        _ => None,
+    }
+}
+
 /// Remove the launcher-installed files of one component. Only files whose name
 /// is in the pinned package and whose SHA-256 matches it are deleted; a file
 /// with other contents (another version, a player's own file) stays in place.
@@ -1058,6 +1301,9 @@ pub struct Assessment {
     pub enabled: bool,
     pub active: bool,
     pub installed_version: Option<String>,
+    /// Index into the component's release list when a complete verified
+    /// release is installed (`None` for built-ins and other components).
+    pub installed_release: Option<usize>,
     pub available_version: String,
     /// What the status means now, in plain words.
     pub reason: String,
@@ -1310,6 +1556,10 @@ struct State {
     partial: bool,
     /// An installed file differs from the pinned hash.
     mismatched: bool,
+    /// A verified release older than the recommended one is installed.
+    outdated: bool,
+    /// Release index when a complete verified release is installed.
+    installed_release: Option<usize>,
     verified_line: String,
 }
 
@@ -1324,8 +1574,64 @@ fn file_state(f: FileFacts) -> State {
         runtime: String::new(),
         partial: f.any_present && !f.ready && !f.mismatched,
         mismatched: f.mismatched,
+        outdated: f.ready && f.release.is_some_and(|idx| idx > 0),
+        installed_release: if f.ready { f.release } else { None },
         verified_line: format!("{} of {} files match the pinned SHA-256", f.verified, f.total),
     }
+}
+
+fn when_text(age_secs: Option<u64>) -> String {
+    match age_secs {
+        Some(s) if s < 60 => format!("{s} s ago"),
+        Some(s) if s < 3600 => format!("{} min ago", s / 60),
+        Some(s) if s < 86_400 => format!("{} h ago", s / 3600),
+        Some(s) => format!("{} days ago", s / 86_400),
+        None => "age unknown".into(),
+    }
+}
+
+/// Plain words for what the last game run's log says about one backend.
+fn upscaler_runtime(log: &RunLog, run: &BackendRun, installed: bool) -> String {
+    if !installed {
+        return "Nothing to load yet.".into();
+    }
+    let when = when_text(log.age_secs);
+    if run.confirmed() {
+        if let Some(ok) = &run.ok {
+            return format!("Last game run (fefw.log, {when}): {ok}");
+        }
+    }
+    if !run.fresh && (run.ok.is_some() || run.problem.is_some()) {
+        return format!(
+            "fefw.log ({when}) predates the installed files; start the game once to confirm whether this version initializes."
+        );
+    }
+    if run.fresh {
+        if let Some(problem) = &run.problem {
+            return format!("Last game run (fefw.log, {when}) reported: {problem}");
+        }
+    }
+    if log.found {
+        format!(
+            "The last game run (fefw.log, {when}) has no line that this backend initialized. The F1 Upscaling tab names the backend that runs."
+        )
+    } else {
+        "No game run log (fefw.log) yet. Start the game once; the log and the F1 Upscaling tab then name the backend that ran.".into()
+    }
+}
+
+fn facts_release(ev: &Evidence, vendor: Vendor) -> Option<&'static crate::upscalers::Release> {
+    let facts = match vendor {
+        Vendor::Fsr => ev.fsr,
+        Vendor::Dlss => ev.dlss,
+        Vendor::DlssFg => ev.dlss_fg,
+        Vendor::Xess => ev.xess,
+    };
+    facts
+        .ready
+        .then_some(facts.release)
+        .flatten()
+        .and_then(|idx| vendor.releases().get(idx))
 }
 
 const FSR_UPSCALING: &[&str] = &["FSR 4.1.2", "FSR 3.1"];
@@ -1353,19 +1659,21 @@ fn state(spec: &Component, ev: &Evidence) -> State {
                 "xess-upscaling" => ev.upscaling == "XeSS" || ev.dlss_upscaler == "XeSS",
                 _ => false,
             };
-            if let Some(version) = s.installed_version.as_mut() {
-                *version = match vendor {
-                    Vendor::Fsr => "FidelityFX SDK 2.4.0 + 1.1.4".to_string(),
-                    Vendor::Dlss => "Streamline 2.14.16".to_string(),
-                    Vendor::DlssFg => "Streamline 2.14.16 (DLSS Frame Generation)".to_string(),
-                    Vendor::Xess => "XeSS SDK 3.0.2".to_string(),
-                };
+            if let Some(rel) = facts_release(&ev, vendor) {
+                s.installed_version = Some(rel.name.to_string());
             }
-            s.runtime = if s.installed {
-                "The runtime has no live signal for the active upscaler; the F1 Upscaling tab and the engine log name the backend that ran.".into()
-            } else {
-                "Nothing to load yet.".into()
+            let run = match spec.id {
+                "fsr-framegen" => &ev.log.fsr_fg,
+                "dlss-framegen" => &ev.log.dlss_fg,
+                _ => match vendor {
+                    Vendor::Fsr => &ev.log.fsr,
+                    Vendor::Dlss => &ev.log.dlss,
+                    Vendor::DlssFg => &ev.log.dlss_fg,
+                    Vendor::Xess => &ev.log.xess,
+                },
             };
+            s.active = s.enabled && run.confirmed();
+            s.runtime = upscaler_runtime(&ev.log, run, s.installed);
             s
         }
         Action::VideoRuntime => {
@@ -1376,6 +1684,7 @@ fn state(spec: &Component, ev: &Evidence) -> State {
                 mismatched: false,
                 verified: usize::from(ev.ffmpeg_runtime) * files,
                 total: files,
+                release: None,
             });
             s.enabled = ev.ffmpeg_runtime && ev.video_decoder_ffmpeg && ev.video_hwaccel;
             s.installed_version = ev
@@ -1461,6 +1770,7 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
         enabled: false,
         active: false,
         installed_version: None,
+        installed_release: None,
         available_version: spec.version.to_string(),
         reason: String::new(),
         requirement: String::new(),
@@ -1522,6 +1832,7 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
     a.enabled = s.enabled;
     a.active = s.active;
     a.installed_version = s.installed_version.clone();
+    a.installed_release = s.installed_release;
     a.runtime = s.runtime.clone();
 
     let fmt_verified = &s.verified_line;
@@ -1544,6 +1855,19 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
         a.status = Status::UpdateAvailable;
         a.reason = format!(
             "Older or partial files are installed ({fmt_verified}). Choose Update to install the current pinned package."
+        );
+        return a;
+    }
+    if s.outdated {
+        a.status = Status::UpdateAvailable;
+        a.active = false;
+        let installed = s.installed_version.clone().unwrap_or_default();
+        let latest = match spec.action {
+            Action::Upscaler(vendor) => vendor.releases()[0].name,
+            _ => spec.name,
+        };
+        a.reason = format!(
+            "Installed version: {installed}. Latest available: {latest}. Choose Update to install the latest release; the installed files stay in use until the new set is staged and verified."
         );
         return a;
     }
@@ -1575,6 +1899,8 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
         a.status = Status::Active;
         a.reason = if is_reshade {
             "Installed, switched on in EmblemWeave, and ReShade has written a log for this build.".into()
+        } else if matches!(spec.action, Action::Upscaler(_)) {
+            "Installed, switched on in Graphics, and the last game run's fefw.log reports that this backend initialized.".into()
         } else {
             "Switched on and confirmed by the running game.".into()
         };
@@ -1892,7 +2218,7 @@ mod tests {
         let mut ev = Evidence::default();
 
         // Verified files, nothing selected: Installed.
-        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 3, total: 3 };
+        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 3, total: 3, release: None };
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::Installed);
         assert!(a.installed && !a.enabled && !a.active);
@@ -1911,13 +2237,13 @@ mod tests {
         assert_eq!(fg.status, Status::Enabled);
 
         // One file differs from its pinned hash: Verification failed.
-        ev.fsr = FileFacts { ready: false, any_present: true, mismatched: true, verified: 2, total: 3 };
+        ev.fsr = FileFacts { ready: false, any_present: true, mismatched: true, verified: 2, total: 3, release: None };
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::VerificationFailed);
         assert!(a.reason.contains("SHA-256"));
 
         // Only older/partial files: Update available.
-        ev.fsr = FileFacts { ready: false, any_present: true, mismatched: false, verified: 1, total: 3 };
+        ev.fsr = FileFacts { ready: false, any_present: true, mismatched: false, verified: 1, total: 3, release: None };
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::UpdateAvailable);
         assert!(a.reason.contains("1 of 3"));
@@ -1928,6 +2254,167 @@ mod tests {
         assert_eq!(a.status, Status::InstallationFailed);
         assert_eq!(a.reason, "The download was interrupted.");
         assert!(a.status.installable());
+    }
+
+    fn run_log_sample() -> &'static str {
+        "[  0.100000 I t12116 -] fsr3: context made: FSR 4.1.2, jitter 18\n\
+         [  0.200000 I t12116 -] xess: libxess 3.0.2 initialised in 12 ms\n\
+         [  0.300000 I t12116 -] dlss: DLSS on (quality), model preset K -> mode 2\n\
+         [  0.400000 I t12116 -] framegen: FSR 3 frame generation on at frame 10\n\
+         [  0.500000 I t12116 -] framegen: DLSS Frame Generation available (sl.dlss_g 2.14.16)\n"
+    }
+
+    #[test]
+    fn run_log_parser_reads_backend_lines_per_tag() {
+        let run = parse_run_log(run_log_sample());
+        assert!(run.found);
+        assert!(run.fsr.ok.as_deref().unwrap().contains("FSR 4.1.2"));
+        assert!(run.xess.ok.is_some());
+        assert!(run.dlss.ok.is_some());
+        assert!(run.fsr_fg.ok.as_deref().unwrap().contains("on at frame 10"));
+        assert!(run.dlss_fg.ok.as_deref().unwrap().contains("available"));
+        assert!(run.fsr.problem.is_none() && run.dlss.problem.is_none());
+        // Empty or unrelated text claims nothing.
+        let empty = parse_run_log("   \n");
+        assert!(!empty.found);
+        let other = parse_run_log("[  0.1 I t1 -] audio: mixer started\n");
+        assert!(other.found && other.fsr.ok.is_none() && other.fsr.problem.is_none());
+    }
+
+    #[test]
+    fn a_failure_after_initialisation_wins_unless_a_later_line_recovers() {
+        let log = "[ 1.0 I t1 -] fsr3: context made: FSR 3.1.6\n\
+                   [ 2.0 W t1 -] fsr3: dispatching failed: device removed\n";
+        let run = parse_run_log(log);
+        assert!(run.fsr.ok.is_some());
+        assert!(run.fsr.problem.is_some());
+        assert!(run.fsr.problem_last);
+        let log = "[ 1.0 W t1 -] xess: XeSS off: device lacks the required features\n\
+                   [ 2.0 I t1 -] xess: context made and its pipelines built\n";
+        let run = parse_run_log(log);
+        assert!(run.xess.problem.is_some());
+        assert!(!run.xess.problem_last);
+        // A fallback line names the backend that did not run, not the other one.
+        let log = "[ 1.0 W t1 -] framegen: frame_gen = dlss, but DLSS-G is not usable\n";
+        let run = parse_run_log(log);
+        assert!(run.dlss_fg.problem.is_some());
+        assert!(run.fsr_fg.problem.is_none());
+    }
+
+    #[test]
+    fn log_confirms_active_only_for_a_fresh_log_without_a_later_failure() {
+        let hw = rx7900xt(Os::Windows, "26.10.1");
+        let mut ev = Evidence::default();
+        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 3, total: 3, release: Some(0) };
+        ev.upscaling = "FSR 4.1.2".into();
+        ev.log.found = true;
+        ev.log.age_secs = Some(120);
+        ev.log.fsr.ok = Some("fsr3: context made: FSR 4.1.2".into());
+
+        // Log older than the installed files: not confirmed yet.
+        let a = status(&hw, &ev, "fsr-upscaling");
+        assert_eq!(a.status, Status::Enabled);
+        assert!(!a.active);
+        assert!(a.runtime.contains("predates the installed files"));
+        assert_eq!(a.installed_release, Some(0));
+
+        // Fresh log that reports the context: Active, with the log line quoted.
+        ev.log.fsr.fresh = true;
+        let a = status(&hw, &ev, "fsr-upscaling");
+        assert_eq!(a.status, Status::Active);
+        assert!(a.active);
+        assert!(a.reason.contains("fefw.log"));
+        assert!(a.runtime.contains("context made: FSR 4.1.2"));
+        assert!(a.runtime.contains("2 min ago"));
+
+        // A later failure in the same log: Enabled again, and the failure is shown.
+        ev.log.fsr.problem = Some("fsr3: dispatching failed".into());
+        ev.log.fsr.problem_last = true;
+        let a = status(&hw, &ev, "fsr-upscaling");
+        assert_eq!(a.status, Status::Enabled);
+        assert!(a.runtime.contains("dispatching failed"));
+
+        // Another backend's failure does not affect FSR.
+        ev.log.fsr.problem = None;
+        ev.log.dlss.problem = Some("dlss: DLSS off: no valid NVIDIA signature".into());
+        ev.log.dlss.problem_last = true;
+        ev.log.dlss.fresh = true;
+        let a = status(&hw, &ev, "fsr-upscaling");
+        assert_eq!(a.status, Status::Active);
+
+        // No log at all: Enabled, runtime text says so.
+        let mut ev2 = Evidence::default();
+        ev2.fsr = ev.fsr;
+        ev2.upscaling = "FSR 4.1.2".into();
+        let a = status(&hw, &ev2, "fsr-upscaling");
+        assert_eq!(a.status, Status::Enabled);
+        assert!(a.runtime.contains("No game run log"));
+    }
+
+    #[test]
+    fn an_older_verified_release_is_update_available_even_when_selected() {
+        let hw = rx7900xt(Os::Windows, "26.10.1");
+        let mut ev = Evidence::default();
+        ev.upscaling = "FSR 4.1.2".into();
+        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 1, total: 1, release: Some(1) };
+        ev.log.fsr = BackendRun {
+            ok: Some("fsr3: context made: FSR 3.1.6".into()),
+            fresh: true,
+            ..BackendRun::default()
+        };
+        let a = status(&hw, &ev, "fsr-upscaling");
+        assert_eq!(a.status, Status::UpdateAvailable);
+        assert!(!a.active);
+        assert_eq!(a.installed_version.as_deref(), Some("FSR 3.1.6 only"));
+        assert!(a.reason.contains("FSR 4.1.2 package"));
+        assert!(a.status.installable());
+
+        // The recommended release installed: normal Installed/Enabled rules.
+        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 3, total: 3, release: Some(0) };
+        let a = status(&hw, &ev, "fsr-upscaling");
+        assert_eq!(a.status, Status::Active);
+        assert_eq!(a.installed_version.as_deref(), Some("FSR 4.1.2 package"));
+    }
+
+    #[test]
+    fn release_lists_and_install_jobs_follow_the_catalog_actions() {
+        let fsr = find("fsr-upscaling").unwrap();
+        let releases = releases_of(fsr);
+        assert_eq!(releases.len(), 2);
+        assert_eq!(releases[0].id, "2.4.0");
+        assert_eq!(releases[1].id, "3.1.6");
+        assert!(matches!(
+            install_job(fsr, 1),
+            Some(crate::jobs::JobKind::Upscalers { vendor: crate::upscalers::Vendor::Fsr, release: 1 })
+        ));
+        let dlss = find("dlss-upscaling").unwrap();
+        assert_eq!(releases_of(dlss).len(), 2);
+        assert!(matches!(
+            install_job(dlss, 1),
+            Some(crate::jobs::JobKind::Upscalers { vendor: crate::upscalers::Vendor::Dlss, release: 1 })
+        ));
+        assert_eq!(releases_of(find("xess-upscaling").unwrap()).len(), 1);
+        assert_eq!(releases_of(find("fsr-framegen").unwrap()).len(), 2);
+        assert!(releases_of(find("reshade").unwrap()).is_empty());
+        assert!(releases_of(find("adaptive-controller").unwrap()).is_empty());
+        assert!(matches!(
+            install_job(find("video-decoder").unwrap(), 0),
+            Some(crate::jobs::JobKind::VideoRuntime)
+        ));
+        assert!(install_job(find("reshade").unwrap(), 0).is_none());
+        // Every upscaler component has an install job for each of its releases.
+        for id in [
+            "fsr-upscaling",
+            "dlss-upscaling",
+            "xess-upscaling",
+            "fsr-framegen",
+            "dlss-framegen",
+        ] {
+            let spec = find(id).unwrap();
+            for idx in 0..releases_of(spec).len() {
+                assert!(install_job(spec, idx).is_some(), "{id} release {idx}");
+            }
+        }
     }
 
     #[test]

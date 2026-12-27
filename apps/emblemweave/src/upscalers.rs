@@ -48,6 +48,27 @@ pub enum SourceSpec {
     },
 }
 
+/// One published release of a vendor package: the official files it installs,
+/// where they come from, and when the vendor published them. The first release
+/// of each vendor is the recommended one; later entries stay selectable for
+/// rollback.
+#[derive(Clone, Copy, Debug)]
+pub struct Release {
+    /// Short release identifier used on the command line, e.g. `2.14.1`.
+    pub id: &'static str,
+    /// Name shown in the version list and in status lines.
+    pub name: &'static str,
+    /// One line about what this release installs or why an older one is kept.
+    pub detail: &'static str,
+    /// Date of the vendor package (ISO 8601).
+    pub date: &'static str,
+    pub files: &'static [PinnedFile],
+    pub source: SourceSpec,
+    /// True when this vendor's releases replace each other in one folder:
+    /// installing this release deletes the other release's verified files.
+    pub exclusive: bool,
+}
+
 const FSR_DIRECT: [DirectFile; 3] = [
     DirectFile {
         name: "amd_fidelityfx_upscaler_vk.dll",
@@ -180,6 +201,173 @@ const STREAMLINE_SOURCE: SourceSpec = SourceSpec::Zip {
     archive_name: "streamline-sdk-v2.14.16.zip",
 };
 
+/// FSR 3.1.6 only: the v1.1.4 library the runtime also uses for frame generation.
+const FSR_FILES_316: [PinnedFile; 1] = [PinnedFile {
+    name: "amd_fidelityfx_vk.dll",
+    sha256: "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
+    bytes: 9_332_432,
+}];
+
+const FSR_DIRECT_316: [DirectFile; 1] = [DirectFile {
+    name: "amd_fidelityfx_vk.dll",
+    url: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v1.1.4/PrebuiltSignedDLL/amd_fidelityfx_vk.dll",
+    sha256: "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
+    bytes: 9_332_432,
+}];
+
+/// Streamline 2.14.1: the previous release of the same nine DLLs.
+const STREAMLINE_2141_FILES: [PinnedFile; 9] = [
+    PinnedFile {
+        name: "sl.interposer.dll",
+        sha256: "8c87c9499461da561edd529aa9bf7831d67d7b94ebb1c1a5ed54ef4934e1ea4c",
+        bytes: 652_928,
+    },
+    PinnedFile {
+        name: "sl.common.dll",
+        sha256: "82924a8954dd671e09351c5de0eb87ad0eb25b944cc9f9ab955ca1d9950de15d",
+        bytes: 843_392,
+    },
+    PinnedFile {
+        name: "sl.dlss.dll",
+        sha256: "73bf52c0cfaa5900a8f3f4a91306e4625e7cca696dfb305aae44c9f97b582e1f",
+        bytes: 422_016,
+    },
+    PinnedFile {
+        name: "nvngx_dlss.dll",
+        sha256: "3975567b8943c53acce397f2b72380092f84f162d00b0d2c7d08a1025c563983",
+        bytes: 58_956_912,
+    },
+    PinnedFile {
+        name: "sl.dlss_g.dll",
+        sha256: "f4a6b2b14dcc0b1485989e430d3b4e3a44ac1800b92ba1ad74f476e64fb2b09c",
+        bytes: 636_032,
+    },
+    PinnedFile {
+        name: "sl.reflex.dll",
+        sha256: "0ce9725e3e03ea9e7f81d008b57f33ee365973d2e349131c8b1c3e3378fe2db0",
+        bytes: 388_736,
+    },
+    PinnedFile {
+        name: "sl.pcl.dll",
+        sha256: "f13d51cfa05f4cd514df2026049e2db8adf359221713170ad386fd499915b582",
+        bytes: 360_064,
+    },
+    PinnedFile {
+        name: "nvngx_dlssg.dll",
+        sha256: "ff6e90eb78b827927dff5b4ecc6b1c870c2e9bca29ed9f48c7d348cc9e170b82",
+        bytes: 7_460_976,
+    },
+    PinnedFile {
+        name: "NvLowLatencyVk.dll",
+        sha256: "2a77dc3e1c724b7eea5755be0ae7423752e79a2459fae72181a9f00e3507e5d6",
+        bytes: 57_840,
+    },
+];
+
+const STREAMLINE_2141_SOURCE: SourceSpec = SourceSpec::Zip {
+    url: "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.1/streamline-sdk-v2.14.1.zip",
+    sha256: "92c4d954631a1710da86ca3fa8d5034f2b9503838c95fc4ae977ae149319781b",
+    bytes: 275_994_000,
+    archive_name: "streamline-sdk-v2.14.1.zip",
+};
+
+const FSR_RELEASES: [Release; 2] = [
+    Release {
+        id: "2.4.0",
+        name: "FSR 4.1.2 package",
+        detail: "FSR Upscaling 4.1.2 on supported Radeon GPUs with automatic FSR 3.1.6 fallback, plus the FSR 3.1.6 frame-generation library.",
+        date: "2026-10-28",
+        files: &FSR_FILES,
+        source: FSR_SOURCE,
+        exclusive: true,
+    },
+    Release {
+        id: "3.1.6",
+        name: "FSR 3.1.6 only",
+        detail: "One DLL (SDK 1.1.4) for FSR 3.1.6 upscaling and frame generation. Removes the 4.1.2 upscaler files, so the runtime uses FSR 3.1.6 on every GPU.",
+        date: "2025-05-08",
+        files: &FSR_FILES_316,
+        source: SourceSpec::Direct(&FSR_DIRECT_316),
+        exclusive: true,
+    },
+];
+
+/// Streamline 2.14.1 Super Resolution subset (first four of the nine DLLs).
+const DLSS_2141_FILES: [PinnedFile; 4] = [
+    PinnedFile {
+        name: "sl.interposer.dll",
+        sha256: "8c87c9499461da561edd529aa9bf7831d67d7b94ebb1c1a5ed54ef4934e1ea4c",
+        bytes: 652_928,
+    },
+    PinnedFile {
+        name: "sl.common.dll",
+        sha256: "82924a8954dd671e09351c5de0eb87ad0eb25b944cc9f9ab955ca1d9950de15d",
+        bytes: 843_392,
+    },
+    PinnedFile {
+        name: "sl.dlss.dll",
+        sha256: "73bf52c0cfaa5900a8f3f4a91306e4625e7cca696dfb305aae44c9f97b582e1f",
+        bytes: 422_016,
+    },
+    PinnedFile {
+        name: "nvngx_dlss.dll",
+        sha256: "3975567b8943c53acce397f2b72380092f84f162d00b0d2c7d08a1025c563983",
+        bytes: 58_956_912,
+    },
+];
+
+const DLSS_RELEASES: [Release; 2] = [
+    Release {
+        id: "2.14.16",
+        name: "Streamline 2.14.16",
+        detail: "Latest Streamline release: the four DLSS Super Resolution files.",
+        date: "2026-10-16",
+        files: &DLSS_FILES,
+        source: STREAMLINE_SOURCE,
+        exclusive: false,
+    },
+    Release {
+        id: "2.14.1",
+        name: "Streamline 2.14.1",
+        detail: "Previous Streamline release, kept for rollback or comparison.",
+        date: "2026-09-08",
+        files: &DLSS_2141_FILES,
+        source: STREAMLINE_2141_SOURCE,
+        exclusive: false,
+    },
+];
+
+const DLSS_FG_RELEASES: [Release; 2] = [
+    Release {
+        id: "2.14.16",
+        name: "Streamline 2.14.16 (with Frame Generation)",
+        detail: "Latest Streamline release: all nine DLLs for DLSS Super Resolution and DLSS Frame Generation.",
+        date: "2026-10-16",
+        files: &DLSS_FG_FILES,
+        source: STREAMLINE_SOURCE,
+        exclusive: false,
+    },
+    Release {
+        id: "2.14.1",
+        name: "Streamline 2.14.1 (with Frame Generation)",
+        detail: "Previous Streamline release with all nine DLLs, kept for rollback or comparison.",
+        date: "2026-09-08",
+        files: &STREAMLINE_2141_FILES,
+        source: STREAMLINE_2141_SOURCE,
+        exclusive: false,
+    },
+];
+
+const XESS_RELEASES: [Release; 1] = [Release {
+    id: "3.0.2",
+    name: "XeSS SDK 3.0.2",
+    detail: "Current libxess.dll from Intel's XeSS SDK 3.0.2 release. Intel's 2.1.1 to 3.0.2 SDK archives carry the same libxess.dll.",
+    date: "2026-07-24",
+    files: &XESS_FILES,
+    source: XESS_SOURCE,
+    exclusive: false,
+}];
+
 /// The vendor name accepted by `--install-upscalers`.
 pub fn vendor_from_cli(text: &str) -> Option<Vendor> {
     match text.trim().to_ascii_lowercase().as_str() {
@@ -209,20 +397,41 @@ impl Vendor {
         }
     }
 
-    pub fn files(self) -> &'static [PinnedFile] {
+    /// Every pinned release of this vendor, newest first. Index 0 is the
+    /// recommended package; the others are kept for rollback.
+    pub fn releases(self) -> &'static [Release] {
         match self {
-            Vendor::Fsr => &FSR_FILES,
-            Vendor::Dlss => &DLSS_FILES,
-            Vendor::DlssFg => &DLSS_FG_FILES,
-            Vendor::Xess => &XESS_FILES,
+            Vendor::Fsr => &FSR_RELEASES,
+            Vendor::Dlss => &DLSS_RELEASES,
+            Vendor::DlssFg => &DLSS_FG_RELEASES,
+            Vendor::Xess => &XESS_RELEASES,
         }
     }
 
+    /// The recommended release's files.
+    pub fn files(self) -> &'static [PinnedFile] {
+        self.releases()[0].files
+    }
+
+    /// The recommended release's download source.
     pub fn source(self) -> &'static SourceSpec {
+        &self.releases()[0].source
+    }
+
+    /// The release index with this identifier, for the command line.
+    pub fn release_index(self, id: &str) -> Option<usize> {
+        let id = id.trim();
+        self.releases()
+            .iter()
+            .position(|r| r.id.eq_ignore_ascii_case(id))
+    }
+
+    /// DLSS and DLSS Frame Generation share one Streamline folder.
+    pub fn sibling(self) -> Option<Vendor> {
         match self {
-            Vendor::Fsr => &FSR_SOURCE,
-            Vendor::Dlss | Vendor::DlssFg => &STREAMLINE_SOURCE,
-            Vendor::Xess => &XESS_SOURCE,
+            Vendor::Dlss => Some(Vendor::DlssFg),
+            Vendor::DlssFg => Some(Vendor::Dlss),
+            Vendor::Fsr | Vendor::Xess => None,
         }
     }
 }
@@ -247,6 +456,9 @@ pub struct FileCheck {
 pub struct VendorStatus {
     pub dir: Option<PathBuf>,
     pub files: Vec<FileCheck>,
+    /// Index into `vendor.releases()` when the folder holds one complete
+    /// verified release. `None` when the files are missing, partial or mixed.
+    pub release: Option<usize>,
 }
 
 impl VendorStatus {
@@ -319,9 +531,59 @@ fn file_state(path: &Path, pinned: &PinnedFile) -> FileState {
     }
 }
 
-/// Pin-checked status for one vendor inside `dir`. Every file is checked
-/// against the same manifest that `prepare` downloads and `install` stages.
+/// True when the folder holds one complete, verified release of `vendor`.
+/// An exclusive release (FSR) also needs the other releases' own files to be
+/// absent, because the runtime loads whichever FSR DLLs it finds first.
+fn release_ready(dir: &Path, vendor: Vendor, idx: usize) -> bool {
+    let releases = vendor.releases();
+    let Some(rel) = releases.get(idx) else {
+        return false;
+    };
+    if !rel
+        .files
+        .iter()
+        .all(|f| file_state(&dir.join(f.name), f) == FileState::Verified)
+    {
+        return false;
+    }
+    if rel.exclusive {
+        for other in releases {
+            for f in other.files {
+                let shared = rel
+                    .files
+                    .iter()
+                    .any(|rf| rf.name == f.name && rf.sha256 == f.sha256);
+                if !shared && dir.join(f.name).exists() {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Pin-checked status for one vendor inside `dir`. The first release (newest
+/// first) whose files are all verified is reported with its index and file
+/// checks; otherwise the recommended release's checks describe what is missing
+/// or mismatched.
 pub fn vendor_status_in(dir: &Path, vendor: Vendor) -> VendorStatus {
+    for (idx, rel) in vendor.releases().iter().enumerate() {
+        if release_ready(dir, vendor, idx) {
+            let files = rel
+                .files
+                .iter()
+                .map(|pinned| FileCheck {
+                    name: pinned.name,
+                    state: file_state(&dir.join(pinned.name), pinned),
+                })
+                .collect();
+            return VendorStatus {
+                dir: Some(dir.to_path_buf()),
+                files,
+                release: Some(idx),
+            };
+        }
+    }
     let files = vendor
         .files()
         .iter()
@@ -333,6 +595,7 @@ pub fn vendor_status_in(dir: &Path, vendor: Vendor) -> VendorStatus {
     VendorStatus {
         dir: Some(dir.to_path_buf()),
         files,
+        release: None,
     }
 }
 
@@ -356,6 +619,7 @@ fn unavailable_status(vendor: Vendor) -> VendorStatus {
                 state: FileState::Missing,
             })
             .collect(),
+        release: None,
     }
 }
 
@@ -397,6 +661,8 @@ pub fn forget_statuses() {
 #[derive(Debug)]
 pub struct Prepared {
     pub vendor: Vendor,
+    /// Release index into `vendor.releases()`.
+    pub release: usize,
     pub dir: PathBuf,
     pub already: bool,
     /// Target file name and the verified file in the download cache.
@@ -407,6 +673,8 @@ pub struct Prepared {
 pub struct Outcome {
     pub dir: PathBuf,
     pub installed: usize,
+    /// Verified files of another release that were removed (FSR package switch).
+    pub pruned: usize,
 }
 
 fn curl_program() -> std::path::PathBuf {
@@ -580,24 +848,52 @@ fn ensure_cached_zip(
     Ok(path)
 }
 
-/// Download (or reuse cached) files and verify every digest before any file
-/// under the game run folder is touched.
-pub fn prepare(
+/// Files of another release of `vendor` that sit in `dir` and match their pin.
+/// Switching between exclusive releases removes them so the runtime loads the
+/// files of the release that was chosen. Unverified files are never touched.
+fn prunable_files(dir: &Path, vendor: Vendor, release: usize) -> Vec<&'static PinnedFile> {
+    let Some(target) = vendor.releases().get(release) else {
+        return Vec::new();
+    };
+    let mut out: Vec<&'static PinnedFile> = Vec::new();
+    for other in vendor.releases() {
+        for f in other.files {
+            if target.files.iter().any(|t| t.name == f.name) {
+                continue;
+            }
+            let path = dir.join(f.name);
+            if matches(&path, f.sha256) && !out.iter().any(|o| o.name == f.name) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// Download (or reuse cached) files of one release and verify every digest
+/// before any file under the game run folder is touched.
+pub fn prepare_release(
     vendor: Vendor,
+    release: usize,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &dyn Fn() -> bool,
 ) -> Result<Prepared, String> {
+    let rel = vendor
+        .releases()
+        .get(release)
+        .ok_or_else(|| format!("{} has no release index {release}", vendor.label()))?;
     let dest_root = crate::engine::upscalers_dir().ok_or("the game run folder is unavailable")?;
     let dir = dest_root.join(vendor.dir());
-    let pending: Vec<PinnedFile> = vendor
-        .files()
+    let pending: Vec<PinnedFile> = rel
+        .files
         .iter()
         .copied()
         .filter(|file| !matches(&dir.join(file.name), file.sha256))
         .collect();
-    if pending.is_empty() {
+    if pending.is_empty() && prunable_files(&dir, vendor, release).is_empty() {
         return Ok(Prepared {
             vendor,
+            release,
             dir,
             already: true,
             files: Vec::new(),
@@ -605,7 +901,7 @@ pub fn prepare(
     }
     let cache = cache_dir()?;
     let mut files = Vec::new();
-    match vendor.source() {
+    match &rel.source {
         SourceSpec::Direct(list) => {
             let total: u64 = list
                 .iter()
@@ -640,7 +936,7 @@ pub fn prepare(
             bytes,
             archive_name,
         } => {
-            let member_cache = cache.join("streamline-v2.14.16");
+            let member_cache = cache.join(format!("{}-{}", vendor.dir(), rel.id));
             std::fs::create_dir_all(&member_cache)
                 .map_err(|e| format!("creating {}: {e}", member_cache.display()))?;
             let mut archive_path: Option<PathBuf> = None;
@@ -693,10 +989,20 @@ pub fn prepare(
     }
     Ok(Prepared {
         vendor,
+        release,
         dir,
         already: false,
         files,
     })
+}
+
+/// Download and prepare the recommended release of `vendor`.
+pub fn prepare(
+    vendor: Vendor,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared, String> {
+    prepare_release(vendor, 0, progress, cancel)
 }
 
 struct StagedFile {
@@ -776,19 +1082,28 @@ fn rollback(committed: &[(PathBuf, Option<PathBuf>)]) {
 
 /// Stage every file beside its target, verify the staged copies, then swap
 /// them in. Any failure restores the previous files and removes staging files.
+/// When the release is exclusive, verified files of the other releases are
+/// removed after the swap so the folder holds exactly one release.
 pub fn install(prepared: &Prepared) -> Result<Outcome, String> {
     if prepared.already {
         return Ok(Outcome {
             dir: prepared.dir.clone(),
             installed: 0,
+            pruned: 0,
         });
     }
+    let rel = prepared
+        .vendor
+        .releases()
+        .get(prepared.release)
+        .ok_or_else(|| format!("{} has no release index {}", prepared.vendor.label(), prepared.release))?;
     let mut files = Vec::new();
     for (name, cached) in &prepared.files {
-        let Some(pinned) = prepared.vendor.files().iter().find(|f| f.name == name) else {
+        let Some(pinned) = rel.files.iter().find(|f| f.name == name) else {
             return Err(format!(
-                "{name} is not part of the {} file list",
-                prepared.vendor.label()
+                "{name} is not part of the {} {} file list",
+                prepared.vendor.label(),
+                rel.name
             ));
         };
         files.push(StagedFile {
@@ -798,9 +1113,18 @@ pub fn install(prepared: &Prepared) -> Result<Outcome, String> {
         });
     }
     let installed = stage_and_swap(&prepared.dir, &files)?;
+    let mut pruned = 0;
+    if rel.exclusive {
+        for old in prunable_files(&prepared.dir, prepared.vendor, prepared.release) {
+            if std::fs::remove_file(prepared.dir.join(old.name)).is_ok() {
+                pruned += 1;
+            }
+        }
+    }
     Ok(Outcome {
         dir: prepared.dir.clone(),
         installed,
+        pruned,
     })
 }
 
@@ -810,22 +1134,51 @@ pub struct Installed {
     pub dir: PathBuf,
     pub installed: usize,
     pub already: bool,
+    /// Verified files of another release removed by this install.
+    pub pruned: usize,
+    /// Release index that was installed.
+    pub release: usize,
+    /// Name of the release that was installed.
+    pub version: &'static str,
 }
 
-/// Download (or reuse cached) files, verify and install one vendor, then clear
-/// the launcher's cached SDK and pin statuses. Both the job and the CLI call
-/// this one sequence so every caller refreshes the same state.
-pub fn fetch_and_install(
+/// Download (or reuse cached) files, verify and install one release of a
+/// vendor, then clear the launcher's cached SDK and pin statuses. Both the job
+/// and the CLI call this one sequence so every caller refreshes the same state.
+///
+/// DLSS and DLSS Frame Generation share the `streamline` folder. When both are
+/// installed, a release change installs the complete nine-file set, so the
+/// folder never holds two Streamline versions.
+pub fn fetch_and_install_release(
     vendor: Vendor,
+    release: usize,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &dyn Fn() -> bool,
 ) -> Result<Installed, String> {
-    let prepared = prepare(vendor, progress, cancel)?;
+    let requested = vendor
+        .releases()
+        .get(release)
+        .ok_or_else(|| format!("{} has no release index {release}", vendor.label()))?;
+    let dest_root = crate::engine::upscalers_dir().ok_or("the game run folder is unavailable")?;
+    let dir = dest_root.join(vendor.dir());
+    let effective = match vendor.sibling() {
+        Some(sibling)
+            if vendor_status_in(&dir, sibling).ready()
+                && sibling.releases().get(release).is_some() =>
+        {
+            sibling
+        }
+        _ => vendor,
+    };
+    let prepared = prepare_release(effective, release, progress, cancel)?;
     let result = if prepared.already {
         Installed {
             dir: prepared.dir,
             installed: 0,
             already: true,
+            pruned: 0,
+            release,
+            version: requested.name,
         }
     } else {
         let outcome = install(&prepared)?;
@@ -833,11 +1186,23 @@ pub fn fetch_and_install(
             dir: outcome.dir,
             installed: outcome.installed,
             already: false,
+            pruned: outcome.pruned,
+            release,
+            version: requested.name,
         }
     };
     forget_statuses();
     crate::engine::forget_sdk();
     Ok(result)
+}
+
+/// Download and install the recommended release of `vendor`.
+pub fn fetch_and_install(
+    vendor: Vendor,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &dyn Fn() -> bool,
+) -> Result<Installed, String> {
+    fetch_and_install_release(vendor, 0, progress, cancel)
 }
 
 /// What `remove_pinned_in` did to one vendor's package folder.
@@ -850,18 +1215,33 @@ pub struct Removed {
     pub kept: usize,
 }
 
-/// Remove the pinned files of one vendor from `dir`. Only a file whose name is
-/// in the package and whose SHA-256 matches the pin is deleted.
+/// Remove the pinned files of one vendor from `dir`, across all of its
+/// releases. Only a file whose name is in a package and whose SHA-256 matches
+/// that package's pin is deleted.
 pub fn remove_pinned_in(dir: &Path, vendor: Vendor) -> Removed {
     let mut out = Removed::default();
-    for pinned in vendor.files() {
-        let path = dir.join(pinned.name);
-        if !path.exists() {
-            out.absent += 1;
-        } else if matches(&path, pinned.sha256) && std::fs::remove_file(&path).is_ok() {
-            out.removed += 1;
-        } else {
-            out.kept += 1;
+    let mut seen: Vec<&'static str> = Vec::new();
+    for rel in vendor.releases() {
+        for pinned in rel.files {
+            if seen.contains(&pinned.name) {
+                continue;
+            }
+            seen.push(pinned.name);
+            let path = dir.join(pinned.name);
+            if !path.exists() {
+                out.absent += 1;
+                continue;
+            }
+            let matches_any = vendor
+                .releases()
+                .iter()
+                .flat_map(|r| r.files.iter())
+                .any(|f| f.name == pinned.name && matches(&path, f.sha256));
+            if matches_any && std::fs::remove_file(&path).is_ok() {
+                out.removed += 1;
+            } else {
+                out.kept += 1;
+            }
         }
     }
     out
@@ -889,43 +1269,144 @@ mod tests {
     #[test]
     fn every_download_uses_https_and_a_pinned_digest() {
         for vendor in [Vendor::Fsr, Vendor::Dlss, Vendor::DlssFg, Vendor::Xess] {
-            let mut names = std::collections::HashSet::new();
-            for file in vendor.files() {
-                assert!(file.name.ends_with(".dll"), "{}", file.name);
-                assert!(names.insert(file.name), "duplicate file {}", file.name);
-                assert!(is_sha256(file.sha256), "{} has no SHA-256 pin", file.name);
-                assert!(file.bytes > 0, "{} has no size pin", file.name);
-            }
-            match vendor.source() {
-                SourceSpec::Direct(list) => {
-                    assert!(!list.is_empty());
-                    for file in *list {
-                        assert!(file.url.starts_with("https://"), "{}", file.url);
-                        assert!(is_sha256(file.sha256), "{} has no SHA-256 pin", file.name);
-                        assert!(file.bytes > 0, "{} has no size pin", file.name);
-                        assert!(
-                            vendor
-                                .files()
-                                .iter()
-                                .any(|p| p.name == file.name && p.sha256 == file.sha256),
-                            "{} source does not match its target list",
-                            file.name
-                        );
-                    }
+            for rel in vendor.releases() {
+                let mut names = std::collections::HashSet::new();
+                for file in rel.files {
+                    assert!(file.name.ends_with(".dll"), "{}", file.name);
+                    assert!(names.insert(file.name), "duplicate file {} in {}", file.name, rel.name);
+                    assert!(is_sha256(file.sha256), "{} has no SHA-256 pin", file.name);
+                    assert!(file.bytes > 0, "{} has no size pin", file.name);
                 }
-                SourceSpec::Zip {
-                    url,
-                    sha256,
-                    bytes,
-                    archive_name,
-                } => {
-                    assert!(url.starts_with("https://"), "{url}");
-                    assert!(url.ends_with(archive_name), "{url}");
-                    assert!(is_sha256(sha256));
-                    assert!(*bytes > 0);
+                match &rel.source {
+                    SourceSpec::Direct(list) => {
+                        assert!(!list.is_empty());
+                        for file in *list {
+                            assert!(file.url.starts_with("https://"), "{}", file.url);
+                            assert!(is_sha256(file.sha256), "{} has no SHA-256 pin", file.name);
+                            assert!(file.bytes > 0, "{} has no size pin", file.name);
+                            assert!(
+                                rel.files
+                                    .iter()
+                                    .any(|p| p.name == file.name && p.sha256 == file.sha256),
+                                "{} source does not match its target list in {}",
+                                file.name,
+                                rel.name
+                            );
+                        }
+                    }
+                    SourceSpec::Zip {
+                        url,
+                        sha256,
+                        bytes,
+                        archive_name,
+                    } => {
+                        assert!(url.starts_with("https://"), "{url}");
+                        assert!(url.ends_with(archive_name), "{url}");
+                        assert!(is_sha256(sha256));
+                        assert!(*bytes > 0);
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn release_tables_are_pinned_and_ordered_newest_first() {
+        for vendor in [Vendor::Fsr, Vendor::Dlss, Vendor::DlssFg, Vendor::Xess] {
+            let releases = vendor.releases();
+            assert!(!releases.is_empty(), "{} has no release", vendor.label());
+            assert_eq!(vendor.files().as_ptr(), releases[0].files.as_ptr());
+            assert!(std::ptr::eq(vendor.source(), &releases[0].source));
+            let mut ids = std::collections::HashSet::new();
+            for (idx, rel) in releases.iter().enumerate() {
+                assert!(!rel.id.is_empty() && !rel.name.is_empty() && !rel.detail.is_empty());
+                assert_eq!(rel.date.len(), 10, "{} {} has no ISO date", vendor.label(), rel.id);
+                assert!(ids.insert(rel.id), "{} duplicate release {}", vendor.label(), rel.id);
+                assert!(!rel.files.is_empty());
+                for f in rel.files {
+                    assert!(is_sha256(f.sha256) && f.bytes > 0, "{} {} {}", vendor.label(), rel.id, f.name);
+                }
+                if idx > 0 {
+                    assert!(
+                        rel.date <= releases[idx - 1].date,
+                        "{} releases are not newest first",
+                        vendor.label()
+                    );
+                }
+            }
+            assert_eq!(vendor.release_index(&releases[0].id.to_uppercase()), Some(0));
+            assert_eq!(vendor.release_index("no-such-release"), None);
+        }
+        // DLSS and DLSS Frame Generation releases line up by index, so a
+        // shared Streamline folder can always move both to the same release.
+        let dlss = Vendor::Dlss.releases();
+        let fg = Vendor::DlssFg.releases();
+        assert_eq!(dlss.len(), fg.len());
+        for (a, b) in dlss.iter().zip(fg.iter()) {
+            assert_eq!(a.id, b.id);
+            assert!(a
+                .files
+                .iter()
+                .all(|f| b.files.iter().any(|g| g.name == f.name && g.sha256 == f.sha256)));
+        }
+        assert_eq!(Vendor::Dlss.sibling(), Some(Vendor::DlssFg));
+        assert_eq!(Vendor::DlssFg.sibling(), Some(Vendor::Dlss));
+        assert_eq!(Vendor::Fsr.sibling(), None);
+    }
+
+    #[test]
+    fn fsr_releases_are_exclusive_and_share_only_the_frame_generation_library() {
+        let fsr = Vendor::Fsr.releases();
+        assert_eq!(fsr.len(), 2);
+        assert!(fsr.iter().all(|r| r.exclusive));
+        assert_eq!(fsr[0].files.len(), 3);
+        assert_eq!(fsr[1].files.len(), 1);
+        assert_eq!(fsr[1].files[0].name, "amd_fidelityfx_vk.dll");
+        let shared = fsr[0]
+            .files
+            .iter()
+            .find(|f| f.name == "amd_fidelityfx_vk.dll")
+            .unwrap();
+        assert_eq!(shared.sha256, fsr[1].files[0].sha256);
+        assert!(!Vendor::Dlss.releases()[0].exclusive);
+    }
+
+    #[test]
+    fn status_reports_no_release_when_files_are_missing_or_unverified() {
+        let root = std::env::temp_dir().join(format!(
+            "emblemweave-release-status-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let xess = root.join(Vendor::Xess.dir());
+        std::fs::create_dir_all(&xess).unwrap();
+        let empty = vendor_status_in(&xess, Vendor::Xess);
+        assert_eq!(empty.release, None);
+        assert!(!empty.ready());
+        // A file with a pinned name and other contents is not a release.
+        std::fs::write(xess.join("libxess.dll"), b"not the pinned dll").unwrap();
+        let unverified = vendor_status_in(&xess, Vendor::Xess);
+        assert_eq!(unverified.release, None);
+        assert!(!unverified.ready());
+        assert_eq!(unverified.mismatched(), vec!["libxess.dll"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removal_covers_every_release_of_a_vendor() {
+        let dir = std::env::temp_dir().join(format!(
+            "emblemweave-remove-release-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // FSR has two releases but three distinct file names in total.
+        let out = remove_pinned_in(&dir, Vendor::Fsr);
+        assert_eq!(out.absent, 3);
+        // DLSS and DLSS Frame Generation together name nine files.
+        let out = remove_pinned_in(&dir, Vendor::DlssFg);
+        assert_eq!(out.absent, 9);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

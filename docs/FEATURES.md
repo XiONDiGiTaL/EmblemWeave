@@ -30,16 +30,31 @@ conflicts, sources, licences, validation notes), so a new entry is one
    validated, version, runtime verification, dependencies, conflicts).
    A card rebuilds its status as soon as a toggle, a removal or a started job
    changes the configuration or the files on disk.
-5. **Install, Repair, Update, Retry, Reinstall.** The label follows the status.
-   The button starts the existing background job (`jobs::upscalers` or
-   `jobs::video_runtime`), shows its progress on the card, and keeps the
-   launcher usable while it runs. Incompatible components have no install
-   button; the card shows the reason instead.
-6. **Remove.** Shown on an installed vendor package (FSR, DLSS, DLSS Frame
+5. **Version picker.** Upscaler cards list the pinned releases of their vendor
+   (`components::releases_of`): release name, date, release id and a one-line
+   description; the installed release is marked. The recommended release is
+   selected first. Selecting another release changes the button label and the
+   job that the button starts (`components::install_job`).
+6. **Install, Repair, Update, Retry, Reinstall, Restore.** The label follows
+   the selection and the status:
+   - nothing installed: **Install <release name>**;
+   - the installed release is selected: **Reinstall**, **Repair**, **Update**
+     (partial files only) or **Retry**, as before;
+   - a newer release is selected while an older one is installed:
+     **Update to <release name>**;
+   - an older release is selected while a newer one is installed:
+     **Restore <release name>**.
+
+   The button starts the background job (`jobs::upscalers` with the selected
+   release, or `jobs::video_runtime`), shows its progress on the card, and
+   keeps the launcher usable while it runs. Incompatible components have no
+   install button; the card shows the reason instead.
+7. **Remove.** Shown on an installed vendor package (FSR, DLSS, DLSS Frame
    Generation, XeSS) or the FFmpeg movie runtime. It deletes only files whose
-   name is in the pinned package and whose SHA-256 matches the pin; a file with
-   other contents is left in place and named in the result message.
-7. **Configure.** Opens the page that owns the switches (Graphics or
+   name is in any pinned release of the package and whose SHA-256 matches that
+   pin; a file with other contents is left in place and named in the result
+   message.
+8. **Configure.** Opens the page that owns the switches (Graphics or
    Performance). ReShade, the Adaptive Performance Controller and shader
    precompilation can also be switched on and off directly on the card; the
    catalog entry carries the switch it owns (`components::Switch`), so the page
@@ -52,12 +67,12 @@ four seconds, and immediately when a job started there finishes).
 
 | Component | Category | OS | How it is installed | Integration stage |
 | --- | --- | --- | --- | --- |
-| AMD FSR Upscaling | Upscaling | Windows | Pinned AMD signed DLLs (`upscalers\fsr`), job `Upscaler(Fsr)` | Runtime integrated |
-| NVIDIA DLSS Super Resolution | Upscaling | Windows | Pinned Streamline 2.14.16 archive (`upscalers\streamline`), job `Upscaler(Dlss)` | Runtime integrated |
-| Intel XeSS Super Resolution | Upscaling | Windows | Pinned `libxess.dll` 3.0.2 (`upscalers\xess`), job `Upscaler(Xess)` | Runtime integrated |
+| AMD FSR Upscaling | Upscaling | Windows | Pinned AMD signed DLLs (`upscalers\fsr`), 2 releases, job `Upscalers { vendor: Fsr, release }` | Runtime integrated |
+| NVIDIA DLSS Super Resolution | Upscaling | Windows | Pinned Streamline archive (`upscalers\streamline`), 2 releases, job `Upscalers { vendor: Dlss, release }` | Runtime integrated |
+| Intel XeSS Super Resolution | Upscaling | Windows | Pinned `libxess.dll` 3.0.2 (`upscalers\xess`), job `Upscalers { vendor: Xess, release }` | Runtime integrated |
 | Spatial upscalers (built in) | Upscaling | Windows, Linux | Built in: FSR 1.0, NVIDIA Image Scaling, MAKO | Runtime integrated |
-| AMD FSR 3 Frame Generation | Frame Generation | Windows | Same package as FSR Upscaling (`amd_fidelityfx_vk.dll`, SDK 1.1.4) | Runtime integrated |
-| NVIDIA DLSS Frame Generation | Frame Generation | Windows | Streamline + DLSS Frame Generation files (9 DLLs), job `Upscaler(DlssFg)` | Runtime integrated |
+| AMD FSR 3 Frame Generation | Frame Generation | Windows | Same package as FSR Upscaling (`amd_fidelityfx_vk.dll`, SDK 1.1.4), same 2 releases | Runtime integrated |
+| NVIDIA DLSS Frame Generation | Frame Generation | Windows | Streamline + DLSS Frame Generation files (9 DLLs), 2 releases, job `Upscalers { vendor: DlssFg, release }` | Runtime integrated |
 | Intel XeSS Frame Generation | Frame Generation | Windows, Linux | None. Not integrated (DirectX 12 swapchain feature; the runtime renders with Vulkan) | Not integrated |
 | ReShade | Graphics | Windows, Linux | Windows: official setup from reshade.me run for this build; Linux: installed layer, switched per game | Runtime integrated |
 | Hardware movie decode (FFmpeg + D3D11VA) | Video | Windows | Pinned FFmpeg 8.1 D3D11VA runtime (`upscalers\ffmpeg`), job `VideoRuntime` | Launcher-managed files |
@@ -69,6 +84,53 @@ reuses `upscalers.rs` (HTTPS from the vendor repository, pinned SHA-256 per
 file, stage-and-swap with rollback on failure) and `video_hw.rs` /
 `jobs::video_runtime` (pinned FFmpeg files, SHA-256 check, staging). No
 component is downloaded or installed without the user pressing its button.
+
+## Versions and rollback
+
+Each vendor has a table of pinned releases in `upscalers.rs` (`Vendor::releases`,
+newest first; index 0 is the recommended package). Every file in every release
+has its own source URL, size and SHA-256.
+
+| Package | Release id | Files | Source | Date |
+| --- | --- | --- | --- | --- |
+| FSR 4.1.2 package | `2.4.0` | 3: FidelityFX SDK 2.4.0 upscaler and loader, plus `amd_fidelityfx_vk.dll` 1.1.4 for frame generation | GPUOpen FidelityFX-SDK v2.4.0 signed DLLs and v1.1.4 `PrebuiltSignedDLL` | 2026-10-28 |
+| FSR 3.1.6 only | `3.1.6` | 1: `amd_fidelityfx_vk.dll` 1.1.4 | GPUOpen FidelityFX-SDK v1.1.4 `PrebuiltSignedDLL` | 2025-05-08 |
+| Streamline | `2.14.16` | 4 (DLSS) or 9 (with Frame Generation) | NVIDIA-RTX/Streamline GitHub release `v2.14.16` | 2026-10-16 |
+| Streamline | `2.14.1` | 4 (DLSS) or 9 (with Frame Generation) | NVIDIA-RTX/Streamline GitHub release `v2.14.1` | 2026-09-08 |
+| XeSS | `3.0.2` | 1: `libxess.dll` | Intel XeSS GitHub release `v3.0.2` | 2026-07-24 |
+
+Rules the launcher applies:
+
+- **Detection.** A folder counts as a release only when every file of that
+  release is present and matches its pin. The first ready release (newest
+  first) is reported with its index; otherwise the card shows the recommended
+  release's missing or mismatched files.
+- **FSR releases replace each other.** The runtime loads FidelityFX 4.1.2 when
+  the 2.4.0 upscaler and loader are present and falls back to
+  `amd_fidelityfx_vk.dll` otherwise. Installing `3.1.6` therefore deletes the
+  2.4.0 upscaler and loader after the new files are verified, and only the
+  frame-generation library is shared. Installing `2.4.0` over `3.1.6` stages
+  the two extra DLLs. A verified release that is not the newest shows
+  **Update available** even while it is selected in Graphics, so the game uses
+  it until the user chooses Update.
+- **DLSS and DLSS Frame Generation share one Streamline folder.** Their release
+  ids line up by index. When both are installed, changing the release installs
+  the full nine-file set at the same index, so the folder never holds two
+  Streamline versions. When only one is installed, the four or nine files of
+  the selected release are installed.
+- **XeSS has one release.** Intel ships the same `libxess.dll` (same SHA-256)
+  in the 2.1.1, 3.0.0, 3.0.1 and 3.0.2 SDK archives, so an older SDK id would
+  install identical bytes. The catalog lists one release and says so.
+- **Safe switching.** Every file of the target release is downloaded, checked
+  against its size and SHA-256, staged beside its target and swapped in with
+  rollback on failure before any other-release file is removed. Files whose
+  hash does not match a pin are never deleted.
+- **Install state.** The installed release is the `installed_release` field in
+  `--components json`, and the Details section names the installed version.
+- **Rollback** means selecting an older release on the card (or passing
+  `vendor@<release>` on the command line) and pressing **Restore**. The replaced
+  files are downloaded again from the pinned official source; no copy of the
+  previous files is kept on disk.
 
 ## Hardware detection
 
@@ -126,13 +188,29 @@ All rules are evaluated against the active GPU; components without a GPU rule
 - **Enabled:** installed and selected in the launcher's configuration
   (upscaler mode, frame generation choice, Load ReShade, controller,
   precompilation).
-- **Active:** the runtime confirmed it while a game is running. This is
-  confirmed for the Adaptive Performance Controller (the running game writes
-  `enabled` in `perf_status.json`) and ReShade (installed, switched on, a game
-  is running, and a ReShade log for this build exists). A log from a past run
-  alone stays **Enabled**. The runtime has no live signal for the active
-  upscaler or frame generator; their cards say so and point to the F1 Upscaling
-  tab and the engine log.
+- **Active:** the runtime confirmed it. For the Adaptive Performance
+  Controller this is the running game's `perf_status.json` (`enabled`); for
+  ReShade, installed, switched on, a game running and a ReShade log for this
+  build. For the vendor upscalers and frame generators, **Active** means the
+  component is installed, selected in Graphics, and the last game run's own
+  log (`upscalers\\..\\..\\play\\fefw.log` in the data folder, written by
+  the runtime) has a line that the backend initialized, with no later failure
+  line for that backend, and the log was written after the installed files
+  (`components::parse_run_log`). The lines are:
+
+  | Backend | Log tag | Confirms initialization | Reports a problem |
+  | --- | --- | --- | --- |
+  | FSR Upscaling | `fsr3` | `context made:` | `not available`, `FSR off`, `failed`, `refused`, `could not`, `lacks` |
+  | XeSS | `xess` | `initialised in`, `context made and its pipelines built` | `XeSS off`, `not available`, `cannot run`, `failed`, `lacks`, `refused` |
+  | DLSS Super Resolution | `dlss` | `model preset` | `DLSS off`, `not usable`, `not available`, `failed`, `no valid NVIDIA signature`, `not loaded`, `could not run` |
+  | FSR Frame Generation | `framegen` | `FSR 3 frame generation on at frame`, `FSR 3 frame generation: swapchain` | `frame_gen = fsr3, but`, `FSR 3 frame generation` with `not made`, `failed` or `not usable` |
+  | DLSS Frame Generation | `framegen` | `DLSS Frame Generation available (` | `frame_gen = dlss, but`, `DLSS Frame Generation off`, `DLSS Frame Generation is not supported`, `DLSS-G unavailable`, `DLSS-G state unavailable` |
+
+  The card's **Runtime verification** line quotes the last confirming or
+  problem line with the log's age, or says that the log predates the installed
+  files, has no line for the backend, or that no `fefw.log` exists yet. A log
+  from before the installed files never marks a component Active. All other
+  states stay **Enabled** (or **Installed**).
 - **Not applicable:** the platform or GPU cannot support it.
 - **Unsupported configuration:** the hardware may support it, but the
   renderer, API, driver features or game integration do not.
@@ -145,7 +223,8 @@ All rules are evaluated against the active GPU; components without a GPU rule
 - **Verification failed:** an installed file differs from its pinned SHA-256.
   The card offers Repair.
 - **Update available:** older or partial files are present (some pinned files
-  missing, none mismatched). The card offers Update.
+  missing, none mismatched), or a complete verified older release is installed.
+  The card offers Update.
 
 ## Hardware findings for this machine (RX 7900 XT)
 
@@ -190,24 +269,40 @@ FSR 3.1.6. FSR Frame Generation 4.0.2 needs a Radeon RX 9000 GPU and Windows
 `EmblemWeave.exe --components` prints the detected hardware (including the
 Adrenalin release when one was read) and every catalog entry with its status,
 reason and hardware finding. `--components json` prints
-the same report as JSON (`hardware` and `components`). It reads the same
-configuration and files as the window and exits without opening it.
+the same report as JSON (`hardware` and `components`, including
+`installed_release`). It reads the same configuration and files as the window
+and exits without opening it.
+
+`EmblemWeave.exe --install-upscalers <vendor>[@<release>]` runs the same
+download, verification and install sequence as the card, without the window:
+`fsr`, `fsr@3.1.6`, `fsr@2.4.0`, `dlss`, `dlss@2.14.1`, `dlss-fg`,
+`dlss-fg@2.14.1`, `xess`, `xess@3.0.2`. A vendor name without `@` installs the
+recommended release. An unknown vendor or release exits with code 2 and lists
+the release ids.
 
 ## Known gaps
 
 - The catalog is compiled into the launcher. It is not yet loaded from a
-  separate signed catalog file or a remote endpoint, so new components arrive
-  with a launcher release. The pinned packages are the only versions offered:
-  "Update available" means older or partial local files, not a newer release
-  published elsewhere.
+  separate signed catalog file or a remote endpoint, so new components and new
+  pinned releases arrive with a launcher release. The pinned releases in the
+  table above are the only versions offered; there is no remote discovery of
+  newer vendor releases.
+- Rollback uses the pinned release tables: select the older release and press
+  **Restore**, which downloads and verifies that release again. No local backup
+  of the replaced files is kept.
 - Remove (uninstall) covers the vendor upscaler packages and the FFmpeg movie
-  runtime, and only deletes files that still match the pinned SHA-256. It keeps
-  no separate rollback snapshot; Reinstall/Repair restores the pinned package.
-  ReShade and the built-in features have no Remove button: ReShade is managed
-  by its own installer or the system's layer package, and the native features
-  have no files to remove.
+  runtime, and only deletes files that still match a pinned SHA-256. ReShade
+  and the built-in features have no Remove button: ReShade is managed by its
+  own installer or the system's layer package, and the native features have no
+  files to remove.
 - Old upscaler files left by hand or by another version (different SHA-256)
-  stay on disk after Remove and are listed in the message.
+  stay on disk after Remove and are listed in the message. They also keep the
+  FSR folder from being detected as a complete release until removed.
+- Only the AMD RX 7900 XT machine was exercised for installation, update and
+  rollback. NVIDIA and Intel cards are covered by hardware-rule fixtures only;
+  their downloads were verified by hash, not installed on such hardware.
+  Runtime verification was checked with the unit-tested log parser and with a
+  sample `fefw.log` in the development data folder, not with a new game run.
 - No capability-based optimization profiles (Balanced, Performance, Visual
   Quality, Low-End, High-End) are generated on this page yet. The Graphics
   page's three presets and the Performance page's controller modes remain the
@@ -226,4 +321,7 @@ configuration and files as the window and exits without opening it.
 - Intel XeSS SDK and support matrix: <https://github.com/intel/xess>
 - Intel XeSS Super Resolution developer guide: <https://www.intel.com/content/www/us/en/developer/articles/technical/xess-sr-developer-guide.html>
 - NVIDIA DLSS: <https://www.nvidia.com/en-us/geforce/technologies/dlss/>
+- NVIDIA Streamline releases: <https://github.com/NVIDIA-RTX/Streamline/releases>
+- AMD FidelityFX SDK releases: <https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases>
+- AMD FSR SDK prebuilt signed DLLs (SDK 1.1.4): <https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v1.1.4/PrebuiltSignedDLL>
 - ReShade: <https://reshade.me>

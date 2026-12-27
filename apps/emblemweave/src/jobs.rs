@@ -66,8 +66,11 @@ pub enum JobResult {
     /// Official vendor upscaler and frame-generation files were installed.
     Upscalers {
         vendor: crate::upscalers::Vendor,
+        release: usize,
         dir: PathBuf,
         installed: usize,
+        /// Verified files of another release removed by a package switch.
+        pruned: usize,
     },
     /// The carried build toolchain's damaged pieces were fetched again.
     Toolchain,
@@ -108,8 +111,12 @@ pub enum JobKind {
     ShaderRepair,
     /// Downloads and verifies the optional FFmpeg/D3D11VA movie runtime.
     VideoRuntime,
-    /// Downloads and verifies one vendor's upscaler or frame-generation DLLs.
-    Upscalers(crate::upscalers::Vendor),
+    /// Downloads and verifies one release of a vendor's upscaler or
+    /// frame-generation DLLs. `release` indexes `vendor.releases()`.
+    Upscalers {
+        vendor: crate::upscalers::Vendor,
+        release: usize,
+    },
     /// Re-fetches the carried build-tool pieces an antivirus quarantine partly removed.
     Toolchain,
 }
@@ -126,7 +133,7 @@ impl JobKind {
             JobKind::Shaders => "Preparing the game for its first start",
             JobKind::ShaderRepair => "Translating the missing shaders",
             JobKind::VideoRuntime => "Installing the D3D11VA runtime",
-            JobKind::Upscalers(vendor) => match vendor {
+            JobKind::Upscalers { vendor, .. } => match vendor {
                 crate::upscalers::Vendor::Fsr => "Installing FSR files",
                 crate::upscalers::Vendor::Dlss | crate::upscalers::Vendor::DlssFg => {
                     "Installing DLSS files"
@@ -148,7 +155,7 @@ impl JobKind {
             JobKind::Shaders => "shaders",
             JobKind::ShaderRepair => "shader-repair",
             JobKind::VideoRuntime => "video-runtime",
-            JobKind::Upscalers(vendor) => match vendor {
+            JobKind::Upscalers { vendor, .. } => match vendor {
                 crate::upscalers::Vendor::Fsr => "upscaler-fsr",
                 crate::upscalers::Vendor::Dlss | crate::upscalers::Vendor::DlssFg => {
                     "upscaler-streamline"
@@ -1708,14 +1715,15 @@ pub fn video_runtime() -> Job {
 
 pub const UPSCALER_STAGES: &[&str] = &["Download the official vendor files", "Verify and install"];
 
-pub fn upscalers(vendor: crate::upscalers::Vendor) -> Job {
-    spawn(JobKind::Upscalers(vendor), UPSCALER_STAGES, move |ctx| {
+pub fn upscalers(vendor: crate::upscalers::Vendor, release: usize) -> Job {
+    spawn(JobKind::Upscalers { vendor, release }, UPSCALER_STAGES, move |ctx| {
         ctx.start(0);
         let progress = ctx.clone();
         let cancel = ctx.cancel.clone();
         let label = format!("{} files", vendor.label());
-        let done = crate::upscalers::fetch_and_install(
+        let done = crate::upscalers::fetch_and_install_release(
             vendor,
+            release,
             &mut |done, total| progress.download_named(&label, done, total),
             &|| cancel.load(Ordering::Relaxed),
         )?;
@@ -1725,12 +1733,18 @@ pub fn upscalers(vendor: crate::upscalers::Vendor) -> Job {
         } else {
             ctx.end(0, StageStatus::Done, "download verified");
             ctx.start(1);
-            ctx.end(1, StageStatus::Done, done.dir.display().to_string());
+            let mut note = done.dir.display().to_string();
+            if done.pruned > 0 {
+                note.push_str(&format!(", {} old files removed", done.pruned));
+            }
+            ctx.end(1, StageStatus::Done, note);
         }
         Ok(JobResult::Upscalers {
             vendor,
+            release,
             dir: done.dir,
             installed: done.installed,
+            pruned: done.pruned,
         })
     })
 }

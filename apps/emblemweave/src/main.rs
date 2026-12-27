@@ -1075,7 +1075,7 @@ impl App {
                 }
             },
             JobKind::VideoRuntime => jobs::video_runtime(),
-            JobKind::Upscalers(vendor) => jobs::upscalers(vendor),
+            JobKind::Upscalers { vendor, release } => jobs::upscalers(vendor, release),
             JobKind::Toolchain => jobs::toolchain(),
         };
         if kind != JobKind::Detect {
@@ -1351,22 +1351,42 @@ impl App {
                 }
                 Some(JobResult::Upscalers {
                     vendor,
+                    release,
                     dir,
                     installed,
+                    pruned,
                 }) => {
                     drop(p);
                     crate::engine::forget_sdk();
-                    let text = if installed == 0 {
+                    let name = vendor
+                        .releases()
+                        .get(release)
+                        .map(|r| r.name)
+                        .unwrap_or(vendor.label());
+                    let text = if installed == 0 && pruned == 0 {
                         format!(
                             "{} files were already installed and verified in {}",
                             vendor.label(),
                             dir.display()
                         )
+                    } else if installed == 0 {
+                        format!(
+                            "{name} is now in use in {} ({} files of the other release removed). The next start uses it.",
+                            dir.display(),
+                            pruned
+                        )
+                    } else if pruned > 0 {
+                        format!(
+                            "{name} installed in {} ({} files, {} files of the other release removed). The next start uses it.",
+                            dir.display(),
+                            installed,
+                            pruned
+                        )
                     } else {
                         format!(
-                            "{} files installed in {}. The next start uses them.",
-                            vendor.label(),
-                            dir.display()
+                            "{name} installed in {} ({} files). The next start uses it.",
+                            dir.display(),
+                            installed
                         )
                     };
                     self.notify(text, Tone::Ok);
@@ -4094,13 +4114,33 @@ fn main() -> eframe::Result<()> {
     // Download and verify one vendor's upscaler or frame-generation files without the window.
     if let Some(i) = args.iter().position(|a| a == "--install-upscalers") {
         let choice = args.get(i + 1).map(String::as_str).unwrap_or("");
-        let Some(vendor) = upscalers::vendor_from_cli(choice) else {
-            eprintln!("--install-upscalers: choose fsr, dlss, dlss-fg or xess");
+        let (vendor_text, release_text) = match choice.split_once('@') {
+            Some((vendor, release)) => (vendor, Some(release)),
+            None => (choice, None),
+        };
+        let Some(vendor) = upscalers::vendor_from_cli(vendor_text) else {
+            eprintln!("--install-upscalers: choose fsr, dlss, dlss-fg or xess, optionally with @<release> (fsr@3.1.6, dlss@2.14.1, dlss-fg@2.14.1, xess@3.0.2)");
             std::process::exit(2);
         };
+        let release = match release_text {
+            Some(id) => match vendor.release_index(id) {
+                Some(index) => index,
+                None => {
+                    let names: Vec<&str> = vendor.releases().iter().map(|r| r.id).collect();
+                    eprintln!(
+                        "--install-upscalers: {} has no release {id}; available: {}",
+                        vendor.label(),
+                        names.join(", ")
+                    );
+                    std::process::exit(2);
+                }
+            },
+            None => 0,
+        };
         let mut reported = 0u64;
-        let done = match upscalers::fetch_and_install(
+        let done = match upscalers::fetch_and_install_release(
             vendor,
+            release,
             &mut |done, total| {
                 if done > reported && (done - reported >= (8 << 20) || done == total) {
                     eprintln!("{}: {} of {} bytes", vendor.label(), done, total);
@@ -4123,10 +4163,11 @@ fn main() -> eframe::Result<()> {
             );
         } else {
             println!(
-                "{} files installed in {} ({} files)",
-                vendor.label(),
+                "{} installed in {} ({} files installed, {} files of another release removed)",
+                done.version,
                 done.dir.display(),
-                done.installed
+                done.installed,
+                done.pruned
             );
         }
         std::process::exit(0);
