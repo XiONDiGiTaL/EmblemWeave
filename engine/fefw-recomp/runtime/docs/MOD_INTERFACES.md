@@ -153,6 +153,23 @@ decision; a later mod's hook runs only when the earlier one passes.
 - A clash is reported, not refused. Refusing would break mods that legitimately share a site, and the order above is
   already deterministic; what was missing was that nobody said which mods met at which address.
 
+## Mod activation: code and RomFS overlay
+
+A mod folder can hold `romfs/` data, a code mod (`exefs/*.dll` on Windows; `exefs/*.so` or `lib/*.so` on Linux), or both.
+The code mods load when play mode starts (`load_dll_mods`), before the RomFS image is first opened (`fs.cpp`).
+
+- A code mod that loads keeps its folder's `romfs/` overlay.
+- A code mod that fails to load (for example `G0.dll` of Firebird's Weave importing `fefw_rt.dll`, Windows error 126, on a
+  build without that DLL) or declines at load (`nxmod_early` returned nonzero, a requirement or identity clash) leaves the
+  mod inactive. Its folder's `romfs/` overlay is left out as well, with the log line `mod '<name>': RomFS left out: its
+  code mod is not active (<reason>)`: the game must not run with the mod's data files and none of its hooks (issue #151).
+- A data-only mod (no code mod) always keeps its overlay.
+- `modapi::code_mod_inactive(name, &why)` (`include/nxrt/services_api.h`) answers this for `fs.cpp`.
+
+Tests: `nxrt_tests svc_fs_romfs` (`romfs_overlay_of_an_inactive_code_mod_is_left_out`) builds an image with a broken DLL
+mod, a declined fixture (`tests/mods/test_decline_mod.cpp`), a data-only mod and a loaded fixture; the first two overlays
+stay out and the other two apply.
+
 ## Mod shutdown lifecycle
 
 `nxmod_shutdown` is an optional EmblemWeave host extension exported by a mod, not an `NxModApi` member; the table stays

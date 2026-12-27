@@ -120,6 +120,11 @@ bool input_snapshot_pad(uint32_t* buttons, int16_t axes[6]);
 // is built without the two, so its ~250k files are not each looked up.
 bool file_edits_close();
 bool file_edit_wanted(const std::string& image_path);
+// True when a code mod of the installed mod `mod_name` did not become active: its library failed to load (missing runtime DLL,
+// bad image, missing nxmod_init) or it declined at load (nxmod_early answered nonzero, a requirement or an identity clashed).
+// `why` gets the reason. The RomFS overlay of such a mod is left out (fs.cpp): a mod whose code never ran must not change the
+// game's files without its hooks (issue #151). A data-only mod (no code mod) answers false.
+bool code_mod_inactive(const std::string& mod_name, std::string* why);
 // Hook sites (a mod's exefs/*.sites, built in by Set up): how many sites the mod in mod_dir lists for this game build that the running
 // fefw.exe was not lifted with (0 = all there); -1 when the build's own list (<exe>.sites) is unknown. Any thread.
 int sites_missing(const std::string& mod_dir);

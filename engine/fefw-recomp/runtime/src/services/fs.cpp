@@ -509,6 +509,13 @@ std::shared_ptr<fs::RomfsImage> rom_image() {
     for (const RomfsMod& m : installed_mods()) {
         if (m.has_exefs && has_exefs_patches(m)) NXLOG_W("mods", "%s: exefs patches are left out (the game code is compiled ahead of time)", m.name.c_str());
         if (!m.romfs.empty()) {
+            // Issue #151: a mod whose code mod failed to load (Firebird's Weave: G0.dll needs fefw_rt.dll) or declined at load is not
+            // active. Its RomFS overlay stays out too: the game crashed at the title screen with the overlay applied and no hooks.
+            std::string why;
+            if (modapi::code_mod_inactive(m.name, &why)) {
+                NXLOG_W("mods", "mod '%s': RomFS left out: its code mod is not active (%s)", m.name.c_str(), why.c_str());
+                continue;
+            }
             NXLOG_I("mods", "mod '%s': RomFS from %s", m.name.c_str(), m.romfs.c_str());
             overlays.emplace_back(m.romfs, m.name, true);
             ++installed_romfs_mods;

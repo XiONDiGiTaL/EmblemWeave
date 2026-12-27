@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/services_api.h"
 #include "test_framework.h"
@@ -144,6 +145,48 @@ NXTEST(the_report_sits_beside_the_log_with_its_own_extension) {
     const std::string got = services::modapi::mods_report_path();
     log_shutdown();
     CHECK_EQ(got, want);   // same folder, same name, .mods.json: the file a reader of fefw.log finds beside it
+}
+
+// Issue #151: a code mod nested below the mods folder is reported under its whole folder path, the name the Mods page
+// matches the row to. A folder cut at the first '/' ("contents") never matched, so the page showed no last-run status.
+NXTEST(a_nested_mods_report_row_names_its_whole_folder) {
+#ifdef NXRT_TEST_MOD_PATH
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+                                       ("nxrt-mods-nested-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())));
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+#ifdef _WIN32
+    const std::string ext = ".dll";
+#else
+    const std::string ext = ".so";
+#endif
+    const std::filesystem::path mod = root / "mods" / "contents" / "Extra" / "Nested Mod";
+    std::filesystem::create_directories(mod / "exefs", ec);
+    REQUIRE(!ec);
+    std::filesystem::copy_file(std::filesystem::path(std::string(NXRT_TEST_MOD_PATH)), mod / "exefs" / ("Nested" + ext),
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+    LogOptions o;
+    const std::string log_text = (root / "fefw.log").string();
+    o.path = log_text.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    const std::string saved = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", (root / "mods").string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+    const std::string report = read_file(services::modapi::mods_report_path());
+    config_set("fs", "mods", saved.c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    log_shutdown();
+    std::filesystem::remove_all(root, ec);
+    CHECK(report.find("\"folder\":\"contents/Extra/Nested Mod\"") != std::string::npos);
+    CHECK(report.find("\"dll\":\"contents/Extra/Nested Mod/Nested" + ext + "\"") != std::string::npos);
+#else
+    nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
+#endif
 }
 
 NXTEST(a_dll_that_did_not_load_is_a_row_with_its_reason) {

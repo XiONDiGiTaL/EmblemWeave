@@ -194,6 +194,21 @@ itself and leaves the mod's hook sites out of the merged build site list and the
 added after the in-game check above; it is covered by launcher unit tests and the `--compat` output, not by a new
 in-game run.
 
+**Update, 2026-12-27 (runtime DLL and activation).** The error 126 above is specific to a single-executable developer
+build: a Windows release package carries the prebuilt runtime under `engine/fefw-recomp/tools/build/` (`fefw_rt.dll`,
+`sdk/fefw_rt.lib`, the stub sources), and **Build the game** produces a player build whose `fefw.exe` imports
+`fefw_rt.dll` and which the launcher copies beside it (`player_build::stage_runtime`). That DLL exports the runtime
+interface of `game-build/fefw/src/fefw_rt.def`, including `call_indirect` (`void call_indirect(Ctx*, uint64_t)`, the
+same signature as `recomp/include/nxrecomp/ctx.h`). Verified on 2026-12-27 with the exact 1.00.05 package (MD5
+`619d3e371d011a431abb15bc3b89ce49`): `LoadLibraryExW(G0.dll, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` fails with error 126 when no `fefw_rt.dll` is beside it, and succeeds with
+EmblemWeave's built `fefw_rt.dll` beside it; `nxmod_init`, `nxmod_early` and `fefw_rt.dll!call_indirect` resolve, and
+`SHELL32.dll` (`CommandLineToArgvW`) is the only other import. The runtime also leaves a mod's RomFS overlay out when
+its code mod failed to load or declined at load (`code_mod_inactive`, `runtime/docs/MOD_INTERFACES.md`, test
+`svc_fs_romfs.romfs_overlay_of_an_inactive_code_mod_is_left_out`), so the partial activation seen in the 2026-12-23 run
+(overlay active, no DLL, no hooks) cannot recur on any build. **Not re-run in game yet:** the title screen, mod menu and
+mod features with the player build and the merged 5,439 sites; the run above had no `fefw_rt.dll` beside `fefw.exe`.
+
 ## 2026-12-17 API, Linux and audit update
 
 - **Inventory scope.** The GameBanana audit covers the 14 exact `EmblemWeave` listings in game 26274 (IDs 745342,

@@ -306,16 +306,18 @@ void write_mods_report(const char* phase) {
     }
     std::vector<ModReportRow> rows;
     rows.reserve(mods.size() + failures.size());
+    // name is "<mod folder>/<file>": cut at the last '/', so a mod nested below the mods folder ("contents/Extra/Name") keeps
+    // its whole folder path and matches the installed mod's name in the launcher's Mods page.
     for (const auto& [name, error] : failures) {
         ModReportRow row;
-        row.folder = name.substr(0, name.find('/'));
+        row.folder = name.substr(0, name.rfind('/'));
         row.dll = name;
         row.error = error;
         rows.push_back(std::move(row));
     }
     for (const Mod* m : mods) {
         ModReportRow row;
-        row.folder = m->name.substr(0, m->name.find('/'));
+        row.folder = m->name.substr(0, m->name.rfind('/'));
         row.dll = m->name;
         row.early_rc = m->early_rc;
         row.init_rc = m->init_rc;
@@ -920,6 +922,23 @@ bool file_edits_close() {
 }
 
 bool editor_matches(const Editor& e, const std::string& key) { return e.match ? e.match(key) : e.key == key; }
+
+bool code_mod_inactive(const std::string& mod_name, std::string* why) {
+    if (mod_name.empty()) return false;
+    const std::string prefix = mod_name + "/";
+    std::lock_guard<std::mutex> lk(st().mu);
+    for (const auto& [name, error] : st().failures) {
+        if (name.compare(0, prefix.size(), prefix) != 0) continue;
+        if (why) *why = error.empty() ? "load failed" : error;
+        return true;
+    }
+    for (const Mod* m : st().mods) {
+        if (!m || !m->declined || m->name.compare(0, prefix.size(), prefix) != 0) continue;
+        if (why) *why = m->decline_reason.empty() ? "declined at load" : m->decline_reason;
+        return true;
+    }
+    return false;
+}
 
 bool file_edit_wanted(const std::string& image_path) {
     const std::string key = edit_key(image_path.c_str());

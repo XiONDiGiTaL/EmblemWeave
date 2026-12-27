@@ -29,6 +29,7 @@
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/services.h"
+#include "nxrt/services_api.h"
 #include "test_framework.h"
 
 NXTEST_GROUP(svc_fs_romfs)
@@ -947,6 +948,73 @@ NXTEST(romfs_nup_overlay_replaces_packed_file) {
 
     nxrt::services::reset_all();
     nxrt::config_clear();
+}
+
+// Issue #151: a mod whose code mod failed to load (Firebird's Weave: G0.dll imports fefw_rt.dll, Windows error 126) or declined at
+// load is not active. Its RomFS overlay must be left out as well: with the overlay applied and no hooks, the game crashed at the
+// title screen. A data-only mod and a code mod that loads keep their overlays.
+NXTEST(romfs_overlay_of_an_inactive_code_mod_is_left_out) {
+#ifdef NXRT_TEST_DECLINE_MOD_PATH
+    TempTree base, mods, logs;
+    write_host(base.root, {{"/a.bin", false, pattern(4, 2)}, {"/keep.bin", false, pattern(8, 1)}});
+    write_host(mods.root / "Broken Mod" / "romfs", {{"/a.bin", false, pattern(99, 9)}, {"/added.bin", false, pattern(9, 3)}});
+    // Not a loadable image: the loader records a failed code mod for this folder.
+    write_host(mods.root / "Broken Mod" / "exefs", {{"/Broken.dll", false, {'M', 'Z', 0, 0}}});
+    write_host(mods.root / "Refusing Mod" / "romfs", {{"/refused.bin", false, pattern(7, 7)}});
+    write_host(mods.root / "Data Only" / "romfs", {{"/d.bin", false, pattern(55, 5)}});
+    write_host(mods.root / "Healthy Mod" / "romfs", {{"/h.bin", false, pattern(33, 3)}});
+#ifdef _WIN32
+    const std::string kCodeExt = ".dll";
+#else
+    const std::string kCodeExt = ".so";
+#endif
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(mods.root / "Refusing Mod" / "exefs", ec);
+        std::filesystem::copy_file(std::filesystem::path(std::string(NXRT_TEST_DECLINE_MOD_PATH)),
+                                   mods.root / "Refusing Mod" / "exefs" / ("Decline" + kCodeExt),
+                                   std::filesystem::copy_options::overwrite_existing, ec);
+        CHECK_MSG(!ec, "copy the decline fixture");
+        std::filesystem::create_directories(mods.root / "Healthy Mod" / "exefs", ec);
+        std::filesystem::copy_file(std::filesystem::path(std::string(NXRT_TEST_MOD_PATH)),
+                                   mods.root / "Healthy Mod" / "exefs" / ("Healthy" + kCodeExt),
+                                   std::filesystem::copy_options::overwrite_existing, ec);
+        CHECK_MSG(!ec, "copy the healthy fixture");
+    }
+
+    nxrt::LogOptions lo;
+    const std::string log_path = utf8(logs.root / L"fefw.log");
+    lo.path = log_path.c_str();
+    lo.to_stderr = false;
+    nxrt::log_init(lo);
+    nxrt::config_clear();
+    nxrt::config_set("fs", "romfs", utf8(base.root).c_str());
+    nxrt::config_set("fs", "mods", utf8(mods.root).c_str());
+    nxrt::services::reset_all();
+    nxrt::services::modapi::reset_loader_for_tests();
+    nxrt::services::modapi::clear_notices_for_tests();
+    nxrt::services::modapi::load_dll_mods(0x7100000000ull, 0);
+
+    std::vector<uint8_t> got;
+    REQUIRE(nxrt::services::read_romfs_file("/a.bin", got));
+    CHECK(got == pattern(4, 2));   // the base file, not the failed mod's overlay
+    CHECK(!nxrt::services::read_romfs_file("/added.bin", got));
+    CHECK(!nxrt::services::read_romfs_file("/refused.bin", got));   // the declined mod's overlay stays out too
+    REQUIRE(nxrt::services::read_romfs_file("/d.bin", got));       // a data-only mod keeps its overlay
+    CHECK(got == pattern(55, 5));
+    REQUIRE(nxrt::services::read_romfs_file("/h.bin", got));       // a code mod that loads keeps its overlay
+    CHECK(got == pattern(33, 3));
+    REQUIRE(nxrt::services::read_romfs_file("/keep.bin", got));
+    CHECK(got == pattern(8, 1));
+
+    nxrt::services::reset_all();
+    nxrt::config_clear();
+    nxrt::services::modapi::reset_loader_for_tests();
+    nxrt::services::modapi::clear_notices_for_tests();
+    nxrt::log_shutdown();
+#else
+    nxtest::skip("NXRT_TEST_DECLINE_MOD_PATH is not defined");
+#endif
 }
 
 // RomFS mods: overlays laid over the game's tree. A file at the same path (ignoring ASCII case) takes the overlay's data and keeps the
