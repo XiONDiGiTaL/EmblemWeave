@@ -1,0 +1,382 @@
+# Android feasibility audit and port plan
+
+**Date:** 2026-12-27 (milestone A deliverable, with milestone B and the first platform-layer port in the same change).
+**Target:** Samsung Galaxy S23 Ultra, Android ARM64 (`arm64-v8a`), native `.apk`.
+
+This page is the technical assessment requested before committing to a full Android port. It separates what the
+existing EmblemWeave code and toolchain can reuse, what needs conditional compilation, what needs an Android-specific
+implementation, and what cannot currently run on Android. The evidence levels are kept apart: source compilation and
+APK packaging were done in this workspace; installation, device startup, game-data import, building and gameplay
+were **not** run on a phone because no Android device was connected during this work. See
+[Android development workflow](ANDROID.md) for the build and ADB commands.
+
+## 1. What was built in this change
+
+| Piece | Location | State in this change |
+| --- | --- | --- |
+| Shared launcher library + thin desktop binary | `apps/emblemweave/src/lib.rs`, `src/main.rs` | Desktop entry unchanged in behavior; Android Activity reuses the same crate |
+| Android launcher shell (egui/eframe on GameActivity) | `apps/emblemweave/src/android.rs` | Compiles for `aarch64-linux-android`; four touch tabs: Home, Storage, Diagnostics, Settings |
+| Rust Android entry point | `apps/emblemweave-android` | `cdylib` exporting `android_main`; packaged as `libemblemweave_android.so` |
+| Dialog abstraction | `apps/emblemweave/src/pickers.rs` | Desktop re-exports `rfd 0.18`; Android returns a clear "Storage Access Framework comes with milestone E" problem |
+| Android data root hook | `apps/emblemweave/src/platform.rs` | `Config` and saves resolve under the app-private data folder |
+| Native runtime platform layer | `android/native/`, `engine/fefw-recomp/runtime/src/platform/posix/platform_posix.cpp` | NDK r28c build of the POSIX platform layer into `libfefw_rt.so`, exporting `fefw_android_platform_report` |
+| Gradle project | `android/` | AGP 8.11.1, Gradle 8.14 wrapper, `com.emblemweave.android`, minSdk 26, targetSdk 35, `arm64-v8a` only |
+| Build scripts | `scripts/android/build-deps.sh`, `build-apk.sh`, `install-apk.sh` | Reproducible native build, debug APK build, ADB install/launch workflow (install untested: no device) |
+| Built debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` | 32.2 MB, signed with the debug key (APK Signature Scheme v2), 16 KB page-aligned, arm64-v8a libraries only |
+
+`libfefw_rt.so` is the real `nxrt::platform` POSIX implementation compiled for Android Bionic, not a stub. The Rust
+shell `dlopen`s it by soname and shows the answer of its self-check (page size, reserve/commit/protect, clock, thread
+plus mutex/cond, physical core count, Vulkan loader presence) under Diagnostics. That self-check has **not run on a
+device** yet; it runs at shell start on the phone.
+
+The debug APK was inspected with `aapt2`, `apksigner`, `zipalign` and `llvm-readelf`: native code `arm64-v8a` only,
+no x86/ARMv7 libraries, both `.so` files `ELF64` AArch64 `DYN`, `android_main` and `fefw_android_platform_report`
+exported, `LOAD` segments aligned to `0x4000` (16 KB). Source compilation and packaging are verified; the APK has
+never been installed.
+
+## 2. Launcher (Rust / egui / eframe)
+
+The launcher is about 158,000 lines of Rust. It uses eframe 0.38 (egui + glow/OpenGL ES, winit 0.30) and a large
+set of desktop modules: pages, build orchestration, toolchain and dependency management, updater, process helpers,
+save editor, mod manager, crash reports.
+
+### Pinned dependency check
+
+* **eframe 0.38 / egui 0.38** support Android through winit's `android-game-activity` backend. Verified in this
+  change: `cargo check -p emblemweave -p emblemweave-android --lib --target aarch64-linux-android` passes, and the
+  `android-dev` profile builds the real `libemblemweave_android.so` with the full shared launcher crate.
+* eframe 0.38's `App` trait calls `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame)` (with an optional
+  `logic(ctx, frame)` hook), not the older `update(ctx, frame)` form. The Android shell implements `ui`; panels are
+  shown inside the root `Ui`.
+* **rfd 0.18** has no Android backend. All 25 `rfd::FileDialog` call sites in 11 files now use
+  `crate::pickers::FileDialog`. On desktop this re-exports `rfd` unchanged. On Android it compiles, returns `None`,
+  and records why; the shared Storage Access Framework bridge is milestone E.
+* `winit` 0.30.13 / `android-activity` 0.6.1 use `androidx.games:games-activity:4.4.0` with Rust-ABI
+  `android_main(app: AndroidApp)`. `android_logger 0.14` replaces desktop log sinks.
+* `Cargo.lock` is updated for the Android-only dependencies; the locked desktop build still resolves.
+
+### Reuse, conditional compilation, Android-specific code, and desktop-only APIs
+
+| Area | Existing desktop implementation | Category | What Android needs / what was done |
+| --- | --- | --- | --- |
+| Theme, widgets, logo, fonts, i18n, config | `theme.rs`, `widgets.rs`, `logo.rs`, `fonts.rs`, `i18n.rs`, `config.rs`, `pages/` | **Reuse unchanged** | Shell uses the same design system and `Config::load/save`; `Config` file format stays compatible |
+| egui rendering | eframe + glow over OpenGL on desktop | **Reuse with platform backend** | eframe's `android-game-activity` backend creates a GameActivity and an OpenGL ES surface; the shell compiled without changes |
+| Application entry | `main.rs` -> `desktop_main()` | **Conditional / new entry** | `lib.rs` holds the shared app; `main.rs` calls `desktop_main()`; `apps/emblemweave-android` exports `android_main` for the Activity |
+| Data root / settings | `platform::data_root()` (portable, XDG, profile paths) | **Android-specific override** | `platform::set_android_data_root()` points `data_root()` at `/data/user/0/com.emblemweave.android/files/EmblemWeave`; `android-settings.json` holds Android-only knobs |
+| File and folder pickers | `rfd::FileDialog` (25 sites) | **Android-specific needed (milestone E)** | `pickers.rs` abstraction in place; SAF `ACTION_OPEN_DOCUMENT` / `ACTION_OPEN_DOCUMENT_TREE` plus JNI Activity bridge must replace the stub |
+| Logging | Desktop log files/sinks | **Android-specific** | `android_logger` writes to logcat; file logs can be added under the app data root |
+| Process management | `std::process::Command`, toolchain discovery (`vswhere`, `winget`, `dotnet`, `clang`), build job spawns, updaters, `process.rs`, `engine.rs`, `linux.rs` | **Cannot execute on Android as-is** | Android apps cannot spawn desktop tools from app data (see section 4). The shared crate still compiles, but these paths are not reachable from the milestone-B shell and must be replaced by an in-process pipeline (F/G) or driven by PC-assisted builds |
+| System diagnostics | `/proc` process lookups, `lspci`, `lsusb`, `vulkaninfo`, OS package checks, SMBIOS | **Conditional / Android-specific** | Shell reports SDK level, ABI, app storage probe, native platform self-check and build identity; desktop diagnostics pages are not wired into the shell |
+| Window controls, tray, single instance, drag/resize | Win32/GTK/Wayland specifics in `platform.rs`, `shell.rs`, `desktop_entry.rs` | **Not applicable** | Android uses its own system bars and back navigation; shell reads GameActivity's content rectangle (`AndroidApp::content_rect()`, physical pixels) each frame and pads content in points, because egui-winit 0.38 sets safe-area insets only on iOS and targetSdk 35 draws edge-to-edge |
+| Clipboard | eframe clipboard (arboard / platform) | **Reuse** | `ctx.copy_text` is the egui path; eframe's Android clipboard feature is enabled; not yet verified on a device |
+| Touch targets / layout | Desktop dense launcher layout | **Android-specific needed** | Shell has a 2-column tab grid, 46 dp minimum buttons, vertical scrolling; full launcher pages have not been adapted to touch or small screens yet |
+| Background / resume | Desktop window lifetime | **Android-specific lifecycle work** | winit/GameActivity handle native lifecycle; eframe skips painting while hidden and still calls `logic`. Settings are saved on change, so an in-memory process kill loses nothing but unsaved text. Real background/resume testing requires the phone |
+
+### What the milestone-B shell is and is not
+
+The APK starts one Activity (`com.emblemweave.android.MainActivity`, a `GameActivity` subclass) which loads
+`libfefw_rt.so` (native platform layer) and `libemblemweave_android.so` (Rust launcher). The shell exposes Home,
+Storage, Diagnostics and Settings. It runs the storage probe (statvfs, write/read/delete in the app-private folder),
+the native platform self-check, theme switching and a persistent compile-jobs setting. It is **not** the complete
+launcher UI on Android: the existing full pages (Overview, Build, Play, Mods, Save editor, Requirements, etc.) are
+compiled into the shared library but are not yet routed in the Android shell. They depend on milestones E–I to be
+meaningful on Android.
+
+## 3. Game runtime (`fefw-recomp`)
+
+### 3.1 Platform abstraction: POSIX layer under Bionic
+
+`runtime/include/nxrt/platform.h` is the contract (memory, threads, synchronisation, clocks, files, sections, named
+mutexes, fault handling). The POSIX implementation in `src/platform/posix/platform_posix.cpp` and
+`write_watch_linux.cpp` was built with NDK r28c (Clang, API 26, `c++_static`) into `libfefw_rt.so` (6.56 MB). Two
+Bionic differences had to be fixed; everything else compiled as-is:
+
+| Contract area | POSIX implementation | Android / Bionic finding | Category |
+| --- | --- | --- | --- |
+| Reserve / commit / protect / release | `mmap`/`mprotect`/`munmap` | Same syscalls, page size 16 KB on many arm64 devices; bridge checks page size is a power of two and exercises read/write protection | **Reuse unchanged** |
+| Shared sections | `memfd_create` + `mmap(MAP_SHARED)` | Bionic's `memfd_create` wrapper exists only from API 30; the kernel call exists on supported kernels. Android path calls `__NR_memfd_create` via `syscall` | **Conditional compile** |
+| Threads and sync | `pthread_create`, mutexes, condvars, TLS | Reuse; `pthread_setname_np(pthread_t, name)` matches Bionic | **Reuse unchanged** |
+| Thread affinity | `pthread_setaffinity_np` | **Not in Bionic.** Android path waits for the worker's recorded TID and calls `sched_setaffinity(tid, ...)` | **Conditional compile** |
+| Named mutexes (core slot / save commit lock) | `flock` on a file under `$XDG_RUNTIME_DIR` or `/tmp` | Android apps have no `/tmp` and usually no `XDG_RUNTIME_DIR`. `NXRT_RUNTIME_DIR` override added; the Android shell points it at the app-private folder | **Conditional / environment** |
+| Clocks, sleep, file descriptors, file I/O | `clock_gettime`, `nanosleep`, POSIX fd calls | Reuse on app-private paths and readable `/proc` entries | **Reuse unchanged** |
+| CPU topology / core count | `/proc/cpuinfo`, `/sys/devices/system/cpu` | Some `/sys` topology files are restricted by SELinux; the function falls back to `sysconf(_SC_NPROCESSORS_ONLN)` | **Reuse with fallback** |
+| Memory info | `/proc/meminfo` | Readable for the app's own cgroup view; host totals may reflect the whole device | **Reuse; semantics differ** |
+| Executable path | `readlink("/proc/self/exe")` | On Android returns the zygote `app_process` path, not the APK or native library | **Android-specific needed** |
+| SMBIOS / host power | `/sys/class/dmi`, `/sys/class/power_supply/BAT*` | DMI absent; battery files usually unreadable by apps. Functions return "not present" | **Reuse with fallback** |
+| Alternate signal stack | `sigaltstack` + `mmap` | Works, but Android's debuggerd/tombstoned handles native crashes; in-process crash handlers are not a substitute for tombstoned reports | **Reuse with care** |
+| Dynamic library loading | `dlopen` + `dlsym` | Android linker namespaces and W^X restrictions block loading mods from app-writable storage (section 6) | **Android-specific needed** |
+| Cross-process memory access | `/proc/<pid>/mem`, `/proc/<pid>/maps` | Own-process access is possible; ptrace/attach to other apps is blocked by Android (SELinux, Yama). External-process cheat backends are not portable; in-process memory features may be | **Blocked for other processes** |
+| Process spawning | `fork`/`exec` helpers | Apps cannot execute tools from writable app data (targetSdk 29+); only packaged read-only native code or system binaries | **Blocked as a build-tool host** |
+
+The self-check in `libfefw_rt.so` covers memory, clock, thread+mutex+cond, page size, cores and Vulkan loader
+presence. It has not been executed on a device yet.
+
+### 3.2 Full `nxrt` build for Android
+
+Only the platform layer is built for Android so far. The rest of the runtime (`src/kernel`, `services`, `loader`,
+`media`, `core`, game modules) is guarded by `WIN32` / `NOT WIN32` in `runtime/CMakeLists.txt`, but those guards
+assume desktop Linux, not Android:
+
+* **Required Android branch in CMake**: `NXRT_BUILD_GFX` and the SDL3 audio sink pull dependencies through
+  `cmake/sdl_deps.cmake`, `zstd_deps.cmake`, `gfx_deps.cmake`, `media_deps.cmake`. SDL3 3.4.20 supports Android
+  through its own CMake (`SDLActivity` Java sources, `SDL_main`), and zstd/dav1d can be cross-compiled with the NDK.
+  `libvpx` (vcpkg) is not available for Android and stays off; AV1 movies use dav1d (`NXRT_DAV1D=ON`). None of this
+  is wired for Android yet (milestone D).
+* **Desktop-only pieces to exclude on Android**: Win32 diagnostics/Media Foundation/XAudio2 were already excluded
+  from the Linux build; Linux-only probes (`nxrt_linux_probe`) are now excluded from Android builds in CMake; X11/
+  Wayland specifics disappear behind SDL; vendor upscaler SDKs (DLSS/FSR/XeSS) are desktop-only and off.
+* **Audio**: the SDL3 audio sink is the natural Android path (SDL selects AAudio/OpenSL ES). Audio focus, calls and
+  interruptions need lifecycle handling (milestone C/J).
+* **Unverified**: whether every service (`fs_volume` locking, IPC, movie decode, loader) behaves under Android
+  SELinux/seccomp. Only a real build and device run can show this.
+
+### 3.3 Graphics and Vulkan
+
+The existing renderer is the production `nxrt_gfx`: SDL3 window/input, Vulkan 1.3 through volk (runtime-loaded
+loader), VMA, ImGui overlay, NVN front end. Findings:
+
+* **Hard requirement:** Vulkan 1.3. `vk_device.cpp` rejects a loader below 1.3 and marks devices below 1.3
+  ineligible. The device chain enables `dynamicRendering` and `synchronization2` (Vulkan 1.3 core) unconditionally
+  for eligible devices. Other features come from device support: timeline semaphores, descriptor indexing,
+  `textureCompressionBC/ASTC_LDR/ETC2`, subgroup size control, extended dynamic state 3, fragment shader interlock,
+  robustness 2, and others; `robustBufferAccess` is the fallback when pipeline robustness is absent.
+* **Device expectation, not evidence:** the S23 Ultra's Adreno GPU is expected to expose Vulkan 1.3. This has not
+  been checked on the device in this work. The exact loader version, device API version, enabled feature bits and
+  compressed texture format support must be recorded during Stage 2 testing. Do not hardcode the S23 Ultra GPU.
+* **Surface and swapchain:** `create_vulkan_surface()` uses `SDL_Vulkan_CreateSurface(window, instance, ...)`. On
+  Android SDL creates the `ANativeWindow` surface with `VK_KHR_android_surface`; the renderer must be adapted to
+  (a) SDL's Android window creation path (`SDLActivity`/native activity or a custom GameActivity host), (b) surface
+  destruction on backgrounding and recreation on resume (`VK_ERROR_OUT_OF_DATE_KHR`, `VK_ERROR_SURFACE_LOST_KHR`,
+  `SDL_EVENT_WINDOW_DESTROYED`/`SDL_EVENT_WINDOW_RESTORED`), (c) orientation, resolution and refresh-rate changes,
+  (d) device loss recovery, and (e) pipeline cache storage under the app cache directory keyed by driver/device.
+  None of this is implemented for Android yet (milestone C).
+* **Shader and pipeline caches:** the existing shader cache is SPIR-V produced at build time; pipeline caches must
+  be per driver/device and stored in app-private storage. The build-time cache path itself is part of the build
+  pipeline problem (section 4).
+* **Shaders/upscalers:** only SPIR-V translation is required for gameplay; vendor upscalers stay optional and
+  desktop-only. Android validation must not assume a vendor upscaler works.
+* **Loader lookup:** volk (fetched from Vulkan-Headers/volk 1.4.363) chooses the loader at run time. Android's
+  loader is `libvulkan.so`; verify volk's choice in the Android build and keep the rule "do not link the loader
+  into the executable; a missing loader must be a diagnostic, not a load-time failure".
+
+### 3.4 Window/Activity integration and lifecycle
+
+The launcher shell already proves the GameActivity + Rust path. For the game runtime, two options exist:
+
+1. **SDL3's Android support (preferred for milestone C):** the runtime owns an `SDLActivity`/native Activity with
+   SDL's Java classes and `SDL_main` entry, so SDL creates the window, input, audio and the Android surface. This
+   matches the existing SDL3 + Vulkan renderer closely.
+2. **GameActivity hosting SDL's native window:** the existing `MainActivity` (or a game Activity) passes its
+   `ANativeWindow` to SDL with `SDL_ANDROID_*` / `SDL_CreateWindowFrom` or a native-window hook, keeping one Activity
+   class for shell and game.
+
+Either way the Activity must handle: startup, backgrounding (pause rendering, release swapchain, stop audio),
+foregrounding (recreate surface, swapchain, reload pipeline state), screen lock, configuration changes/activity
+recreation (declared `configChanges` currently avoids recreation for rotation/size; verify all cases), memory
+pressure callbacks, and termination. Audio interruptions and focus must pause/resume the SDL audio device. Touch and
+controller input need a touch control scheme and on-screen menus; the desktop UI cannot simply be scaled down
+(milestone H).
+
+## 4. Build pipeline audit
+
+The Linux pipeline (`docs/LINUX_BUILD_PIPELINE.md`) is the reference. Every executable, script and dependency is
+mapped below against what can run on Android.
+
+| # | Stage | Current tooling | Can it run on Android today? | Notes / replacement path |
+|---:|---|---|---|---|
+| 0 | Game-data preparation | `tools/nso/prepare_exefs.py`, `tools/nso/nso_unpack.py`, pure Python | **No Python runtime shipped in app** | Scripts are pure Python; either embed CPython for Android (cross-built) or port the small NSO header/ExeFS checks to Rust/C++ |
+| 1 | NSO/ExeFS handling in the lifter | `engine/fefw-recomp/recomp/nxrecomp/nso.py` + `capstone==5.0.9`, `lz4==4.4.5`, `zbic==1.0.1.post1` | **Blocked** | No official Android ARM64 wheels for this pinned set; needs CPython for Android plus cross-built wheels, or a native port of decoding/compression |
+| 2 | `.nup` / dump validation | Launcher Rust crate `ew-format` (`ew_format::nup::Nup`) | **Reuse with storage layer** | Pure Rust, compiles for Android; needs SAF file descriptors and directory abstraction instead of desktop paths (milestone E) |
+| 3 | Shader corpus extraction | `tools/shaders/ampere/extract_corpus.py`, `zstandard==0.25.0` | **No** (Python) | Reads RomFS and `main`; could be ported to Rust/C++ using existing zstd |
+| 4 | Shader translation | .NET 10 `SpirvHarness` (`tools/shaders/harness`), self-contained `win-x64` / `linux-x64` publish | **Blocked** | .NET 10 has no Android runtime or Android-hosted console target. Must be replaced by an Android-native reimplementation/port of the NVN shader translator, or the APK must carry a prebuilt shader cache only (not viable as the sole model if the translator is needed per game/update). This is the hardest single replacement after the compiler toolchain |
+| 5 | ASTC/BC7 texture transcoding | C++ path via `runtime/cmake/a2b_cpp.cmake` (no ISPC) | **Portable in principle** | Cross-compiles with the NDK; needs wiring into the Android runtime/build |
+| 6 | AArch64 -> C++ lifting | Python `nxrecomp` (`capstone` decode), invoked per module through `NxRecomp.cmake` | **Blocked today** | CPU/RAM-heavy Python. Options: CPython embed (slow, memory pressure), or port/rewrite the lifter to native code. Must be measured before committing (milestone F) |
+| 7 | Build configuration | CMake + Ninja (`recomp/scripts/build_game.sh`, `NxRecomp.cmake`) | **No official Android-hosted binaries** | Could be replaced by an in-app scheduler generating the same compile commands and build fingerprints (CMake is used as generator only); still requires a compiler on device |
+| 8 | Guest C++ compile | clang/clang++ (desktop), NDK clang (PC cross-compile) | **Blocked on device** | NDK toolchains are PC-host binaries; they do not run on Android. LLVM/Clang can be cross-built for Android arm64 (Termux proves this is possible) but is not an officially supported NDK host toolchain and is large; executing bundled compiler helpers from app storage is restricted (see below). Must be reviewed as a bundled-toolchain project: package read-only executables as native libs, embed resource headers, replace the driver script logic |
+| 9 | Archiving / linking modules | `llvm-ar`, `ld.lld`, clang driver | **Blocked on device** (same as 8) | Same bundled-toolchain question; NDK has `llvm-ar`/`lld` for PC host only |
+| 10 | Runtime and game executable | CMake + Ninja + clang + `nxrt` + `nxrt_gfx` + six module archives | **PC works for Linux x64; Android target not wired** | Needs Android CMake branch (section 3.2) and an Android game entry (Activity + native lib). Generated modules must be compiled and linked for `aarch64-linux-android` |
+| 11 | Launch and packaging | Launcher launches a `fefw` ELF on desktop | **Android-specific** | Android starts an Activity, not a console executable. The game runtime and modules must be loaded inside an app process (native libs or packaged app update). The launcher cannot exec an app-private binary |
+
+### Android-specific compilation requirements found
+
+* **Target is `aarch64-linux-android` (API 26+, Bionic libc, NDK clang).** The guest flags in `NxRecomp.cmake`
+  include `-mcx16`, an x86-64 atomic flag. It must be removed or replaced for AArch64. Generated code uses
+  `__int128` and 16-byte atomics (`__atomic_compare_exchange_n` in `recomp/include/nxrecomp/ctx.h`); on AArch64 these
+  either lower to LSE/outline atomics or call `libatomic`, so the Android link must be tested with real generated
+  code. `__attribute__((noescape))` is clang-only and fine.
+* **x86-64-only compiler flags and host assumptions** in `NxRecomp.cmake`, `fefw_link_check` and the game link must
+  be reviewed for a non-MSVC, non-x86 target; `build_game.sh` and `NxRecomp.cmake` currently assume a POSIX desktop
+  host.
+* **No console executable model:** the finished game must be an Android Activity + native library (`arm64-v8a`),
+  not `fefw` started as a child process.
+* **Deterministic fingerprints and incremental builds** exist on desktop (build versioning, lift cache, object
+  store, pipeline cache); on Android the same fingerprints can be kept if the same lift/compile steps are reproduced
+  in-app. Incremental reuse is essential because full re-lifts are largest on the phone.
+* **On-device code execution restriction:** with targetSdk 29+ (this app targets 35), Android forbids executing
+  files in app-writable storage (W^X). A bundled compiler must live in read-only native-library storage or another
+  supported location; whether Clang/lld/Python can be run this way is unproven for this app and is a milestone-F
+  experiment, not an assumption.
+
+### Complete on-device building: current verdict
+
+**Complete on-device building is not practical with the current toolchain today.** The blockers, in order of
+severity:
+
+1. **No Android-hosted C/C++ compiler toolchain is supplied.** Clang/LLD/llvm-ar must be cross-built for Android
+   arm64 and packaged read-only; CMake and Ninja are unavailable as Android-hosted tools (orchestration must be
+   replaced by an in-app scheduler).
+2. **The shader translator is a .NET 10 program** with no Android runtime; it must be replaced by an Android-native
+   implementation or an embedded alternative before a full build can translate shaders on the phone.
+3. **The lifter and corpus tools are Python programs** with compiled wheels (`capstone`, `lz4`, `zbic`, `zstandard`)
+   that have no official Android ARM64 builds. They need an embedded CPython and cross-built extensions, or a native
+   port.
+4. **Execution, lifecycle and resource limits:** apps cannot exec tools from app data; long compiles need a
+   foreground service, wakelock and thermal management; per-app memory limits and Android's low-memory killer are
+   real constraints for compiling very large generated translation units; the 27 GiB dump plus generated sources,
+   objects and archives must fit in app-accessible storage. No on-device build has been measured yet.
+
+Resource-management requirements that milestones F/G must implement and measure (none exist yet beyond the
+compile-jobs setting):
+
+* **Concurrency bound:** configurable compile jobs, default 2, bounded by measured peak RSS; lower the limit or stop
+  with a clear low-memory diagnostic instead of letting Android kill the app silently.
+* **Cancellation:** a running build must stop at the next safe step, kill helper processes, keep the app responsive
+  and release locks; cancellation must not leave a half-linked artifact marked complete.
+* **Recovery after interrupted builds:** builds interrupted by cancellation, process death, background kill or
+  reboot must resume from verified completed steps, not from zero, and must detect and discard incomplete outputs.
+* **Incremental reuse and cache limits:** reuse lifted sources, object files and pipeline caches keyed by the
+  existing build fingerprints; let the user see cache size, set a limit and clear generated intermediates when space
+  is low. Cache cleanup must never touch the user's game data.
+* **Progress and diagnostics:** per-stage progress (prepare, lift, compile, link, shaders, package), stage logs, and
+  explicit failure messages for low storage, low memory, thermal shutdown and provider loss.
+
+This is a feasibility conclusion, not a claim that it is impossible. Termux and other Android-native toolchains show
+that Android-hosted Clang, Python and CMake can be made to work in a Unix-userland environment. Embedding a supported
+subset inside this APK is a large, unproven project. Milestone F is the gate: demonstrate **one small representative
+stage** (for example, compiling a small lifted module such as `rtld`, 44 functions / 2,404 instructions, or a
+synthetic generated module, and loading the result into the Android runtime) and measure duration, peak RSS, peak
+storage, thermal behaviour and artifact correctness. Only if F passes should G be attempted.
+
+### PC-assisted Android build (secondary path)
+
+The PC can build Android ARM64 artifacts with the NDK toolchain: lift modules on the PC, compile generated C++ with
+NDK clang for `aarch64-linux-android`, link the runtime, and push the package to the device with ADB. This is
+**PC-assisted building** and must be labelled that way everywhere; it is not the standalone Android workflow. It is
+the recommended way to validate the Android runtime (milestones C/D/H) while F/G are unresolved. Nothing in the
+current change implements PC-assisted game building yet; the pieces needed are the Android full-runtime CMake branch
+and an Android game entry point.
+
+## 5. Storage, `.nup` handling and SAF
+
+Android scoped storage does not give normal filesystem paths for user-selected documents or folders. The current
+launcher and runtime use `Path`/POSIX paths throughout.
+
+| Need | Android mechanism | Design consequence |
+| --- | --- | --- |
+| Pick a `.nup` file | SAF `ACTION_OPEN_DOCUMENT` (`*/*` or MIME filters; `.nup` has no registered MIME type) + `takePersistableUriPermission` | Store the URI string in `AndroidSettings`, reopen with `ContentResolver.openFileDescriptor(uri, "r")` |
+| Pick an extracted dump folder | SAF `ACTION_OPEN_DOCUMENT_TREE` + persistable permission on the tree URI | Directory is a `DocumentsContract` tree, not a path; nested folders are document IDs |
+| Random access to a large `.nup` | `openFileDescriptor` gives a seekable fd for local providers; `/proc/self/fd/<fd>` can be used by native code for that fd | Stored `.nup` entries can be read in place without copying the archive; each access needs dup/pread. Providers that return pipes/non-seekable descriptors must be detected and reported, with a staged-copy fallback |
+| Extracted folder trees | Document tree traversal is per-document; no single fd | Either stage/copy into app-private workspace (duplicates up to 27 GiB, and document-provider copying can be slow) or add a virtual file layer in the Rust/C++ runtime that resolves per-document fds. Staging with preflight space checks is the simpler first path; avoid duplicating `.nup` where possible |
+| zstd-packed `.nup` RomFS | Existing `gamedata::unpack_packed_romfs` decompresses zstd entries; one frame per file, no random access | Must decompress into the app-private workspace; this is unavoidable and must be covered by the storage preflight |
+| Workspace for build and shader caches | `Context.getFilesDir()` / `getCacheDir()` (`/data/user/0/com.emblemweave.android/...`) | `platform::set_android_data_root` already uses the files dir; caches, staged files, locks and generated objects stay app-private |
+| Persistent access | `takePersistableUriPermission` where the provider grants it | Reopen on launch; handle revoked/expired permissions with a clear message and a re-pick button |
+| Validation before build | Existing `.nup`/dump validation in Rust | Wrap path-based checks with the fd/virtual tree layer; check free space, provider availability and entry readability first |
+
+The app currently has no storage permissions in its manifest (it uses SAF, which needs none). It must not request
+legacy broad storage access as a shortcut. A user-supplied dump is normally placed on the device by the user (for
+example over USB/MTP into `Download/` or the app's external files area); the app-visible 27 GiB dump and the build
+workspace must both fit. If the dump is in a location the app can already read (for example the app-specific external
+directory), a direct local path can be used without SAF overhead; that optimisation is not implemented yet.
+
+Encrypted game content and console keys are out of scope, as on desktop. The importer must reject encrypted content
+with a clear message; no key extraction or circumvention is added.
+
+## 6. Mods and Trinity on Android
+
+Existing code mods are platform-specific binaries: Windows PE/DLL payloads for the Windows runtime and Linux x86-64
+ELF `.so` payloads for the native Linux runtime (see `docs/MOD_COMPATIBILITY.md`, `docs/NATIVE_PLUGIN_ABI.md`).
+
+* **Windows DLLs are never Android-compatible.**
+* **Linux x86-64 `.so` mods are not Android-compatible**: different architecture, Bionic vs glibc, different
+  dynamic dependencies. A Linux mod that happens to contain AArch64 code is still not enough; it must be built
+  against the Android NDK and the runtime's mod ABI.
+* **Android-native code mods** must be `arm64-v8a` ELF shared objects built with the NDK. The launcher must
+  distinguish them by declared platform/ABI metadata and by ELF inspection (machine `AArch64`, Android notes,
+  dependencies on Bionic libs), not by file extension.
+* **Loading restriction:** Android's linker namespace and W^X policy block `dlopen` of libraries from app-writable
+  storage. Android-native mods therefore need a delivery model that fits Android: packaged as native libs in the
+  app/APK or an app-update payload and loaded at startup, rather than dropped into a writable mods folder. This
+  differs from the desktop mod folder workflow and must be designed in milestone I.
+* **NxModApi / Trinity ABI and symbols:** pointer widths and calling conventions match on arm64, but any Linux- or
+  Windows-specific imports, optional interfaces, and host callbacks must be audited. Failed initialization must
+  leave no active hooks or stale callbacks, as on desktop.
+* **Compatibility reporting:** Android mod management must report Android-compatible, Linux-only, Windows-only, no
+  declared platform, missing dependency, and unsupported optional interface. It must not try to load incompatible
+  binaries.
+* **Current state:** nothing in this change validates Android mods. The runtime shell does not load mods. Milestone
+  I remains research and implementation work.
+
+## 7. Expected resource, storage and processing requirements
+
+Measured facts and estimates are separated below. Only the game-data figures and desktop artifact sizes were
+measured; on-device numbers must come from the S23 Ultra (Stage 4, milestone F/J).
+
+| Item | Value | Status |
+| --- | --- | --- |
+| Extracted dump | 252,686 files, 27.0 GiB | Measured on the user's dump |
+| Lift scale | 6 modules: `main` 90,556 functions / 6,712,465 instructions; `sdk` 45,806 / 2,120,873; `subsdk0` 1,894 / 228,919; `subsdk1` 9,796 / 601,981; `subsdk2` 1,545 / 131,391; `rtld` 44 / 2,404 | Measured on desktop Linux lifts |
+| Lifted static archives | `fefw_main` 153.9 MB, `fefw_sdk` 53.5 MB (Linux x86-64 ELF `.a`) | Measured on desktop Linux |
+| Generated C++ sources and object files | Not measured in this audit; expect several GB (estimate) | Estimate; measure in F |
+| Free space for a staged dump + full build | Plan for at least ~2x–3x the dump (roughly 60–80 GB) unless `.nup` is read in place and zstd entries are bounded; exact figure from F | Estimate / preflight target |
+| RAM | The S23 Ultra has 8 GB or 12 GB depending on the model, but an app is subject to Android per-app limits, graphics memory and LMK | Device spec to record; build RSS to measure in F |
+| Compile jobs | Default 2 on Android, user-adjustable 1–8 in the shell; must be bounded by measured memory | Implemented as setting only |
+| Shader corpus | 12,088 blocks -> 12,009 validated SPIR-V modules, 79 unsupported compute blocks on desktop | Desktop measurement; no Android translation path yet |
+| Build time and thermals | Unknown on device; desktop lift/compile is minutes-scale per module, on-device will be slower and thermally limited | Must be measured in F/J |
+
+A 256 GB phone may hold the 27 GiB dump plus a 30–50 GB workspace only if little else is stored; a 512 GB or 1 TB
+model gives practical headroom. The app must show free space and refuse to start a build that cannot fit, and
+should clean or let the user clean generated intermediates.
+
+## 8. Milestones and gates
+
+| Milestone | Deliverable | Status in this change |
+| --- | --- | --- |
+| A | Android architecture and feasibility audit | This document; runtime platform layer ported and compiled; pipeline audited |
+| B | Installable Rust/egui launcher APK | Source compile, native libs, debug APK built and inspected. Installation, startup, storage probe, diagnostics and background/resume on the S23 Ultra are **not yet verified** |
+| C | SDL3 Android Activity and Vulkan presentation | Not started. Needs Android SDL3 build, surface/swapchain lifecycle, device-loss handling |
+| D | Native C++ runtime compiling for Android ARM64 | Partly started: POSIX platform layer builds; full `nxrt`/`nxrt_gfx` Android build not started |
+| E | Android storage and `.nup`/dump import | Not started. SAF picker bridge, persistent URIs, fd/tree abstraction, preflight, validation |
+| F | Representative on-device build experiment | Not started. Gate: compile a small generated module (e.g. `rtld`) on device, measure and load it |
+| G | Complete Android game-building pipeline | Not started; only if F passes |
+| H | Native game launch and interactive gameplay | Not started |
+| I | Android mod compatibility and Trinity validation | Not started |
+| J | Performance, lifecycle and extended stability testing | Not started |
+
+PC-assisted Android builds may be used to validate C/D/H earlier, but they must be reported as PC-assisted and do
+not satisfy G.
+
+## 9. Evidence levels and non-claims
+
+Verified in this workspace (2026-12-27):
+
+* Android-target Rust compilation (`cargo check` for `aarch64-linux-android`, launcher + Android crate) and the
+  `android-dev` build of `libemblemweave_android.so` (42.8 MB).
+* NDK r28c build of the POSIX platform layer and bridge into `libfefw_rt.so` (6.56 MB); ELF inspection confirms
+  AArch64, exported `android_main` and `fefw_android_platform_report`, 16 KB segment alignment.
+* Debug APK packaging (32.2 MB), arm64-v8a only, signed with the debug key (v2 scheme), `zipalign -P 16` pass,
+  `aapt2` badging shows `com.emblemweave.android`, minSdk 26, targetSdk 35, launchable `MainActivity`.
+* Desktop `cargo check -p emblemweave --all-targets` passes after the library/binary split. Desktop build outputs
+  and scripts are unchanged; Android outputs live under `android/`, `build/android/` and the Android Cargo target.
+
+Not verified (no Android device was connected; `adb devices` was empty):
+
+* APK installation, launch, first frame, UI appearance, touch input, safe-area insets, and the launcher shell's
+  storage probe and native platform self-check on the S23 Ultra.
+* Background/resume, screen lock, rotation, process death and Activity recreation.
+* Any Vulkan presentation, swapchain recreation, device loss or audio on Android.
+* SAF picking, persistent URI access, `.nup`/dump import, or validation on Android.
+* On-device compilation, build timings, memory, storage and thermal behaviour, and any PC-assisted Android game
+  build.
+* Android gameplay, saves, touch controls and mods/Trinity on Android.
+
+No Android feature is claimed as working on the basis of compilation or APK packaging alone.

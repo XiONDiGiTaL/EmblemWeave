@@ -415,6 +415,19 @@ pub fn exe_dir() -> Option<std::path::PathBuf> {
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
 }
 
+/// Android gives the launcher an app-private files directory instead of an XDG
+/// profile folder; the shell sets it before the first `Config::load`.
+#[cfg(target_os = "android")]
+static ANDROID_DATA_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Point the launcher's data folder at the Android app's private files folder.
+/// Call once at start, before anything reads `Config` or `platform::data_root`.
+#[cfg(target_os = "android")]
+pub fn set_android_data_root(path: std::path::PathBuf) {
+    let _ = ANDROID_DATA_ROOT.set(path);
+    forget_data_root();
+}
+
 /// `data_root_from` against this process's environment, unless this copy is portable.
 ///
 /// The answer is resolved once and remembered. Every page asks for it through
@@ -423,6 +436,10 @@ pub fn exe_dir() -> Option<std::path::PathBuf> {
 /// to look for the portable marker. That listing was most of what the top bar
 /// and the navigation rail spent their time on during a redraw.
 pub fn data_root() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    if let Some(root) = ANDROID_DATA_ROOT.get() {
+        return Some(root.clone());
+    }
     let mut slot = data_root_cache().lock().unwrap_or_else(|e| e.into_inner());
     if !slot.0 {
         slot.1 = resolve_data_root();

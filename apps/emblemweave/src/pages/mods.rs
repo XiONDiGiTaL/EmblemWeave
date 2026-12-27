@@ -4361,7 +4361,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             browse = true;
         }
         if browse {
-            if let Some(f) = rfd::FileDialog::new()
+            if let Some(f) = crate::pickers::FileDialog::new()
                 .add_filter("Mod archive or patch", &MOD_FILES)
                 .pick_file()
             {
@@ -4385,7 +4385,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::SPACE_S);
         ui.horizontal(|ui| {
             if widgets::button(ui, &p, "From archive…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new()
+                if let Some(f) = crate::pickers::FileDialog::new()
                     .add_filter("Mod archive or patch", &MOD_FILES)
                     .pick_file()
                 {
@@ -4393,7 +4393,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if widgets::button(ui, &p, "From folder…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new().pick_folder() {
+                if let Some(f) = crate::pickers::FileDialog::new().pick_folder() {
                     install_from_path(app, f);
                 }
             }

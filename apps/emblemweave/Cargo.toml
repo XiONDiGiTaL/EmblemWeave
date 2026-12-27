@@ -6,6 +6,10 @@ license.workspace = true
 description = "EmblemWeave: native PC recompilation launcher, by XiØN"
 build = "build.rs"
 
+[lib]
+name = "emblemweave"
+path = "src/lib.rs"
+
 [[bin]]
 name = "EmblemWeave"
 path = "src/main.rs"
@@ -33,20 +37,6 @@ ew-cheats-shared.workspace = true
 ew-lift.workspace = true
 ew-runtime.workspace = true
 ew-boot.workspace = true
-# 0.34 makes wgpu the default renderer; this launcher draws with glow and keeps
-# accesskit so the Linux accessibility stack (and its atspi tree) stays linked.
-# clipboard connects egui's copy commands to the OS clipboard, so Copy buttons
-# send text to other applications.
-eframe = { version = "0.38", default-features = false, features = [
-    "accesskit",
-    "clipboard",
-    "default_fonts",
-    "glow",
-    "links",
-    "system_fonts",
-    "wayland",
-    "x11",
-] }
 # System fallback uses the platform font backend (DirectWrite, CoreText,
 # Fontconfig) to discover missing scripts on demand instead of hard-coded paths.
 egui_system_font_provider = "=0.38.1"
@@ -55,7 +45,6 @@ skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 # Same crate egui-winit uses for its links feature; calling it directly lets
 # buttons report a browser-launch failure instead of failing silently.
 webbrowser = "1.2"
-rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ruzstd.workspace = true
 tar = "0.4"
@@ -79,6 +68,40 @@ serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3.10"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# 0.34 makes wgpu the default renderer; this launcher draws with glow and keeps
+# accesskit so the Linux accessibility stack (and its atspi tree) stays linked.
+# clipboard connects egui's copy commands to the OS clipboard, so Copy buttons
+# send text to other applications. The desktop window backends (wayland, x11)
+# are target-specific so the Android build does not pull them in.
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "links",
+    "system_fonts",
+    "wayland",
+    "x11",
+] }
+# rfd has no Android backend; pickers.rs provides the Android file and folder picker.
+rfd = "0.18"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# winit's GameActivity backend (needed by eframe on Android); winit exposes text input and lifecycle events.
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "android-game-activity",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "links",
+    "system_fonts",
+] }
+android_logger = "0.14"
+winit = { version = "0.30", default-features = false, features = ["android-game-activity"] }
+log = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 # Free space on Linux comes from statvfs; std does not expose it.

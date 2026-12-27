@@ -1762,7 +1762,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     let picked = crate::engine::find_reshade_setup().or_else(|| {
-                        rfd::FileDialog::new()
+                        crate::pickers::FileDialog::new()
                             .set_title("Choose ReShade Setup")
                             .add_filter("ReShade Setup", &["exe"])
                             .pick_file()

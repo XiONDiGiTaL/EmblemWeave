@@ -306,7 +306,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         },
     );
     if import_font {
-        if let Some(path) = rfd::FileDialog::new()
+        if let Some(path) = crate::pickers::FileDialog::new()
             .set_title("Choose a font file to import")
             .add_filter("Font files", &["ttf", "otf", "ttc", "otc"])
             .pick_file()

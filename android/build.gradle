@@ -1,0 +1,6 @@
+// EmblemWeave Android project. Build the native libraries first
+// (scripts/android/build-deps.sh), then run Gradle with the SDK path in
+// android/local.properties or ANDROID_HOME.
+plugins {
+    id 'com.android.application' version '8.11.1' apply false
+}

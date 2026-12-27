@@ -485,7 +485,19 @@ bool thread_set_affinity(Thread* t, uint64_t mask) {
     for (int i = 0; i < 64; i++) {
         if (mask & (1ull << i)) CPU_SET(i, &cpuset);
     }
+#if defined(__ANDROID__)
+    // Bionic has no pthread_setaffinity_np. The worker records its Linux TID at the top of thread_main, so wait
+    // briefly for it and use sched_setaffinity on that TID.
+    pid_t tid = t ? t->tid.load(std::memory_order_acquire) : 0;
+    for (int attempt = 0; attempt < 100 && tid <= 0; ++attempt) {
+        sched_yield();
+        tid = t ? t->tid.load(std::memory_order_acquire) : 0;
+    }
+    if (tid <= 0) return false;
+    return sched_setaffinity(tid, sizeof(cpu_set_t), &cpuset) == 0;
+#else
     return pthread_setaffinity_np(t->thread, sizeof(cpu_set_t), &cpuset) == 0;
+#endif
 #else
     (void)t; (void)mask;
     return false;
@@ -577,7 +589,10 @@ std::string named_mutex_path(const char* name) {
         const char c = *p;
         leaf.push_back((c == '/' || c == '\\' || c == ':') ? '_' : c);
     }
-    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    // Android apps have no /tmp and usually no XDG_RUNTIME_DIR. NXRT_RUNTIME_DIR is the explicit override the
+    // Android shell sets to its app-private folder; desktop behavior is unchanged.
+    const char* runtime = std::getenv("NXRT_RUNTIME_DIR");
+    if (!runtime || !*runtime) runtime = std::getenv("XDG_RUNTIME_DIR");
     return std::string(runtime && *runtime ? runtime : "/tmp") + "/" + leaf + ".lock";
 }
 
@@ -666,8 +681,13 @@ struct Section {
 
 Section* section_create(uint64_t size) {
 #if defined(__linux__)
-    // Use memfd_create for anonymous shared memory
+    // Use memfd_create for anonymous shared memory. Bionic exposes the wrapper only from API 30; the kernel call
+    // exists on every Android kernel this target supports, so Android uses the raw system call.
+#if defined(__ANDROID__)
+    int fd = static_cast<int>(syscall(__NR_memfd_create, "nxrt_heap", MFD_CLOEXEC | MFD_ALLOW_SEALING));
+#else
     int fd = memfd_create("nxrt_heap", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+#endif
     if (fd < 0) return nullptr;
     if (ftruncate(fd, static_cast<off_t>(size)) != 0) {
         close(fd);

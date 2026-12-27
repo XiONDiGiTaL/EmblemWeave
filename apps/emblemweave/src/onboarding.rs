@@ -817,7 +817,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             app.open(crate::pages::Page::Setup);
         }
         Action::ChooseFolder => {
-            if let Some(folder) = rfd::FileDialog::new().set_title("Choose the folder holding exefs and romfs").pick_folder() {
+            if let Some(folder) = crate::pickers::FileDialog::new().set_title("Choose the folder holding exefs and romfs").pick_folder() {
                 app.config.paths = crate::config::Paths { game_root: folder.display().to_string(), ..Default::default() };
                 app.config.onboarding.step = 1;
                 app.start(JobKind::Detect);
@@ -835,7 +835,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Err(e) => app.notify(e, Tone::Bad),
             }
         }
-        Action::PickEngine => match rfd::FileDialog::new()
+        Action::PickEngine => match crate::pickers::FileDialog::new()
             .set_title("Choose the engine folder (engine/fefw-recomp or an older EmblemWeave copy)")
             .pick_folder()
         {

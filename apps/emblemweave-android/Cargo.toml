@@ -1,0 +1,18 @@
+[package]
+name = "emblemweave-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Android shared-library entry point for the EmblemWeave launcher"
+publish = false
+
+[lib]
+name = "emblemweave_android"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+emblemweave = { path = "../emblemweave" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["android-game-activity"] }

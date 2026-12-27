@@ -8,6 +8,7 @@ members = [
     "crates/ew-boot",
     "crates/ew-gfx",
     "apps/emblemweave",
+    "apps/emblemweave-android",
 ]
 exclude = [
     "vendor/accesskit_atspi_common",
@@ -44,6 +45,15 @@ ew-gfx = { path = "crates/ew-gfx" }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Android debug APKs use an optimized profile with fast rebuilds: no LTO and 16
+# codegen units keep the 158k-line launcher buildable in minutes, while the
+# inherited optimization keeps the egui shell responsive on a phone. Desktop
+# release builds are unchanged.
+[profile.android-dev]
+inherits = "release"
+lto = false
+codegen-units = 16
 
 # Local zbus 6 ports of the Linux accessibility stack; see vendor/README.md.
 [patch.crates-io]

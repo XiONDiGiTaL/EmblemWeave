@@ -1046,7 +1046,7 @@ fn history(ui: &mut egui::Ui, p: &theme::Palette, app: &mut App) {
 }
 
 fn export_report(run: &Run, app: &mut App) {
-    let Some(path) = rfd::FileDialog::new()
+    let Some(path) = crate::pickers::FileDialog::new()
         .set_file_name(format!("emblemweave-performance-{}.md", run.id))
         .save_file()
     else {

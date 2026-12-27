@@ -424,7 +424,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if widgets::button(ui, &p, "Import .txt…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new()
+                if let Some(f) = crate::pickers::FileDialog::new()
                     .add_filter("Atmosphere cheats", &["txt"])
                     .pick_file()
                 {
@@ -457,7 +457,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     widgets::section(ui, &p, "Cheat Engine tables", |ui| {
         ui.horizontal(|ui| {
             if widgets::button(ui, &p, "Load table…", true).clicked() {
-                if let Some(f) = rfd::FileDialog::new()
+                if let Some(f) = crate::pickers::FileDialog::new()
                     .add_filter("Cheat Engine table", &["CT", "ct"])
                     .pick_file()
                 {

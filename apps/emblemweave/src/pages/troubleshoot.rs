@@ -541,7 +541,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
             if widgets::button(ui, &p, "Save graphics diagnostics", ready).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::pickers::FileDialog::new()
                     .set_file_name("emblemweave-graphics-diagnostics.txt")
                     .save_file()
                 {

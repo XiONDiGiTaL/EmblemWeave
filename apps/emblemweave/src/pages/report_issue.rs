@@ -706,7 +706,7 @@ fn attachments(app: &App, ui: &mut egui::Ui, p: &Palette, state: &mut State) {
                 .on_hover_text(crate::i18n::tr("Choose logs, images, text or ZIP files from this PC."))
                 .clicked()
             {
-                if let Some(files) = rfd::FileDialog::new()
+                if let Some(files) = crate::pickers::FileDialog::new()
                     .add_filter("Logs, reports and text", &["log", "txt", "zip", "md", "json", "ini", "cfg", "toml", "csv"])
                     .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif"])
                     .add_filter("All files", &["*"])

@@ -1,9 +1,10 @@
 # Platform support
 
-EmblemWeave has three distinct execution paths. Native Windows and native Linux
+EmblemWeave has three distinct desktop execution paths. Native Windows and native Linux
 both have a launcher and a native game engine build. Linux can also launch the
 Windows engine through Wine, Proton or `umu-run`; that compatibility path is
-separate from native Linux execution.
+separate from native Linux execution. A native Android port is in early
+development and is not a supported release target yet (see the Android section below).
 
 **Development status:** EmblemWeave 0.1.48 is in development as the next planned
 full release, targeting Windows x86-64 and the Linux x86-64 AppImage. Both are
@@ -67,6 +68,23 @@ The Linux Requirements page manages supported dependencies. User-local tools
 are installed under the managed data directory; system packages are delegated
 to the distribution package manager with its normal authorization flow. The
 Windows `winget` installer is not used on Linux.
+
+## Android (in development)
+
+A native Android port is in early development for `arm64-v8a` (Android 8.0 / API 26 or newer); its initial target
+device is the Samsung Galaxy S23 Ultra. It is a separate execution path, not a wrapper around the Windows or Linux
+executable, and it is **not** a supported release target yet.
+
+* **Built and packaged:** a debug APK with the Rust/egui launcher shell (`libemblemweave_android.so`) and the
+  fefw-recomp POSIX platform layer compiled by the NDK into `libfefw_rt.so`, plus Gradle and script-based build
+  workflows under `android/` and `scripts/android/`.
+* **Not verified:** the APK has not been installed, started, backgrounded/resumed or tested on a device. There is
+  no Android Vulkan game runtime, no Storage Access Framework import, no on-device game build, no Android gameplay
+  and no Android mod support yet.
+* **Feasibility:** the [Android feasibility audit](ANDROID_FEASIBILITY.md) records what can be reused, what needs an
+  Android-specific implementation, and why complete on-device building is blocked today by the missing
+  Android-hosted compiler, Python and .NET shader-translator toolchains. [Android workflow](ANDROID.md) has the
+  build, APK and ADB commands.
 
 ## Compatibility mode
 

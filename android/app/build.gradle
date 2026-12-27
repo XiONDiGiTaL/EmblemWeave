@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.emblemweave.android'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.emblemweave.android'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.48-android.1'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            // The Rust cdylib (libemblemweave_android.so) and the NDK-built runtime
+            // bridge (libfefw_rt.so) are copied here by scripts/android/build-deps.sh.
+            jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Extract the libraries to the real nativeLibraryDir so the launcher and
+            // the runtime bridge can dlopen them by soname in the app namespace.
+            useLegacyPackaging = true
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            // Signed with the debug key until a release keystore is configured.
+            signingConfig signingConfigs.debug
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.games:games-activity:4.4.0'
+    // games-activity 4.4.0 brings kotlin-stdlib 1.8.22, while appcompat pulls older
+    // kotlin-stdlib-jdk7/jdk8 1.6.x artifacts that duplicate classes merged into the
+    // 1.8 stdlib. Align the three artifacts at the newer version.
+    constraints {
+        implementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+        implementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+    }
+}

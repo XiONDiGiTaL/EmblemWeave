@@ -1404,7 +1404,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             Action::Export => {
                 if let Some(item) = selected_item(&items, app.saves_ui.selected_profile.as_deref())
                 {
-                    if let Some(dest) = rfd::FileDialog::new()
+                    if let Some(dest) = crate::pickers::FileDialog::new()
                         .set_title("Choose a folder for the profile backup")
                         .pick_folder()
                     {
@@ -2931,7 +2931,7 @@ fn create_dialog(
         close = true;
     }
     if choose_import {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Choose a profile backup, an old save folder, or a folder holding the contents of 000").pick_folder() {
+        if let Some(dir) = crate::pickers::FileDialog::new().set_title("Choose a profile backup, an old save folder, or a folder holding the contents of 000").pick_folder() {
             d.import_dir = Some(dir);
             d.error = None;
         }
@@ -3572,7 +3572,7 @@ fn manage_dialog(
         }
     }
     if let Some(path) = export_slot {
-        if let Some(dest) = rfd::FileDialog::new()
+        if let Some(dest) = crate::pickers::FileDialog::new()
             .set_title("Export save slot")
             .set_file_name(path.file_name().unwrap_or_default().to_string_lossy())
             .save_file()

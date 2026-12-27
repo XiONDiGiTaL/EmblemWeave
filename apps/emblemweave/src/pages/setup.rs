@@ -45,7 +45,7 @@ fn path_row(
             .lost_focus();
         let mut picked = None;
         if pick == Pick::Dump && widgets::button(ui, p, "Choose package…", true).clicked() {
-            picked = rfd::FileDialog::new()
+            picked = crate::pickers::FileDialog::new()
                 .add_filter(
                     "Game package (.nx, .nup, .nsp, .xci)",
                     &["nx", "nup", "nsp", "xci"],
@@ -59,10 +59,10 @@ fn path_row(
         };
         if widgets::button(ui, p, browse, true).clicked() {
             picked = match pick {
-                Pick::Nacp => rfd::FileDialog::new()
+                Pick::Nacp => crate::pickers::FileDialog::new()
                     .add_filter("control.nacp", &["nacp"])
                     .pick_file(),
-                _ => rfd::FileDialog::new().pick_folder(),
+                _ => crate::pickers::FileDialog::new().pick_folder(),
             };
         }
         if let Some(path) = picked {
@@ -417,7 +417,7 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         }
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, p, "Import archive…", !busy).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::pickers::FileDialog::new()
                     .add_filter("Add-on archive or mod archive", &["zip", "7z"])
                     .set_title("Choose an archive to inspect")
                     .pick_file()
@@ -426,7 +426,7 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 }
             }
             if widgets::button(ui, p, "Import folder…", !busy).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::pickers::FileDialog::new()
                     .set_title("Choose a folder holding <title id>/<n>/romfs")
                     .pick_folder()
                 {
@@ -434,7 +434,7 @@ fn dlc_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 }
             }
             if widgets::button(ui, p, "Import .nup…", !busy).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::pickers::FileDialog::new()
                     .add_filter("Package", &["nup"])
                     .set_title("Choose a .nup holding add-on packages")
                     .pick_file()
@@ -1043,7 +1043,7 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ui.ctx().data_mut(|d| d.insert_temp(engine_path_id, typed));
             ui.horizontal(|ui| {
                 if widgets::button(ui, p, "Use another engine folder…", true).clicked() {
-                    if let Some(dir) = rfd::FileDialog::new()
+                    if let Some(dir) = crate::pickers::FileDialog::new()
                         .set_title("Choose an engine folder (engine\\fefw-recomp)")
                         .pick_folder()
                     {
@@ -1392,12 +1392,12 @@ pub(crate) fn saves_section(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if widgets::button(ui, p, "Import from folder…", true).clicked() {
-                if let Some(dir) = rfd::FileDialog::new().set_title("Choose a save folder: the title's folder, its account folder, or the old install's data\\save").pick_folder() {
+                if let Some(dir) = crate::pickers::FileDialog::new().set_title("Choose a save folder: the title's folder, its account folder, or the old install's data\\save").pick_folder() {
                     message = Some(import_notice(crate::saves::import(&dir, &save_dir, title, &stamp())));
                 }
             }
             if widgets::button(ui, p, "Export…", files > 0).clicked() {
-                if let Some(dir) = rfd::FileDialog::new().set_title("Choose a folder to export the save into").pick_folder() {
+                if let Some(dir) = crate::pickers::FileDialog::new().set_title("Choose a folder to export the save into").pick_folder() {
                     message = Some(match crate::saves::export(&save_dir, &dir, title) {
                         Ok((to, n)) => (format!("Exported {n} save files to {}", to.display()), Tone::Ok),
                         Err(e) => (format!("Export failed: {e}"), Tone::Bad),

@@ -676,7 +676,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 /// Write everything this page shows to a text file the user chooses.
 fn export(app: &mut App) {
-    let Some(path) = rfd::FileDialog::new()
+    let Some(path) = crate::pickers::FileDialog::new()
         .set_file_name("emblemweave-diagnostics.txt")
         .save_file()
     else {
