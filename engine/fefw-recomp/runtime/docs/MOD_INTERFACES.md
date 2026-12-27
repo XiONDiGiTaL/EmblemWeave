@@ -166,9 +166,11 @@ The code mods load when play mode starts (`load_dll_mods`), before the RomFS ima
 - A data-only mod (no code mod) always keeps its overlay.
 - `modapi::code_mod_inactive(name, &why)` (`include/nxrt/services_api.h`) answers this for `fs.cpp`.
 
-Tests: `nxrt_tests svc_fs_romfs` (`romfs_overlay_of_an_inactive_code_mod_is_left_out`) builds an image with a broken DLL
-mod, a declined fixture (`tests/mods/test_decline_mod.cpp`), a data-only mod and a loaded fixture; the first two overlays
-stay out and the other two apply.
+Tests: `nxrt_tests svc_fs_romfs` (`romfs_overlay_of_an_inactive_code_mod_is_left_out`, Windows) builds an image with a
+broken DLL mod, a declined fixture (`tests/mods/test_decline_mod.cpp`), a data-only mod and a loaded fixture; the first
+two overlays stay out and the other two apply. `nxrt_tests mod_api`
+(`code_mod_inactive_names_failed_and_declined_folders_only`, Windows and Linux) checks the answer for a failed, a
+declined, a loaded and a data-only folder.
 
 ## Mod shutdown lifecycle
 

@@ -274,6 +274,68 @@ NXTEST(mod_binaries) {
 #endif
 }
 
+// Issue #151: a code mod that failed to load or declined at load marks its whole mod folder inactive, which is what
+// fs.cpp uses to leave that mod's RomFS overlay out. A loaded code mod and a folder without code stay active.
+NXTEST(code_mod_inactive_names_failed_and_declined_folders_only) {
+#ifdef NXRT_TEST_MOD_PATH
+    using namespace nxrt;
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+                                       ("nxrt-mod-inactive-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())));
+    std::filesystem::remove_all(root, ec);
+#ifdef _WIN32
+    const std::string ext = ".dll";
+#else
+    const std::string ext = ".so";
+#endif
+    const std::filesystem::path mods = root / "mods";
+    std::filesystem::create_directories(mods / "Failed Mod" / "exefs", ec);
+    std::filesystem::create_directories(mods / "Declined Mod" / "exefs", ec);
+    std::filesystem::create_directories(mods / "Good Mod" / "exefs", ec);
+    std::filesystem::create_directories(mods / "Data Only" / "romfs", ec);
+    REQUIRE(!ec);
+    // A broken image in exefs: .dll on Windows, .so on Linux (a .dll-only folder is a failed code mod on Linux too).
+    std::ofstream(mods / "Failed Mod" / "exefs" / ("Bad" + ext), std::ios::binary) << "MZ not a library\n";
+    std::filesystem::copy_file(std::filesystem::path(std::string(NXRT_TEST_DECLINE_MOD_PATH)),
+                               mods / "Declined Mod" / "exefs" / ("Decline" + ext),
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+    std::filesystem::copy_file(std::filesystem::path(std::string(NXRT_TEST_MOD_PATH)),
+                               mods / "Good Mod" / "exefs" / ("Good" + ext),
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+
+    LogOptions o;
+    const std::string log_text = (root / "fefw.log").string();
+    o.path = log_text.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    const std::string saved = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", mods.string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+
+    std::string why;
+    CHECK(services::modapi::code_mod_inactive("Failed Mod", &why));
+    CHECK(!why.empty());
+    why.clear();
+    CHECK(services::modapi::code_mod_inactive("Declined Mod", &why));
+    CHECK(!why.empty());
+    CHECK(!services::modapi::code_mod_inactive("Good Mod", &why));
+    CHECK(!services::modapi::code_mod_inactive("Data Only", &why));
+    CHECK(!services::modapi::code_mod_inactive("", &why));
+
+    config_set("fs", "mods", saved.c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    log_shutdown();
+    std::filesystem::remove_all(root, ec);
+#else
+    nxtest::skip("NXRT_TEST_MOD_PATH is not defined");
+#endif
+}
+
 #ifndef _WIN32
 // The Linux loader path end to end: a real .so built against nxrt/mod_api.h is discovered in a mod's exefs/,
 // opened with dlopen, and its nxmod_init export is found. The fixture's nxmod_init is called directly in
