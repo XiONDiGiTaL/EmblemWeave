@@ -531,3 +531,318 @@ tested from what was not measured.
    is installed and played; verify `pipeline_keys.usage.bin` growth stops at the key count and stays bounded.
 5. If dynamic resolution becomes a requirement, design it around the fixed-size render targets and upscaler
    contract first; do not expose it as a live switch until the renderer can recreate targets safely.
+## Measurement round, 2026-12-27: real-game profile, warm-cache GPL A/B, pipeline-digest fast slot, stale pack cleanup
+
+This round measured the real game through `scene_bench.py capture` and changed two things the profile and cache
+inspection justified. All runs are from one Windows machine; no Linux run exists.
+
+### Environment and method
+
+- Windows PC, AMD Radeon RX 7900 XT (driver 32.0.32031.5009, `amdvlk64.dll`), 16 logical processors, 180 Hz
+  display, shared background load (machine busy 31-47% of 16 processors during runs).
+- `fefw.exe` built from this tree in Release (`D:/EmblemWeave-dev/tmp/ew-perf-build/fefw.exe`).
+- Route `hub.nxs`: `@sleep 32000`, `@log BENCH start`, `@sleep 60000`, `@log BENCH end`, `@pass`. Window
+  1920x1080, `[fefw] fps60=1 fps120=1` (cap 120), `[perf] target_fps=179`, present mode immediate, 4 images,
+  frozen save (27 files), `[nvn] prewarm=1 gpl=1 compile_priority=below compile_eco=1 lean_draws=1`, sampler at
+  200 Hz (`NXRT_PROF_SAMPLE_HZ=200`). Warm pipeline cache and keys were copied from `work/bench/base-current`
+  (cache 39,341,248 bytes, 1763 keys).
+- Frame statistics cover the 60 s bench window (`frame.*` in `benchmark.json`); GPU statistics cover 250 ms
+  windows (`gpu.*`). The scene inside the fixed route is not identical across runs: draws per frame in the 60 s
+  window ranged 478-764 with the same save. Treat frame-rate deltas as indicative; sampler counts and
+  `nvn.rstats` per-draw costs are the direct evidence for the code change. Report fields computed from
+  `renderer.csv` (`cpu.renderer.*`, `vram.*`, `pipeline_cache.hits/misses/created`) do not cover the bench
+  window because of a selector defect described in the noise-floor section; values quoted from them in this
+  earlier round are historical only and are not used as evidence.
+
+### Baseline: `base-current` (old binary, partial 17 MB cache, 60 s window 37.45-97.45 s)
+
+| Metric | Value |
+| --- | --- |
+| Mean / 1% low / 0.1% low | 119.117 fps / 67.53 / 16.426 |
+| Frame p50 / p95 / p99 / p99.9 / max | 8.333 / 8.334 / 8.452 / 13.226 / 191.962 ms |
+| GPU avg / p99 / max, draws/frame | 2.829 / 3.41 / 9.91 ms, 761.5 |
+| VRAM last (host-visible), allocations | 3828.9 MB (1698.1 MB), 53 (`renderer.csv`, not used) |
+| Pipeline cache | loaded 17,073,745 B in 40.8 ms (log) |
+| Prewarm | 1763 keys built in about 90 s, 0 draws waited; 386 keys used by draws |
+| GPL | 2284 parts built in 68,758 ms on workers; 1 pipeline linked |
+| CPU budget (10 s windows) | process 238-357% of one core |
+| `nvn.rstats` (30 frames) | replay 2.55 ms/frame = draw setup 1.78 + call 0.06 + out 0.15 + dispatch 0.21 + rest 0.35; 637 draws/frame; sets 1.12, pipe 0.55, prep 0.36, vb 0.24, out 0.23 us/draw |
+
+Sampler (`samples-report.txt`, 200 Hz): `nvn-render` self top entries were `ntdll.dll!+0x6e000` 898 (frame-limiter
+timer wait inside present), `do_sync` 627, `FrameLimiter::Impl::wait_until` 500, `run_list` 539,
+`build_set_impl` 508, `mirror_begin_submit` 503, `begin_draw` 423, `digest_of` 269 (3.0% of render self),
+`resolve_read` 188, `resolve_in_pool` 139, `note_gpu_write` 126, `out_cache_snap_fill` 95, `rec_of` 84 (0.9%).
+Inclusive samples in the pipeline key path on `nvn-render`: `graphics_pipeline` 593, `prewarm_note_key_request`
+423, `digest_of` 269, `rec_of` 95 (1380 of 18,823 `nvn-render` samples, 7.3%). `nvn-rec` spent 3953 of 6742
+running samples (58.6%) in `cmdq::worker_main`. The `nvn-pack-write` thread took 13-17% of a core rebuilding a
+stale preload pack. Mirror copies were real work: 2,574,065 hot pages in 94,922 submissions for 19,796,xxx binds
+(pool mirrors 156, 356 MiB).
+
+### Warm-cache GPL A/B (old binary, full 39 MB cache)
+
+| Run | Mean fps | 1% low | 0.1% low | GPU avg ms | Draws/frame | GPL parts |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ab-nogpl` (`gpl=0`) | 119.496 | 82.51 | 26.685 | 2.944 | 760.0 | 0 |
+| `ab-gpl` (`gpl=1`) | 119.034 | 65.779 | 14.475 | 3.034 | 478.0 | 2153 parts, 406 ms worker |
+
+Prewarm finished all 1763 keys in 5.49 s. Draws per frame differed (760 vs 478) even
+with identical saves, so the frame percentiles are not comparable. In the warm state, GPL on/off showed no
+measurable stall difference; GPL cost appears on cold pipelines only, where it runs on workers while prewarm
+covers draws. No default was changed.
+
+### Changes
+
+1. **Prewarm key digest cached in the pipeline fast slot** (`src/gfx/nvn/nvn_prewarm.cpp`, `nvn_pipeline.h`,
+   `nvn_pipeline.cpp`).
+   Problem: `graphics_pipeline()` called `prewarm_note_key_request(key)` on every draw, including fast-slot hits,
+   which ran `rec_of` and the byte-wise FNV `digest_of` over the whole `GraphicsKey` (269 + 84 self samples in
+   `base-current`). Change: new `prewarm_key_digest(const GraphicsKey&)` and `prewarm_note_digest(uint64_t)`;
+   `prewarm_note_key_request` wraps both; `GfxFastSlot` stores `prewarm_digest`. On a miss the digest is computed
+   once and stored with the slot; a fast hit calls `prewarm_note_digest(fast.prewarm_digest)`. Key values, prewarm
+   queue order, counts and the usage database are unchanged. Checked with `gfx_nvn_cache_lifecycle` (4/4),
+   `gfx_nvn_prewarm` (4/4), `gfx_nvn_prewarm_record` (3/3) on the rebuilt `nxrt_gfx_tests.exe`.
+2. **Stale preload-pack temporary cleanup** (`src/gfx/nvn/nvn_shaders.cpp`, `tests/gfx/test_nvn_shaders.cpp`).
+   Problem: a pack build cut off by a killed process left `<cache>.preload.pack.tmp.<pid>` forever (five files of
+   14-183 MB, about 545 MB, from earlier captures). Change: `pack_remove_stale_temps()` runs at
+   `ShaderCache::pack_open()` and removes only `*.preload.pack.tmp.<digits>` files whose PID is not alive
+   (`OpenProcess`, with `ERROR_ACCESS_DENIED` treated as alive, on Windows; `kill(pid, 0)` with `EPERM` on POSIX);
+   a live writer's temporary stays. The existing `preload_pack_recovers_from_corrupt_pack` test now also checks
+   that a dead-PID temporary is removed at open and the current process's temporary is kept. `gfx_nvn_shaders`
+   ran 14 passed, 0 failed, 2 skipped (the real-cache tests skip without a corpus). In the real run the five
+   orphan files (~545 MB) were gone after start-up; the run's own temporary became `preload.pack.new` when its
+   rebuild completed, and no temporary file remained afterwards.
+
+The same run completed the background pack rebuild: `preload.pack.new` was written in 41.3 s (12,009 shaders:
+1819 from the old pack, 10,190 compressed; 684 MiB of SPIR-V in 176 MiB; 185,319,515 bytes) and a `.skip` marker
+was created. The old pack held 1819 shaders (19 MiB). The rebuild took about 42% of one core in a 10 s window at
+low priority. The pack activation check below loaded the 176 MiB pack from `.preload.pack.new` with no
+rebuild.
+
+### After: `opt-r2` (new binary, warm 39 MB cache, 60 s window 36.14-96.13 s; single run, not a frame-rate claim)
+
+| Metric | `base-current` (old, partial cache) | `ab-nogpl` (old, warm) | `opt-r2` (new, warm; one run) |
+| --- | --- | --- | --- |
+| Mean / 1% low / 0.1% low fps | 119.117 / 67.53 / 16.426 | 119.496 / 82.51 / 26.685 | 119.731 / 95.256 / 43.636 |
+| GPU avg / p99 / max ms | 2.829 / 3.41 / 9.91 | 2.944 / 3.44 / 16.31 | 2.728 / 3.16 / 14.30 |
+| Draws/frame | 761.5 | 760.0 | 758.0 |
+| Pipeline cache load ms (log) | 40.8 | 82.8 | 84.9 |
+| VRAM last (host), allocations (`renderer.csv`, not used) | 3828.9 (1698.1), 53 | 3940.5 (1809.7), 56 | 3925.5 (1794.7), 64 |
+| Process CPU % (10 s windows) | 238-357 | 234-256 | 210-271 |
+| `nvn-render` key-path samples | 1380 of 18823 (7.3%) | not sampled | 298 of 18548 (1.6%) |
+| `digest_of` / `rec_of` samples | 269 / 95 | not sampled | 9 / 5 |
+| `nvn.rstats` pipe / sets us per draw | 0.55 / 1.12 | not sampled | 0.26 / 1.09 |
+| `nvn.rstats` replay ms/frame | 2.55 (637 draws) | not sampled | 2.59 (738 draws) |
+
+`opt-r2` details: cache loaded in 84.9 ms (log); sampler key path =
+`graphics_pipeline` 221 (was 593), `prewarm_note_key_request` 0 (was 423), `prewarm_note_digest` 48,
+`prewarm_key_digest` 15, `digest_of` 9 (was 269), `rec_of` 5 (was 95). `nvn-render` running samples 9026 -> 8286;
+`nvn-rec` running samples 6742 -> 5775, with `cmdq::worker_main` 3302 of 5775 (57.2%). No large present stalls
+appeared in this window (max frame 14.3 ms). Remaining `nvn-render` self costs: `ntdll.dll!+0x6e000` 1309 and
+`FrameLimiter::wait_until` 592 (the 120 fps cap on a 180 Hz display), `do_sync` 596, `run_list` 471,
+`mirror_begin_submit` 466, `build_set_impl` 462, `begin_draw` 358.
+
+What the numbers support: the pipeline key path dropped from 7.3% to 1.6% of `nvn-render` samples, and `pipe`
+cost went from 0.55 to 0.26 us per draw in `nvn.rstats`, which matches the estimated ~0.17 ms/frame of
+render-thread work (about 450-525 pipeline-hitting draws per frame). The three-run old/new test below repeats
+the direct CPU reduction (`nvn.rstats` replay 2.54 -> 2.36 ms/frame) but does not repeat a mean, 1% low or
+0.1% low FPS gain. The frame percentiles in the table above are one-run observations only; no frame-rate gain
+is kept from `opt-r2`. VRAM and allocation-count differences are run variance (peak was 4209 MB in
+`ab-nogpl`, 3925 MB in `opt-r2`).
+
+An earlier capture (`opt-r1`) was discarded: the sampler path was relative and wrote no samples, and the run had
+repeated 260-792 ms present stalls with the render thread idle. It is not used as evidence.
+
+### Noise-floor validation: three captures each of old and new
+
+Goal: before keeping any frame-rate claim from `opt-r2`, run three old and three new captures with the same
+warm cache and shader pack, then use `scene_bench.py compare` to measure the run-to-run noise floor.
+
+- Binaries: old is a clean `HEAD` (`31d77264`) build (SHA-256 `4688068a...`, no `prewarm_key_digest` symbol);
+  new is the current working tree (SHA-256 `bc037ade...`, has `prewarm_key_digest`). Both use clang-cl 23.1.5
+  under VS 2022 BuildTools 14.44, Release, Ninja, FMA variant, `-mcx16`.
+- Warm state: `spirv.preload.pack` 185,319,515 bytes, 12,009 shaders (684 MiB SPIR-V in 176 MiB), SHA-256
+  `d51de8ad...`; pipeline cache 39,341,248 bytes (`af9d7b1a...`), `pipeline_keys.bin` `7b36ce8b...`,
+  `pipeline_keys.usage.bin` `141a31e4...`. A warm-up launch renamed `.preload.pack.new` to `.preload.pack`;
+  all six runs loaded that pack in 0.0-0.1 s with no rebuild.
+- Runs: six fresh copies of the same warm template (`work/bench/opt-r2` save, cache, keys, usage database,
+  `hub.nxs`, `controls.ini` with 1920x1080, cap off, vsync off; `fefw.ini` with `prewarm=1 gpl=1`, only
+  `save_dir` changed). Command: `python -I engine/fefw-recomp/tools/perf/scene_bench.py capture --run-dir
+  work/bench/noise-floor/<run> --exe <old|new>/fefw.exe --script <run>/hub.nxs --max-seconds 112
+  --timeout-pad 30 --link rtld --replay-stats 30 --gpu-stats 30 --tag <run>`. Order: old-1, new-1, old-2,
+  new-2, old-3, new-3; all exited 0. Route: 32 s pre-roll, 60 s `BENCH start`..`BENCH end` window. Each run
+  logged 1,763 keys loaded from file, 1,763 built ahead, 0 failed, 0 new keys and 0 draws waited. Draws/frame
+  were 758-765.
+- Tool caveat: `scene_bench.py` selects `renderer.csv` rows for the window by comparing `rt_frames` with
+  presented frame numbers from `frames.csv`. These are different counters, so fields derived from
+  `renderer.csv` (`cpu.renderer.*`, `vram.*`, `pipeline_cache.hits/misses/created`) do not cover the bench
+  window and are not used here or in the earlier round. Frame metrics (`frames.csv` timestamps) and log
+  fields (`gpu.*`, `nvn.rstats`, key/prewarm counts) are valid. Fixing that selector and its tests is a
+  follow-up.
+
+| Run | Mean fps | 1% low | 0.1% low | P99 frame ms | Max frame ms | GPU avg ms | Draws/frame | `nvn.rstats` replay ms/frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| old-1 | 117.848 | 42.149 | 7.036 | 8.432 | 911.302 | 2.883 | 761.0 | 2.54 |
+| old-2 | 119.932 | 110.769 | 79.749 | 8.408 | 14.178 | 2.939 | 758.0 | 2.535 |
+| old-3 | 119.770 | 98.290 | 46.452 | 8.408 | 52.810 | 2.902 | 762.5 | 2.505 |
+| new-1 | 117.326 | 36.526 | 5.886 | 8.437 | 621.088 | 2.741 | 761.0 | 2.36 |
+| new-2 | 117.839 | 41.987 | 7.056 | 8.399 | 874.492 | 2.750 | 764.0 | 2.36 |
+| new-3 | 117.577 | 39.093 | 6.510 | 8.404 | 240.669 | 2.918 | 765.0 | 2.35 |
+
+`scene_bench.py compare` (default tolerances: mean fps 5% + 0.5; 1% low 8% + 0.5; 0.1% low 10% + 0.5; P99
+frame 10% + 0.5; GPU 10% + 0.25; JSON/Markdown for all 15 pairs in `work/bench/noise-floor/compare/`):
+
+- Mean fps: all 15 comparisons are "unchanged". Old-vs-old deltas are +1.8%, +1.6% and -0.1% (2.084 fps
+  spread, 1.77%). New-vs-new deltas are +0.4%, +0.2% and -0.2%. Old-vs-new deltas are -0.4% to -2.2%
+  (medians 119.770 vs 117.577; ranges 117.848-119.932 and 117.326-117.839). The old-vs-new difference is the
+  same size as the old-vs-old spread; three runs per side cannot resolve a mean-FPS effect of this size.
+- 1% and 0.1% lows: default tolerances are tighter than the observed noise. Old-vs-old pairs are flagged
+  "improvement" (+162.8% and +133.2% for 1% low; +1033.4% and +560.2% for 0.1% low) and "regression" (-11.3%
+  and -41.8%). New-vs-new pairs are "unchanged" except new-1 -> new-2 (+15.0% 1% low, +19.9% 0.1% low).
+  Old-vs-new pairs flag 1% low regression in 7 of 9 (six against old-2/old-3, plus old-1 -> new-1 at -13.3%)
+  and 0.1% low regression in 6 of 9 (all against old-2/old-3). The lows are not a usable frame-rate claim.
+- P50/P99 frame time and GPU average: no old-vs-new comparison is flagged; P99 delta -0.4% to +0.3%, GPU
+  average -6.7% to +1.2%. All within tolerance.
+- Direct counter that repeats: `nvn.rstats` replay is 2.505-2.540 ms/frame (median 2.535) old and
+  2.35-2.36 ms/frame (median 2.360) new, a median drop of 0.175 ms/frame (-6.9%; mean 2.527 -> 2.357, -6.7%),
+  with similar draws/frame. This matches the ~0.17 ms/frame estimate from the key-path change. It is a
+  render-thread CPU counter, not a frame-rate gain.
+
+Stalls: each new run had at least one present gap above 100 ms (max frame 621, 874 and 241 ms); old-1 had one
+911 ms gap, old-2 and old-3 had max frames 14 and 53 ms. In the hitch lines the render thread was idle for
+most of these gaps (for example 907.8 of 916.3 ms in old-1, 870.0 of 878.5 ms in new-2) and little tracked
+work changed. Shared machine load is the likely cause, not proven; the stalls cannot be assigned to either
+binary.
+
+Decision: no mean FPS, 1% low or 0.1% low gain is kept. `opt-r2` was one run; its +0.5% mean over
+`base-current` is smaller than the 1.77% old-vs-old spread, the three new runs average 1.35% lower than the
+three old runs, and the new runs did not reproduce the `opt-r2` lows (95.256 / 43.636). The direct counters
+stand: key-path sample share 7.3% -> 1.6% in the sampled pair, `nvn.rstats` pipe 0.55 -> 0.26 us/draw, and
+replay 2.535 -> 2.360 ms/frame median over these three runs each.
+
+### Pack activation and boot-time check (176 MiB `preload.pack.new`)
+
+To check the real activation path, the 176 MiB `spirv.preload.pack` was moved back to `spirv.preload.pack.new`
+with the `.skip` marker kept, and one launch was made with the new binary (`bc037ade...`) from a fresh copy of
+the warm `opt-r2` template in `work/bench/boot-pack` (save, cache, keys, usage database, `hub.nxs`,
+`controls.ini`, `shader_order.txt`, `fefw.ini` with only `save_dir` changed; route `sleep 10000`, 1 s bench
+markers, pass). Exit code 0.
+
+- Rename and load: after the launch `.preload.pack.new` was gone; `.preload.pack` existed with 185,319,515
+  bytes and SHA-256 `d51de8ad...`; `.skip` was unchanged. The log says
+  `shader pack: preload.pack has 12009 shaders (684 MiB of SPIR-V in 176 MiB)` and
+  `read 176 MiB in 0.1 s (3030 MB/s), kept in memory`.
+- No rebuild: the log has no `preload.pack.new` message, no `could not replace`, no `not a pack this runtime
+  reads`, no `writing/wrote preload.pack.new`, no `nvn-pack-write` thread and no `*.tmp.*` file. The boot
+  shader preload read all 1043 listed shaders from the pack in 0.1 s (`done after 0.1 s`).
+
+| Marker | Old 19 MiB pack, 4 earlier logs (min / median / max) | New 176 MiB pack, fresh launch |
+| --- | ---: | ---: |
+| Pack opened and indexed (`preload.pack has`) | 0.777 / 0.839 / 1.268 s | 0.796 s |
+| Pack read complete (`read ... kept in memory`) | 0.789 / 0.855 / 1.277 s | 0.864 s |
+| Boot shader preload done | 0.864 / 0.922 / 0.948 s (3 logs) | 0.888 s |
+| Entering rtld | 0.999 / 1.080 / 1.528 s | 1.064 s |
+| Prewarm start | 3.128 / 3.499 / 4.781 s | 3.375 s |
+| Pipeline cache loaded | 3.214 / 3.584 / 4.823 s | 3.461 s |
+| First frame presented | 3.798 / 4.313 / 5.565 s | 4.045 s |
+| Startup ready (64+ draws) | 6.525 / 6.699 / 8.912 s | 6.377 s |
+
+Old-pack values come from the earlier `base-current`, `ab-nogpl`, `ab-gpl` and `opt-r2` logs (same route and
+settings; the 19 MiB pack is no longer on disk, so this is a log comparison, not a fresh old-pack A/B).
+`opt-r2` is the closest comparator (new binary, old 19 MiB pack): fresh pack read 0.864 vs 0.842 s, first
+frame 4.045 vs 4.161 s, startup ready 6.377 vs 6.525 s. The other three logs used earlier binaries
+(`base-current` also used a partial 17 MB pipeline cache) and are older-binary context.
+First-frame and startup-ready spread across runs is 1.8-2.4 s, larger than the fresh launch's difference from
+the old median (0.27 s earlier to first frame, 0.32 s earlier to startup ready). The pack read marker moved
+only +0.009 s from the 19 MiB median to 176 MiB. Within this run-to-run variation, the 176 MiB pack adds no
+measurable boot-time penalty.
+
+### Render-thread and `cmdq` worker profile (fresh capture)
+
+The earlier `opt-r2` sampler report came from a different binary and had no bench-window label. A fresh 30 s
+steady-state capture was made with the current new binary (`bc037ade...`) in `work/bench/profile-r` (copy of the
+`opt-r2` warm template, route `profile.nxs`: 32 s pre-roll, `@log SCENE start BENCH`, `@log BENCH start`, 30 s
+sleep, `@log BENCH end`, `@log SCENE end BENCH`, `@pass`; `scene_bench.py capture` with
+`NXRT_PROF_SAMPLE_HZ=200`, `NXRT_PROF_SAMPLE_OUT=<run>/prof_samples.folded`, and
+`NXRT_PROF_SAMPLE_OFFSETS` for `do_sync` and `worker_main`). Exit 0; 3595 frames, mean 119.86 fps. The `BENCH`
+label covers 36.838-66.838 s (30.000 s). At 200 Hz each sample is 5 ms of one thread's wall time (5936 samples
+per thread in the window). `nvn-render` had 2973 running and 2963 waiting samples (50.1% running); `nvn-rec` had
+2191 running and 3745 waiting (36.9% running).
+
+| Cost | Thread | Running self / inclusive | Waiting | Share: run / wait | Per frame | Other evidence |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `do_sync` | `nvn-render` | 150 / 151 | 36 | 2.54% / 0.61% | 0.26 ms incl. wait | 9577-9609 waits per 10 s (~8/frame); `nvn.cmdq` waited 11.02-15.94 ms/s (mean 13.28, 0.11 ms/frame) |
+| `build_set_impl` | `nvn-render` | 200 / 589 | 1 | 9.92% / 0.02% | 0.82 ms | `nvn.rstats` medians over 120 lines: sets 0.96 us/draw, 1366 sets/frame (27.0% cached, 4897 writes/frame), 765 draws/frame |
+| `mirror_begin_submit` | `nvn-render` | 161 / 194 | 10 | 3.27% / 0.17% | 0.28 ms | 7180-7198 submissions per 10 s (~6/frame); walks 145 mirrors per submission; 28 samples in `take_written` |
+| `cmdq::worker_main` | `nvn-rec` | 1314 / 2191 | 3745 | 36.9% / 63.1% | 3.05 ms CPU | spin loop 1205 samples (20.3% of one core, 1.68 ms/frame); useful replay 877 samples (14.8%, 1.22 ms/frame); `nvn.cmdq` worker busy 133.8-144.2 ms/s |
+
+`build_set_impl` inclusive samples include the child calls: `resolve_read` 115, `note_gpu_write` 53,
+`std::minmax` 33, `tex_bind_sampled` 32, `dummy_buffer` 20, `resolve_texture_ref` 20, `vkUpdateDescriptorSets`
+13. `mirror_begin_submit` self time is inside the function and its inlined loops over the 145 mirrors (clearing
+`tv_list`, `absorb_writes`, `sig_pages` checks); `out_retire`/`out_log` and texture checks add only a few
+samples.
+
+The offset frames show where the spin time is:
+
+- `worker_main+0x2a2` 711 samples and `+0x2b6` 401 samples. Disassembly at RVA `0x7328120`-`0x732813b` is the
+  spin loop: `rdtsc`, shift/or/subtract against the limit (`0x61A80` = 400000 ticks with `active` set, 40000
+  without), `pause`, load `pub`, compare with `tail`, branch back. The loop offsets `+0x2a0`..`+0x2bb` total
+  1205 of 1314 worker self samples (20.3% of one core; 1.68 ms/frame), against 877 samples of called command
+  work (14.8%; 1.22 ms/frame). The other worker self samples are outside the loop: `+0x237` 27 (outer stop
+  check), `+0x413` 44 (command dispatch loop), and smaller outer checks. The earlier `opt-r2` capture agrees:
+  `worker_main` self was 3302 of 5775 worker running samples (57.2%) against 60.0% here (1314/2191).
+- `do_sync+0x174` 111 samples and `+0x172` 31 samples. Disassembly at RVA `0x7328880`-`0x7328896` is the
+  tail-load pause loop (`i < 4000` before `SwitchToThread`).
+- Tool caveat: `[prof] sample_offsets` splits its value on commas, so functions whose demangled signature has a
+  comma (`build_set_impl`, `mirror_begin_submit`) did not get `+0x` frames in this capture.
+
+Decision: the `cmdq` worker spin is the one worth changing first. Its 20.3% of one core is larger than the
+worker's useful replay work (14.8%) and larger than any render-thread item above. `active` stays set for the
+whole `Scope`, so the worker polls up to 400000 ticks (~100 us) in a tight `rdtsc` loop at every gap before it
+sleeps. A shorter active-scope budget (for example 50000-100000 ticks, ~12-25 us) could cut this CPU, but it may
+add wake latency at sync points. Before keeping a change, measure spin timeouts/episodes (no counter exists
+today), `nvn.cmdq` waited ms/s and worker busy, and compare noise-floor captures. The render thread is running
+only 50.1% of wall in this scene (the 120 fps limiter is the largest wait), so render-thread CPU savings may not
+show as mean fps.
+
+Why not the others first:
+
+- `build_set_impl` is the largest render-thread cost, but it is real descriptor construction (1366 sets/frame,
+  only 27% cache hits, plus `resolve_read`, `note_gpu_write` and texture-view work). It needs instruction-level
+  profiling inside the function (blocked here by the comma in its symbol), and changes touch descriptor
+  correctness; it is the next candidate only if more render-thread headroom is needed.
+- `mirror_begin_submit` loops all 145 mirrors on every submission. An active-mirror list could skip idle mirrors,
+  but it touches write-watch and mirror validity rules and is capped at under 3.5% of one core.
+- `do_sync` is mostly waiting for the worker to drain the queue, about 8 waits/frame. Faster replay or fewer sync
+  points would reduce it; shortening the spin alone is not the target.
+
+### What was not done, and why
+
+- **Code changes from the profile**: none. The worker-spin experiment above is the recommended next change and was
+  not applied in this round.
+- **Linux**: not run, and not compiled here; the POSIX branch of `pack_remove_stale_temps` is untested on this
+  machine.
+- **Long sessions**: no 30-60 minute soak after the change. The 3-run old/new noise-floor captures are
+  recorded above.
+- **Recompiler, scheduler, memory allocator, audio/video, asset streaming, mod hooks, launcher UI**: profiled
+  where data existed, otherwise inspected only; no change was made because the measurements did not justify one.
+- **GPL and prewarm defaults**: unchanged; the warm-cache A/B showed no measurable stall difference.
+- **Pack rebuild policy**: unchanged; the rebuild completed and a `.skip` marker exists. The pack activation
+  check above loaded the 176 MiB pack from `.preload.pack.new` in 0.1 s with no rebuild.
+- **Frame limiter / `cmdq` waits**: left alone; the largest render-thread waits are the intended 120 fps limiter.
+
+### Recommended next steps
+
+1. Launch once with the new 176 MiB `preload.pack.new` and check that it is renamed, loads without a rebuild, and
+   compare boot time with the 19 MiB pack. Done in the pack activation check above: it was renamed to
+   `preload.pack`, loaded 12,009 shaders with no rebuild, and matched or slightly beat the old logs (startup
+   ready 6.377 s vs old minimum 6.525 s).
+2. Run three captures of old and new binaries with the same warmed pack and use `scene_bench.py compare` to set a
+   noise floor before claiming frame-rate effects. Done above: no mean, 1% low or 0.1% low frame-rate gain
+   survived the noise floor; only the direct render-thread counters did.
+3. Profile the remaining `nvn-render` costs: `cmdq` (`do_sync`, `q_begin`), descriptor sets (`build_set_impl`,
+   1.09 us/draw), `mirror_begin_submit`, `out_cache_snap_fill`. Check why `cmdq::worker_main` spins for 57% of
+   `nvn-rec` running samples. Done above: the worker spin is the first cost to change; `build_set_impl` is the next
+   render-thread candidate.
+4. Measure spin timeouts/episodes, then try a shorter active-scope spin budget and compare noise-floor captures
+   plus `nvn.cmdq` waited ms/s and worker busy before keeping the change.
+5. Repeat on Arch Linux and run a 30-minute soak with scene changes.

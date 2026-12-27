@@ -13,6 +13,11 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "nvn_shaders.h"
 #include "nxrt/config.h"
@@ -639,10 +644,22 @@ NXTEST(preload_pack_recovers_from_corrupt_pack) {
         std::ofstream f(root / "spirv.preload.pack.tmp.999999", std::ios::binary);
         f << "incomplete temp file from another process";
     }
+#ifdef _WIN32
+    const unsigned long self_pid = static_cast<unsigned long>(_getpid());
+#else
+    const unsigned long self_pid = static_cast<unsigned long>(::getpid());
+#endif
+    const fs::path live_tmp = root / ("spirv.preload.pack.tmp." + std::to_string(self_pid));
+    {
+        std::ofstream f(live_tmp, std::ios::binary);
+        f << "temp file of this running process";
+    }
     size_t served = 0;
     {
         ShaderCache c;
         CHECK(c.open(dir_s));
+        CHECK(!fs::exists(root / "spirv.preload.pack.tmp.999999"));   // a dead writer's temporary is removed at open
+        CHECK(fs::exists(live_tmp));                                  // a running writer's temporary stays
         for (const std::string& h : hashes)
             if (const ShaderInfo* s = c.load_stub(h); s && !s->spirv.empty()) served++;
         for (int i = 0; i < 600 && !fs::exists(fresh); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));

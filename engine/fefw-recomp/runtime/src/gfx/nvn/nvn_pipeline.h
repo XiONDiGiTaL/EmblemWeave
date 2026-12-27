@@ -206,8 +206,11 @@ struct PrewarmStats {
     uint64_t metadata_hits = 0;    // metadata hits (frequency > 1)
 };
 PrewarmStats prewarm_stats();
-// Note a key request at draw time for prewarm metadata tracking (recency/frequency priority).
+// Note a key request at draw time for prewarm metadata tracking (recency/frequency priority). The digest form takes the value
+// prewarm_key_digest returns (0 = not recordable), for a caller that already keeps it.
 void prewarm_note_key_request(const GraphicsKey& key);
+uint64_t prewarm_key_digest(const GraphicsKey& key);
+void prewarm_note_digest(uint64_t digest);
 // Update prewarm frame counter and re-prioritize queue (called once per presented frame; throttled).
 void prewarm_update_frame(uint64_t frame);
 // Test hooks: the digest a recorded key uses, and the queued keys in their current order.

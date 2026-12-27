@@ -101,6 +101,7 @@ struct GfxFastSlot {
     uint64_t hash = 0;
     GraphicsKey key;
     VkPipeline pipe = VK_NULL_HANDLE;
+    uint64_t prewarm_digest = 0;     // prewarm_key_digest(key): kept so a repeat lookup skips hashing the key again
 };
 constexpr size_t kGfxFastSlots = 2048;
 GfxFastSlot g_gfx_fast[kGfxFastSlots];
@@ -1230,14 +1231,16 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
 VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     nxrt::rp::RenderPhaseTimer pipeline_timer(nxrt::rp::phase::kPipeline);
     ensure_cache();
-    prewarm_note_key_request(key);  // Update metadata for priority queue
     const uint64_t h = key.hash();
     GfxFastSlot& fast = g_gfx_fast[(h ^ (h >> 19)) & (kGfxFastSlots - 1)];
     if (fast.pipe && fast.hash == h && fast.key == key) {
+        prewarm_note_digest(fast.prewarm_digest);   // usage metadata: the digest is kept in the slot, the key is not hashed again
         auto& hits = counters().pipeline_cache_hits;
         hits.store(hits.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         return fast.pipe;
     }
+    const uint64_t prewarm_digest = prewarm_key_digest(key);
+    prewarm_note_digest(prewarm_digest);            // Update metadata for priority queue
     auto& bucket = g_gfx[h];
     for (size_t i = 0; i < bucket.size(); ++i) {
         GfxEntry& e = bucket[i];
@@ -1260,6 +1263,7 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
         if (!e.alt && e.second) {
             fast.hash = h;
             fast.key = key;
+            fast.prewarm_digest = prewarm_digest;
             fast.pipe = e.second;
         }
         return e.second;

@@ -18,6 +18,7 @@
 #else
 #include <SDL3/SDL.h>
 #include <cerrno>
+#include <signal.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1044,6 +1046,36 @@ std::string pack_path(std::string dir, const char* suffix) {
     return dir + ".preload.pack" + suffix;
 }
 
+// A pack build that is cut off (the process is killed, or its window closed without a clean shutdown) leaves its temporary file,
+// <cache>.preload.pack.tmp.<pid>, beside the pack. Each one is as large as a whole pack: remove those whose process is gone so they
+// cannot pile up. A temporary of another running instance is left alone.
+void pack_remove_stale_temps(const std::string& dir) {
+    const std::filesystem::path base(pack_path(dir, ""));
+    const std::filesystem::path parent = base.parent_path();
+    if (parent.empty()) return;
+    const std::string prefix = base.filename().string() + ".tmp.";
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) continue;
+        const std::string digits = name.substr(prefix.size());
+        if (digits.find_first_not_of("0123456789") != std::string::npos) continue;
+#ifdef _WIN32
+        const unsigned long pid = std::strtoul(digits.c_str(), nullptr, 10);
+        if (pid) {
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (h) { CloseHandle(h); continue; }                          // its process is still running
+            if (GetLastError() == ERROR_ACCESS_DENIED) continue;          // a live process we may not query
+        }
+#else
+        const long pid = std::strtol(digits.c_str(), nullptr, 10);
+        if (pid > 0 && (::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM)) continue;
+#endif
+        std::error_code del;
+        std::filesystem::remove(it->path(), del);
+    }
+}
+
 bool pack_enabled() {
     return nxrt::config_get_bool("nvn", "shader_pack", true);
 }
@@ -1101,6 +1133,7 @@ uint64_t now_ms() {
 // open(), lock_ held: results_ and lines_ are in place.
 void ShaderCache::pack_open() {
     if (!pack_enabled()) return;
+    pack_remove_stale_temps(dir_);
 #ifdef _WIN32
     const std::wstring path = widen(pack_path(dir_, "")), fresh = widen(pack_path(dir_, ".new"));
     if (GetFileAttributesW(fresh.c_str()) != INVALID_FILE_ATTRIBUTES && !MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))

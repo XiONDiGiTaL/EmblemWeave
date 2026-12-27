@@ -612,11 +612,17 @@ void prewarm_update_frame(uint64_t frame) {
     reorder_locked();
 }
 
-// Called when a draw requests a pipeline key - updates metadata for priority
-void prewarm_note_key_request(const GraphicsKey& key) {
+// The digest of a draw's key for the usage metadata (0: the key is not recordable). It costs a byte-wise hash of the key, so a caller
+// that looks the same key up again keeps the digest (nvn_pipeline.cpp's fast slot) and calls prewarm_note_digest.
+uint64_t prewarm_key_digest(const GraphicsKey& key) {
     Rec r;
-    if (!rec_of(key, &r)) return;
-    uint64_t digest = digest_of(r.h, r.rest);
+    if (!rec_of(key, &r)) return 0;
+    return digest_of(r.h, r.rest);
+}
+
+// Called when a draw requests a pipeline key - updates metadata for priority
+void prewarm_note_digest(uint64_t digest) {
+    if (!digest) return;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_enabled || g_stop) return;
     auto it = g_key_metadata.find(digest);
@@ -636,6 +642,8 @@ void prewarm_note_key_request(const GraphicsKey& key) {
     ++g_stats.metadata_lookups;
     if (meta.frequency > 1) ++g_stats.metadata_hits;
 }
+
+void prewarm_note_key_request(const GraphicsKey& key) { prewarm_note_digest(prewarm_key_digest(key)); }
 
 size_t prewarm_program(const ShaderInfo* const stages[6]) {
     if (!stages || stages[3] || stages[4]) return 0;            // tessellated programs are not recorded
