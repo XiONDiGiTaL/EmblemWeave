@@ -455,3 +455,79 @@ available here, so no in-game dialogue crackle reproduction, no Windows driver m
 comparison could be run. The existing `tools/perf/scene_bench.py` route remains the tool for a real comparison on a
 machine with the game dump and save; it must be run on both engines with the same scene, resolution, settings and cap.
 The Windows audio thread boost (MMCSS Pro Audio) and XAudio2 underrun callback were not changed or measured on Windows.
+
+## Second-generation audit: usage-driven prewarm, hysteresis, advisor, regression compare
+
+This section reviews the work above after the fact and records the next round. It separates what was built and
+tested from what was not measured.
+
+### What the audit had to work with
+
+- The only real-game performance snapshot available in this workspace was `perf_status.json` from a 2026-12-23
+  run of an older build (`H:/FEFW` dump, Radeon RX 7900 XT): 60.0001 average fps, total GPU 2.805 ms (game
+  2.771 + present 0.034), active CPU 3.138 ms, pacing wait 13.53 ms, VRAM 20% of budget, TAAU 960x540 to
+  1920x1080, class "No dominant bottleneck". It was not produced by the changes below and was not re-run.
+- No new in-game run was made for this round on Windows or Linux. The evidence for the changes below is focused
+  unit tests (`gfx_perf`, `gfx_nvn_cache_lifecycle`, launcher `performance::tests`, `test_scene_bench.py`).
+  No frame-rate, latency or VRAM delta is claimed from those tests.
+
+### Remaining bottlenecks the audit found
+
+- **No GPU bottleneck to attack in the one snapshot.** 2.8 ms of GPU work in a 16.7 ms frame does not justify a
+  render-graph rewrite, GPU-driven culling or indirect drawing: the NVN replay path has no per-object LOD hook,
+  hierarchy/visibility pass or indirect submission path, and there is no measured draw-submission cost to justify
+  building one. A profiler capture from a heavier scene is the prerequisite.
+- **CPU cost is mostly outside the renderer's submission path.** The snapshot shows 3.1 ms active CPU and
+  13.5 ms pacing wait; nothing in the replay path is the limiter. Batching and draw management stay as they are
+  until a scenario measures otherwise.
+- **Shader/pipeline preparation had no cross-session memory.** The prewarm queue sorted by first-use order or by
+  live request counts, but a new session started cold and sorted on every presented frame while pressure lasted.
+- **Adaptive adjustments were frame-counted and had no release hold.** A 15-frame interval changed with frame
+  rate, and the mip offset could move back down on a single quiet refresh, which risks visible pumping.
+- **The controller snapshot did not distinguish generated frames** and had no absolute VRAM figures, so the
+  launcher could not show native, generated and displayed FPS separately or VRAM use against budget.
+- **Regressions were compared by eye.** `scene_bench.py` could produce reports but not compare two with noise
+  tolerances.
+- **Disabling `[nvn] gpl` without a device reached into `device()`** while initialising, which crashed the new
+  no-GPU prewarm test. Fixed in `nvn_gpl.cpp` (config off returns before any device call).
+
+### Completed in this round
+
+| Area | Change | Evidence |
+| --- | --- | --- |
+| Pipeline usage database | `[nvn] pipeline_usage` (default `auto`, `<pipeline_keys>.usage.bin`): 16-byte records (digest, count, age), bounded to 65536 entries (1 MiB), loaded before the boot queue sort, saved every 10 s after changes and at shutdown via tmp+rename, corrupt/foreign files ignored. The boot queue now sorts by requests x recency; untouched keys keep first-use order. | `gfx_nvn_cache_lifecycle` 4/4 passed, including persistence across a simulated restart, corrupt-file fallback and save-tmp cleanup. No in-game prewarm timing measured. |
+| Throttled prewarm re-sort | The live sort now runs at most once per 60 presented frames, only when a draw asked for a key since the last sort, and reuses one scratch vector; previously it allocated and sorted on every present. | Same group; queue-order checks cover the interval and the reorder. Not a frame-time measurement. |
+| Controller hysteresis | `perf.adjust_interval_ms` (500 ms, 100..5000) and `perf.release_hold_ms` (2000 ms, 0..10000) use wall time. Raise steps need the interval under pressure; release steps wait for the hold and then need the interval between steps. Existing defaults are clamped and logged. | `gfx_perf` 12/12 passed; new `adjust_interval_and_release_hold_use_wall_time` covers pressure shorter than the interval, the hold and a release. The existing release test now feeds a longer cool window (the 5 s classification ring decays, then the hold, then release steps). |
+| Frame-generation and VRAM telemetry | One throttled `video_memory_snapshot()` (usage bytes, budget bytes, raw percent, live percent; at most one VMA query per 250 ms) now feeds the overlay, controller, residency code and diagnostics instead of per-frame queries; `vram_percent` and the byte figures come from the same sample. `perf_status.json` gains `vram_used_mb`, `vram_budget_mb`, `frame_gen_ratio`, `displayed_fps`, `adjust_interval_ms`, `release_hold_ms`. `avg_fps` stays rendered FPS; generated FPS is displayed minus rendered. The launcher shows VRAM use/budget, the game/present GPU split, and Rendered/Generated/Displayed pills only when frame generation is active (`ratio > 1.05`). | `gfx_perf` checks the JSON keys and single `avg_fps`; launcher tests cover the ratio math and old snapshots without the fields (serde defaults). Launcher UI was compiled by the test build but not viewed interactively. |
+| Performance advisor | Launcher Performance page: recommendations derived only from the live snapshot and current policy (GPU/VRAM pressure -> adaptive texture detail; VRAM pressure + residency on -> lower threshold by 10 points, floor 50%; CPU-bound -> lean draws / background texture prep; Streaming -> texture prep or +2 ms upload budget capped at 12 ms; shader backlog -> prewarm, then GPL; spikes -> stability optimizer). Each shows its live numbers, the exact change and a "Measured" or "Likely" confidence. Manual mode is named in the adaptive-detail change text and Apply switches it to Automatic, because Manual never actuates; a zero mip ceiling suppresses that suggestion. Nothing applies without pressing Apply; one backup of the previous Performance settings enables Restore. | Launcher `performance::tests`: 9 passed, including evidence text, confidence, apply effects, floors/caps and healthy-snapshot emptiness. UI clicks were not exercised. |
+| Regression comparison | `scene_bench.py compare --baseline A --candidate B [--tolerances file] [--json-out] [--md-out] [--no-fail]`: compares 13 metrics; non-finite values (NaN, infinity) count as missing, never as an improvement (mean FPS, 1% and 0.1% lows, P50/P99 frame time, render-thread P99, renderer CPU and replay per frame, `nvn.rstats` replay, GPU ms, VRAM total and GPU peak, pipeline cache hit rate). Default tolerance is percent of baseline plus an absolute floor; overridable per metric or by `default`; missing metrics do not fail; exits 1 on a regression and 2 on bad input. | `python -m unittest discover engine/fefw-recomp/tools/perf -p 'test_scene_bench.py'`: 7 tests passed (noise, regression, improvement, tolerance override, missing data, JSON/Markdown output, exit codes). No real capture pair was available to compare. |
+
+### Not done, and why
+
+- **Live dynamic internal resolution**: render targets, the upscaler and the scene size are fixed at start-up;
+  changing them live is not safe in this renderer, so it remains a start-up setting and is not exposed as an
+  adaptive control. Only the sampler mip offset moves live.
+- **GPU-driven culling / indirect draws, object batching, shadow or effects resizing**: no such path exists in
+  the replay renderer and no measurement shows a benefit worth the risk.
+- **Render graph rewrite, descriptor/pipeline-layout rework**: the one snapshot shows no GPU pressure; rewriting
+  without a profile would risk correctness and mod compatibility.
+- **Recompiler PGO / block specialisation**: not started; no safe profile-collection path was established, and
+  the recompiler's generated code and hook/patch machinery were left untouched.
+- **Asset prefetch prediction beyond the existing texture preparation**: not added; the existing stand-in/tex_prep
+  path remains conservative under memory pressure and no measured loading stall justified a predictive system.
+- **Frame generation changes**: vendor paths (DLSS-G / FSR3) are unchanged; this round only reports rendered,
+  generated and displayed FPS separately.
+- **Linux and long-session runs**: not run in this round. The changes use shared runtime code only; no
+  Windows-specific assumption was added.
+
+### Recommended next steps
+
+1. Run `scene_bench.py capture` twice on the same route and GPU (warm cache) and use `compare` with the default
+   tolerances to get a real noise floor before changing renderer code; repeat on Linux.
+2. Capture a heavier combat/crowded scene with `nvn.rstats` and `nvn.gpustats` to see whether draw submission or
+   upload work is the next real CPU limit before considering batching or a visibility pass.
+3. Compare prewarm build counts and first-minute hitches with and without `pipeline_usage` across 3-5 launches.
+4. Re-run the 30-minute stability check with scene changes and cache invalidation once a build with these changes
+   is installed and played; verify `pipeline_keys.usage.bin` growth stops at the key count and stays bounded.
+5. If dynamic resolution becomes a requirement, design it around the fixed-size render targets and upscaler
+   contract first; do not expose it as a live switch until the renderer can recreate targets safely.

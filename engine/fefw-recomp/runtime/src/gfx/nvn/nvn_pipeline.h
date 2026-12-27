@@ -208,8 +208,11 @@ struct PrewarmStats {
 PrewarmStats prewarm_stats();
 // Note a key request at draw time for prewarm metadata tracking (recency/frequency priority).
 void prewarm_note_key_request(const GraphicsKey& key);
-// Update prewarm frame counter and re-prioritize queue (called once per presented frame).
+// Update prewarm frame counter and re-prioritize queue (called once per presented frame; throttled).
 void prewarm_update_frame(uint64_t frame);
+// Test hooks: the digest a recorded key uses, and the queued keys in their current order.
+uint64_t prewarm_digest_for_test(const GraphicsKey& key);
+std::vector<uint64_t> prewarm_queue_order_for_test();
 // `ints`: samplers that read integer textures (spirv_int_samplers); null when that variant cannot be made (the caller then uses the
 // translated module with float views).
 VkPipeline compute_pipeline(const ShaderInfo* cs, const ProgLayout& layout, const std::vector<SpvIntSampler>& ints = {});

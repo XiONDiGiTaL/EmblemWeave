@@ -251,9 +251,37 @@ pub struct RuntimeStatus {
     pub audio_slow_dsp_frames: u64,
     #[serde(default)]
     pub audio_longest_dsp_ms: f64,
+    /// GPU time split: game submissions and the present pass. Missing in older snapshots.
+    #[serde(default)]
+    pub game_gpu_ms: f64,
+    #[serde(default)]
+    pub present_gpu_ms: f64,
+    /// Frame-limiter wait inside the frame interval (not CPU work).
+    #[serde(default)]
+    pub pacing_wait_ms: f64,
+    /// Process video-memory use and budget from VK_EXT_memory_budget / VMA. Zero when not known.
+    #[serde(default)]
+    pub vram_used_mb: f64,
+    #[serde(default)]
+    pub vram_budget_mb: f64,
+    /// Displayed frames per rendered frame (0 or <= 1: frame generation off).
+    #[serde(default)]
+    pub frame_gen_ratio: f32,
+    /// Rendered fps scaled by frame generation; equals avg_fps without frame generation.
+    #[serde(default)]
+    pub displayed_fps: f64,
 }
 
 impl RuntimeStatus {
+    /// Frames per second added by frame generation (displayed minus rendered); zero when it is off.
+    pub fn generated_fps(&self) -> f64 {
+        if self.frame_gen_ratio > 1.05 && self.displayed_fps > self.avg_fps {
+            self.displayed_fps - self.avg_fps
+        } else {
+            0.0
+        }
+    }
+
     /// True when the last DSP frame or the count points at a frame over the runtime's 15 ms threshold.
     pub fn audio_dsp_is_slow(&self) -> bool {
         self.audio_slow_dsp_frames > 0 || self.audio_longest_dsp_ms > 15.0
@@ -289,6 +317,246 @@ impl RuntimeStatus {
         }
         String::new()
     }
+}
+
+/// How strong the evidence behind a recommendation is. `Measured` means the live snapshot shows the condition;
+/// `Likely` means the condition is measured but the benefit of the change is an expectation, not a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confidence {
+    Measured,
+    Likely,
+}
+
+impl Confidence {
+    pub fn label(self) -> &'static str {
+        match self {
+            Confidence::Measured => "Measured",
+            Confidence::Likely => "Likely",
+        }
+    }
+}
+
+/// One data-backed suggestion for the Performance page. Nothing is changed until the user presses Apply;
+/// the caller keeps one backup of `Performance` so a single Restore returns to the settings from before.
+#[derive(Debug, Clone)]
+pub struct Recommendation {
+    pub id: &'static str,
+    pub title: &'static str,
+    /// The live numbers and classifier result the suggestion is based on.
+    pub evidence: String,
+    /// The exact setting change, in words; `apply` makes it.
+    pub change: String,
+    pub confidence: Confidence,
+    pub apply: fn(&mut Performance),
+}
+
+/// Suggestions derived only from the live runtime snapshot and the current policy. A snapshot that is missing,
+/// empty or older than 30 frames produces nothing; the classifier's words are observations, not proof of cause.
+pub fn recommendations(s: &RuntimeStatus, p: &Performance) -> Vec<Recommendation> {
+    let mut out = Vec::new();
+    if s.updated_unix_ms == 0 || s.frames < 30 {
+        return out;
+    }
+    let target_fps = if s.target_fps > 0 { s.target_fps } else { 60 };
+    let target_ms = 1000.0 / target_fps as f64;
+    let gpu_pressure = s.bottleneck == "GPU-bound" && s.gpu_ms > target_ms * 0.9;
+    let vram_pressure = s.bottleneck == "VRAM pressure" || s.vram_percent >= 92;
+    let cpu_bound = s.bottleneck == "CPU-bound" || s.bottleneck == "CPU scheduling";
+    let streaming = s.bottleneck == "Streaming";
+    let shader_pressure = s.bottleneck == "Shader compilation" || s.shader_backlog >= 16;
+    let spike_ratio = if s.p50_ms > 0.0 {
+        s.p99_ms / s.p50_ms
+    } else {
+        0.0
+    };
+    let stability_pressure =
+        s.bottleneck == "Synchronization stalls" || (s.p50_ms > 0.0 && spike_ratio > 2.0);
+
+    // Adaptive texture detail: the one live control the controller owns.
+    if !p.adaptive_mip && (gpu_pressure || vram_pressure) && p.max_mip_bias > 0.0 {
+        let evidence = if vram_pressure {
+            if s.vram_used_mb > 0.0 && s.vram_budget_mb > 0.0 {
+                format!(
+                    "Video memory use is {}% of the process budget ({:.2} of {:.2} GB) and the controller classifies the frame as {}.",
+                    s.vram_percent,
+                    s.vram_used_mb / 1024.0,
+                    s.vram_budget_mb / 1024.0,
+                    s.bottleneck
+                )
+            } else {
+                format!(
+                    "Video memory use is {}% of the process budget and the controller classifies the frame as {}.",
+                    s.vram_percent, s.bottleneck
+                )
+            }
+        } else {
+            format!(
+                "Total GPU work is {:.2} ms/frame ({:.0}% of the {:.1} ms budget for {} fps) and the controller classifies the frame as {}.",
+                s.gpu_ms,
+                s.gpu_ms / target_ms * 100.0,
+                target_ms,
+                target_fps,
+                s.bottleneck
+            )
+        };
+        out.push(Recommendation {
+            id: "gpu_adaptive_mip",
+            title: "Adaptive texture detail under GPU/VRAM pressure",
+            evidence,
+            change: format!(
+                "Turns on Adaptive texture detail and the controller{}. While pressure lasts, the sampler mip offset can rise to +{:.2} and it is released after a quiet interval. The native UI uses a separate path.",
+                if p.mode == "Manual" {
+                    " and switches Manual mode to Automatic, which drives it"
+                } else {
+                    ""
+                },
+                p.max_mip_bias
+            ),
+            confidence: Confidence::Measured,
+            apply: |p| {
+                p.adaptive_mip = true;
+                p.controller = true;
+                if p.mode == "Manual" {
+                    p.mode = "Automatic".into();
+                }
+            },
+        });
+    }
+
+    // VRAM: lower the residency threshold so idle textures are demoted earlier.
+    if vram_pressure && p.residency != "Off" && p.residency_percent > 50 {
+        let from = p.residency_percent;
+        let to = from.saturating_sub(10).clamp(50, 90);
+        let evidence = if s.vram_used_mb > 0.0 && s.vram_budget_mb > 0.0 {
+            format!(
+                "Video memory use is {}% of the process budget ({:.2} of {:.2} GB); the controller classifies the frame as {}.",
+                s.vram_percent,
+                s.vram_used_mb / 1024.0,
+                s.vram_budget_mb / 1024.0,
+                s.bottleneck
+            )
+        } else {
+            format!(
+                "Video memory use is {}% of the process budget; the controller classifies the frame as {}.",
+                s.vram_percent, s.bottleneck
+            )
+        };
+        out.push(Recommendation {
+            id: "vram_residency",
+            title: "Demote idle textures sooner",
+            evidence,
+            change: format!(
+                "Lowers the residency threshold from {from}% to {to}%. Idle textures are released at the next start; resident textures are not touched."
+            ),
+            confidence: Confidence::Likely,
+            apply: |p| {
+                p.residency_percent = p.residency_percent.saturating_sub(10).clamp(50, 90);
+            },
+        });
+    }
+
+    // CPU: draw submission and texture preparation are the two host costs the launcher can move.
+    if cpu_bound && !p.lean_draws {
+        out.push(Recommendation {
+            id: "cpu_lean_draws",
+            title: "Turn on lean draw submission",
+            evidence: format!(
+                "Active CPU time is {:.2} ms/frame against a {:.1} ms budget and the controller classifies the frame as {}.",
+                s.cpu_ms, target_ms, s.bottleneck
+            ),
+            change: "Turns on lean draw submission, which skips redundant state and descriptor work on the render thread. Applies at the next start.".into(),
+            confidence: Confidence::Likely,
+            apply: |p| p.lean_draws = true,
+        });
+    }
+    if cpu_bound && !p.tex_prep {
+        out.push(Recommendation {
+            id: "cpu_tex_prep",
+            title: "Move texture preparation off the render thread",
+            evidence: format!(
+                "Active CPU time is {:.2} ms/frame; texture preparation is currently done on the render thread because background preparation is off.",
+                s.cpu_ms
+            ),
+            change: "Turns on background texture preparation so decoding and staging run on worker threads. Applies at the next start.".into(),
+            confidence: Confidence::Likely,
+            apply: |p| p.tex_prep = true,
+        });
+    }
+
+    // Streaming: background preparation, then a larger upload slice.
+    if streaming && !p.tex_prep {
+        out.push(Recommendation {
+            id: "streaming_tex_prep",
+            title: "Turn on background texture preparation",
+            evidence: format!(
+                "Texture upload work is {:.2} ms/frame and the controller classifies the frame as {}.",
+                s.upload_ms, s.bottleneck
+            ),
+            change: "Turns on background texture preparation so uploads are prepared before they reach the render thread. Applies at the next start.".into(),
+            confidence: Confidence::Measured,
+            apply: |p| p.tex_prep = true,
+        });
+    } else if streaming && p.pool_upload_ms < 12 {
+        let from = p.pool_upload_ms;
+        let to = (from + 2).min(12);
+        out.push(Recommendation {
+            id: "streaming_upload_budget",
+            title: "Raise the per-frame upload budget",
+            evidence: format!(
+                "Texture upload work is {:.2} ms/frame and the controller classifies the frame as {}.",
+                s.upload_ms, s.bottleneck
+            ),
+            change: format!(
+                "Raises the per-frame texture upload budget from {from} to {to} ms so queued uploads finish sooner. Applies at the next start; a larger slice can lengthen the slowest frames."
+            ),
+            confidence: Confidence::Likely,
+            apply: |p| p.pool_upload_ms = (p.pool_upload_ms + 2).min(12),
+        });
+    }
+
+    // Shader and pipeline preparation.
+    if shader_pressure && !p.prewarm {
+        out.push(Recommendation {
+            id: "shader_prewarm",
+            title: "Turn on background pipeline prewarm",
+            evidence: format!(
+                "{} shader job(s) are waiting or running and the controller classifies the frame as {}.",
+                s.shader_backlog, s.bottleneck
+            ),
+            change: "Turns on background pipeline prewarm with the recorded key list. Applies at the next start.".into(),
+            confidence: Confidence::Measured,
+            apply: |p| p.prewarm = true,
+        });
+    } else if shader_pressure && p.prewarm && !p.gpl {
+        out.push(Recommendation {
+            id: "shader_gpl",
+            title: "Turn on parallel shader preparation",
+            evidence: format!(
+                "{} shader job(s) are waiting or running with prewarm already on; the controller classifies the frame as {}.",
+                s.shader_backlog, s.bottleneck
+            ),
+            change: "Turns on graphics pipeline library parallel preparation so vertex and fragment shader parts build together. Applies at the next start.".into(),
+            confidence: Confidence::Measured,
+            apply: |p| p.gpl = true,
+        });
+    }
+
+    // Frame-time stability.
+    if stability_pressure && !p.stability {
+        out.push(Recommendation {
+            id: "frame_stability",
+            title: "Hold detail through frame-time spikes",
+            evidence: format!(
+                "P99 frame time is {:.2} ms against a {:.2} ms median ({:.1}x spread) with {} recorded spike(s); the controller classifies the frame as {}.",
+                s.p99_ms, s.p50_ms, spike_ratio, s.spikes, s.bottleneck
+            ),
+            change: "Turns on the Frame-Time Stability Optimizer. It holds an active adaptive texture-detail reduction through a spike so the image does not change mid-stutter, and records the spikes. Applies at the next start.".into(),
+            confidence: Confidence::Likely,
+            apply: |p| p.stability = true,
+        });
+    }
+
+    out
 }
 
 fn parse_runtime_status(text: &str, now_ms: u64, max_age_ms: Option<u64>) -> Option<RuntimeStatus> {
@@ -438,6 +706,13 @@ mod tests {
             "audio_queue_peak_ms",
             "audio_slow_dsp_frames",
             "audio_longest_dsp_ms",
+            "game_gpu_ms",
+            "present_gpu_ms",
+            "pacing_wait_ms",
+            "vram_used_mb",
+            "vram_budget_mb",
+            "frame_gen_ratio",
+            "displayed_fps",
         ] {
             obj.remove(key);
         }
@@ -448,6 +723,195 @@ mod tests {
         assert_eq!(read.audio_queue_ms, 0.0);
         assert_eq!(read.audio_slow_dsp_frames, 0);
         assert_eq!(read.audio_longest_dsp_ms, 0.0);
+        assert_eq!(read.game_gpu_ms, 0.0);
+        assert_eq!(read.present_gpu_ms, 0.0);
+        assert_eq!(read.pacing_wait_ms, 0.0);
+        assert_eq!(read.vram_used_mb, 0.0);
+        assert_eq!(read.vram_budget_mb, 0.0);
+        assert_eq!(read.frame_gen_ratio, 0.0);
+        assert_eq!(read.displayed_fps, 0.0);
+    }
+
+    fn live(avg_fps: f64, cpu_ms: f64, gpu_ms: f64) -> RuntimeStatus {
+        RuntimeStatus {
+            updated_unix_ms: 1,
+            frames: 600,
+            enabled: true,
+            mode: "Automatic".into(),
+            scene: "Exploration".into(),
+            bottleneck: "No dominant bottleneck".into(),
+            avg_fps,
+            p50_ms: 1000.0 / 60.0,
+            p95_ms: 17.0,
+            p99_ms: 20.0,
+            cpu_ms,
+            gpu_ms,
+            target_fps: 60,
+            vram_percent: 40,
+            ..RuntimeStatus::default()
+        }
+    }
+
+    #[test]
+    fn frame_generation_is_reported_separately_from_rendering() {
+        let mut s = live(60.0, 8.0, 8.0);
+        s.frame_gen_ratio = 2.0;
+        s.displayed_fps = 120.0;
+        assert_eq!(s.generated_fps(), 60.0);
+        s.frame_gen_ratio = 0.0;
+        s.displayed_fps = 60.0;
+        assert_eq!(s.generated_fps(), 0.0);
+    }
+
+    #[test]
+    fn recommendations_need_a_live_snapshot_and_state_their_evidence() {
+        let p = Performance::default();
+        assert!(recommendations(&RuntimeStatus::default(), &p).is_empty());
+        let mut young = live(60.0, 8.0, 8.0);
+        young.frames = 5;
+        assert!(recommendations(&young, &p).is_empty());
+        // A healthy snapshot on default settings has nothing to recommend.
+        assert!(recommendations(&live(60.0, 8.0, 8.0), &p).is_empty());
+
+        // GPU bound: adaptive texture detail, measured evidence, and Apply turns on both switches.
+        let mut gpu = live(45.0, 16.0, 22.0);
+        gpu.bottleneck = "GPU-bound".into();
+        let recs = recommendations(&gpu, &p);
+        let rec = recs
+            .iter()
+            .find(|r| r.id == "gpu_adaptive_mip")
+            .expect("GPU recommendation");
+        assert_eq!(rec.confidence, Confidence::Measured);
+        assert!(rec.evidence.contains("22.00 ms"), "{}", rec.evidence);
+        assert!(rec.evidence.contains("GPU-bound"), "{}", rec.evidence);
+        assert!(rec.change.contains("Adaptive texture detail"));
+        let mut after = p.clone();
+        (rec.apply)(&mut after);
+        assert!(after.adaptive_mip && after.controller);
+                // With adaptive detail already on the same evidence does not repeat the suggestion.
+        assert!(!recommendations(&gpu, &after).iter().any(|r| r.id == "gpu_adaptive_mip"));
+        // Manual mode would block the controller, so the change names that and Apply leaves Manual mode.
+        let mut manual = p.clone();
+        manual.mode = "Manual".into();
+        let rec = recommendations(&gpu, &manual)
+            .into_iter()
+            .find(|r| r.id == "gpu_adaptive_mip")
+            .expect("GPU recommendation in Manual mode");
+        assert!(rec.change.contains("Manual mode to Automatic"), "{}", rec.change);
+        assert!(rec.change.contains("+0.75"), "{}", rec.change);
+        let mut after_manual = manual.clone();
+        (rec.apply)(&mut after_manual);
+        assert_eq!(after_manual.mode, "Automatic");
+        assert!(after_manual.adaptive_mip && after_manual.controller);
+        // A zero ceiling means adaptive detail cannot move the offset, so it is not suggested.
+        let mut zero_ceiling = p.clone();
+        zero_ceiling.max_mip_bias = 0.0;
+        assert!(!recommendations(&gpu, &zero_ceiling)
+            .iter()
+            .any(|r| r.id == "gpu_adaptive_mip"));
+
+        // VRAM pressure: the residency threshold drops by ten points and never below 50.
+        let mut vram = live(60.0, 8.0, 8.0);
+        vram.bottleneck = "VRAM pressure".into();
+        vram.vram_percent = 95;
+        vram.vram_used_mb = 7000.0;
+        vram.vram_budget_mb = 8192.0;
+        let recs = recommendations(&vram, &p);
+        let rec = recs
+            .iter()
+            .find(|r| r.id == "vram_residency")
+            .expect("VRAM recommendation");
+        assert!(rec.evidence.contains("6.84 of 8.00 GB"), "{}", rec.evidence);
+        let mut after = p.clone();
+        (rec.apply)(&mut after);
+        assert_eq!(after.residency_percent, 70);
+        (rec.apply)(&mut after);
+        (rec.apply)(&mut after);
+        (rec.apply)(&mut after);
+        assert_eq!(after.residency_percent, 50, "the threshold stops at 50%");
+        assert!(recommendations(&vram, &Performance::default())
+            .iter()
+            .any(|r| r.id == "gpu_adaptive_mip"));
+
+        // CPU bound: lean draws and background texture preparation.
+        let mut cpu = live(40.0, 24.0, 6.0);
+        cpu.bottleneck = "CPU-bound".into();
+        let mut off = p.clone();
+        off.lean_draws = false;
+        off.tex_prep = false;
+        let recs = recommendations(&cpu, &off);
+        let lean = recs
+            .iter()
+            .find(|r| r.id == "cpu_lean_draws")
+            .expect("lean draws recommendation");
+        assert!(lean.evidence.contains("24.00 ms"), "{}", lean.evidence);
+        let prep = recs
+            .iter()
+            .find(|r| r.id == "cpu_tex_prep")
+            .expect("texture prep recommendation");
+        let mut after = off.clone();
+        (lean.apply)(&mut after);
+        (prep.apply)(&mut after);
+        assert!(after.lean_draws && after.tex_prep);
+
+        // Streaming with background preparation already on: raise the upload budget, capped at 12 ms.
+        let mut stream = live(50.0, 12.0, 8.0);
+        stream.bottleneck = "Streaming".into();
+        stream.upload_ms = 6.5;
+        let recs = recommendations(&stream, &p);
+        let rec = recs
+            .iter()
+            .find(|r| r.id == "streaming_upload_budget")
+            .expect("upload budget recommendation");
+        assert!(rec.evidence.contains("6.50 ms"), "{}", rec.evidence);
+        let mut after = p.clone();
+        after.pool_upload_ms = 11;
+        (rec.apply)(&mut after);
+        assert_eq!(after.pool_upload_ms, 12);
+        let mut no_prep = p.clone();
+        no_prep.tex_prep = false;
+        assert!(recommendations(&stream, &no_prep)
+            .iter()
+            .any(|r| r.id == "streaming_tex_prep"));
+
+        // Shader backlog: prewarm first, then parallel shader preparation once prewarm is already on.
+        let mut shader = live(55.0, 10.0, 10.0);
+        shader.bottleneck = "Shader compilation".into();
+        shader.shader_backlog = 24;
+        let mut no_prewarm = p.clone();
+        no_prewarm.prewarm = false;
+        let recs = recommendations(&shader, &no_prewarm);
+        let rec = recs
+            .iter()
+            .find(|r| r.id == "shader_prewarm")
+            .expect("prewarm recommendation");
+        assert!(rec.evidence.contains("24 shader job"), "{}", rec.evidence);
+        let mut after = no_prewarm.clone();
+        (rec.apply)(&mut after);
+        assert!(after.prewarm);
+        let mut no_gpl = p.clone();
+        no_gpl.gpl = false;
+        assert!(recommendations(&shader, &no_gpl)
+            .iter()
+            .any(|r| r.id == "shader_gpl"));
+
+        // Frame-time spikes: stability optimizer when it is off.
+        let mut spiky = live(55.0, 10.0, 10.0);
+        spiky.p50_ms = 16.0;
+        spiky.p99_ms = 40.0;
+        spiky.spikes = 12;
+        let mut no_stab = p.clone();
+        no_stab.stability = false;
+        let recs = recommendations(&spiky, &no_stab);
+        let rec = recs
+            .iter()
+            .find(|r| r.id == "frame_stability")
+            .expect("stability recommendation");
+        assert_eq!(rec.confidence, Confidence::Likely);
+        assert!(rec.evidence.contains("2.5x"), "{}", rec.evidence);
+        let mut after = no_stab.clone();
+        (rec.apply)(&mut after);
+        assert!(after.stability);
     }
 
     #[test]

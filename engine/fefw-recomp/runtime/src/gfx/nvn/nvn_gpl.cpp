@@ -618,7 +618,14 @@ void init_once() {
     if (g_inited) return;
     g_inited = true;
     g_stop = false;
-    g_enabled = config_get_bool("nvn", "gpl", true) && device().features().graphics_pipeline_library;
+    const bool requested = config_get_bool("nvn", "gpl", true);
+    g_enabled = requested && device().features().graphics_pipeline_library;
+    g_on.store(g_enabled, std::memory_order_release);
+    if (!g_enabled) {
+        // Nothing past this point may touch the device: a disabled pipeline library has to work without one.
+        NXLOG_I(kTag, "pipeline libraries off (%s)", requested ? "the GPU or driver does not support them" : "[nvn] gpl is false");
+        return;
+    }
     // The vendor default (gpl_lto_default: LTO on AMD, whose fast link draws nothing); an explicit gpl_lto still wins for an A/B run.
     const bool amd = gpl_lto_default(device().properties().vendorID);
     g_lto = config_get_bool("nvn", "gpl_lto", amd);
@@ -636,11 +643,6 @@ void init_once() {
         const std::string m = config_get_str("nvn", "gpl_upgrade", "whole");
         g_up_mode = (m == "off" || m == "false" || m == "0") ? UpMode::Off : (m == "lto") ? UpMode::Lto : UpMode::Whole;
         g_retain = g_lto || g_up_mode == UpMode::Lto;
-    }
-    g_on.store(g_enabled, std::memory_order_release);
-    if (!g_enabled) {
-        NXLOG_I(kTag, "pipeline libraries off (%s)", device().features().graphics_pipeline_library ? "[nvn] gpl is false" : "the GPU or driver does not support them");
-        return;
     }
     g_rasters.assign(1, RasterKey{});
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());

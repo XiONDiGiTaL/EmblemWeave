@@ -3,8 +3,11 @@
 // shader modules, their patched words, the generated pass-through tessellation control shaders, the image-query-only binding cache
 // and the prewarm key metadata are bounded and cleared with their owners (module_cache_clear / replay_shutdown / prewarm_shutdown).
 // Gauges report them (nvn.shader_modules.*, nvn.replay.tess_cache, nvn.replay.query_only, nvn.prewarm.metadata).
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -289,4 +292,149 @@ NXTEST(prewarm_metadata_is_bounded_and_cleared) {
     CHECK_EQ(gauge("nvn.prewarm.metadata"), 0);
     CHECK_EQ(gauge("nvn.prewarm.records"), 0);
     CHECK_EQ(gauge("nvn.prewarm.queue"), 0);
+}
+
+// The usage database ([nvn] pipeline_usage, default auto) persists frequencies and ages across a restart, orders the
+// boot queue by them, ignores a corrupt file, and the live re-sort is throttled to one pass per kReorderIntervalFrames.
+// No workers (prewarm_max_workers=0) keep the queue intact and no GPU back end is needed.
+NXTEST(prewarm_usage_database_persists_and_reorders) {
+    const std::string old_keys = nxrt::config_get_str("nvn", "pipeline_keys", "pipeline_keys.bin");
+    const std::string old_cache = nxrt::config_get_str("nvn", "pipeline_cache", "pipeline_cache.bin");
+    const std::string old_prewarm = nxrt::config_get_str("nvn", "prewarm", "1");
+    const std::string old_usage = nxrt::config_get_str("nvn", "pipeline_usage", "auto");
+    const std::string old_workers = nxrt::config_get_str("nvn", "prewarm_max_workers", "2");
+    const std::string old_boot = nxrt::config_get_str("nvn", "prewarm_boot", "1");
+    const std::string old_priority = nxrt::config_get_str("nvn", "prewarm_metadata_priority", "1");
+    const std::string old_gpl = nxrt::config_get_str("nvn", "gpl", "1");
+    const std::string stamp = std::to_string(static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("nxrt_prewarm_usage_" + stamp);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path keys_path = dir / "pipeline_keys.bin";
+    const std::filesystem::path usage_path = dir / "pipeline_keys.usage.bin";
+    nxrt::config_set("nvn", "pipeline_keys", keys_path.string().c_str());
+    nxrt::config_set("nvn", "pipeline_cache", (dir / "pipeline_cache.bin").string().c_str());
+    nxrt::config_set("nvn", "pipeline_usage", "auto");
+    nxrt::config_set("nvn", "prewarm_max_workers", "0");
+    nxrt::config_set("nvn", "prewarm_boot", "1");
+    nxrt::config_set("nvn", "prewarm_metadata_priority", "1");
+    nxrt::config_set("nvn", "prewarm", "1");
+    nxrt::config_set("nvn", "gpl", "0");   // no GPU device here: queue_parts must not start the pipeline-library back end
+    struct Restore {
+        std::string keys, cache, prewarm, usage, workers, boot, priority, gpl;
+        std::filesystem::path dir;
+        ~Restore() {
+            gpu::prewarm_shutdown();
+            gpu::gpl_shutdown();   // drops the gpl=0 state so the next group reads its own configuration
+            nxrt::config_set("nvn", "pipeline_keys", keys.c_str());
+            nxrt::config_set("nvn", "pipeline_cache", cache.c_str());
+            nxrt::config_set("nvn", "prewarm", prewarm.c_str());
+            nxrt::config_set("nvn", "pipeline_usage", usage.c_str());
+            nxrt::config_set("nvn", "prewarm_max_workers", workers.c_str());
+            nxrt::config_set("nvn", "prewarm_boot", boot.c_str());
+            nxrt::config_set("nvn", "prewarm_metadata_priority", priority.c_str());
+            nxrt::config_set("nvn", "gpl", gpl.c_str());
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } restore{old_keys, old_cache, old_prewarm, old_usage, old_workers, old_boot, old_priority, old_gpl, dir};
+
+    ShaderInfo vs;
+    vs.hash = "fedcba9876543210";
+    vs.stage = ShaderStage::Vertex;
+    GraphicsKey k1, k2, k3;
+    for (GraphicsKey* k : {&k1, &k2, &k3}) {
+        k->stage[0] = &vs;
+        k->color_format[0] = 37;
+    }
+    k1.color_format[0] = 37;
+    k2.color_format[0] = 38;
+    k3.color_format[0] = 39;
+    const uint64_t d1 = gpu::prewarm_digest_for_test(k1), d2 = gpu::prewarm_digest_for_test(k2), d3 = gpu::prewarm_digest_for_test(k3);
+    CHECK(d1 != 0 && d2 != 0 && d3 != 0 && d1 != d2 && d2 != d3 && d1 != d3);
+
+    // Session 1: record k1, k2, k3 in that order; draws ask for k3 twice and k1 once.
+    gpu::prewarm_init();
+    gpu::prewarm_record(k1);
+    gpu::prewarm_record(k2);
+    gpu::prewarm_record(k3);
+    gpu::prewarm_shutdown();
+    CHECK_EQ(gauge("nvn.prewarm.records"), 0);
+    CHECK(std::filesystem::exists(keys_path));
+
+    gpu::prewarm_init();
+    CHECK_EQ(gauge("nvn.prewarm.records"), 3);
+    CHECK_EQ(gpu::prewarm_queue_order_for_test().size(), static_cast<size_t>(3));
+    gpu::prewarm_update_frame(1);
+    gpu::prewarm_note_key_request(k3);
+    gpu::prewarm_note_key_request(k1);
+    gpu::prewarm_note_key_request(k3);
+    gpu::prewarm_update_frame(1 + 60);
+    {
+        const auto order = gpu::prewarm_queue_order_for_test();
+        CHECK_EQ(order.size(), static_cast<size_t>(3));
+        if (order.size() == 3) {
+            CHECK_EQ(order[0], d3);
+            CHECK_EQ(order[1], d1);
+            CHECK_EQ(order[2], d2);
+        }
+    }
+    gpu::prewarm_shutdown();
+    CHECK(std::filesystem::exists(usage_path));
+    CHECK(!std::filesystem::exists(usage_path.string() + ".tmp"));
+
+    // Session 2: the boot queue is ordered by the saved usage (k3, k1), then untouched k2 in first-use order.
+    gpu::prewarm_init();
+    {
+        const auto order = gpu::prewarm_queue_order_for_test();
+        CHECK_EQ(order.size(), static_cast<size_t>(3));
+        if (order.size() == 3) {
+            CHECK_EQ(order[0], d3);
+            CHECK_EQ(order[1], d1);
+            CHECK_EQ(order[2], d2);
+        }
+    }
+
+    // Live re-sort is throttled: the first reorder after boot sorts by the new requests, then requests inside
+    // the next kReorderIntervalFrames (60) wait for the interval.
+    for (int i = 0; i < 5; ++i) gpu::prewarm_note_key_request(k2);
+    gpu::prewarm_update_frame(1);   // first reorder: k2 is now the most requested key
+    {
+        const auto order = gpu::prewarm_queue_order_for_test();
+        CHECK_EQ(order.size(), static_cast<size_t>(3));
+        if (order.size() == 3) CHECK_EQ(order[0], d2);
+    }
+    for (int i = 0; i < 8; ++i) gpu::prewarm_note_key_request(k1);
+    gpu::prewarm_update_frame(2);   // inside the interval: order does not change yet
+    {
+        const auto order = gpu::prewarm_queue_order_for_test();
+        CHECK_EQ(order.size(), static_cast<size_t>(3));
+        if (order.size() == 3) CHECK_EQ(order[0], d2);
+    }
+    gpu::prewarm_update_frame(1 + 60);   // interval elapsed: k1 is now the most requested key
+    {
+        const auto order = gpu::prewarm_queue_order_for_test();
+        CHECK_EQ(order.size(), static_cast<size_t>(3));
+        if (order.size() == 3) CHECK_EQ(order[0], d1);
+    }
+    gpu::prewarm_shutdown();
+    CHECK_EQ(gauge("nvn.prewarm.metadata"), 0);
+
+    // A corrupt usage database is ignored (a warning only): the queue falls back to first-use order.
+    {
+        std::ofstream bad(usage_path, std::ios::binary | std::ios::trunc);
+        bad << "not a usage database";
+    }
+    gpu::prewarm_init();
+    {
+        const auto order = gpu::prewarm_queue_order_for_test();
+        CHECK_EQ(order.size(), static_cast<size_t>(3));
+        if (order.size() == 3) {
+            CHECK_EQ(order[0], d1);
+            CHECK_EQ(order[1], d2);
+            CHECK_EQ(order[2], d3);
+        }
+    }
+    gpu::prewarm_shutdown();
+    CHECK_EQ(gauge("nvn.prewarm.records"), 0);
 }

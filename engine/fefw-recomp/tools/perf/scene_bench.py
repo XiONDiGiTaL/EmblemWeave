@@ -10,6 +10,13 @@ runtime's existing instrumentation and reduces it to one JSON plus a readable Ma
 
   python -I tools/perf/scene_bench.py report --run-dir work/bench/dagsion
 
+  python -I tools/perf/scene_bench.py compare --baseline before.json --candidate after.json \\
+      --md-out compare.md --json-out compare.json
+
+The compare command checks a candidate report against a baseline. A metric is only flagged as a regression when
+its change is worse than both the per-metric tolerance (percent of the baseline plus an absolute floor), so
+run-to-run noise does not count as a regression. It exits 1 on a regression (use --no-fail to always exit 0).
+
 The route must contain two `@log` markers, by default `@log BENCH start` and `@log BENCH end`.  Everything
 between them is measured; loading, the title screen and the warm-up before the first marker are not.
 
@@ -897,6 +904,192 @@ def report_cmd(args):
     return 0
 
 
+# --------------------------------------------------------------------------- regression compare
+
+# metric: dotted path into a report; better: which direction is an improvement; pct + abs: tolerance.
+COMPARE_METRICS = [
+    {"key": "frame.mean_fps", "label": "Mean FPS", "unit": "fps", "better": "higher", "pct": 5.0, "abs": 0.5},
+    {"key": "frame.fps_1pct_low", "label": "1% low FPS", "unit": "fps", "better": "higher", "pct": 8.0, "abs": 0.5},
+    {"key": "frame.fps_0_1pct_low", "label": "0.1% low FPS", "unit": "fps", "better": "higher", "pct": 10.0, "abs": 0.5},
+    {"key": "frame.frame_ms.p99", "label": "P99 frame time", "unit": "ms", "better": "lower", "pct": 10.0, "abs": 0.5},
+    {"key": "frame.frame_ms.p50", "label": "P50 frame time", "unit": "ms", "better": "lower", "pct": 5.0, "abs": 0.25},
+    {"key": "cpu.render_thread.work_p99_ms", "label": "Render thread work P99", "unit": "ms", "better": "lower", "pct": 10.0, "abs": 0.25},
+    {"key": "cpu.renderer.render_cpu_ms_per_frame", "label": "Render CPU per frame", "unit": "ms", "better": "lower", "pct": 10.0, "abs": 0.25},
+    {"key": "cpu.renderer.replay_ms_per_frame", "label": "Replay per frame", "unit": "ms", "better": "lower", "pct": 10.0, "abs": 0.25},
+    {"key": "cpu.nvn_replay.replay_ms", "label": "nvn.rstats replay", "unit": "ms", "better": "lower", "pct": 10.0, "abs": 0.25},
+    {"key": "gpu.avg_ms", "label": "GPU ms/frame", "unit": "ms", "better": "lower", "pct": 10.0, "abs": 0.25},
+    {"key": "vram.total_mb_peak", "label": "VRAM total peak", "unit": "MB", "better": "lower", "pct": 10.0, "abs": 16.0},
+    {"key": "vram.peak_mb", "label": "VRAM GPU peak", "unit": "MB", "better": "lower", "pct": 10.0, "abs": 16.0},
+    {"key": "pipeline_cache.hit_rate", "label": "Pipeline cache hit rate", "unit": "", "better": "higher", "pct": 3.0, "abs": 0.02},
+]
+
+
+def _metric_value(report, path):
+    cur = report
+    for part in path.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    if isinstance(cur, bool) or not isinstance(cur, (int, float)):
+        return None
+    value = float(cur)
+    if not math.isfinite(value):   # NaN or infinity is not a measurement: treat as missing
+        return None
+    return value
+
+
+def _tolerance_spec(spec, tolerances):
+    """Return (pct, abs_floor) for one metric after applying a tolerance override mapping."""
+    pct, floor = float(spec["pct"]), float(spec["abs"])
+    if not isinstance(tolerances, dict):
+        raise BenchError("tolerances must be a JSON object mapping metric keys to {pct, abs} or 'default'")
+    for layer_name, layer in (("default", tolerances.get("default")), (spec["key"], tolerances.get(spec["key"]))):
+        if layer is None:
+            continue
+        if not isinstance(layer, dict):
+            raise BenchError(f"tolerance for {layer_name} must be an object with optional pct and abs")
+        pct = float(layer.get("pct", pct))
+        floor = float(layer.get("abs", floor))
+    if pct < 0 or floor < 0:
+        raise BenchError(f"tolerance for {spec['key']} must not be negative")
+    return pct, floor
+
+
+def compare_reports(baseline, candidate, tolerances=None):
+    """Compare two scene_bench report dictionaries with noise tolerances.
+
+    Per metric the allowed change is |baseline| * pct / 100 + abs. A worse change beyond that is a
+    regression; a better change beyond it is an improvement; anything inside it is unchanged. Metrics
+    missing in either report are listed as missing and do not fail the comparison.
+    """
+    if not isinstance(baseline, dict) or not isinstance(candidate, dict):
+        raise BenchError("compare needs two report JSON objects")
+    rows = []
+    regressions, improvements = [], []
+    for spec in COMPARE_METRICS:
+        pct, floor = _tolerance_spec(spec, tolerances or {})
+        b = _metric_value(baseline, spec["key"])
+        c = _metric_value(candidate, spec["key"])
+        row = {
+            "key": spec["key"], "label": spec["label"], "unit": spec["unit"], "better": spec["better"],
+            "baseline": b, "candidate": c, "delta": None, "delta_pct": None,
+            "tolerance": None, "tolerance_pct": pct, "tolerance_abs": floor, "status": "missing",
+        }
+        if b is None or c is None:
+            rows.append(row)
+            continue
+        delta = c - b
+        tolerance = abs(b) * pct / 100.0 + floor
+        worse = delta < 0.0 if spec["better"] == "higher" else delta > 0.0
+        if abs(delta) <= tolerance:
+            status = "unchanged"
+        elif worse:
+            status = "regressed"
+            regressions.append(spec["key"])
+        else:
+            status = "improved"
+            improvements.append(spec["key"])
+        row.update({
+            "delta": _round(delta),
+            "delta_pct": _round(delta / abs(b) * 100.0) if b != 0 else None,
+            "tolerance": _round(tolerance),
+            "status": status,
+        })
+        rows.append(row)
+    compared = [r for r in rows if r["status"] != "missing"]
+    if not compared:
+        verdict = "no-data"
+    elif regressions:
+        verdict = "regression"
+    elif improvements:
+        verdict = "improvement"
+    else:
+        verdict = "unchanged"
+    return {
+        "schema": 1,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "baseline_tag": baseline.get("tag"),
+        "candidate_tag": candidate.get("tag"),
+        "verdict": verdict,
+        "regressions": regressions,
+        "improvements": improvements,
+        "metrics": rows,
+    }
+
+
+def render_compare_markdown(result):
+    base_tag = result.get("baseline_tag") or "baseline"
+    cand_tag = result.get("candidate_tag") or "candidate"
+    lines = [
+        f"# Scene benchmark comparison: {base_tag} -> {cand_tag}",
+        "",
+        f"- Verdict: **{result['verdict']}** ({len(result['regressions'])} regressed, "
+        f"{len(result['improvements'])} improved)",
+        f"- Generated: {result.get('generated_at', '')}",
+        "",
+        "| Metric | Baseline | Candidate | Change | Tolerance | Status |",
+        "|---|---:|---:|---:|---:|---|",
+    ]
+    for r in result["metrics"]:
+        unit = f" {r['unit']}" if r["unit"] else ""
+        if r["status"] == "missing":
+            lines.append(f"| {r['label']} | {_fmt(r['baseline'], 2)} | {_fmt(r['candidate'], 2)} | n/a | n/a | missing |")
+            continue
+        change = f"{r['delta']:+.2f}{unit}"
+        if r["delta_pct"] is not None:
+            change += f" ({r['delta_pct']:+.1f}%)"
+        lines.append(
+            f"| {r['label']} | {_fmt(r['baseline'], 2)}{unit} | {_fmt(r['candidate'], 2)}{unit} | {change} | "
+            f"±{r['tolerance']:.2f}{unit} | {r['status']} |"
+        )
+    if result["regressions"]:
+        lines += ["", "Regressed metrics: " + ", ".join(f"`{k}`" for k in result["regressions"])]
+    if result["improvements"]:
+        lines += ["", "Improved metrics: " + ", ".join(f"`{k}`" for k in result["improvements"])]
+    lines += [
+        "",
+        "Tolerance is the allowed change without a verdict: baseline magnitude x percent + absolute floor. "
+        "A status of unchanged means the change is within run-to-run noise for that metric, not that the runs are identical.",
+    ]
+    return "\n".join(lines)
+
+
+def _load_report(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as e:
+        raise BenchError(f"cannot read report {path}: {e}") from e
+    except json.JSONDecodeError as e:
+        raise BenchError(f"report {path} is not valid JSON: {e}") from e
+
+
+def compare_cmd(args):
+    baseline = _load_report(Path(args.baseline).expanduser())
+    candidate = _load_report(Path(args.candidate).expanduser())
+    tolerances = {}
+    if args.tolerances:
+        tolerances = _load_report(Path(args.tolerances).expanduser())
+        if not isinstance(tolerances, dict):
+            raise BenchError("--tolerances must contain a JSON object")
+    result = compare_reports(baseline, candidate, tolerances)
+    text = render_compare_markdown(result)
+    print(text)
+    if args.json_out:
+        out = Path(args.json_out).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {out}")
+    if args.md_out:
+        out = Path(args.md_out).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text + "\n", encoding="utf-8")
+        print(f"wrote {out}")
+    if result["verdict"] == "regression":
+        print(f"regression: {len(result['regressions'])} metric(s) worse than tolerance", file=sys.stderr)
+        return 0 if args.no_fail else 1
+    return 0
+
+
 # --------------------------------------------------------------------------- CLI
 
 def main(argv=None):
@@ -943,6 +1136,15 @@ def main(argv=None):
     rep.add_argument("--frames", default="")
     rep.add_argument("--renderer", default="")
     rep.set_defaults(func=report_cmd)
+
+    cmp_p = sub.add_parser("compare", help="compare a candidate report with a baseline and flag regressions beyond tolerance")
+    cmp_p.add_argument("--baseline", required=True, help="baseline report JSON (from capture or report)")
+    cmp_p.add_argument("--candidate", required=True, help="candidate report JSON")
+    cmp_p.add_argument("--tolerances", default="", help="JSON file overriding tolerance: {\"default\": {pct, abs}, \"metric.key\": {pct, abs}}")
+    cmp_p.add_argument("--json-out", type=Path, default=None)
+    cmp_p.add_argument("--md-out", type=Path, default=None)
+    cmp_p.add_argument("--no-fail", action="store_true", help="exit 0 even when a regression is found")
+    cmp_p.set_defaults(func=compare_cmd)
 
     args = ap.parse_args(argv)
     try:

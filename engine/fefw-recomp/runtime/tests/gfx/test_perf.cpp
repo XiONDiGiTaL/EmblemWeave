@@ -169,11 +169,84 @@ NXTEST(adaptive_mip_rises_under_gpu_pressure_and_is_released) {
     CHECK_MSG(hot.adjustments > 0, "the controller must report that it acted");
     CHECK_MSG(std::fabs(nxrt::gfx::tuning().lod_bias_auto.load()) - hot.mip_bias < 0.001f, "the sampler must receive the offset");
 
-    // A cool window brings the offset back to zero. The user's own lod_bias is
-    // never touched; only the controller-owned offset moves.
-    feed(240, 16.0, 8.0);
+    // A long cool window brings the offset back to zero: the 5 s classification ring must decay, then
+    // release_hold_ms passes, then the offset falls one 0.10 step per adjust_interval_ms. The user's own
+    // lod_bias is never touched; only the controller-owned offset moves.
+    feed(720, 16.0, 8.0);
     CHECK_MSG(std::fabs(perf::status().mip_bias) < 0.01f, "the offset must return to zero once pressure ends");
     CHECK_MSG(std::fabs(nxrt::gfx::tuning().lod_bias_auto.load()) < 0.01f, "the sampler offset must be released");
+}
+
+// The controller's hysteresis is wall-time based: a raise waits adjust_interval_ms of pressure, and the mip
+// bias only starts to come back after release_hold_ms without pressure, one step per interval.
+NXTEST(adjust_interval_and_release_hold_use_wall_time) {
+    policy("aggressive", true);
+    nxrt::config_set("perf", "adjust_interval_ms", "1000");
+    nxrt::config_set("perf", "release_hold_ms", "3000");
+    perf::test::reset();
+    perf::reload();
+
+    feed(220, 16.0, 28.0);   // about 3.5 s of GPU pressure: one 0.05 step per second
+    const float hot = perf::status().mip_bias;
+    CHECK_MSG(hot >= 0.10f && hot <= 0.25f, "about three one-second steps of 0.05 under sustained pressure");
+
+    // The classification ring lags the workload: feed 3.2 s of cool frames so the pressure flag has cleared,
+    // then record where the offset settled (it keeps the accumulated calm window from there).
+    feed(200, 16.0, 8.0);
+    const float peak = perf::status().mip_bias;
+    CHECK_MSG(peak >= hot - 0.001f, "the offset must not come down while pressure is still classified");
+
+    // 2.4 s of calm: under the 3 s hold, the offset must not move yet.
+    feed(150, 16.0, 8.0);
+    CHECK_MSG(std::fabs(perf::status().mip_bias - peak) < 0.001f, "an easing window shorter than release_hold_ms must hold");
+
+    // Another 1.5 s: the hold has passed, so the offset comes down.
+    feed(95, 16.0, 8.0);
+    CHECK_MSG(perf::status().mip_bias < peak - 0.02f, "the offset must be released after the hold");
+
+    // A short pressure pulse shorter than the interval must not move the offset at all once it is zero.
+    policy("aggressive", true);
+    feed(20, 16.0, 28.0);
+    feed(5, 16.0, 28.0);
+    CHECK_MSG(std::fabs(perf::status().mip_bias) < 0.001f, "a pressure pulse shorter than adjust_interval_ms must not act");
+}
+
+NXTEST(status_reports_displayed_fps_and_vram_bytes) {
+    policy("manual");
+    double upload = 0.0;
+    for (int i = 0; i < 60; ++i) {
+        perf::Sample s;
+        s.cpu_ms = 1000.0 / 60.0;
+        s.gpu_ms = 4.0;
+        s.vram_percent = 25;
+        s.vram_used_bytes = 2ull * 1024 * 1024 * 1024;
+        s.vram_budget_bytes = 8ull * 1024 * 1024 * 1024;
+        s.frame_gen_ratio = 2.0f;
+        upload += 0.1;
+        s.upload_total_ms = upload;
+        perf::frame(s);
+    }
+    perf::Status st = perf::status();
+    CHECK_MSG(std::fabs(st.avg_fps - 60.0) < 0.1, "avg_fps stays the native rendered rate");
+    CHECK_MSG(std::fabs(st.displayed_fps - 120.0) < 0.2, "displayed_fps includes generated frames");
+    CHECK_MSG(std::fabs(st.frame_gen_ratio - 2.0f) < 0.001f, "frame_gen_ratio is displayed / rendered");
+    CHECK_MSG(std::fabs(st.vram_used_mb - 2048.0) < 0.01, "vram_used_mb from bytes");
+    CHECK_MSG(std::fabs(st.vram_budget_mb - 8192.0) < 0.01, "vram_budget_mb from bytes");
+
+    // Without frame generation the ratio is 0 (or 1) and displayed equals rendered.
+    policy("manual");
+    for (int i = 0; i < 60; ++i) {
+        perf::Sample s;
+        s.cpu_ms = 1000.0 / 60.0;
+        s.gpu_ms = 4.0;
+        s.frame_gen_ratio = 0.0f;
+        upload += 0.1;
+        s.upload_total_ms = upload;
+        perf::frame(s);
+    }
+    st = perf::status();
+    CHECK_MSG(std::fabs(st.displayed_fps - st.avg_fps) < 0.001, "displayed equals rendered when frame generation is off");
+    CHECK_MSG(st.vram_used_mb == 0.0 && st.vram_budget_mb == 0.0, "unknown VRAM telemetry stays zero");
 }
 
 NXTEST(manual_mode_and_menu_never_act) {
@@ -222,6 +295,14 @@ NXTEST(status_json_carries_audio_telemetry) {
     CHECK_MSG(json.find("\"pacing_wait_ms\":") != std::string::npos, json.c_str());
     CHECK_MSG(json.find("\"game_gpu_ms\":") != std::string::npos, json.c_str());
     CHECK_MSG(json.find("\"present_gpu_ms\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"vram_used_mb\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"vram_budget_mb\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"displayed_fps\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"frame_gen_ratio\":") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"adjust_interval_ms\":500") != std::string::npos, json.c_str());
+    CHECK_MSG(json.find("\"release_hold_ms\":2000") != std::string::npos, json.c_str());
+    // avg_fps is rendered FPS and must be emitted once (displayed_fps is the generated-inclusive value).
+    CHECK_EQ(json.find("\"avg_fps\":"), json.rfind("\"avg_fps\":"));
 
     // The shutdown flush writes immediately: a slow DSP frame in the final second before exit must reach the snapshot.
     nxrt::audio::note_dsp_frame(31'000'000);

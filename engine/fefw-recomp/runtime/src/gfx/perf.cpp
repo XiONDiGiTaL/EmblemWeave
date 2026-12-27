@@ -44,6 +44,8 @@ struct Policy {
     bool adaptive_mip = false;
     float max_mip_bias = 0.75f;
     int target_fps = 60;
+    int adjust_interval_ms = 500;    // minimum wall time between two mip-bias changes (hysteresis)
+    int release_hold_ms = 2000;      // calm time before the mip bias starts to come back down
 };
 
 struct State {
@@ -54,7 +56,10 @@ struct State {
     std::array<Point, kWindow> ring{};
     std::size_t head = 0, count = 0;
     int since_refresh = 0;
-    int since_adjust = 0;
+    double since_adjust_ms = 0.0;    // wall time since the last mip-bias change
+    double calm_ms = 0.0;            // wall time without GPU/VRAM pressure (release hold)
+    double frame_ms = 0.0;           // wall time of the frame passed to act()
+    float fg_ratio = 0.0f;           // last frame-generation shown ratio
     double upload_total = -1, replay_total = -1, present_total = -1;
     double p50 = 0, p95 = 0, p99 = 0;
     double avg = 0, cpu_avg = 0, gpu_avg = 0, game_gpu_avg = 0, present_gpu_avg = 0, pacing_avg = 0, upload_avg = 0, replay_avg = 0, present_avg = 0;
@@ -130,6 +135,8 @@ void refresh(State& s) {
         s.st.frame_history_ms[i] = static_cast<float>(p.cpu);
     }
     s.st.avg_fps = s.avg > 0 ? 1000.0 / s.avg : 0.0;
+    s.st.frame_gen_ratio = s.fg_ratio;
+    s.st.displayed_fps = s.st.avg_fps * static_cast<double>(std::max(1.0f, s.fg_ratio));
     s.st.low1_fps = s.p99 > 0 ? 1000.0 / s.p99 : 0.0;
     s.st.low01_fps = s.st.worst_ms > 0 ? 1000.0 / s.st.worst_ms : 0.0;
     s.st.cpu_ms = s.cpu_avg;
@@ -211,8 +218,9 @@ void set_bias(State& s, float v) {
 }
 
 void act(State& s) {
-    s.since_adjust++;
     if (!s.p.enabled || !s.p.adaptive_mip || s.p.mode == Mode::Manual) {
+        s.since_adjust_ms = 0.0;
+        s.calm_ms = 0.0;
         if (s.bias != 0.0f) {
             set_bias(s, 0.0f);
             s.st.adjustments++;
@@ -227,6 +235,7 @@ void act(State& s) {
         std::snprintf(s.st.action, sizeof s.st.action, "%s: adaptive changes paused", scene_name(s.st.scene));
         return;
     }
+    s.since_adjust_ms += std::max(0.0, s.frame_ms);
     const bool pressure = s.st.bottleneck == Bottleneck::Gpu || s.st.bottleneck == Bottleneck::Vram;
     const double target = target_ms_value(s.p);
     float severity = 0.0f;
@@ -244,18 +253,43 @@ void act(State& s) {
         std::snprintf(s.st.action, sizeof s.st.action, "Frame-time spike: holding texture detail for stability");
         return;
     }
-    if (s.since_adjust < 15) return;
-    s.since_adjust = 0;
-    const float before = s.bias;
-    const float step = wanted > s.bias ? 0.05f : 0.10f;
-    if (wanted > s.bias + 0.02f) set_bias(s, std::min(wanted, s.bias + step));
-    else if (wanted < s.bias - 0.02f) set_bias(s, std::max(wanted, s.bias - step));
-    if (std::fabs(s.bias - before) >= 0.005f) {
-        s.st.adjustments++;
-        std::snprintf(s.st.action, sizeof s.st.action, "%s: texture mip bias %+.2f (target %.1f ms)", bottleneck_name(s.st.bottleneck),
-                      static_cast<double>(s.bias), target);
-        push_event(s.st, s.st.action);
-    } else if (wanted <= 0.0f) {
+    // Time-based hysteresis: raise after adjust_interval_ms of pressure; release only after release_hold_ms
+    // without pressure, and then at most one step per adjust_interval_ms, so the image does not pump.
+    if (pressure) s.calm_ms = 0.0;
+    else s.calm_ms += std::max(0.0, s.frame_ms);
+    const double interval = static_cast<double>(s.p.adjust_interval_ms);
+    if (s.since_adjust_ms < interval) return;
+    if (wanted > s.bias + 0.02f) {
+        s.since_adjust_ms = 0.0;
+        const float before = s.bias;
+        set_bias(s, std::min(wanted, s.bias + 0.05f));
+        if (std::fabs(s.bias - before) >= 0.005f) {
+            s.st.adjustments++;
+            std::snprintf(s.st.action, sizeof s.st.action, "%s: texture mip bias %+.2f (target %.1f ms)", bottleneck_name(s.st.bottleneck),
+                          static_cast<double>(s.bias), target);
+            push_event(s.st, s.st.action);
+        }
+        return;
+    }
+    if (wanted < s.bias - 0.02f) {
+        if (s.calm_ms < static_cast<double>(s.p.release_hold_ms)) {
+            std::snprintf(s.st.action, sizeof s.st.action, "Pressure easing: holding mip bias %+.2f for %.1f s",
+                          static_cast<double>(s.bias), static_cast<double>(s.calm_ms) / 1000.0);
+            return;
+        }
+        s.since_adjust_ms = 0.0;
+        const float before = s.bias;
+        set_bias(s, std::max(wanted, s.bias - 0.10f));
+        if (std::fabs(s.bias - before) >= 0.005f) {
+            s.st.adjustments++;
+            std::snprintf(s.st.action, sizeof s.st.action, "%s: texture mip bias %+.2f (target %.1f ms)", bottleneck_name(s.st.bottleneck),
+                          static_cast<double>(s.bias), target);
+            push_event(s.st, s.st.action);
+        }
+        return;
+    }
+    s.since_adjust_ms = 0.0;
+    if (wanted <= 0.0f) {
         std::snprintf(s.st.action, sizeof s.st.action, "No pressure; user texture detail restored");
     } else {
         std::snprintf(s.st.action, sizeof s.st.action, "%s: holding mip bias %+.2f", bottleneck_name(s.st.bottleneck),
@@ -329,6 +363,8 @@ void write_status(State& s, bool force = false) {
       << ",\"present_gpu_ms\":" << s.st.present_gpu_ms << ",\"pacing_wait_ms\":" << s.st.pacing_wait_ms
       << ",\"upload_ms\":" << s.st.upload_ms
       << ",\"replay_ms\":" << s.st.replay_ms << ",\"vram_percent\":" << s.st.vram_percent << ",\"shader_backlog\":" << s.st.shader_backlog
+      << ",\"vram_used_mb\":" << s.st.vram_used_mb << ",\"vram_budget_mb\":" << s.st.vram_budget_mb
+      << ",\"displayed_fps\":" << s.st.displayed_fps << ",\"frame_gen_ratio\":" << s.st.frame_gen_ratio
       << ",\"frame_history_ms\":[";
     for (int i = 0; i < s.st.frame_history_count; ++i) {
         if (i) f << ',';
@@ -336,6 +372,7 @@ void write_status(State& s, bool force = false) {
     }
     f << "]"
       << ",\"target_fps\":" << s.st.target_fps << ",\"mip_bias\":" << s.bias << ",\"adjustments\":" << s.st.adjustments
+      << ",\"adjust_interval_ms\":" << s.p.adjust_interval_ms << ",\"release_hold_ms\":" << s.p.release_hold_ms
       << ",\"spikes\":" << s.st.spikes << ",\"action\":";
     write_json_string(f, s.st.action);
     f << ",\"profile_reason\":";
@@ -387,6 +424,8 @@ void load(State& s) {
     s.p.adaptive_mip = config_get_bool("perf", "adaptive_mip", false);
     s.p.max_mip_bias = static_cast<float>(std::clamp(config_get_double("perf", "max_mip_bias", 0.75), 0.0, 2.0));
     s.p.target_fps = static_cast<int>(std::clamp<int64_t>(config_get_int("perf", "target_fps", 60), 0, 360));
+    s.p.adjust_interval_ms = static_cast<int>(std::clamp<int64_t>(config_get_int("perf", "adjust_interval_ms", 500), 100, 5000));
+    s.p.release_hold_ms = static_cast<int>(std::clamp<int64_t>(config_get_int("perf", "release_hold_ms", 2000), 0, 10000));
     s.loaded = true;   // frame() reads it: without this the policy was re-read every frame
     s.st.loaded = true;
     s.st.enabled = s.p.enabled;
@@ -400,9 +439,10 @@ void load(State& s) {
     s.st.target_fps = s.p.target_fps;
     if (!s.announced_policy) {
         s.announced_policy = true;
-        NXLOG_I(kTag, "adaptive controller: %s, mode %s, target %d fps, stability %s, scene profiles %s, mip bias %s (max %.2f)", 
+        NXLOG_I(kTag, "adaptive controller: %s, mode %s, target %d fps, stability %s, scene profiles %s, mip bias %s (max %.2f), interval %d ms, release hold %d ms",
                 s.p.enabled ? "on" : "off", mode_name(s.p.mode), target_ms(s.p), s.p.stability ? "on" : "off",
-                s.p.scene_profiles ? "on" : "off", s.p.adaptive_mip ? "on" : "off", static_cast<double>(s.p.max_mip_bias));
+                s.p.scene_profiles ? "on" : "off", s.p.adaptive_mip ? "on" : "off", static_cast<double>(s.p.max_mip_bias),
+                s.p.adjust_interval_ms, s.p.release_hold_ms);
     }
 }
 
@@ -477,7 +517,8 @@ void reload() {
     load(s);
     if (was_loaded) {
         set_bias(s, 0.0f);
-        s.since_adjust = 0;
+        s.since_adjust_ms = 0.0;
+        s.calm_ms = 0.0;
         std::snprintf(s.st.action, sizeof s.st.action, "Policy reloaded: %s / %s", mode_name(s.p.mode),
                       s.p.adaptive_mip ? "adaptive texture detail" : "monitoring only");
         push_event(s.st, s.st.action);
@@ -500,6 +541,9 @@ void frame(const Sample& sample) {
     s.st.target_fps = s.p.target_fps;
     s.st.vram_percent = sample.vram_percent;
     s.st.shader_backlog = std::max(0, sample.shader_backlog);
+    s.st.vram_used_mb = static_cast<double>(sample.vram_used_bytes) / (1024.0 * 1024.0);
+    s.st.vram_budget_mb = static_cast<double>(sample.vram_budget_bytes) / (1024.0 * 1024.0);
+    s.fg_ratio = std::max(0.0f, sample.frame_gen_ratio);
     const double upload = s.upload_total < 0 ? 0.0 : std::max(0.0, sample.upload_total_ms - s.upload_total);
     const double replay = s.replay_total < 0 ? 0.0 : std::max(0.0, sample.replay_total_ms - s.replay_total);
     const double present = s.present_total < 0 ? 0.0 : std::max(0.0, sample.present_total_ms - s.present_total);
@@ -508,6 +552,7 @@ void frame(const Sample& sample) {
     s.present_total = sample.present_total_ms;
 
     if (sample.menu_open) {
+        s.frame_ms = 0.0;
         s.st.scene = Scene::Menu;
         s.st.bottleneck = classify(s);
         std::snprintf(s.st.action, sizeof s.st.action, "F1 menu open; adaptive changes paused");
@@ -518,6 +563,7 @@ void frame(const Sample& sample) {
     }
 
     const double wall = std::max(0.0, sample.cpu_ms);
+    s.frame_ms = wall;
     const double pacing = std::clamp(sample.pacing_wait_ms, 0.0, wall);
     const double cpu_active = wall - pacing;
     const double game_gpu = std::max(0.0, sample.game_gpu_ms);
@@ -603,7 +649,11 @@ void reset() {
     State& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
     s.head = s.count = 0;
-    s.since_refresh = s.since_adjust = 0;
+    s.since_refresh = 0;
+    s.since_adjust_ms = 0.0;
+    s.calm_ms = 0.0;
+    s.frame_ms = 0.0;
+    s.fg_ratio = 0.0f;
     s.upload_total = s.replay_total = s.present_total = -1;
     s.p50 = s.p95 = s.p99 = s.avg = s.cpu_avg = s.gpu_avg = s.game_gpu_avg = s.present_gpu_avg = s.pacing_avg = s.upload_avg = s.replay_avg = s.present_avg = 0;
     s.st = Status{};

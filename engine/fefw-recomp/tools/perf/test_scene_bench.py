@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Focused tests for scene_bench.py. Run: python -m unittest discover tools/perf -p 'test_scene_bench.py'"""
+import copy
 import csv
 import json
 import os
@@ -138,6 +139,125 @@ class SceneBenchTests(unittest.TestCase):
             self.assertIn("height = 720", text)
             backup = Path(td) / "controls.ini.scene-bench-orig"
             self.assertIn("fps_cap = 60", backup.read_text(encoding="utf-8"))
+
+    def _report(self, root: Path):
+        log, frames, renderer = write_fixture(root)
+        return bench.build_report(root, log, frames, renderer, "fixture", "BENCH start", "BENCH end")
+
+    def test_compare_ignores_noise_and_flags_regressions_and_improvements(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = self._report(Path(td))
+            # Small changes inside the default tolerance are unchanged, not regressions.
+            noisy = copy.deepcopy(base)
+            noisy["tag"] = "noisy"
+            noisy["frame"]["mean_fps"] *= 0.98
+            noisy["gpu"]["avg_ms"] *= 1.03
+            result = bench.compare_reports(base, noisy)
+            self.assertEqual(result["verdict"], "unchanged", result["regressions"])
+            self.assertEqual(result["regressions"], [])
+            self.assertEqual(result["baseline_tag"], "fixture")
+            self.assertEqual(result["candidate_tag"], "noisy")
+            self.assertTrue(all(r["status"] != "missing" for r in result["metrics"]))
+
+            # Real regressions: lower FPS, higher GPU time and a worse pipeline hit rate.
+            worse = copy.deepcopy(base)
+            worse["tag"] = "worse"
+            worse["frame"]["mean_fps"] *= 0.70
+            worse["frame"]["fps_1pct_low"] *= 0.50
+            worse["gpu"]["avg_ms"] = base["gpu"]["avg_ms"] * 1.5
+            worse["pipeline_cache"]["hit_rate"] = base["pipeline_cache"]["hit_rate"] * 0.5
+            result = bench.compare_reports(base, worse)
+            self.assertEqual(result["verdict"], "regression")
+            for key in ("frame.mean_fps", "frame.fps_1pct_low", "gpu.avg_ms", "pipeline_cache.hit_rate"):
+                self.assertIn(key, result["regressions"])
+            row = next(r for r in result["metrics"] if r["key"] == "gpu.avg_ms")
+            self.assertEqual(row["status"], "regressed")
+            self.assertAlmostEqual(row["delta"], 4.0, places=2)
+            self.assertAlmostEqual(row["tolerance"], 8.0 * 0.10 + 0.25, places=2)
+            text = bench.render_compare_markdown(result)
+            self.assertIn("regression", text)
+            self.assertIn("GPU ms/frame", text)
+
+            # A tolerance override (per metric and default) can absorb a change that is expected for a build.
+            relaxed = bench.compare_reports(base, worse, {"gpu.avg_ms": {"pct": 100.0}})
+            self.assertNotIn("gpu.avg_ms", relaxed["regressions"])
+            self.assertIn("frame.mean_fps", relaxed["regressions"])
+            everything = bench.compare_reports(base, worse, {"default": {"pct": 200.0}})
+            self.assertEqual(everything["verdict"], "unchanged")
+            with self.assertRaises(bench.BenchError):
+                bench.compare_reports(base, worse, {"gpu.avg_ms": {"pct": -1.0}})
+
+            # Fewer is better: a drop in GPU time and P99 frame time is an improvement, not a regression.
+            better = copy.deepcopy(base)
+            better["tag"] = "better"
+            better["gpu"]["avg_ms"] = base["gpu"]["avg_ms"] * 0.5
+            better["frame"]["frame_ms"]["p99"] = base["frame"]["frame_ms"]["p99"] * 0.7
+            result = bench.compare_reports(base, better)
+            self.assertEqual(result["verdict"], "improvement")
+            self.assertIn("gpu.avg_ms", result["improvements"])
+            self.assertIn("frame.frame_ms.p99", result["improvements"])
+            self.assertEqual(result["regressions"], [])
+
+            # A metric absent from an older report is listed as missing and does not cause a verdict.
+            sparse = {"tag": "old", "frame": {"mean_fps": base["frame"]["mean_fps"]}}
+            result = bench.compare_reports(base, sparse)
+            row = next(r for r in result["metrics"] if r["key"] == "gpu.avg_ms")
+            self.assertEqual(row["status"], "missing")
+            self.assertNotIn("gpu.avg_ms", result["regressions"])
+            self.assertEqual(bench.compare_reports({}, {"tag": "x"})["verdict"], "no-data")
+
+            # NaN and infinity are not measurements: they are missing, never an improvement.
+            for bad in (float("nan"), float("inf"), float("-inf")):
+                broken = copy.deepcopy(base)
+                broken["gpu"]["avg_ms"] = bad
+                result = bench.compare_reports(base, broken)
+                row = next(r for r in result["metrics"] if r["key"] == "gpu.avg_ms")
+                self.assertEqual(row["status"], "missing", repr(bad))
+                self.assertNotIn("gpu.avg_ms", result["improvements"])
+                self.assertNotIn("gpu.avg_ms", result["regressions"])
+                self.assertEqual(result["verdict"], "unchanged", repr(bad))
+
+    def test_compare_cli_writes_outputs_and_exit_codes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base = self._report(root)
+            worse = copy.deepcopy(base)
+            worse["tag"] = "worse"
+            worse["frame"]["mean_fps"] *= 0.5
+            base_path = root / "base.json"
+            worse_path = root / "worse.json"
+            base_path.write_text(json.dumps(base), encoding="utf-8")
+            worse_path.write_text(json.dumps(worse), encoding="utf-8")
+            jp, mp = root / "out" / "compare.json", root / "out" / "compare.md"
+            code = bench.main([
+                "compare", "--baseline", str(base_path), "--candidate", str(worse_path),
+                "--json-out", str(jp), "--md-out", str(mp),
+            ])
+            self.assertEqual(code, 1)
+            result = json.loads(jp.read_text(encoding="utf-8"))
+            self.assertEqual(result["verdict"], "regression")
+            self.assertIn("frame.mean_fps", result["regressions"])
+            self.assertIn("regressed", mp.read_text(encoding="utf-8"))
+
+            # --no-fail keeps CI logs green when a regression is informational.
+            code = bench.main([
+                "compare", "--baseline", str(base_path), "--candidate", str(worse_path), "--no-fail",
+            ])
+            self.assertEqual(code, 0)
+            # Identical reports pass without a regression.
+            code = bench.main(["compare", "--baseline", str(base_path), "--candidate", str(base_path)])
+            self.assertEqual(code, 0)
+
+            # A per-metric tolerance file is read by the CLI.
+            tol = root / "tol.json"
+            tol.write_text(json.dumps({"frame.mean_fps": {"pct": 80.0}}), encoding="utf-8")
+            code = bench.main([
+                "compare", "--baseline", str(base_path), "--candidate", str(worse_path),
+                "--tolerances", str(tol), "--no-fail",
+            ])
+            self.assertEqual(code, 0)
+            code = bench.main(["compare", "--baseline", str(root / "missing.json"), "--candidate", str(worse_path)])
+            self.assertEqual(code, 2)
 
     def test_missing_marker_is_named(self):
         with tempfile.TemporaryDirectory() as td:

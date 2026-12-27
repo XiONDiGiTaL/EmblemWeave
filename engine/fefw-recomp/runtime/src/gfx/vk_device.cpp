@@ -565,13 +565,41 @@ bool quirk_key(const char* key, bool dflt) {
 
 const GpuQuirks& gpu_quirks() { return g_quirks; }
 
-uint64_t video_budget_bytes() {
-    std::lock_guard<std::timed_mutex> lk(g_guard_mu);
-    if (!g_guard_vma || g_video_heap < 0) return 0;
-    VmaBudget b[VK_MAX_MEMORY_HEAPS] = {};
-    vmaGetHeapBudgets(g_guard_vma, b);
-    return static_cast<uint64_t>(b[g_video_heap].budget);
+// The one VMA heap-budget query for the presenting thread's telemetry: usage bytes, budget bytes, raw percent and
+// live percent from the same sample, refreshed at most every 250 ms (vmaGetHeapBudgets takes the allocator's lock).
+// Callers on other threads (residency, diagnostics) share this cache, so none of them queries VMA more often.
+VideoMemorySnapshot video_memory_snapshot() {
+    static std::mutex cached_mu;
+    static VideoMemorySnapshot cached;
+    static int64_t last_ms = -1;
+    static int64_t next_ms = 0;
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::lock_guard<std::mutex> lk(cached_mu);
+    if (last_ms >= 0 && now < next_ms) return cached;
+    last_ms = now;
+    next_ms = now + 250;
+    VideoMemorySnapshot out;
+    {
+        std::lock_guard<std::timed_mutex> guard(g_guard_mu);
+        if (g_guard_vma && g_video_heap >= 0) {
+            VmaBudget b[VK_MAX_MEMORY_HEAPS] = {};
+            vmaGetHeapBudgets(g_guard_vma, b);
+            const VmaBudget& h = b[g_video_heap];
+            out.usage_bytes = static_cast<uint64_t>(h.usage);
+            out.budget_bytes = static_cast<uint64_t>(h.budget);
+            if (h.budget) {
+                out.percent = static_cast<int>(h.usage * 100 / h.budget);
+                const uint64_t free_in_blocks = h.statistics.blockBytes > h.statistics.allocationBytes ? h.statistics.blockBytes - h.statistics.allocationBytes : 0;
+                const uint64_t live = h.usage > free_in_blocks ? h.usage - free_in_blocks : 0;
+                out.live_percent = static_cast<int>(live * 100 / h.budget);
+            }
+        }
+    }
+    cached = out;
+    return cached;
 }
+
+uint64_t video_budget_bytes() { return video_memory_snapshot().budget_bytes; }
 
 bool video_memory_pressure() {
     if (!g_quirks.pressure_detail) return false;
@@ -602,48 +630,13 @@ bool video_memory_pressure() {
     return t;
 }
 
-int video_usage_percent() {
-    static std::atomic<int64_t> next_ms{0};
-    static std::atomic<int> last{-1};
-    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    int64_t due = next_ms.load(std::memory_order_relaxed);
-    if (now < due || !next_ms.compare_exchange_strong(due, now + 250, std::memory_order_relaxed)) return last.load(std::memory_order_relaxed);
-    int pct = -1;
-    {
-        std::lock_guard<std::timed_mutex> lk(g_guard_mu);
-        if (g_guard_vma && g_video_heap >= 0) {
-            VmaBudget b[VK_MAX_MEMORY_HEAPS] = {};
-            vmaGetHeapBudgets(g_guard_vma, b);
-            if (b[g_video_heap].budget) pct = static_cast<int>(b[g_video_heap].usage * 100 / b[g_video_heap].budget);
-        }
-    }
-    last.store(pct, std::memory_order_relaxed);
-    return pct;
-}
+int video_usage_percent() { return video_memory_snapshot().percent; }
+
+uint64_t video_usage_bytes() { return video_memory_snapshot().usage_bytes; }
 
 // [gfx] residency: this process' use of the budget less the room free inside VMA's blocks (what a freed image gives back stays in its
-// block for the next allocation), in percent; -1 when not known. Sampled at most every 250 ms.
-int video_live_percent() {
-    static std::atomic<int64_t> next_ms{0};
-    static std::atomic<int> last{-1};
-    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    int64_t due = next_ms.load(std::memory_order_relaxed);
-    if (now < due || !next_ms.compare_exchange_strong(due, now + 250, std::memory_order_relaxed)) return last.load(std::memory_order_relaxed);
-    int pct = -1;
-    {
-        std::lock_guard<std::timed_mutex> lk(g_guard_mu);
-        if (g_guard_vma && g_video_heap >= 0) {
-            VmaBudget b[VK_MAX_MEMORY_HEAPS] = {};
-            vmaGetHeapBudgets(g_guard_vma, b);
-            const VmaBudget& h = b[g_video_heap];
-            const uint64_t free_in_blocks = h.statistics.blockBytes > h.statistics.allocationBytes ? h.statistics.blockBytes - h.statistics.allocationBytes : 0;
-            const uint64_t live = h.usage > free_in_blocks ? h.usage - free_in_blocks : 0;
-            if (h.budget) pct = static_cast<int>(live * 100 / h.budget);
-        }
-    }
-    last.store(pct, std::memory_order_relaxed);
-    return pct;
-}
+// block for the next allocation), in percent; -1 when not known. Shared 250 ms sample with the telemetry above.
+int video_live_percent() { return video_memory_snapshot().live_percent; }
 
 // On a unified-memory GPU (integrated GPU or no dedicated VRAM heap, sharing system RAM with the CPU),
 // host physical RAM usage in percent (sampled at most every 250 ms); -1 on discrete GPUs or before a device exists.

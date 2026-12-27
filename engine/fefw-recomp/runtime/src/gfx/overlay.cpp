@@ -1558,7 +1558,11 @@ void Overlay::draw(const FrameInfo& f) {
         ps.replay_total_ms = nxrt::hitch_phase_total_ms(nxrt::kHpRenderReplay);
         ps.present_total_ms = nxrt::hitch_phase_total_ms(nxrt::kHpRenderPresent);
         ps.shader_backlog = shader_backlog();
-        ps.vram_percent = video_live_percent();
+        const VideoMemorySnapshot vram = video_memory_snapshot();   // one throttled sample: percent and bytes agree
+        ps.vram_percent = vram.percent;
+        ps.vram_used_bytes = vram.usage_bytes;
+        ps.vram_budget_bytes = vram.budget_bytes;
+        ps.frame_gen_ratio = nxrt::extras::framegen_shown_ratio();
         ps.menu_open = s.visible;
         nxrt::perf::frame(ps);
     }

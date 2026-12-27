@@ -54,6 +54,18 @@ constexpr size_t kMaxRecords = 400000;
 // Upper bound of the priority metadata map (one small entry per requested key). A key requested beyond it is counted but keeps
 // no entry: it sorts as priority 0, and the map cannot grow for the life of a session.
 constexpr size_t kMaxMetadata = 65536;
+constexpr uint64_t kReorderIntervalFrames = 60;   // re-sort the queue at most once a second at 60 fps
+constexpr auto kUsageSaveInterval = std::chrono::seconds(10);
+// Usage database ([nvn] pipeline_usage): frequencies and ages of the keys draws asked for, so the next start
+// prewarms the keys the last sessions used most instead of the raw first-use file order.
+constexpr char kUsageMagic[8] = {'N', 'X', 'U', 'S', 'A', 'G', 'E', '1'};
+constexpr uint32_t kUsageFormat = 1;
+struct UsageRec {
+    uint64_t digest = 0;
+    uint32_t frequency = 0;
+    uint32_t age_frames = 0;   // frames between the last request and the save
+};
+static_assert(sizeof(UsageRec) == 16, "usage record layout");
 
 struct Rec {
     uint64_t h[3];                          // code hashes of vertex, fragment, geometry (0 = stage absent)
@@ -64,6 +76,7 @@ struct Rec {
 struct Job {
     Rec rec;
     uint64_t digest = 0;
+    size_t order = 0;                       // first-use index in the key file (tie-break for prewarm order)
     int state = 0;                          // 0 queued, 1 building, 2 done, 3 taken over by a draw (the worker skips it)
     bool in_queue = false, promoted = false;
     VkPipeline pipe = VK_NULL_HANDLE;
@@ -76,15 +89,17 @@ struct KeyMetadata {
     uint32_t frequency = 0;                 // how many times this key was requested
     uint64_t last_request_frame = 0;        // last frame this key was requested (for recency)
     uint64_t first_seen_frame = 0;          // when this key was first seen
+    uint64_t age_offset = 0;                // frames before this session (loaded usage database)
     float priority_score = 0.0f;            // computed priority (higher = more important)
 
     void update_priority(uint64_t current_frame, float decay = 0.99f) {
-        // Priority = frequency * recency_weight + recency_bonus
-        // Recency: more recent = higher priority. decay is [nvn] prewarm_recency_decay (0.99: about 1% a frame).
-        const uint64_t age = (current_frame > last_request_frame) ? (current_frame - last_request_frame) : 0;
+        // Priority = frequency * recency. A key no draw asked for scores 0, so the first-use index keeps
+        // untouched keys in their recorded order instead of letting a recency bonus outrank a hot key.
+        const uint64_t live_age = (current_frame > last_request_frame) ? (current_frame - last_request_frame) : 0;
+        const uint64_t age = std::min<uint64_t>(live_age + age_offset, 100000000ull);
         const float per_frame = std::clamp(1.0f - decay, 0.0f, 1.0f);
         const float recency_weight = 1.0f / (1.0f + static_cast<float>(age) * per_frame);
-        priority_score = static_cast<float>(frequency) * recency_weight + recency_weight * 100.0f;
+        priority_score = static_cast<float>(frequency) * recency_weight;
     }
 };
 
@@ -99,6 +114,10 @@ struct PrewarmQueueConfig {
 static PrewarmQueueConfig g_queue_config;
 static std::unordered_map<uint64_t, KeyMetadata> g_key_metadata;
 static uint64_t g_current_frame = 0;
+static std::string g_usage_path;
+static bool g_usage_enabled = false, g_usage_dirty = false, g_meta_dirty = false;
+static uint64_t g_last_reorder_frame = 0;
+static std::vector<std::shared_ptr<Job>> g_sort_buf;
 
 std::mutex g_mu;
 std::condition_variable g_cv;
@@ -227,6 +246,138 @@ void append_record(const Rec& r) {
     f.write(reinterpret_cast<const char*>(&r), sizeof r);
 }
 
+// [nvn] pipeline_usage: "auto" puts <pipeline_keys>.usage.bin beside the key file, a path names it, empty/off disables persistence.
+std::string usage_path_from_config() {
+    std::string v = config_get_str("nvn", "pipeline_usage", "auto");
+    if (v.empty() || v == "off" || v == "0") return {};
+    if (v != "auto") return v;
+    if (g_path.empty()) return {};
+    std::filesystem::path p(g_path);
+    p.replace_extension(".usage.bin");
+    return p.string();
+}
+
+// Caller holds g_mu (prewarm_init). Keeps entries for keys the key file knows.
+void usage_load_locked() {
+    if (!g_usage_enabled || g_usage_path.empty()) return;
+    std::ifstream f(g_usage_path, std::ios::binary);
+    if (!f) return;
+    char magic[8];
+    uint32_t rec_size = 0, format = 0;
+    f.read(magic, 8);
+    f.read(reinterpret_cast<char*>(&rec_size), 4);
+    f.read(reinterpret_cast<char*>(&format), 4);
+    if (!f || std::memcmp(magic, kUsageMagic, 8) != 0 || rec_size != sizeof(UsageRec) || format != kUsageFormat) {
+        NXLOG_W(kTag, "%s is not a usage database of this build: ignored (a new one is written)", g_usage_path.c_str());
+        return;
+    }
+    UsageRec r;
+    size_t loaded = 0;
+    while (loaded < kMaxMetadata && f.read(reinterpret_cast<char*>(&r), sizeof r)) {
+        if (g_key_metadata.count(r.digest) || !g_digests.count(r.digest)) continue;
+        KeyMetadata& meta = g_key_metadata[r.digest];
+        meta.digest = r.digest;
+        meta.frequency = r.frequency;
+        meta.last_request_frame = 0;
+        meta.age_offset = r.age_frames;
+        meta.update_priority(0, g_queue_config.recency_decay);
+        ++loaded;
+    }
+    NXLOG_I(kTag, "usage database: loaded %zu key(s) from %s", loaded, g_usage_path.c_str());
+}
+
+// Writes the bounded usage database (the most-requested keys first). Takes g_mu itself.
+void usage_save() {
+    std::vector<UsageRec> recs;
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_usage_enabled || !g_queue_config.metadata_priority || g_usage_path.empty() || !g_usage_dirty) return;
+        g_usage_dirty = false;
+        path = g_usage_path;
+        const uint64_t now_frame = g_current_frame;
+        for (const auto& kv : g_key_metadata) {
+            const KeyMetadata& meta = kv.second;
+            if (meta.frequency == 0 || !g_digests.count(kv.first)) continue;
+            const uint64_t live_age = now_frame > meta.last_request_frame ? now_frame - meta.last_request_frame : 0;
+            const uint64_t age = std::min<uint64_t>(live_age + meta.age_offset, UINT32_MAX);
+            recs.push_back({kv.first, meta.frequency, static_cast<uint32_t>(age)});
+        }
+        std::sort(recs.begin(), recs.end(), [&](const UsageRec& a, const UsageRec& b) {
+            const auto fa = g_key_metadata.find(a.digest), fb = g_key_metadata.find(b.digest);
+            const float pa = fa != g_key_metadata.end() ? fa->second.priority_score : 0.0f;
+            const float pb = fb != g_key_metadata.end() ? fb->second.priority_score : 0.0f;
+            if (pa != pb) return pa > pb;
+            return a.digest < b.digest;
+        });
+        if (recs.size() > kMaxMetadata) recs.resize(kMaxMetadata);
+    }
+    if (recs.empty()) return;
+    const auto mark_dirty = [&] {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_usage_dirty = true;
+    };
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) {
+            NXLOG_W(kTag, "usage database: cannot write %s", tmp.c_str());
+            mark_dirty();
+            return;
+        }
+        const uint32_t rec_size = static_cast<uint32_t>(sizeof(UsageRec)), format = kUsageFormat;
+        f.write(kUsageMagic, 8);
+        f.write(reinterpret_cast<const char*>(&rec_size), 4);
+        f.write(reinterpret_cast<const char*>(&format), 4);
+        f.write(reinterpret_cast<const char*>(recs.data()), static_cast<std::streamsize>(recs.size() * sizeof(UsageRec)));
+        if (!f) {
+            NXLOG_W(kTag, "usage database: write of %s failed", tmp.c_str());
+            mark_dirty();
+            return;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        std::filesystem::remove(path, ec);
+        ec.clear();
+        std::filesystem::rename(tmp, path, ec);
+    }
+    if (ec) {
+        NXLOG_W(kTag, "usage database: cannot replace %s", path.c_str());
+        mark_dirty();
+        return;
+    }
+    NXLOG_D(kTag, "usage database: saved %zu key(s) to %s", recs.size(), path.c_str());
+}
+
+// Promoted jobs first (a draw is near), then the highest priority score, then first-use order. Caller holds g_mu.
+void reorder_locked() {
+    g_sort_buf.clear();
+    for (const auto& j : g_queue) {
+        if (j->state != 0) continue;
+        auto it = g_key_metadata.find(j->digest);
+        if (it != g_key_metadata.end()) it->second.update_priority(g_current_frame, g_queue_config.recency_decay);
+        g_sort_buf.push_back(j);
+    }
+    std::stable_sort(g_sort_buf.begin(), g_sort_buf.end(), [&](const auto& a, const auto& b) {
+        if (a->promoted != b->promoted) return a->promoted;
+        const auto ia = g_key_metadata.find(a->digest), ib = g_key_metadata.find(b->digest);
+        const float pa = ia != g_key_metadata.end() ? ia->second.priority_score : 0.0f;
+        const float pb = ib != g_key_metadata.end() ? ib->second.priority_score : 0.0f;
+        if (pa != pb) return pa > pb;
+        return a->order < b->order;
+    });
+    g_queue.assign(g_sort_buf.begin(), g_sort_buf.end());
+    while (g_queue.size() > g_queue_config.max_queue_size) {
+        auto it = g_queue.end();
+        --it;
+        (*it)->in_queue = false;
+        ++g_stats.bounded_drops;
+        g_queue.pop_back();
+    }
+}
+
 void worker_main() {
     log_set_thread_name("nvn-prewarm");
     set_compile_thread_priority();
@@ -304,6 +455,7 @@ void saver_main() {
     std::unique_lock<std::mutex> lk(g_mu);
     uint64_t logged = 0;
     auto next_summary = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    auto next_usage_save = std::chrono::steady_clock::now() + kUsageSaveInterval;
     while (!g_stop) {
         g_cv.wait_for(lk, std::chrono::seconds(2), [] { return g_stop; });
         if (g_stop) break;
@@ -328,6 +480,12 @@ void saver_main() {
         if (pipeline_cache_dirty()) {
             lk.unlock();
             pipeline_cache_save();
+            lk.lock();
+        }
+        if (g_usage_dirty && std::chrono::steady_clock::now() >= next_usage_save) {
+            next_usage_save = std::chrono::steady_clock::now() + kUsageSaveInterval;
+            lk.unlock();
+            usage_save();
             lk.lock();
         }
     }
@@ -355,6 +513,14 @@ void prewarm_init() {
         g_queue_config.recency_decay = static_cast<float>(config_get_double("nvn", "prewarm_recency_decay", 0.99));
 
         load_file();
+        g_current_frame = 0;
+        g_usage_dirty = false;
+        g_meta_dirty = false;
+        g_last_reorder_frame = 0;
+        g_sort_buf.clear();
+        g_usage_path = usage_path_from_config();
+        g_usage_enabled = g_queue_config.metadata_priority && !g_usage_path.empty();
+        if (g_usage_enabled) usage_load_locked();   // before the jobs: a saved usage entry keeps its counts
         // [nvn] prewarm_boot = false: a key waits until the game sets one of its shaders (the old behaviour)
         const bool boot = config_get_bool("nvn", "prewarm_boot", true);
         g_rec_jobs.resize(g_recs.size());
@@ -362,15 +528,31 @@ void prewarm_init() {
             auto j = std::make_shared<Job>();
             j->rec = g_recs[i];
             j->digest = digest_of(j->rec.h, j->rec.rest);
+            j->order = i;
             g_rec_jobs[i] = j;
             g_jobs[j->digest].push_back(j);
-            // Initialize metadata for loaded keys
-            if (g_queue_config.metadata_priority && g_key_metadata.size() < kMaxMetadata) {
+            // Initialize metadata for loaded keys (an entry loaded from the usage database keeps its counts)
+            if (g_queue_config.metadata_priority && g_key_metadata.count(j->digest) == 0 && g_key_metadata.size() < kMaxMetadata) {
                 KeyMetadata& meta = g_key_metadata[j->digest];
                 meta.digest = j->digest;
                 meta.first_seen_frame = g_current_frame;
             }
-            if (boot) {
+        }
+        if (boot) {
+            std::vector<size_t> order(g_recs.size());
+            for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+            if (g_queue_config.metadata_priority) {
+                // Saved usage first; equal scores keep first-use order.
+                std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+                    const auto ia = g_key_metadata.find(g_rec_jobs[a]->digest), ib = g_key_metadata.find(g_rec_jobs[b]->digest);
+                    const float pa = ia != g_key_metadata.end() ? ia->second.priority_score : 0.0f;
+                    const float pb = ib != g_key_metadata.end() ? ib->second.priority_score : 0.0f;
+                    if (pa != pb) return pa > pb;
+                    return g_rec_jobs[a]->order < g_rec_jobs[b]->order;
+                });
+            }
+            for (size_t i : order) {
+                auto& j = g_rec_jobs[i];
                 j->in_queue = true;
                 g_queue.push_back(j);
                 parts.push_back(j->rec);
@@ -385,12 +567,12 @@ void prewarm_init() {
                                                g_queue_config.max_workers);
         for (int64_t i = 0; i < want; ++i) g_workers.emplace_back(worker_main);
         g_saver = std::thread(saver_main);
-        NXLOG_I(kTag, "prewarm: %zu recorded pipelines from %s, %zu worker threads (max %zu), queue bound %zu, metadata priority %s; %s",
+        NXLOG_I(kTag, "prewarm: %zu recorded pipelines from %s, %zu worker threads (max %zu), queue bound %zu, metadata priority %s, usage database %s; %s",
                 g_recs.size(), g_path.c_str(), g_workers.size(), g_queue_config.max_workers, g_queue_config.max_queue_size,
-                g_queue_config.metadata_priority ? "on" : "off",
-                boot ? "all queued from boot, in the order they were first used" : "each queued when the game sets one of its shaders ([nvn] prewarm_boot is false)");
+                g_queue_config.metadata_priority ? "on" : "off", g_usage_enabled ? g_usage_path.c_str() : "off",
+                boot ? "all queued from boot (highest priority first)" : "each queued when the game sets one of its shaders ([nvn] prewarm_boot is false)");
     }
-    for (const Rec& r : parts) queue_parts(r, false);           // outside g_mu: the pipeline-library side takes its own lock
+    for (const Rec& r : parts) queue_parts(r, false);
 }
 
 bool prewarm_key_recordable(const GraphicsKey& key) {
@@ -417,50 +599,17 @@ void prewarm_record(const GraphicsKey& key) {
     append_record(r);
 }
 
-// Update frame counter and re-prioritize queue based on metadata
+// Update the frame counter and, when requests changed the scores, re-prioritize the queue. The sort is
+// throttled (kReorderIntervalFrames) and reuses one scratch vector, so a present does not allocate or sort
+// when nothing asked for a key since the last reorder.
 void prewarm_update_frame(uint64_t frame) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_current_frame = frame;
-    if (!g_queue_config.metadata_priority || g_queue.empty()) return;
-
-    // Update priority scores for all queued jobs
-    std::vector<std::shared_ptr<Job>> jobs;
-    jobs.reserve(g_queue.size());
-    for (const auto& j : g_queue) {
-        if (j->state == 0) {  // only queued jobs
-            auto it = g_key_metadata.find(j->digest);
-            if (it != g_key_metadata.end()) {
-                it->second.update_priority(g_current_frame, g_queue_config.recency_decay);
-            }
-            jobs.push_back(j);
-        }
-    }
-
-    // Sort by priority (highest first) if metadata priority is enabled
-    if (jobs.size() > 1) {
-        std::sort(jobs.begin(), jobs.end(), [](const auto& a, const auto& b) {
-            auto it_a = g_key_metadata.find(a->digest);
-            auto it_b = g_key_metadata.find(b->digest);
-            float p_a = (it_a != g_key_metadata.end()) ? it_a->second.priority_score : 0.0f;
-            float p_b = (it_b != g_key_metadata.end()) ? it_b->second.priority_score : 0.0f;
-            return p_a > p_b;
-        });
-
-        // Rebuild queue with priority order
-        g_queue.clear();
-        for (const auto& j : jobs) {
-            g_queue.push_back(j);
-        }
-    }
-
-    // Enforce bounded queue size: drop lowest priority entries
-    while (g_queue.size() > g_queue_config.max_queue_size) {
-        auto it = g_queue.end();
-        --it;
-        (*it)->in_queue = false;
-        g_queue.pop_back();
-        ++g_stats.bounded_drops;
-    }
+    if (!g_queue_config.metadata_priority || g_queue.empty() || !g_meta_dirty) return;
+    if (g_last_reorder_frame != 0 && frame < g_last_reorder_frame + kReorderIntervalFrames) return;
+    g_last_reorder_frame = frame;
+    g_meta_dirty = false;
+    reorder_locked();
 }
 
 // Called when a draw requests a pipeline key - updates metadata for priority
@@ -479,8 +628,11 @@ void prewarm_note_key_request(const GraphicsKey& key) {
     meta.digest = digest;
     ++meta.frequency;
     meta.last_request_frame = g_current_frame;
+    meta.age_offset = 0;
     if (meta.first_seen_frame == 0) meta.first_seen_frame = g_current_frame;
     meta.update_priority(g_current_frame, g_queue_config.recency_decay);
+    g_meta_dirty = true;
+    g_usage_dirty = true;
     ++g_stats.metadata_lookups;
     if (meta.frequency > 1) ++g_stats.metadata_hits;
 }
@@ -596,6 +748,8 @@ void prewarm_shutdown() {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_inited) {
             g_key_metadata.clear();   // a key requested before prewarm_init (or after a shutdown): nothing stays
+            g_usage_dirty = false;
+            g_meta_dirty = false;
             return;
         }
         g_stop = true;
@@ -606,6 +760,7 @@ void prewarm_shutdown() {
     g_cv.notify_all();
     for (auto& t : workers) t.join();
     if (saver.joinable()) saver.join();
+    usage_save();                    // final flush of the usage database (the saver may have just saved it)
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto& [h, vec] : g_jobs)
         for (auto& j : vec)
@@ -624,6 +779,26 @@ void prewarm_shutdown() {
     g_by_any.clear();
     g_digests.clear();
     g_key_metadata.clear();
+    g_usage_dirty = false;
+    g_meta_dirty = false;
+    g_usage_enabled = false;
+    g_usage_path.clear();
+    g_last_reorder_frame = 0;
+    g_sort_buf.clear();
+}
+
+uint64_t prewarm_digest_for_test(const GraphicsKey& key) {
+    Rec r;
+    if (!rec_of(key, &r)) return 0;
+    return digest_of(r.h, r.rest);
+}
+
+std::vector<uint64_t> prewarm_queue_order_for_test() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::vector<uint64_t> out;
+    for (const auto& j : g_queue)
+        if (j->state == 0) out.push_back(j->digest);
+    return out;
 }
 
 PrewarmStats prewarm_stats() {

@@ -176,7 +176,17 @@ struct GpuQuirks {
 const GpuQuirks& gpu_quirks();
 uint64_t video_budget_bytes();      // the OS's video memory budget for this process on the largest device-local heap (0: no device yet)
 bool video_memory_pressure();       // [gfx] pressure_detail is on and the usage is over 90% of that budget (sampled at most every 250 ms)
+// One throttled VMA heap-budget sample (at most every 250 ms while presenting). All fields describe the same
+// sample, so a percent and the byte figures it is shown beside always agree.
+struct VideoMemorySnapshot {
+    uint64_t usage_bytes = 0;   // VMA heap usage
+    uint64_t budget_bytes = 0;  // OS budget for the heap
+    int percent = -1;           // usage_bytes / budget_bytes * 100 (-1: not known)
+    int live_percent = -1;      // usage less the room free inside VMA's blocks, in percent (-1: not known)
+};
+VideoMemorySnapshot video_memory_snapshot();   // the presenting thread's single VRAM sample per 250 ms
 int video_usage_percent();          // this process' use of that budget in percent, on every GPU (sampled at most every 250 ms; -1: not known)
+uint64_t video_usage_bytes();       // this process' use of that budget in bytes, on every GPU (sampled at most every 250 ms; 0: not known)
 int video_live_percent();           // the same less the room free inside VMA's blocks (reused by the next allocations): [gfx] residency
 // On a unified-memory GPU (an integrated GPU, or no dedicated video memory heap), host physical RAM usage in percent
 // (sampled at most every 250 ms); -1 on discrete GPUs or if unknown.

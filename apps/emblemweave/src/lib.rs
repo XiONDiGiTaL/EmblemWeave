@@ -341,6 +341,8 @@ pub struct App {
     pub cheats_ui: pages::cheats::Ui,
     /// The game's `[pad]` settings as the Controls page last read them.
     pub tuning: Option<pad::Tuning>,
+    /// The last Performance settings before a Performance-page advisor Apply, for one-press Restore.
+    pub performance_backup: Option<crate::config::Performance>,
     /// The launcher's own frame times.
     pub frames: perf::Frames,
     pub update: Updating,
@@ -594,6 +596,7 @@ impl App {
             reweaver_ui: Default::default(),
             cheats_ui: Default::default(),
             tuning: None,
+            performance_backup: None,
             frames: Default::default(),
             update: Default::default(),
             discord: Default::default(),
@@ -2808,6 +2811,7 @@ impl App {
             reweaver_ui: Default::default(),
             cheats_ui: Default::default(),
             tuning: None,
+            performance_backup: None,
             frames: Default::default(),
             update: Default::default(),
             discord: Default::default(),

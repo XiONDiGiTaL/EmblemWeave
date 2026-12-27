@@ -43,6 +43,9 @@ struct Sample {
     double present_total_ms = 0.0;   // HitchPhase kHpRenderPresent, cumulative
     int shader_backlog = 0;          // background shader jobs waiting/running
     int vram_percent = -1;           // process use of the video-memory budget
+    uint64_t vram_used_bytes = 0;    // process video-memory use in bytes (0: not known)
+    uint64_t vram_budget_bytes = 0;  // process video-memory budget in bytes (0: not known)
+    float frame_gen_ratio = 0.0f;    // displayed frames per rendered frame (0 or <= 1: frame generation off)
     bool menu_open = false;          // the F1 menu owns the screen this frame
 };
 
@@ -67,6 +70,9 @@ struct Status {
     float frame_history_ms[kFrameHistory] = {};   // the last kFrameHistory presented frames, oldest first
     int frame_history_count = 0;
     int vram_percent = -1;
+    double vram_used_mb = 0.0, vram_budget_mb = 0.0;   // process video-memory use and budget (0: not known)
+    double displayed_fps = 0.0;      // avg_fps (rendered) scaled by frame generation; equals avg_fps without frame generation
+    float frame_gen_ratio = 0.0f;    // displayed frames per rendered frame (0 or <= 1: frame generation off)
     int shader_backlog = 0;
     int target_fps = 60;
     float mip_bias = 0.0f;           // the controller's live offset

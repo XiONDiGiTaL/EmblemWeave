@@ -168,13 +168,32 @@ fn runtime(
     ui.horizontal_wrapped(|ui| {
         for (label, value) in [
             ("Active CPU", format!("{:.2} ms", s.cpu_ms)),
-            ("Total GPU", format!("{:.2} ms", s.gpu_ms)),
+            (
+                "Total GPU",
+                if s.game_gpu_ms > 0.0 || s.present_gpu_ms > 0.0 {
+                    format!(
+                        "{:.2} ms (game {:.2}, present {:.2})",
+                        s.gpu_ms, s.game_gpu_ms, s.present_gpu_ms
+                    )
+                } else {
+                    format!("{:.2} ms", s.gpu_ms)
+                },
+            ),
             ("Upload", format!("{:.2} ms", s.upload_ms)),
             ("Replay", format!("{:.2} ms", s.replay_ms)),
             (
                 "VRAM",
                 if s.vram_percent >= 0 {
-                    format!("{}%", s.vram_percent)
+                    if s.vram_used_mb > 0.0 && s.vram_budget_mb > 0.0 {
+                        format!(
+                            "{}% ({:.2} / {:.2} GB)",
+                            s.vram_percent,
+                            s.vram_used_mb / 1024.0,
+                            s.vram_budget_mb / 1024.0
+                        )
+                    } else {
+                        format!("{}%", s.vram_percent)
+                    }
                 } else {
                     "unknown".into()
                 },
@@ -184,6 +203,26 @@ fn runtime(
             ("Changes", format!("{}", s.adjustments)),
         ] {
             widgets::pill(ui, p, &format!("{label}  {value}"), Tone::Neutral);
+        }
+        if s.frame_gen_ratio > 1.05 {
+            widgets::pill(
+                ui,
+                p,
+                &format!("Rendered  {:.1} fps", s.avg_fps),
+                Tone::Neutral,
+            );
+            widgets::pill(
+                ui,
+                p,
+                &format!("Generated  {:.1} fps", s.generated_fps()),
+                Tone::Neutral,
+            );
+            widgets::pill(
+                ui,
+                p,
+                &format!("Displayed  {:.1} fps", s.displayed_fps),
+                Tone::Accent,
+            );
         }
         if !s.audio_sink.is_empty() {
             widgets::pill(
@@ -283,6 +322,77 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             &format!("{} · {:.1} fps · {}", s.mode, s.avg_fps, s.scene),
         );
         ui.add_space(theme::SPACE_M);
+    }
+
+    // Performance advisor: suggestions come only from the live snapshot and the current policy. Applying one
+    // keeps a backup of the previous Performance settings so Restore returns to them in one press.
+    let recs = runtime_now
+        .as_ref()
+        .map(|s| crate::performance::recommendations(s, &app.config.performance))
+        .unwrap_or_default();
+    let mut apply_rec: Option<&'static str> = None;
+    let mut restore_backup = false;
+    if !recs.is_empty() || app.performance_backup.is_some() {
+        widgets::section(ui, &p, "Recommended", |ui| {
+            if recs.is_empty() {
+                ui.label(
+                    crate::i18n::text("No recommendation")
+                        .size(12.0)
+                        .color(p.muted),
+                );
+            }
+            for r in &recs {
+                let tone = if r.confidence == crate::performance::Confidence::Measured {
+                    Tone::Accent
+                } else {
+                    Tone::Neutral
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(r.title)
+                            .size(13.5)
+                            .strong()
+                            .color(p.ink),
+                    );
+                    widgets::pill(ui, &p, r.confidence.label(), tone);
+                });
+                ui.label(egui::RichText::new(&r.evidence).size(12.0).color(p.muted));
+                ui.label(egui::RichText::new(&r.change).size(12.0).color(p.accent_hi));
+                if widgets::button(ui, &p, "Apply", true).clicked() {
+                    apply_rec = Some(r.id);
+                }
+                ui.add_space(theme::SPACE_S);
+            }
+            if app.performance_backup.is_some()
+                && widgets::button(ui, &p, "Restore previous settings", true).clicked()
+            {
+                restore_backup = true;
+            }
+        });
+    }
+    if let Some(id) = apply_rec {
+        if let Some(r) = recs.iter().find(|r| r.id == id) {
+            if app.performance_backup.is_none() {
+                app.performance_backup = Some(app.config.performance.clone());
+            }
+            (r.apply)(&mut app.config.performance);
+            app.config.performance.normalize();
+            app.notify(
+                format!(
+                    "{}: {}",
+                    crate::i18n::tr("Applied"),
+                    crate::i18n::tr(r.title)
+                ),
+                Tone::Ok,
+            );
+        }
+    }
+    if restore_backup {
+        if let Some(prev) = app.performance_backup.take() {
+            app.config.performance = prev;
+            app.config.performance.normalize();
+            app.notify(crate::i18n::tr("Restore previous settings"), Tone::Ok);
+        }
     }
 
     let mut apply_reshade = false;
