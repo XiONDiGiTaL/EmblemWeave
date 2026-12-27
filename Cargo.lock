@@ -1023,6 +1023,7 @@ dependencies = [
  "fontique 0.14.0",
  "image",
  "jiff",
+ "jni",
  "libc",
  "log",
  "md-5",

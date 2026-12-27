@@ -100,6 +100,9 @@ eframe = { version = "0.38", default-features = false, features = [
     "system_fonts",
 ] }
 android_logger = "0.14"
+# JNI calls from the shell to MainActivity's Storage Access Framework bridge.
+# 0.22 is the version android-activity already builds, so no extra crate is added.
+jni = "0.22"
 winit = { version = "0.30", default-features = false, features = ["android-game-activity"] }
 log = "0.4"
 

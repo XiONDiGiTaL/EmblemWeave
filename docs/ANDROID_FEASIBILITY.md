@@ -15,14 +15,14 @@ were **not** run on a phone because no Android device was connected during this 
 | Piece | Location | State in this change |
 | --- | --- | --- |
 | Shared launcher library + thin desktop binary | `apps/emblemweave/src/lib.rs`, `src/main.rs` | Desktop entry unchanged in behavior; Android Activity reuses the same crate |
-| Android launcher shell (egui/eframe on GameActivity) | `apps/emblemweave/src/android.rs` | Compiles for `aarch64-linux-android`; four touch tabs: Home, Storage, Diagnostics, Settings |
+| Android launcher shell (egui/eframe on GameActivity) | `apps/emblemweave/src/android.rs` | Compiles for `aarch64-linux-android`; four touch tabs: Home, Storage, Diagnostics, Settings. Storage tab imports `.nup` or staged folders through the SAF bridge (milestone E) and runs on-device validation in a background thread |
 | Rust Android entry point | `apps/emblemweave-android` | `cdylib` exporting `android_main`; packaged as `libemblemweave_android.so` |
-| Dialog abstraction | `apps/emblemweave/src/pickers.rs` | Desktop re-exports `rfd 0.18`; Android returns a clear "Storage Access Framework comes with milestone E" problem |
+| Dialog abstraction | `apps/emblemweave/src/pickers.rs` | Desktop re-exports `rfd 0.18`; the Android shim still returns a clear problem for the shared desktop pages, while the Android Storage tab uses the SAF bridge (`SafBridge.java`, `android_saf.rs`, shared rules in `saf.rs`) |
 | Android data root hook | `apps/emblemweave/src/platform.rs` | `Config` and saves resolve under the app-private data folder |
 | Native runtime platform layer | `android/native/`, `engine/fefw-recomp/runtime/src/platform/posix/platform_posix.cpp` | NDK r28c build of the POSIX platform layer into `libfefw_rt.so`, exporting `fefw_android_platform_report` |
 | Gradle project | `android/` | AGP 8.11.1, Gradle 8.14 wrapper, `com.emblemweave.android`, minSdk 26, targetSdk 35, `arm64-v8a` only |
 | Build scripts | `scripts/android/build-deps.sh`, `build-apk.sh`, `install-apk.sh` | Reproducible native build, debug APK build, ADB install/launch workflow (install untested: no device) |
-| Built debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` | 32.2 MB, signed with the debug key (APK Signature Scheme v2), 16 KB page-aligned, arm64-v8a libraries only |
+| Built debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` | Debug-signed (APK Signature Scheme v2), 16 KB page-aligned, arm64-v8a libraries only; size recorded under section 9 after the clean milestone E build |
 
 `libfefw_rt.so` is the real `nxrt::platform` POSIX implementation compiled for Android Bionic, not a stub. The Rust
 shell `dlopen`s it by soname and shows the answer of its self-check (page size, reserve/commit/protect, clock, thread
@@ -50,7 +50,8 @@ save editor, mod manager, crash reports.
   shown inside the root `Ui`.
 * **rfd 0.18** has no Android backend. All 25 `rfd::FileDialog` call sites in 11 files now use
   `crate::pickers::FileDialog`. On desktop this re-exports `rfd` unchanged. On Android it compiles, returns `None`,
-  and records why; the shared Storage Access Framework bridge is milestone E.
+  and records why. The Android Storage tab does not use the shim: it calls the dedicated Storage Access Framework
+  bridge directly (milestone E).
 * `winit` 0.30.13 / `android-activity` 0.6.1 use `androidx.games:games-activity:4.4.0` with Rust-ABI
   `android_main(app: AndroidApp)`. `android_logger 0.14` replaces desktop log sinks.
 * `Cargo.lock` is updated for the Android-only dependencies; the locked desktop build still resolves.
@@ -63,7 +64,7 @@ save editor, mod manager, crash reports.
 | egui rendering | eframe + glow over OpenGL on desktop | **Reuse with platform backend** | eframe's `android-game-activity` backend creates a GameActivity and an OpenGL ES surface; the shell compiled without changes |
 | Application entry | `main.rs` -> `desktop_main()` | **Conditional / new entry** | `lib.rs` holds the shared app; `main.rs` calls `desktop_main()`; `apps/emblemweave-android` exports `android_main` for the Activity |
 | Data root / settings | `platform::data_root()` (portable, XDG, profile paths) | **Android-specific override** | `platform::set_android_data_root()` points `data_root()` at `/data/user/0/com.emblemweave.android/files/EmblemWeave`; `android-settings.json` holds Android-only knobs |
-| File and folder pickers | `rfd::FileDialog` (25 sites) | **Android-specific needed (milestone E)** | `pickers.rs` abstraction in place; SAF `ACTION_OPEN_DOCUMENT` / `ACTION_OPEN_DOCUMENT_TREE` plus JNI Activity bridge must replace the stub |
+| File and folder pickers | `rfd::FileDialog` (25 sites) | **Android-specific (milestone E bridge added)** | `pickers.rs` abstraction covers the shared desktop pages; the Android Storage tab uses `MainActivity` -> `SafBridge.java` through JNI: `ACTION_OPEN_DOCUMENT` / `ACTION_OPEN_DOCUMENT_TREE`, persistable read grants, seekable `.nup` descriptor, folder scan/stage, preflight and clear provider errors. Not yet run on a device |
 | Logging | Desktop log files/sinks | **Android-specific** | `android_logger` writes to logcat; file logs can be added under the app data root |
 | Process management | `std::process::Command`, toolchain discovery (`vswhere`, `winget`, `dotnet`, `clang`), build job spawns, updaters, `process.rs`, `engine.rs`, `linux.rs` | **Cannot execute on Android as-is** | Android apps cannot spawn desktop tools from app data (see section 4). The shared crate still compiles, but these paths are not reachable from the milestone-B shell and must be replaced by an in-process pipeline (F/G) or driven by PC-assisted builds |
 | System diagnostics | `/proc` process lookups, `lspci`, `lsusb`, `vulkaninfo`, OS package checks, SMBIOS | **Conditional / Android-specific** | Shell reports SDK level, ABI, app storage probe, native platform self-check and build identity; desktop diagnostics pages are not wired into the shell |
@@ -186,7 +187,7 @@ mapped below against what can run on Android.
 |---:|---|---|---|---|
 | 0 | Game-data preparation | `tools/nso/prepare_exefs.py`, `tools/nso/nso_unpack.py`, pure Python | **No Python runtime shipped in app** | Scripts are pure Python; either embed CPython for Android (cross-built) or port the small NSO header/ExeFS checks to Rust/C++ |
 | 1 | NSO/ExeFS handling in the lifter | `engine/fefw-recomp/recomp/nxrecomp/nso.py` + `capstone==5.0.9`, `lz4==4.4.5`, `zbic==1.0.1.post1` | **Blocked** | No official Android ARM64 wheels for this pinned set; needs CPython for Android plus cross-built wheels, or a native port of decoding/compression |
-| 2 | `.nup` / dump validation | Launcher Rust crate `ew-format` (`ew_format::nup::Nup`) | **Reuse with storage layer** | Pure Rust, compiles for Android; needs SAF file descriptors and directory abstraction instead of desktop paths (milestone E) |
+| 2 | `.nup` / dump validation | Launcher Rust crate `ew-format` (`ew_format::nup::Nup`) | **Reuse with storage layer** | Pure Rust, compiles for Android. Milestone E adds the storage layer: `.nup` is read in place through a seekable descriptor exposed by an app-private `/proc/self/fd/<N>` symlink; extracted folders are staged in app-private storage. Validation runs `gamedata::detect_with` in a background thread on both source kinds; on-device run still unverified |
 | 3 | Shader corpus extraction | `tools/shaders/ampere/extract_corpus.py`, `zstandard==0.25.0` | **No** (Python) | Reads RomFS and `main`; could be ported to Rust/C++ using existing zstd |
 | 4 | Shader translation | .NET 10 `SpirvHarness` (`tools/shaders/harness`), self-contained `win-x64` / `linux-x64` publish | **Blocked** | .NET 10 has no Android runtime or Android-hosted console target. Must be replaced by an Android-native reimplementation/port of the NVN shader translator, or the APK must carry a prebuilt shader cache only (not viable as the sole model if the translator is needed per game/update). This is the hardest single replacement after the compiler toolchain |
 | 5 | ASTC/BC7 texture transcoding | C++ path via `runtime/cmake/a2b_cpp.cmake` (no ISPC) | **Portable in principle** | Cross-compiles with the NDK; needs wiring into the Android runtime/build |
@@ -271,6 +272,22 @@ and an Android game entry point.
 Android scoped storage does not give normal filesystem paths for user-selected documents or folders. The current
 launcher and runtime use `Path`/POSIX paths throughout.
 
+**Milestone E implements the first storage path on this table:** `SafBridge.java` owns the picker, URI grants,
+descriptor handover and folder workers; `android_saf.rs` wraps the JNI calls; `saf.rs` holds the shared preflight
+and link-name rules; `android.rs` is the UI and state machine. A `.nup` descriptor is tested with `lseek`, handed
+to Rust, and exposed to the existing path-based readers through `files/EmblemWeave/live/<safe>.nup` ->
+`/proc/self/fd/<N>`; the archive is never copied for random access. Extracted folders are scanned for file count,
+known bytes and unknown sizes, checked against free space minus a 512 MiB margin, copied into
+`files/EmblemWeave/source/game.partial` with a 1 MiB buffer and Cancel support, then renamed to `source/game` and
+recorded in `source/game.staged.json`; success renames the old folder to `source/game.old` first and restores it if the
+new rename fails. Grant release uses `releasePersistableUriPermission` when the user forgets or replaces a source.
+Folder poll results carry the folder URI and a request counter so stale results cannot be paired with a new folder
+or retry. The virtual document-tree file layer is not implemented; a non-seekable `.nup` provider gets a clear error
+that asks for local device storage. For `.nup`, `gamedata::use_nup` copies the program ExeFS and unpacks this
+title's add-on packs into the app work folder during validation; the shell sums those sizes from the `.nup` table
+and requires them plus the 512 MiB margin free before validating. zstd-packed RomFS files are reported as a
+build-time note and are not unpacked during validation.
+
 | Need | Android mechanism | Design consequence |
 | --- | --- | --- |
 | Pick a `.nup` file | SAF `ACTION_OPEN_DOCUMENT` (`*/*` or MIME filters; `.nup` has no registered MIME type) + `takePersistableUriPermission` | Store the URI string in `AndroidSettings`, reopen with `ContentResolver.openFileDescriptor(uri, "r")` |
@@ -345,7 +362,7 @@ should clean or let the user clean generated intermediates.
 | B | Installable Rust/egui launcher APK | Source compile, native libs, debug APK built and inspected. Installation, startup, storage probe, diagnostics and background/resume on the S23 Ultra are **not yet verified** |
 | C | SDL3 Android Activity and Vulkan presentation | Not started. Needs Android SDL3 build, surface/swapchain lifecycle, device-loss handling |
 | D | Native C++ runtime compiling for Android ARM64 | Partly started: POSIX platform layer builds; full `nxrt`/`nxrt_gfx` Android build not started |
-| E | Android storage and `.nup`/dump import | Not started. SAF picker bridge, persistent URIs, fd/tree abstraction, preflight, validation |
+| E | Android storage and `.nup`/dump import | Implemented in source and packaged: SAF picker bridge, persistent URI grants with release on forget/replace, seekable `.nup` descriptor with `/proc/self/fd` symlink, document-tree scan and app-private folder staging with cancel and safer replacement, URI/request-tagged folder poll results, storage preflight (folder sizes and `.nup` ExeFS + add-on working sizes, each with a 512 MiB margin) with clear errors, saved-source restore, cancellable background validation. Desktop unit tests and Android compile pass; picking, provider behaviour, staging, restore and validation are **not yet verified on a device** |
 | F | Representative on-device build experiment | Not started. Gate: compile a small generated module (e.g. `rtld`) on device, measure and load it |
 | G | Complete Android game-building pipeline | Not started; only if F passes |
 | H | Native game launch and interactive gameplay | Not started |
@@ -361,10 +378,19 @@ Verified in this workspace (2026-12-27):
 
 * Android-target Rust compilation (`cargo check` for `aarch64-linux-android`, launcher + Android crate) and the
   `android-dev` build of `libemblemweave_android.so` (42.8 MB).
+* Milestone E desktop checks: `cargo check -p emblemweave --locked --all-targets`; focused tests for `saf::tests`
+  (source kind, preflight arithmetic including overflow, unknown free space and unknown file sizes, link names,
+  byte formatting), `platform::tests`, `config::tests::config_round_trips`, `pickers::tests` (22 tests total);
+  Android `cargo check` for launcher + Android crate. Gradle compiled `MainActivity.java` and `SafBridge.java`
+  into the debug APK. These checks cover compilation, packaging and the pure Rust rules only; they do not execute
+  the picker, provider calls, folder copy or validation.
 * NDK r28c build of the POSIX platform layer and bridge into `libfefw_rt.so` (6.56 MB); ELF inspection confirms
   AArch64, exported `android_main` and `fefw_android_platform_report`, 16 KB segment alignment.
-* Debug APK packaging (32.2 MB), arm64-v8a only, signed with the debug key (v2 scheme), `zipalign -P 16` pass,
-  `aapt2` badging shows `com.emblemweave.android`, minSdk 26, targetSdk 35, launchable `MainActivity`.
+* Debug APK packaging after the milestone E clean Gradle build: 32,538,018 bytes (about 31.0 MiB), arm64-v8a
+  libraries only (`libemblemweave_android.so` 43.6 MB, `libfefw_rt.so` 6.6 MB), `classes.dex` + `classes2.dex` +
+  `classes3.dex`; the third dex holds the compiled `SafBridge`/`MainActivity` JNI methods; signed with the debug key
+  (v2 scheme), `zipalign -P 16` pass, `aapt2` badging shows `com.emblemweave.android`, minSdk 26, targetSdk 35,
+  launchable `MainActivity`.
 * Desktop `cargo check -p emblemweave --all-targets` passes after the library/binary split. Desktop build outputs
   and scripts are unchanged; Android outputs live under `android/`, `build/android/` and the Android Cargo target.
 
@@ -374,7 +400,9 @@ Not verified (no Android device was connected; `adb devices` was empty):
   storage probe and native platform self-check on the S23 Ultra.
 * Background/resume, screen lock, rotation, process death and Activity recreation.
 * Any Vulkan presentation, swapchain recreation, device loss or audio on Android.
-* SAF picking, persistent URI access, `.nup`/dump import, or validation on Android.
+* SAF picking, persistent URI access across restarts, provider document-tree traversal, seekable descriptor
+  handover, folder staging/cancel, staged-folder restore, or validation on Android. The Java bridge's worker
+  code paths (tree walk, copy, delete, rename) have only been compiled, not run on a device.
 * On-device compilation, build timings, memory, storage and thermal behaviour, and any PC-assisted Android game
   build.
 * Android gameplay, saves, touch controls and mods/Trinity on Android.

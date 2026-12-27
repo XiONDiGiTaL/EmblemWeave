@@ -78,9 +78,13 @@ executable, and it is **not** a supported release target yet.
 * **Built and packaged:** a debug APK with the Rust/egui launcher shell (`libemblemweave_android.so`) and the
   fefw-recomp POSIX platform layer compiled by the NDK into `libfefw_rt.so`, plus Gradle and script-based build
   workflows under `android/` and `scripts/android/`.
-* **Not verified:** the APK has not been installed, started, backgrounded/resumed or tested on a device. There is
-  no Android Vulkan game runtime, no Storage Access Framework import, no on-device game build, no Android gameplay
-  and no Android mod support yet.
+* **Game-data import (milestone E, source and packaging only):** the launcher shell has a Storage Access Framework
+  bridge for `.nup` packages (seekable descriptor, read in place, saved URI permission) and extracted folders
+  (document-tree scan, free-space preflight, staging in app-private storage, saved staging record), plus background
+  game-data validation. It is compiled and packaged, but not yet run on a device.
+* **Not verified:** the APK has not been installed, started, backgrounded/resumed or tested on a device, and the
+  Storage Access Framework import has not been exercised on a device. There is no Android Vulkan game runtime, no
+  on-device game build, no Android gameplay and no Android mod support yet.
 * **Feasibility:** the [Android feasibility audit](ANDROID_FEASIBILITY.md) records what can be reused, what needs an
   Android-specific implementation, and why complete on-device building is blocked today by the missing
   Android-hosted compiler, Python and .NET shader-translator toolchains. [Android workflow](ANDROID.md) has the

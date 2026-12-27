@@ -1,8 +1,8 @@
 # Android build and device workflow
 
-**Status (2026-12-27):** milestone B scaffolding is built and the debug APK is packaged. It has **not** been
-installed, launched or tested on a phone yet. See [ANDROID_FEASIBILITY.md](ANDROID_FEASIBILITY.md) for the audit and
-milestone plan.
+**Status (2026-12-27):** milestone B scaffolding and milestone E game-data import are built and the debug APK is
+packaged. It has **not** been installed, launched or tested on a phone yet. See
+[ANDROID_FEASIBILITY.md](ANDROID_FEASIBILITY.md) for the audit and milestone plan.
 
 ## What the APK contains
 
@@ -13,10 +13,11 @@ milestone plan.
 * `libfefw_rt.so` - the fefw-recomp POSIX platform layer compiled with the Android NDK, plus
   `fefw_android_platform_report`, the self-check the shell calls at start.
 
-The shell has four tabs: Home, Storage, Diagnostics and Settings. It reports honest milestone status: the SAF
-picker, on-device build and Vulkan game runtime are not present yet. The shared `config.json` lives in the
-app-private files folder; Android-only settings (`compile_jobs`, future selected source) live in
-`android-settings.json` next to it.
+The shell has four tabs: Home, Storage, Diagnostics and Settings. The Storage tab imports game data through the
+Storage Access Framework (`SafBridge.java` + `apps/emblemweave/src/android_saf.rs`). On-device build and the Vulkan
+game runtime are not present yet. The shared `config.json` lives in the app-private files folder; Android-only
+settings (`compile_jobs`, `saved_source`) live in `android-settings.json` next to it. The APK requests no storage
+permissions: Android's document picker grants access to the chosen file or folder.
 
 Android outputs are separate from desktop outputs: `android/`, `build/android/` and the
 `target/aarch64-linux-android/` cargo target. No desktop build scripts were changed.
@@ -113,14 +114,62 @@ adb pull /sdcard/Android/data/com.emblemweave.android/files/EmblemWeave/report.t
 `run-as` works only for debuggable builds. On-device thermal throttling, peak memory and build duration need a
 finished on-device build (milestones F/G); until then these commands only measure the shell.
 
-## Milestone-B checks to run on the phone
+## Storage Access Framework import (milestone E)
+
+`MainActivity` forwards `embSaf*` JNI calls to `SafBridge.java`. The bridge keeps one JSON status object that the
+Rust shell polls each frame; folder scans and copies run on Java worker threads.
+
+* **Picker:** `ACTION_OPEN_DOCUMENT` (`*/*`, openable, read + persistable grant) chooses a `.nup` package;
+  `ACTION_OPEN_DOCUMENT_TREE` chooses an extracted folder. The bridge calls
+  `takePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION)` and records whether the provider granted it.
+  The Storage tab says whether access is kept across restarts or applies to this session only. **Forget saved
+  source**, discarding an unsaved pending folder, replacing a saved source, and a failed `.nup` open release the
+  persisted grant again (`releasePersistableUriPermission`), so grants do not pile up against Android's cap.
+* **Seekable `.nup` access:** the bridge opens the document with `ContentResolver.openFileDescriptor(uri, "r")`,
+  tests seekability with `lseek(fd, 0, SEEK_CUR)`, detaches the descriptor and returns its number and the size.
+  Rust takes ownership of the descriptor (closing it when the source is replaced or forgotten), checks `lseek` and
+  `fstat`, and creates an app-private symlink `live/<safe-name>.nup` to `/proc/self/fd/<N>`. The existing
+  `ew_format::nup::Nup` and `gamedata::detect_with` readers use that path unchanged, and the archive is **not**
+  copied. A provider that returns a pipe or another non-seekable descriptor gets a clear error that asks the user
+  to put the `.nup` in local storage (for example `Download`) and choose it there.
+* **Folder staging:** the bridge walks the document tree with `DocumentsContract.buildChildDocumentsUriUsingTree`
+  (document ID, display name, MIME type, size), rejects unsafe names (`/`, `\`, NUL, `.`, `..`, empty) and repeated
+  document IDs, and counts files, folders, reported bytes and files with unknown size. Every scan or stage request
+  gets a new request number and the folder URI in the poll result; the shell ignores results for another folder or
+  an older request. The Storage tab shows the count and the staging preflight: known bytes + a 512 MiB working
+  margin must fit in app storage; files without a reported size are named in the warning and staging stops with an
+  error if storage runs out. The user starts the copy with **Stage folder into app storage**. The bridge copies
+  with a 1 MiB buffer into `source/game.partial`, reports progress and supports Cancel. The partial folder is
+  removed on cancel or error (if removal fails, the message says so and the next attempt removes it). On success
+  the old `source/game` is first renamed to `source/game.old`, the partial folder is renamed to `source/game`, and
+  the old copy is deleted afterwards; a failed rename restores the old copy. Rust writes
+  `source/game.staged.json` and saves the source in `android-settings.json`.
+* **Persistent state:** a saved `.nup` is reopened through its saved URI on start. A saved folder is used from
+  `source/game` only when the folder and `source/game.staged.json` match the saved URI; otherwise the shell scans
+  the saved tree again and asks for staging, or shows the provider error so the user can choose the folder again.
+  A missing or revoked permission shows a clear message and a re-pick path.
+* **Validation:** after a source is ready (and on **Validate again**), a background thread runs the existing
+  `gamedata::detect_with` on the source and sends an owned summary back over a channel. A generation counter drops
+  stale results when the source changes. The result shows the title, title ID, readability, bootable inputs, and
+  every check with its severity. For `.nup` files the shell reads the package table, sums the program ExeFS files
+  and the add-on packs for this title, and requires that working size plus the 512 MiB margin free before it
+  validates. The existing validator copies the ExeFS and unpacks the add-on packs into the app work folder. The
+  validation thread has a cancel flag that is set when the source is forgotten or replaced.
+* **Storage preflight fails clearly:** free space unknown, too little free space (the message names the folder
+  size, the margin and the free bytes), non-seekable provider, folder with no files, unsafe names, and copy or
+  provider failures all appear as status lines in the Storage tab and in the copyable Diagnostics report.
+
+`source/`, `live/` and the validator work folder are all inside the app-private files directory. Folder staging
+duplicates the dump (about 27 GiB for the reference dump); a virtual document-tree file layer is not implemented.
+
+## Device checks to run on the phone
 
 1. **Install and launch:** install, start, and confirm the EmblemWeave shell draws with the logo and four tabs. Take
    a screenshot and record device model, Android version and SDK level (the Diagnostics tab shows the SDK).
 2. **Home:** Storage and Native runtime lines should be green if the probe and `libfefw_rt.so` self-check pass. If
    the native bridge fails, copy the Diagnostics report; it names the missing library or failed check.
-3. **Storage:** check the app-private path, free space and the probe result. This only tests app-private storage,
-   not SAF.
+3. **Storage workspace:** check the app-private path, free space and the probe result. This only tests
+   app-private storage, not SAF.
 4. **Settings:** change the theme, change compile jobs, press "Save settings now", kill the app with
    `adb shell am force-stop com.emblemweave.android`, reopen it, and confirm both persisted (they are stored in
    `android-settings.json` and `config.json` in the app files folder).
@@ -131,6 +180,22 @@ finished on-device build (milestones F/G); until then these commands only measur
    insets in points, data/external paths, storage probe, native platform report and config warning. The content
    rectangle and insets are read every frame from GameActivity; check that the header clears the status bar and
    camera cutout in portrait and landscape, and that the bottom tab content clears the gesture bar.
+
+7. **SAF `.nup` import:** push a test `.nup` with `adb push test.nup /sdcard/Download/test.nup`. Open Storage,
+   press "Choose .nup package", choose the file from Android's picker, and check that the package line shows the
+   size, "read in place" and whether access is kept across restarts. Confirm the validation result appears and
+   names the game. Kill and reopen the app: the saved `.nup` must reopen without a new pick if the provider kept
+   the grant. If a provider (for example a cloud or streaming provider) returns a non-seekable descriptor, check
+   that the error is clear and names local storage as the fix. Revoke the grant or remove the file and check that
+   the app shows a permission error and lets the user choose again.
+8. **SAF folder staging:** press "Choose extracted game folder", choose the extracted dump folder, and check the
+   scan counts, known size, unknown-size warning (if any) and the free-space preflight. Press "Stage folder into
+   app storage" and watch the progress bar; confirm `source/game` appears under the app files folder and
+   `source/game.partial` is gone. Test Cancel during a copy and confirm the partial folder is removed. If space is
+   short, confirm the preflight blocks staging and names the numbers. After staging, confirm validation runs on the
+   staged folder. Kill and reopen the app and confirm the staged folder is reused from the staging record. Record
+   `adb shell run-as com.emblemweave.android du -sh files/EmblemWeave files/EmblemWeave/source` for a small test
+   folder only; never copy the full 27 GiB dump in a test unless the phone has space.
 
 Record the results as device evidence. Do not treat a successful install or shell start as validation of the game
 runtime, storage import, building or gameplay.
@@ -151,8 +216,12 @@ it with `dlopen("libfefw_rt.so")` in the app's linker namespace.
 
 ## Known limits in this milestone
 
-* No Storage Access Framework picker yet (milestone E). "Choose .nup package" and "Choose extracted game folder"
-  only report that the picker is not connected.
+* SAF import is implemented in source and packaged, but picking, persistent URI grants, provider behaviour, folder
+  staging and validation have **not** been run on a device yet.
+* Folder staging copies the whole dump into app-private storage; a virtual document-tree file layer is not
+  implemented. A `.nup` is never copied for random access, but validation copies the ExeFS and unpacks add-on
+  packs into the work folder. zstd-packed RomFS entries are reported as a build-time note and are not unpacked
+  during validation; the on-device build is not implemented yet.
 * No game build, no PC-assisted game build, no Vulkan game runtime, no gameplay, no touch controls, and no mods.
 * Full desktop launcher pages are compiled into the shared library but not routed in the Android shell.
 * `rfd` dialogs are replaced by the picker shim; desktop builds are unaffected.

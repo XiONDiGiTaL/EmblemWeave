@@ -12,6 +12,10 @@ mod build_versioning;
 mod build_versioning_cli;
 #[cfg(target_os = "android")]
 pub mod android;
+#[cfg(target_os = "android")]
+mod android_saf;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod saf;
 mod cheats;
 mod compat;
 mod compat_runtime;
