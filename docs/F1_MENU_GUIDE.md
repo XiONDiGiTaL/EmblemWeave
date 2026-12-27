@@ -5,9 +5,10 @@ The **F1** overlay is the engine's own settings menu. It is drawn by the fefw-re
 | Key | Menu | What it is for |
 | --- | --- | --- |
 | **F1** | Engine settings overlay | Graphics, performance, upscaling, pacing, audio, controls, diagnostics and system information. |
-| **F10** (or **Back + RB**) | EmblemWeave in-game menu | Pause/resume, screenshot, restart at the title screen, stop and return to the launcher, quick cheats, cheat codes/tables, display settings and the controls in use. |
+| **F6** | Save State Manager | Dedicated themed page in the F1 overlay for the five save-state slots, metadata, previews, rename/delete, open storage folder and hotkey rebinding. Capture and restore are not available in this build; the page states the blockers and refuses Save/Load (Load stays disabled). F6 is configurable in `save_states.ini`; F1, F2 and F9 only act bare, while F3/F4/F10/F11/F12 are reserved even with modifiers. |
+| **F10** (or **Back + RB**) | EmblemWeave in-game menu | Pause/resume, screenshot, restart at the title screen, stop and return to the launcher, quick cheats, cheat codes/tables, display settings, controls in use and the Save states tab. With no game running, the **Save states...** button on the launcher's **Saves** page opens the same tab offline for inspect/rename/delete/open folder.
 
-F1 does not replace F10, and F10 does not replace F1. Use F1 to tune the runtime; use F10 to control the running session.
+F1 does not replace F10, and F10 does not replace F1. Use F1 to tune the runtime; use F10 to control the running session. The F6 Save State Manager shares the F1 overlay, theme and controller navigation; see [SAVE_STATES.md](SAVE_STATES.md) for what is and is not implemented.
 
 ## Opening and moving around
 

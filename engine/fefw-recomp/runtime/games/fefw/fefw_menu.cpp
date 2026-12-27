@@ -274,41 +274,9 @@ Menu& menu() {
 
 float px(float v) { return v * ImGui::GetFontSize() / 16.0f; }
 
-// The menu adds its own spacing and radii on top of the shared theme tokens, so
-// every overlay is recognisably the same product. The scope restores the
-// caller's geometry afterwards and leaves the active palette's colours in
-// place, so changing the theme inside the menu applies everywhere too.
-struct StyleScope {
-    ImGuiStyle old;
-    StyleScope() : old(ImGui::GetStyle()) {
-        ImGuiStyle& s = ImGui::GetStyle();
-        ui_theme::apply(s);
-        s.WindowRounding = px(18);
-        s.ChildRounding = px(12);
-        s.FrameRounding = px(8);
-        s.PopupRounding = px(10);
-        s.TabRounding = px(8);
-        s.GrabRounding = px(8);
-        s.ScrollbarRounding = px(8);
-        s.WindowBorderSize = 1.0f;
-        s.ChildBorderSize = 1.0f;
-        s.FrameBorderSize = 1.0f;
-        s.TabBarBorderSize = 0.0f;
-        s.TabBarOverlineSize = 2.0f;
-        s.WindowPadding = ImVec2(px(22), px(18));
-        s.FramePadding = ImVec2(px(12), px(7));
-        s.ItemSpacing = ImVec2(px(10), px(9));
-        s.CellPadding = ImVec2(px(12), px(8));
-        s.ScrollbarSize = px(12);
-    }
-    ~StyleScope() {
-        ImGui::GetStyle() = old;
-        // The palette can change while the menu is open. Put the caller's
-        // geometry back, but keep the live scheme so the play UI and the other
-        // overlays do not fall back to the colours from before the menu.
-        ui_theme::apply_colors(ImGui::GetStyle());
-    }
-};
+// The shared menu style scope (nxrt/ui_theme.h): the F1 menu and the Save State Manager use the same geometry,
+// scaling and live palette, so they are always recognisably the same product.
+using StyleScope = ui_theme::MenuStyleScope;
 
 // A small rounded tag in a table row, for "restart" and the file checks.
 void pill(const char* text, const ImVec4& tint) {

@@ -197,4 +197,37 @@ void load_from_config() {
     apply_palette(palette_from_name(name), saved_hue);
 }
 
+namespace {
+float menu_px(float v) { return v * ImGui::GetFontSize() / 16.0f; }
+}  // namespace
+
+MenuStyleScope::MenuStyleScope() : old(ImGui::GetStyle()) {
+    ImGuiStyle& s = ImGui::GetStyle();
+    apply(s);
+    s.WindowRounding = menu_px(18);
+    s.ChildRounding = menu_px(12);
+    s.FrameRounding = menu_px(8);
+    s.PopupRounding = menu_px(10);
+    s.TabRounding = menu_px(8);
+    s.GrabRounding = menu_px(8);
+    s.ScrollbarRounding = menu_px(8);
+    s.WindowBorderSize = 1.0f;
+    s.ChildBorderSize = 1.0f;
+    s.FrameBorderSize = 1.0f;
+    s.TabBarBorderSize = 0.0f;
+    s.TabBarOverlineSize = 2.0f;
+    s.WindowPadding = ImVec2(menu_px(22), menu_px(18));
+    s.FramePadding = ImVec2(menu_px(12), menu_px(7));
+    s.ItemSpacing = ImVec2(menu_px(10), menu_px(9));
+    s.CellPadding = ImVec2(menu_px(12), menu_px(8));
+    s.ScrollbarSize = menu_px(12);
+}
+
+MenuStyleScope::~MenuStyleScope() {
+    ImGui::GetStyle() = old;
+    // The palette can change while a menu is open. Put the caller's geometry back, but keep the live scheme so the play UI and
+    // the other overlays do not fall back to the colours from before the menu.
+    apply_colors(ImGui::GetStyle());
+}
+
 }  // namespace nxrt::ui_theme

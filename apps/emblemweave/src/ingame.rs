@@ -68,6 +68,8 @@ pub struct Ingame {
     pub open: bool,
     tab: Tab,
     running: bool,
+    /// The window was opened from the Saves page with no game running, only to inspect the save-state slots.
+    offline: bool,
     /// The game process whose window has been given EmblemWeave's icon.
     branded: Option<u32>,
     /// The frame rate last read from the game log, shown in the window title.
@@ -89,6 +91,7 @@ impl Default for Ingame {
             open: false,
             tab: Tab::Quick,
             running: false,
+            offline: false,
             branded: None,
             fps: None,
             log_from: 0,
@@ -100,6 +103,18 @@ impl Default for Ingame {
             shot_at: None,
         }
     }
+}
+
+/// Open the existing in-game window straight on its Save states tab when no game is running. The tab then allows only offline
+/// actions (inspect, open folder, rename, delete); loading always needs the running runtime.
+pub fn open_offline_states(app: &mut App) {
+    app.ingame.open = true;
+    app.ingame.offline = true;
+    app.ingame.tab = Tab::States;
+    app.ingame.paused = false;
+    app.ingame.confirm_stop = false;
+    app.ingame.shot_at = None;
+    crate::save_states::invalidate();
 }
 
 #[cfg(windows)]
@@ -215,6 +230,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
             }
         }
         if app.ingame.running && !was {
+            app.ingame.offline = false;
             app.notify(
                 "Game started: press F10, or Back + RB on a controller, for the EmblemWeave menu",
                 Tone::Ok,
@@ -229,19 +245,24 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
             }
         }
         if !app.ingame.running {
-            app.ingame.open = false;
             app.ingame.paused = false;
+            app.ingame.confirm_stop = false;
+            app.ingame.shot_at = None;
             // The next run's units live at different addresses.
             app.cheats_ui.reset_units();
+            if !app.ingame.offline {
+                app.ingame.open = false;
+            }
         }
     }
-    if !app.ingame.running {
+    if !app.ingame.running && !(app.ingame.open && app.ingame.offline) {
+        app.ingame.offline = false;
         return;
     }
-    // The launcher may be in the background: keep looking at the keys.
-    ctx.request_repaint_after(Duration::from_millis(80));
     #[cfg(windows)]
-    {
+    if app.ingame.running {
+        // The launcher may be in the background: keep looking at the keys.
+        ctx.request_repaint_after(Duration::from_millis(80));
         let k = f10_held();
         if k && !app.ingame.key_down {
             app.ingame.open = !app.ingame.open;
@@ -253,24 +274,26 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
             app.ingame.open = !app.ingame.open;
         }
         app.ingame.pad_down = chord;
-    }
-    #[cfg(windows)]
-    if let Some(at) = app.ingame.shot_at {
-        if Instant::now() >= at {
-            app.ingame.shot_at = None;
-            take_screenshot(app);
-            app.ingame.open = true;
+        if let Some(at) = app.ingame.shot_at {
+            if Instant::now() >= at {
+                app.ingame.shot_at = None;
+                take_screenshot(app);
+                app.ingame.open = true;
+            }
         }
     }
     if !app.ingame.open {
         return;
     }
+    let offline = app.ingame.offline && !app.ingame.running;
     let vp = egui::ViewportId::from_hash_of("emblemweave-ingame");
-    let builder = egui::ViewportBuilder::default()
-        .with_title("EmblemWeave — in-game menu")
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title(if offline { "EmblemWeave — save states" } else { "EmblemWeave — in-game menu" })
         .with_inner_size([560.0, 680.0])
-        .with_always_on_top()
         .with_resizable(true);
+    if !offline {
+        builder = builder.with_always_on_top();
+    }
     let builder = match crate::window_icon() {
         Some(icon) => builder.with_icon(std::sync::Arc::new(icon)),
         None => builder,
@@ -278,29 +301,42 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
     ctx.show_viewport_immediate(vp, builder, |ui, _class| {
         if ui.input(|i| i.viewport().close_requested()) {
             app.ingame.open = false;
+            app.ingame.offline = false;
             return;
         }
         let ctx = ui.ctx().clone();
         let p = app.config.theme.palette();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (t, label) in [(Tab::Quick, "Quick cheats"), (Tab::Codes, "Codes & tables"), (Tab::Display, "Display"), (Tab::Controls, "Controls"), (Tab::States, "Save states")] {
-                    if ui.selectable_label(app.ingame.tab == t, crate::i18n::text(label).font(theme::semibold(13.5))).clicked() {
-                        app.ingame.tab = t;
+                if offline {
+                    ui.selectable_label(true, crate::i18n::text("Save states").font(theme::semibold(13.5)));
+                } else {
+                    for (t, label) in [(Tab::Quick, "Quick cheats"), (Tab::Codes, "Codes & tables"), (Tab::Display, "Display"), (Tab::Controls, "Controls"), (Tab::States, "Save states")] {
+                        if ui.selectable_label(app.ingame.tab == t, crate::i18n::text(label).font(theme::semibold(13.5))).clicked() {
+                            app.ingame.tab = t;
+                            if t == Tab::States {
+                                crate::save_states::invalidate();
+                            }
+                        }
                     }
                 }
             });
             ui.separator();
-            session_bar(app, ui, &p, &ctx);
+            if offline {
+                ui.label(
+                    crate::i18n::text("No game is running. You can inspect, rename, delete or open the slots offline. Loading a state needs a compatible running game session.")
+                        .color(p.muted),
+                );
+            } else {
+                session_bar(app, ui, &p, &ctx);
+            }
             ui.separator();
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match app.ingame.tab {
                 Tab::Quick => crate::pages::cheats::quick(app, ui),
                 Tab::Codes => crate::pages::cheats::show(app, ui),
                 Tab::Display => display(app, ui, &p),
                 Tab::Controls => controls(ui, &p),
-                Tab::States => {
-                    widgets::status_line(ui, &p, Tone::Neutral, "Not available yet", "Save states need the whole game state in one place. They are planned for EmblemWeave's own runtime, and are not available in this build.");
-                }
+                Tab::States => crate::save_states::tab(app, ui, &p),
             });
         });
     });

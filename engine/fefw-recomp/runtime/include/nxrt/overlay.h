@@ -65,6 +65,15 @@ public:
     // A game's own menu: when set, fn is called each visible frame in place of the Diagnostics window and the panels, between NewFrame
     // and Render on the presenting thread; it opens and closes its own windows. request_hide() closes the overlay from inside it.
     void set_menu(std::function<void()> fn);
+    // A second menu page with its own open/close scancode (the Save State Manager behind F6). It shares the overlay's ImGui
+    // frame, input capture, pad navigation and theme. Pressing the key opens it directly (or switches to it from the main menu)
+    // and closes it when it is already showing. F1 switches back to the main menu; B / request_hide closes either.
+    // `mods` uses the same bits as save_state::ModBits: 1 Shift, 2 Ctrl, 4 Alt.
+    void set_secondary_menu(int scancode, int mods, std::function<void()> fn);
+    void set_secondary_binding(int scancode, int mods);
+    int secondary_scancode() const;
+    int secondary_mods() const;
+    bool secondary_active() const;
     void request_hide();
     const Context& context() const;
     // The pad for the menu (Switch buttons after the player's mapping, left stick -32767..32767, up = +), on every pad poll after

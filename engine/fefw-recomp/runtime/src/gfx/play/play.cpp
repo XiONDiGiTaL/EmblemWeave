@@ -59,6 +59,7 @@
 #include "nxrt/perf.h"
 #include "nxrt/platform.h"
 #include "nxrt/runtime.h"
+#include "nxrt/save_state.h"
 #include "nxrt/timestep.h"
 #include "nxrt/tt.h"
 #include "menu_mouse.h"
@@ -68,6 +69,7 @@
 #include "play_types.h"
 #include "play_vpad.h"
 #include "play_audio_ui.h"
+#include "play_save_state_ui.h"
 #include "play_ui.h"
 #include "prompts.h"
 #include "pad_map.h"
@@ -649,9 +651,26 @@ bool jc2_owns_clicks() {
     return device_only && st.engine && ctx_in_play(st.engine->context()) && hid::jc2_mouse_engaged();
 }
 
+uint8_t save_state_mods(uint16_t mods) {
+    uint8_t m = 0;
+    if (mods & (SDL_KMOD_LSHIFT | SDL_KMOD_RSHIFT)) m |= nxrt::save_state::kModShift;
+    if (mods & (SDL_KMOD_LCTRL | SDL_KMOD_RCTRL)) m |= nxrt::save_state::kModCtrl;
+    if (mods & (SDL_KMOD_LALT | SDL_KMOD_RALT)) m |= nxrt::save_state::kModAlt;
+    return m;
+}
+
 void handle_event(const input::Event& e, uint64_t now) {
     G& st = g();
     using input::EventType;
+    // Save-state hotkey rebinding owns the next physical key and keeps it from the game, the page and the overlay.
+    if (nxrt::save_state::rebind_active()) {
+        if ((e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode >= 0) {
+            if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat))
+                nxrt::save_state::capture_rebind_key(e.u.key.scancode, save_state_mods(e.mods));
+            return;
+        }
+        if (e.type == EventType::Text) return;
+    }
     if (e.type == EventType::KeyDown && e.u.key.scancode >= 0)
         nxrt::services::modapi::input_snapshot_key(static_cast<uint32_t>(e.u.key.scancode), true);
     else if (e.type == EventType::KeyUp && e.u.key.scancode >= 0)
@@ -679,9 +698,11 @@ void handle_event(const input::Event& e, uint64_t now) {
         if (cancel) { st.capture_state.store(0); return; }
         if (e.type == EventType::KeyDown || e.type == EventType::KeyUp) return;    // nothing reaches the game while capturing
     }
-    // The frame rate counter hotkey: flips the counter and never reaches the game (press, repeat and release).
+    // The frame rate counter hotkey: flips the counter and never reaches the game (press, repeat and release). It ignores
+    // modifier chords, so Shift+F2 and friends stay free for save-state hotkeys.
+    const uint16_t chord_mods = SDL_KMOD_LSHIFT | SDL_KMOD_RSHIFT | SDL_KMOD_LCTRL | SDL_KMOD_RCTRL | SDL_KMOD_LALT | SDL_KMOD_RALT;
     if (st.overlay && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && st.settings.fps.key.kind == InKind::Key &&
-        e.u.key.scancode == st.settings.fps.key.code) {
+        e.u.key.scancode == st.settings.fps.key.code && (e.mods & chord_mods) == 0) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle_fps_counter("hotkey");
         return;
     }
@@ -689,6 +710,12 @@ void handle_event(const input::Event& e, uint64_t now) {
     if (st.overlay && (e.type == EventType::GamepadButtonDown || e.type == EventType::GamepadButtonUp) && fps_combo_event(st.settings.fps, e)) return;
     if (st.overlay && st.overlay->handle_event(e)) return;
     const bool menu_blocked = st.overlay && st.overlay->blocks_game();
+    // Save/load hotkeys: intercepted after the overlay, before the game. Skipped while the overlay/menu or text entry owns input.
+    if (!menu_blocked && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode >= 0 &&
+        st.capture_state.load() != 1 &&
+        nxrt::save_state::handle_key_event(e.u.key.scancode, save_state_mods(e.mods), e.type == EventType::KeyDown,
+                                           (e.flags & input::kFlagRepeat) != 0, false))
+        return;
     if ((e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) || e.type == EventType::MouseButtonDown || e.type == EventType::MouseWheel)
         st.last_dev = LastDevice::KeyboardMouse;
     switch (e.type) {
@@ -927,6 +954,15 @@ thread_local bool t_in_update = false;
 int update_hook(::Ctx*, uint64_t, void*) {
     G& st = g();
     ft::mark("main.update");
+    if (st.overlay) {
+        static uint64_t ss_gen = 0;
+        const uint64_t gen = nxrt::save_state::settings_generation();
+        if (gen != ss_gen) {
+            ss_gen = gen;
+            const nxrt::save_state::Settings ss = nxrt::save_state::active_settings();
+            st.overlay->set_secondary_binding(ss.menu_key.scancode, ss.menu_key.mods);
+        }
+    }
     nxrt::cheats::tick();   // the switched-on cheat codes (nxrt/cheats.h): one pass per main loop, with no launcher involved
     struct InUpdate {
         InUpdate() { t_in_update = true; }
@@ -1719,6 +1755,12 @@ bool start(const StartOptions& opt) {
                     st.overlay->set_menu([gp, ov] { gp->settings_menu(g_host, *ov); });
                 } else {
                     st.overlay->add_panel("Settings", [] { draw_settings_page(g_host); });
+                }
+                // The dedicated Save State Manager shares this overlay (own key, default F6; configurable via save_states.ini).
+                {
+                    gfx::Overlay* ov = st.overlay.get();
+                    const nxrt::save_state::Settings ss = nxrt::save_state::active_settings();
+                    st.overlay->set_secondary_menu(ss.menu_key.scancode, ss.menu_key.mods, [ov] { draw_save_state_menu(*ov); });
                 }
                 st.overlay->install_on_renderer();
                 apply_fps_counter(st.settings.fps);

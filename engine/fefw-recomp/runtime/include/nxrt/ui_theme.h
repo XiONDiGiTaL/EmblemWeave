@@ -162,4 +162,15 @@ inline void apply(ImGuiStyle& s) {
     apply_colors(s);
 }
 
+// The F1 menu's style scope, shared so the Save State Manager uses the exact same theme, scaling,
+// radii, spacing and live palette as the F1 menu. Restores the caller's geometry on destruction while
+// keeping the current palette's colours (so a theme change inside either menu applies everywhere).
+struct MenuStyleScope {
+    ImGuiStyle old;
+    MenuStyleScope();
+    ~MenuStyleScope();
+    MenuStyleScope(const MenuStyleScope&) = delete;
+    MenuStyleScope& operator=(const MenuStyleScope&) = delete;
+};
+
 }  // namespace nxrt::ui_theme

@@ -45,6 +45,7 @@ mod handheld;
 mod hostimport;
 mod i18n;
 mod ingame;
+mod save_states;
 mod issue_report;
 mod jobs;
 mod labb;

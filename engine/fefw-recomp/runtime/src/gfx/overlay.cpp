@@ -54,6 +54,14 @@
 
 namespace nxrt::gfx {
 namespace {
+
+uint8_t key_mods(uint16_t mods) {
+    uint8_t m = 0;
+    if (mods & (SDL_KMOD_LSHIFT | SDL_KMOD_RSHIFT)) m |= 1;
+    if (mods & (SDL_KMOD_LCTRL | SDL_KMOD_RCTRL)) m |= 2;
+    if (mods & (SDL_KMOD_LALT | SDL_KMOD_RALT)) m |= 4;
+    return m;
+}
 constexpr const char* kTag = "overlay";
 
 // ---- menu pictures (ui_image_rgba) ---------------------------------------------------------------------------------
@@ -320,6 +328,10 @@ struct Overlay::Impl {
     struct Panel { std::string title; std::function<void()> fn; };
     std::vector<Panel> panels;
     std::function<void()> menu;           // set_menu: the game's own menu replaces the Diagnostics window and the panels
+    std::function<void()> secondary_menu; // set_secondary_menu: the Save State Manager page (own scancode + modifier bits)
+    int secondary_sc = 0;
+    int secondary_mods = 0;               // 1 Shift, 2 Ctrl, 4 Alt (same bits as save_state::ModBits)
+    bool secondary = false;               // the overlay is showing secondary_menu rather than menu
     std::atomic<bool> want_hide{false};   // request_hide: applied at the start of the next draw (the menu runs with mu held)
 
     // The pad for the menu (set_menu_pad, on the thread that polls the pads)
@@ -426,6 +438,10 @@ void Overlay::Impl::build_ui() {
 }
 
 void Overlay::Impl::build_ui_inner() {
+    if (secondary && secondary_menu) {
+        secondary_menu();
+        return;
+    }
     if (menu) {
         menu();
         return;
@@ -753,6 +769,7 @@ void Overlay::set_visible(bool v) {
         s.restore_relative = platform::has_window() && platform::relative_mouse();
         if (s.restore_relative) platform::set_relative_mouse(false);
     } else {
+        s.secondary = false;
         s.hold_on_hide.store(true);
         if (s.restore_relative && platform::has_window()) platform::set_relative_mouse(true);
         s.restore_relative = false;
@@ -1101,6 +1118,18 @@ bool Overlay::wants_keyboard() const { return impl_->visible && imgui_wants(impl
 
 void Overlay::add_panel(const std::string& title, std::function<void()> fn) { impl_->panels.push_back({title, std::move(fn)}); }
 void Overlay::set_menu(std::function<void()> fn) { impl_->menu = std::move(fn); }
+void Overlay::set_secondary_menu(int scancode, int mods, std::function<void()> fn) {
+    impl_->secondary_sc = scancode;
+    impl_->secondary_mods = mods;
+    impl_->secondary_menu = std::move(fn);
+}
+void Overlay::set_secondary_binding(int scancode, int mods) {
+    impl_->secondary_sc = scancode;
+    impl_->secondary_mods = mods;
+}
+int Overlay::secondary_scancode() const { return impl_->secondary_sc; }
+int Overlay::secondary_mods() const { return impl_->secondary_mods; }
+bool Overlay::secondary_active() const { return impl_->visible && impl_->secondary; }
 void Overlay::request_hide() { impl_->want_hide.store(true); }
 const Overlay::Context& Overlay::context() const { return impl_->ctx; }
 
@@ -1161,15 +1190,33 @@ uint64_t Overlay::set_menu_pad(uint64_t b, int lx, int ly) {
 bool Overlay::handle_event(const input::Event& e) {
     Impl& s = *impl_;
     using input::EventType;
-    if (s.trace_sc != SDL_SCANCODE_UNKNOWN && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.trace_sc) {
+    const bool key_edge = e.type == EventType::KeyDown || e.type == EventType::KeyUp;
+    // Overlay keys ignore modifier chords (Shift/Ctrl/Alt), so modified F1/F2/F9 combinations stay free for save-state hotkeys.
+    const uint8_t emods = key_edge ? key_mods(e.mods) : 0;
+    if (s.trace_sc != SDL_SCANCODE_UNKNOWN && key_edge && e.u.key.scancode == s.trace_sc && emods == 0) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) {
             NXLOG_I(kTag, "trace key: tracing the next frame");
             nvn::backend_trace_next_frame();
         }
         return true;
     }
-    if ((e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.toggle_sc) {
-        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle();
+    if (key_edge && s.secondary_sc != 0 && e.u.key.scancode == s.secondary_sc && emods == s.secondary_mods) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) {
+            if (s.visible && s.secondary) set_visible(false);
+            else {
+                s.secondary = true;
+                if (!s.visible) set_visible(true);
+                NXLOG_I(kTag, "save state manager %s", s.visible ? "shown" : "hidden");
+            }
+        }
+        return true;   // the manager key never reaches the game (press, repeat and release)
+    }
+    if (key_edge && e.u.key.scancode == s.toggle_sc && emods == 0) {
+        if (s.visible && s.secondary) {
+            if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) s.secondary = false;   // F1 returns to the main menu
+        } else if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) {
+            toggle();
+        }
         return true;   // the toggle key never reaches the game (press, repeat and release)
     }
     const bool kb = s.kb_poll();

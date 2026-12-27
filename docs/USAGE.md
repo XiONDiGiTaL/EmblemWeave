@@ -13,12 +13,13 @@ Game Log link reveals Advanced automatically. The choice is saved.
 The top strip is the launcher's own shell, with the window controls, version and build revision; the strip along the bottom
 carries the current job and the readiness line.
 
-## Two in-game menus
+## In-game menus
 
 - **F1** opens the engine's settings overlay: graphics, performance, upscaling, pacing, audio, Advanced (Controls / Game / Mods), Diagnostics and System.
-- **F10** (or **Back + RB**) opens EmblemWeave's in-game menu: pause/resume, a screenshot, restart at the title screen, stop and return to the launcher, quick cheats, cheat codes/tables, display settings and the controls in use.
+- **F6** opens the Save State Manager, a dedicated page that reuses the F1 theme and controller navigation. It lists the five save-state slots and their screenshots/metadata, and lets you rename, delete and rebind hotkeys. Capture and restore are not yet available in this runtime build, so the page and hotkeys explain the blocker and refuse Save/Load; see [SAVE_STATES.md](SAVE_STATES.md). F6 is configurable in `save_states.ini`.
+- **F10** (or **Back + RB**) opens EmblemWeave's in-game menu: pause/resume, a screenshot, restart at the title screen, stop and return to the launcher, quick cheats, cheat codes/tables, display settings, the controls in use and the **Save states** tab (reads the runtime's slot storage; offline rename/delete/open folder; Load stays disabled with an explanation). The **Save states...** button on the launcher's **Saves** page opens that same tab without a running game.
 
-The two menus share the same `fefw.ini` and `controls.ini`; see the [F1 menu guide](F1_MENU_GUIDE.md) for the tab-by-tab walkthrough.
+The menus share the same `fefw.ini`, `controls.ini` and F1 theme; see the [F1 menu guide](F1_MENU_GUIDE.md) for the tab-by-tab walkthrough.
 
 ## The rail and the pages
 

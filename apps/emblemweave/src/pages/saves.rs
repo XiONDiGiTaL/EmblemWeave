@@ -1395,6 +1395,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let p = app.config.theme.palette();
     widgets::page_header(ui, &p, "Saves", "Browse playthroughs as profiles, inspect their saves, and load one only when you choose to.");
+    // Offline access to the existing Save states view: the same tab the in-game F10 window shows, without a running game.
+    ui.horizontal_wrapped(|ui| {
+        if widgets::button(ui, &p, &crate::i18n::tr("Save states..."), true)
+            .on_hover_text(crate::i18n::tr("Inspect, rename, delete or open the storage folder for the five save-state slots. Loading needs a compatible running game session."))
+            .clicked()
+        {
+            crate::ingame::open_offline_states(app);
+        }
+    });
+    ui.add_space(6.0);
     let Some(save_dir) = crate::config::Config::save_dir() else {
         return;
     };
