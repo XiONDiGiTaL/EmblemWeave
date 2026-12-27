@@ -2,6 +2,7 @@
 #include "test_framework.h"
 
 #include "nxrt/config.h"
+#include "nxrt/gauge.h"
 #include "nxrt/memory.h"
 
 #include "test_win32.h"
@@ -30,6 +31,12 @@ constexpr uint32_t kStatic = static_cast<uint32_t>(mem::kMemStatic);
 constexpr uint32_t kFree = static_cast<uint32_t>(mem::kMemFree);
 
 uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
+
+int64_t gauge_value(const char* name) {
+    for (const auto& kv : nxrt::gauge_read_all())
+        if (kv.first == name) return kv.second;
+    return -1;
+}
 
 // The access itself lives in a non-inlined callee: clang-cl's SEH only models faults at call sites (without
 // -fasync-exceptions), so a plain store inside the __try block would not reliably reach the handler.
@@ -230,8 +237,13 @@ NXTEST(heap_commit_counts_each_page_once) {
     CHECK(!mem::heap_commit(kHeapSmall - kPg, 2 * kPg));  // runs past the section
     CHECK(mem::heap_commit(kHeapSmall - kPg, kPg));       // last page is fine
     CHECK_EQ(mem::heap_committed(), 4 * kPg);
+    // Allocator gauges: the high-water mark stays at the largest commit (4 pages) across the decommit/recommit, and goes with shutdown.
+    CHECK_EQ(gauge_value("mem.heap_committed"), static_cast<int64_t>(4 * kPg));
+    CHECK_EQ(gauge_value("mem.heap_peak_committed"), static_cast<int64_t>(4 * kPg));
+    CHECK_EQ(gauge_value("mem.alias_refused"), 0);
     mem::shutdown();
     CHECK(!mem::heap_exists());
+    CHECK_EQ(gauge_value("mem.heap_peak_committed"), 0);
 }
 
 NXTEST(alias_commit_through_alias_view_is_seen_by_primary) {

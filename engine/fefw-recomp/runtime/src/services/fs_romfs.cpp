@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -965,6 +967,28 @@ struct RomfsImage::Impl {
     static constexpr uint64_t kPackedEntryCap = 256ull << 20;
     mutable PackedCache packed_cache{kPackedBudget, kPackedEntryCap};
 
+    // Periodic line on the packed cache in the normal log while a packed image is in use (at most once every 60 s, only when the
+    // figures changed since the last line). The same numbers are gauges (fs.romfs_packed_*) in the soak CSV and the freeze report.
+    mutable std::mutex packed_log_mu;
+    mutable std::atomic<int64_t> packed_log_next_s{0};
+    mutable uint64_t packed_log_bytes = 0, packed_log_evictions = 0, packed_log_skipped = 0;
+    void maybe_log_packed() const {
+        const int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (now_s < packed_log_next_s.load(std::memory_order_relaxed)) return;
+        std::lock_guard<std::mutex> lk(packed_log_mu);
+        if (now_s < packed_log_next_s.load(std::memory_order_relaxed)) return;
+        packed_log_next_s.store(now_s + 60, std::memory_order_relaxed);
+        const PackedCache::Stats st = packed_cache.stats();
+        if (st.bytes == packed_log_bytes && st.evictions == packed_log_evictions && st.skipped == packed_log_skipped) return;
+        packed_log_bytes = st.bytes;
+        packed_log_evictions = st.evictions;
+        packed_log_skipped = st.skipped;
+        NXLOG_I("fs", "packed cache: %.1f MiB in %llu file(s) (peak %.1f MiB), %llu eviction(s), %llu file(s) over the per-file cap (decoded per read), %llu large decode wait(s)",
+                static_cast<double>(st.bytes) / (1024.0 * 1024.0), static_cast<unsigned long long>(st.entries), static_cast<double>(st.peak) / (1024.0 * 1024.0),
+                static_cast<unsigned long long>(st.evictions), static_cast<unsigned long long>(st.skipped),
+                static_cast<unsigned long long>(st.large_decode_waits));
+    }
+
     std::shared_ptr<const std::vector<uint8_t>> packed_content(uint32_t idx) const {
         if (auto hit = packed_cache.get(idx)) return hit;
         packed_cache.make_room(l.files[idx].pkg.size);
@@ -984,6 +1008,7 @@ struct RomfsImage::Impl {
         auto box = std::make_shared<const std::vector<uint8_t>>(std::move(data));
         if (!packed_cache.put(idx, box)) note_unretained(idx);
         if (large_decode) packed_cache.release_large_decode();
+        maybe_log_packed();
         return box;
     }
 

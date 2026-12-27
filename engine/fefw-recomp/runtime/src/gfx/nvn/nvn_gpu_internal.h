@@ -21,6 +21,7 @@
 #include "nvn_present_pass.h"
 
 namespace nxrt::extras { class OutputPass; }
+namespace nxrt::nvn::be { struct ShaderInfo; }
 #include "nvn_core.h"
 #include "nvn_gpu.h"
 
@@ -459,6 +460,10 @@ void replay_request_trace();      // trace the next whole presented frame (any t
 // reads the settings for the next frame. again: the last frame shown once more (nothing changes).
 void replay_frame_presented(bool again);
 void replay_shutdown();           // destroys pipelines and layouts (render thread, device idle)
+// Test hooks for the generated pass-through control shader cache and the image-query-only binding cache (render thread only):
+// replay_shutdown clears both.
+const ShaderInfo* passthrough_tcs_for_test(const ShaderInfo* vs, const ShaderInfo* tes);
+bool spv_query_only_for_test(const ShaderInfo* sh, uint32_t set, uint32_t binding);
 
 // ---- shared facts (nvn_gpu.cpp) ----------------------------------------------------------------------------------------
 int window_origin_mode();

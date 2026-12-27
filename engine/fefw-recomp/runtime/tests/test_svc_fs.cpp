@@ -12,7 +12,9 @@
 
 #include <zstd.h>
 
+#include "../src/services/fs_romfs.h"
 #include "nxrt/config.h"
+#include "nxrt/gauge.h"
 #include "nxrt/game.h"
 #include "nxrt/services_api.h"
 #include "svc_test_util.h"
@@ -146,6 +148,50 @@ void write_bytes(const stdfs::path& p, const std::vector<uint8_t>& data) {
     o.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
 }
 
+// A minimal .nup (SPEC.md v1; the fixture of tests/test_svc_fs_romfs.cpp) whose /a.bin and /d/b.bin are each one zstd frame: the
+// whole file is decompressed on its first read and kept in the bounded packed entry cache of fs_romfs.cpp.
+std::vector<uint8_t> packed_nup(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    auto put = [](std::vector<uint8_t>& v, size_t o, uint64_t x, int n) { for (int i = 0; i < n; i++) v[o + i] = static_cast<uint8_t>(x >> (8 * i)); };
+    auto pack = [](const std::vector<uint8_t>& src) {
+        std::vector<uint8_t> out(ZSTD_compressBound(src.size()));
+        const size_t n = ZSTD_compress(out.data(), out.size(), src.data(), src.size(), 3);
+        if (ZSTD_isError(n)) return std::vector<uint8_t>{};
+        out.resize(n);
+        return out;
+    };
+    const std::vector<uint8_t> sa = pack(a), sb = pack(b);
+    const std::string a_name = "a.bin", b_name = "b.bin";
+    const std::string pool = "romfsd" + a_name + b_name;   // romfs@0 d@5 a@6 b@6+a_name.size()
+    const uint32_t a_off = 6, b_off = a_off + static_cast<uint32_t>(a_name.size());
+    const size_t dirs = 3, files = 2, slots = 4;
+    const size_t dir_at = 0x30 + 0x40, file_at = dir_at + 0x18 * dirs, child_at = file_at + 0x50 * files, pool_at = child_at + 4 * slots;
+    const size_t toc_size = pool_at + pool.size(), blob = (0x80 + toc_size + 15) & ~size_t(15);
+    const size_t a_at = blob, b_at = (a_at + sa.size() + 15) & ~size_t(15), total = b_at + sb.size();
+    std::vector<uint8_t> v(total, 0);
+    std::memcpy(v.data(), "NUP\x01", 4);
+    put(v, 0x04, 0x80, 2); put(v, 0x06, 1, 2); put(v, 0x08, 0x80, 8); put(v, 0x10, toc_size, 8); put(v, 0x38, blob, 8);
+    put(v, 0x40, total, 8); put(v, 0x48, 1, 4);
+    const size_t t = 0x80;
+    std::memcpy(v.data() + t, "TOC\x01", 4);
+    put(v, t + 4, 1, 4); put(v, t + 8, dirs, 8); put(v, t + 0x10, files, 8); put(v, t + 0x18, pool_at, 8); put(v, t + 0x20, pool.size(), 8);
+    put(v, t + 0x30 + 0x08, 0, 4); put(v, t + 0x30 + 0x0C, 0xFFFFFFFFu, 4); put(v, t + 0x30 + 0x10, 1, 4);
+    put(v, t + 0x30 + 0x14, 655360, 4); v[t + 0x30 + 0x18] = 1;   // update
+    const uint32_t dir_rec[3][4] = {{0, 0, 0, 1}, {0, 5, 1, 2}, {5, 1, 3, 1}};   // name off, len, first, count
+    for (size_t i = 0; i < dirs; i++) for (int k = 0; k < 4; k++) put(v, t + dir_at + 0x18 * i + 4 * k, dir_rec[i][k], 4);
+    const uint64_t fr[2][5] = {{a_off, a_name.size(), a.size(), a_at, sa.size()}, {b_off, b_name.size(), b.size(), b_at, sb.size()}};
+    for (size_t i = 0; i < files; i++) {
+        const size_t r = t + file_at + 0x50 * i;
+        put(v, r, fr[i][0], 4); put(v, r + 4, fr[i][1], 4); put(v, r + 8, fr[i][2], 8); put(v, r + 0x10, fr[i][3], 8); put(v, r + 0x18, fr[i][4], 8);
+        v[r + 0x40] = 1;   // codec 1 = zstd
+    }
+    const uint32_t kids[4] = {1, 3, 2, 4};   // root: romfs; romfs: a, d; d: b (ids >= 3 are files)
+    for (size_t i = 0; i < slots; i++) put(v, t + child_at + 4 * i, kids[i], 4);
+    std::memcpy(v.data() + t + pool_at, pool.data(), pool.size());
+    std::memcpy(v.data() + a_at, sa.data(), sa.size());
+    std::memcpy(v.data() + b_at, sb.data(), sb.size());
+    return v;
+}
+
 }  // namespace
 
 NXTEST(fsp_set_current_process_and_log_mode) {
@@ -210,6 +256,68 @@ NXTEST(rom_storage_header_and_file_data) {
     r = st.call(0, Args().i64(static_cast<int64_t>(data + off)).i64(1000).buf_b(content, 1000));
     CHECK(r.ok());
     CHECK_EQ(std::string(content, 1000), std::string(1000, 'a'));
+    // Packed-cache gauges (services/fs.cpp): the mounted image is a loose folder, so the decompressed .nup cache is empty.
+    int64_t packed_bytes = -1, packed_files = -1, packed_evictions = -1;
+    for (const auto& kv : nxrt::gauge_read_all()) {
+        if (kv.first == "fs.romfs_packed_bytes") packed_bytes = kv.second;
+        else if (kv.first == "fs.romfs_packed_files") packed_files = kv.second;
+        else if (kv.first == "fs.romfs_packed_evictions") packed_evictions = kv.second;
+    }
+    CHECK_EQ(packed_bytes, 0);
+    CHECK_EQ(packed_files, 0);
+    CHECK_EQ(packed_evictions, 0);
+}
+
+// A mounted .nup package (not a loose folder): reading its zstd-packed entries fills the bounded packed cache, and the gauges of
+// services/fs.cpp report the retained bytes, files and peak for the soak CSV and the freeze report.
+NXTEST(rom_storage_packed_nup_cache_gauges) {
+    const stdfs::path dir = stdfs::temp_directory_path() / ("nxrt_svcfs_nup_" + std::to_string(GetCurrentProcessId()));
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+    stdfs::create_directories(dir, ec);
+    const stdfs::path nup = dir / "game.nup";
+    const std::string a(4000, 'a'), b(6000, 'b');
+    write_bytes(nup, packed_nup(std::vector<uint8_t>(a.begin(), a.end()), std::vector<uint8_t>(b.begin(), b.end())));
+    nxrt::config_clear();
+    nxrt::config_set("fs", "romfs", nup.string().c_str());
+    nxrt::services::reset_all();
+    {
+        // The image offsets of the two files (the package image has its own layout): the storage read below goes through the service.
+        nxrt::services::fs::RomfsImage probe;
+        std::string err;
+        REQUIRE(probe.build(nup.string(), &err));
+        uint64_t off_a = 0, size_a = 0, off_b = 0, size_b = 0;
+        REQUIRE(probe.file_extent("/a.bin", &off_a, &size_a));
+        REQUIRE(probe.file_extent("/d/b.bin", &off_b, &size_b));
+        Session s = open_fsp();
+        Reply r = s.call(200);                 // OpenDataStorageByCurrentProcess
+        REQUIRE(r.ok());
+        Session st = s.sub(r);
+        REQUIRE(st.valid());
+        std::vector<uint8_t> got_a(static_cast<size_t>(size_a)), got_b(static_cast<size_t>(size_b));
+        r = st.call(0, Args().i64(static_cast<int64_t>(off_a)).i64(static_cast<int64_t>(size_a)).buf_b(got_a.data(), got_a.size()));
+        REQUIRE(r.ok());
+        r = st.call(0, Args().i64(static_cast<int64_t>(off_b)).i64(static_cast<int64_t>(size_b)).buf_b(got_b.data(), got_b.size()));
+        REQUIRE(r.ok());
+        CHECK(std::string(got_a.begin(), got_a.end()) == a);
+        CHECK(std::string(got_b.begin(), got_b.end()) == b);
+        int64_t g_bytes = -1, g_files = -1, g_peak = -1, g_evict = -1, g_skip = -1;
+        for (const auto& kv : nxrt::gauge_read_all()) {
+            if (kv.first == "fs.romfs_packed_bytes") g_bytes = kv.second;
+            else if (kv.first == "fs.romfs_packed_files") g_files = kv.second;
+            else if (kv.first == "fs.romfs_packed_peak_bytes") g_peak = kv.second;
+            else if (kv.first == "fs.romfs_packed_evictions") g_evict = kv.second;
+            else if (kv.first == "fs.romfs_packed_skipped") g_skip = kv.second;
+        }
+        CHECK_EQ(g_bytes, static_cast<int64_t>(a.size() + b.size()));
+        CHECK_EQ(g_files, 2);
+        CHECK_EQ(g_peak, static_cast<int64_t>(a.size() + b.size()));
+        CHECK_EQ(g_evict, 0);
+        CHECK_EQ(g_skip, 0);
+    }
+    nxrt::config_clear();
+    nxrt::services::reset_all();
+    stdfs::remove_all(dir, ec);
 }
 
 NXTEST(rom_storage_read_out_of_range) {

@@ -51,6 +51,9 @@ constexpr size_t kRestBytes = offsetof(GraphicsKey, tess) - kStageBytes;   // th
 static_assert(offsetof(GraphicsKey, stage) == 0, "the shader pointers come first in GraphicsKey");
 static_assert(offsetof(GraphicsKey, color_format) == kStageBytes, "the plain key bytes follow the shader pointers");
 constexpr size_t kMaxRecords = 400000;
+// Upper bound of the priority metadata map (one small entry per requested key). A key requested beyond it is counted but keeps
+// no entry: it sorts as priority 0, and the map cannot grow for the life of a session.
+constexpr size_t kMaxMetadata = 65536;
 
 struct Rec {
     uint64_t h[3];                          // code hashes of vertex, fragment, geometry (0 = stage absent)
@@ -362,7 +365,7 @@ void prewarm_init() {
             g_rec_jobs[i] = j;
             g_jobs[j->digest].push_back(j);
             // Initialize metadata for loaded keys
-            if (g_queue_config.metadata_priority) {
+            if (g_queue_config.metadata_priority && g_key_metadata.size() < kMaxMetadata) {
                 KeyMetadata& meta = g_key_metadata[j->digest];
                 meta.digest = j->digest;
                 meta.first_seen_frame = g_current_frame;
@@ -405,7 +408,7 @@ void prewarm_record(const GraphicsKey& key) {
     g_recs.push_back(r);
     g_rec_jobs.push_back(nullptr);                              // built or linked at its draw this session
     // Initialize metadata for new key
-    if (g_queue_config.metadata_priority) {
+    if (g_queue_config.metadata_priority && g_key_metadata.size() < kMaxMetadata) {
         KeyMetadata& meta = g_key_metadata[digest];
         meta.digest = digest;
         meta.first_seen_frame = g_current_frame;
@@ -467,7 +470,12 @@ void prewarm_note_key_request(const GraphicsKey& key) {
     uint64_t digest = digest_of(r.h, r.rest);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_enabled || g_stop) return;
-    KeyMetadata& meta = g_key_metadata[digest];
+    auto it = g_key_metadata.find(digest);
+    if (it == g_key_metadata.end() && g_key_metadata.size() >= kMaxMetadata) {
+        ++g_stats.metadata_lookups;   // no entry kept: the key sorts as priority 0
+        return;
+    }
+    KeyMetadata& meta = it == g_key_metadata.end() ? g_key_metadata[digest] : it->second;
     meta.digest = digest;
     ++meta.frequency;
     meta.last_request_frame = g_current_frame;
@@ -586,7 +594,10 @@ void prewarm_shutdown() {
     std::thread saver;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_inited) return;
+        if (!g_inited) {
+            g_key_metadata.clear();   // a key requested before prewarm_init (or after a shutdown): nothing stays
+            return;
+        }
         g_stop = true;
         workers.swap(g_workers);
         saver = std::move(g_saver);
@@ -612,6 +623,7 @@ void prewarm_shutdown() {
     g_rec_jobs.clear();
     g_by_any.clear();
     g_digests.clear();
+    g_key_metadata.clear();
 }
 
 PrewarmStats prewarm_stats() {
@@ -652,9 +664,14 @@ struct PrewarmGauges {
             std::lock_guard<std::mutex> lk(g_mu);
             return static_cast<int64_t>(g_jobs.size());
         });
+        nxrt::gauge_register("nvn.prewarm.metadata", [] {
+            std::lock_guard<std::mutex> lk(g_mu);
+            return static_cast<int64_t>(g_key_metadata.size());
+        });
     }
     ~PrewarmGauges() {
-        for (const char* n : {"nvn.prewarm.records", "nvn.prewarm.records.bytes", "nvn.prewarm.digests", "nvn.prewarm.queue", "nvn.prewarm.jobs"})
+        for (const char* n : {"nvn.prewarm.records", "nvn.prewarm.records.bytes", "nvn.prewarm.digests", "nvn.prewarm.queue", "nvn.prewarm.jobs",
+                              "nvn.prewarm.metadata"})
             nxrt::gauge_unregister(n);
     }
 };

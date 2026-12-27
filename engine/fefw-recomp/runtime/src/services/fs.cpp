@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -63,6 +64,39 @@ FsState& st() {
     static FsState s;
     return s;
 }
+
+// ---- packed RomFS cache gauges (include/nxrt/gauge.h) -------------------------------------------------------------------------------
+// The decompressed .nup entries held by the mounted RomFS and every add-on content image: the soak CSV, the freeze report and the
+// device-lost snapshot carry them, so long-session growth of the file cache is visible next to the texture and pipeline gauges.
+struct RomfsPackedTotals {
+    uint64_t bytes = 0, files = 0, peak = 0, evictions = 0, skipped = 0;
+};
+RomfsPackedTotals romfs_packed_totals() {
+    std::lock_guard<std::mutex> lk(st().mu);
+    RomfsPackedTotals t;
+    auto add = [&t](const std::shared_ptr<fs::RomfsImage>& img) {
+        if (!img) return;
+        const fs::RomfsImage::Stats s = img->stats();
+        t.bytes += s.packed_cache_bytes;
+        t.files += s.packed_cache_files;
+        t.peak += s.packed_cache_peak;
+        t.evictions += s.packed_cache_evictions;
+        t.skipped += s.packed_cache_skipped;
+    };
+    add(st().rom);
+    for (const auto& kv : st().aoc_rom) add(kv.second);
+    return t;
+}
+struct FsGaugeHook {
+    const char* name;
+    FsGaugeHook(const char* n, std::function<int64_t()> f) : name(n) { nxrt::gauge_register(n, std::move(f)); }
+    ~FsGaugeHook() { nxrt::gauge_unregister(name); }
+};
+FsGaugeHook gauge_packed_bytes("fs.romfs_packed_bytes", [] { return static_cast<int64_t>(romfs_packed_totals().bytes); });
+FsGaugeHook gauge_packed_files("fs.romfs_packed_files", [] { return static_cast<int64_t>(romfs_packed_totals().files); });
+FsGaugeHook gauge_packed_peak("fs.romfs_packed_peak_bytes", [] { return static_cast<int64_t>(romfs_packed_totals().peak); });
+FsGaugeHook gauge_packed_evictions("fs.romfs_packed_evictions", [] { return static_cast<int64_t>(romfs_packed_totals().evictions); });
+FsGaugeHook gauge_packed_skipped("fs.romfs_packed_skipped", [] { return static_cast<int64_t>(romfs_packed_totals().skipped); });
 
 // ---- save data keys ---------------------------------------------------------------------------------------------------------------
 

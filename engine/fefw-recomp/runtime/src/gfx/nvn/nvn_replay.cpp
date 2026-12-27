@@ -3670,16 +3670,19 @@ void scene_upscale_for_draw(const ProgLayout& pl) {
 // the levels from push constants (pushed before each such draw, so level changes need no new pipeline). Null when an interface variable has a
 // type the generator does not handle.
 const ShaderInfo* g_gen_tcs = nullptr;   // the generated control shader of the current draw (null: the program has its own, or none)
+namespace {
+struct PassthroughKey {
+    const ShaderInfo* vs; const ShaderInfo* tes; uint32_t n;
+    bool operator<(const PassthroughKey& o) const { return std::tie(vs, tes, n) < std::tie(o.vs, o.tes, o.n); }
+};
+std::map<PassthroughKey, std::unique_ptr<ShaderInfo>> g_passthrough_tcs;   // generated control shaders (render thread; replay_shutdown clears)
+std::atomic<int64_t> g_passthrough_tcs_n{0};                                 // gauge mirror: the map is render thread only
+}  // namespace
 const ShaderInfo* passthrough_tcs_for(const ShaderInfo* vs, const ShaderInfo* tes) {
-    struct Key {
-        const ShaderInfo* vs; const ShaderInfo* tes; uint32_t n;
-        bool operator<(const Key& o) const { return std::tie(vs, tes, n) < std::tie(o.vs, o.tes, o.n); }
-    };
-    static std::map<Key, std::unique_ptr<ShaderInfo>> cache;
     const uint32_t n = std::clamp<uint32_t>(S.patch_size, 1, 32);
-    const Key key{vs, tes, n};
-    auto it = cache.find(key);
-    if (it != cache.end()) return it->second.get();
+    const PassthroughKey key{vs, tes, n};
+    auto it = g_passthrough_tcs.find(key);
+    if (it != g_passthrough_tcs.end()) return it->second.get();
     auto to_io = [](const ShaderIo& v, tessgen::Io& o) {
         if (v.components < 1 || v.components > 4) return false;
         if (v.type == ScalarType::Float) o.kind = tessgen::Kind::Float;
@@ -3730,7 +3733,8 @@ const ShaderInfo* passthrough_tcs_for(const ShaderInfo* vs, const ShaderInfo* te
         NXLOG_W(kTag, "evaluation shader %s: an input is not a 1..4 component float/int, no pass-through control shader", tes->hash.c_str());
     }
     const ShaderInfo* out = si.get();
-    cache.emplace(key, std::move(si));
+    g_passthrough_tcs.emplace(key, std::move(si));
+    g_passthrough_tcs_n.store(static_cast<int64_t>(g_passthrough_tcs.size()), std::memory_order_relaxed);
     return out;
 }
 const ShaderInfo* tcs_now() { return S.stage[kTessCtl] ? S.stage[kTessCtl] : g_gen_tcs; }
@@ -4704,10 +4708,11 @@ CsImg cs_img(Texture* t, const TextureViewInfo* v) {
 // Bindings of a module that the shader only queries (textureSize / textureQueryLevels / samples), never reads: (set << 16 | binding).
 // A dispatch that only asks an image for its size does not depend on what writes it (the probe filters of Fortune's Weave bind the
 // image they write as a texture too, for its size).
+std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> g_query_only_cache;   // render thread; replay_shutdown clears
+std::atomic<int64_t> g_query_only_n{0};                                            // gauge mirror
 bool spv_query_only(const ShaderInfo* sh, uint32_t set, uint32_t binding) {
-    static std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> cache;
-    auto it = cache.find(sh);
-    if (it == cache.end()) {
+    auto it = g_query_only_cache.find(sh);
+    if (it == g_query_only_cache.end()) {
         std::vector<uint32_t> out;
         const std::vector<uint32_t>& w = sh->spirv;
         std::unordered_map<uint32_t, uint32_t> src, sets, binds;
@@ -4741,7 +4746,8 @@ bool spv_query_only(const ShaderInfo* sh, uint32_t set, uint32_t binding) {
             const auto u = use.find(b.first);
             if (u != use.end() && u->second == 1) out.push_back(((sets.count(b.first) ? sets[b.first] : 0u) << 16) | b.second);
         }
-        it = cache.emplace(sh, std::move(out)).first;
+        it = g_query_only_cache.emplace(sh, std::move(out)).first;
+        g_query_only_n.store(static_cast<int64_t>(g_query_only_cache.size()), std::memory_order_relaxed);
     }
     const uint32_t key = set << 16 | binding;
     return std::find(it->second.begin(), it->second.end(), key) != it->second.end();
@@ -6277,6 +6283,11 @@ void run_list(const CmdList& list, int depth) {
 
 }  // namespace
 
+// Test hooks (the replay itself is in the anonymous namespace above): the generated pass-through control shader cache and the
+// image-query-only binding cache that replay_shutdown clears.
+const ShaderInfo* passthrough_tcs_for_test(const ShaderInfo* vs, const ShaderInfo* tes) { return passthrough_tcs_for(vs, tes); }
+bool spv_query_only_for_test(const ShaderInfo* sh, uint32_t set, uint32_t binding) { return spv_query_only(sh, set, binding); }
+
 // [diag] load_census (default on): what is alive by kind and size (game pools, their imports and mirrors, texture images, video memory), logged
 // as nvn.census lines when a load starts and 20 s after it ends (the scene has streamed in by then). Once per load: a walk of the live textures
 // and pools on the render thread, a few milliseconds. 2: also hashes the stored bytes of every CPU-filled texture to count duplicate copies
@@ -6590,6 +6601,10 @@ void replay_abort_submit() {
 void replay_shutdown() {
     g_tpool_cache.clear();
     g_spool_cache.clear();
+    g_passthrough_tcs.clear();
+    g_query_only_cache.clear();
+    g_passthrough_tcs_n.store(0, std::memory_order_relaxed);
+    g_query_only_n.store(0, std::memory_order_relaxed);
     if (g_xfb_counter) device().destroy_buffer(g_xfb_counter);
     g_xfb_counter = gfx::Buffer();
     g_xfb_began = g_xfb_active = g_xfb_have_counter = false;
@@ -6642,6 +6657,8 @@ namespace {
 struct ReplayGauges {
     ReplayGauges() {
         nxrt::gauge_register("nvn.replay.fb_clones", [] { return g_fb_clone_n.load(std::memory_order_relaxed); });
+        nxrt::gauge_register("nvn.replay.tess_cache", [] { return g_passthrough_tcs_n.load(std::memory_order_relaxed); });
+        nxrt::gauge_register("nvn.replay.query_only", [] { return g_query_only_n.load(std::memory_order_relaxed); });
         nxrt::gauge_register("nvn.replay.set_cache_hit_rate_0", [] { return g_set_caches.get(0).hit_rate(); });
         nxrt::gauge_register("nvn.replay.set_cache_hit_rate_1", [] { return g_set_caches.get(1).hit_rate(); });
         nxrt::gauge_register("nvn.replay.set_cache_hit_rate_2", [] { return g_set_caches.get(2).hit_rate(); });
@@ -6661,6 +6678,8 @@ struct ReplayGauges {
     }
     ~ReplayGauges() {
         nxrt::gauge_unregister("nvn.replay.fb_clones");
+        nxrt::gauge_unregister("nvn.replay.tess_cache");
+        nxrt::gauge_unregister("nvn.replay.query_only");
         nxrt::gauge_unregister("nvn.replay.set_cache_hit_rate_0");
         nxrt::gauge_unregister("nvn.replay.set_cache_hit_rate_1");
         nxrt::gauge_unregister("nvn.replay.set_cache_hit_rate_2");

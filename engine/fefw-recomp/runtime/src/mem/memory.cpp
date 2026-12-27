@@ -84,6 +84,7 @@ nxrt::platform::Section* g_section = nullptr;
 uint64_t g_heap_size = 0;                 // 0 = no heap; otherwise the section size = size of the primary view
 std::vector<uint64_t> g_commit_bits;      // one bit per 4 KiB page of the section, set by heap_commit
 uint64_t g_committed = 0;                 // bytes of pages whose bit is set
+uint64_t g_committed_peak = 0;            // high-water mark of g_committed since shutdown()
 // Per 4 KiB page of the section, what the host reports for it: 0 never committed, 1 committed but no-access (a decommitted page or one
 // the guest made inaccessible), 2 committed and accessible but not writable, 3 committed read-write.
 std::vector<uint8_t> g_heap_cls;
@@ -105,6 +106,10 @@ struct GaugeHook {
 };
 GaugeHook gauge_heap_reserved("mem.heap_reserved", [] { return static_cast<int64_t>(heap_reserved()); });   // section size
 GaugeHook gauge_heap_committed("mem.heap_committed", [] { return static_cast<int64_t>(heap_committed()); });   // committed through heap_commit
+GaugeHook gauge_heap_peak_committed("mem.heap_peak_committed", [] {   // high-water mark of mem.heap_committed (g_heap_mu)
+    std::lock_guard<std::mutex> lk(g_heap_mu);
+    return static_cast<int64_t>(g_committed_peak);
+});
 GaugeHook gauge_aliases("mem.aliases", [] {   // heap alias views live (g_heap_mu)
     std::lock_guard<std::mutex> lk(g_heap_mu);
     return static_cast<int64_t>(g_aliases.size());
@@ -112,6 +117,13 @@ GaugeHook gauge_aliases("mem.aliases", [] {   // heap alias views live (g_heap_m
 GaugeHook gauge_alias_used("mem.alias_used", [] {   // alias-region ranges in use, plus addresses the kernel refused (never freed: only grows)
     std::lock_guard<std::mutex> lk(g_heap_mu);
     return static_cast<int64_t>(g_alias_used.size());
+});
+GaugeHook gauge_alias_refused("mem.alias_refused", [] {   // of mem.alias_used: addresses the kernel refused, kept so they are not offered again
+    std::lock_guard<std::mutex> lk(g_heap_mu);
+    int64_t n = 0;
+    for (const auto& kv : g_alias_used)
+        if (g_aliases.find(kv.first) == g_aliases.end()) ++n;
+    return n;
 });
 GaugeHook gauge_fixed("mem.fixed_regions", [] {   // fixed reservations of this module (images, stacks, kernel region)
     std::lock_guard<std::mutex> lk(g_fixed_mu);
@@ -234,6 +246,7 @@ void shutdown() {
         g_commit_bits.clear();
         g_heap_cls.clear();
         g_committed = 0;
+        g_committed_peak = 0;
     }
     {
         std::lock_guard fl(g_fixed_mu);
@@ -499,6 +512,7 @@ bool heap_create(uint64_t reserve_bytes) {
         g_commit_bits.assign((size / kPage + 63) / 64, 0);
         g_heap_cls.assign(static_cast<size_t>(size / kPage), 0);
         g_committed = 0;
+        g_committed_peak = 0;
         NXLOG_I(kTag, "heap: private memory of %llu MiB at %llx, no section (%s): no alias views, pools import at their own address",
                 static_cast<unsigned long long>(size >> 20), static_cast<unsigned long long>(kHeapBase),
                 wine                       ? "Wine"
@@ -529,6 +543,7 @@ bool heap_create(uint64_t reserve_bytes) {
     g_commit_bits.assign((size / kPage + 63) / 64, 0);
     g_heap_cls.assign(static_cast<size_t>(size / kPage), 0);
     g_committed = 0;
+    g_committed_peak = 0;
     NXLOG_I(kTag, "heap: section of %llu MiB, primary view at %llx", static_cast<unsigned long long>(size >> 20),
             static_cast<unsigned long long>(kHeapBase));
     return true;
@@ -637,6 +652,7 @@ bool heap_commit(uint64_t offset, uint64_t size) {
         }
         g_heap_cls[p] = 3;       // committed read-write
     }
+    if (g_committed > g_committed_peak) g_committed_peak = g_committed;
     g_heap_epoch.fetch_add(1, std::memory_order_seq_cst);
     return true;
 }

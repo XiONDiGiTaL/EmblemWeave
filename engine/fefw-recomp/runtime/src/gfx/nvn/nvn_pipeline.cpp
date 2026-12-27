@@ -71,6 +71,23 @@ std::map<std::pair<const ShaderInfo*, std::vector<uint32_t>>, VkShaderModule> g_
 std::unordered_map<const ShaderInfo*, VkShaderModule> g_dual_src;
 std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, bool>> g_no_out;   // (module, owned by this map)      // fragment shaders with private outputs (passes without colour attachments)
 std::unordered_map<const ShaderInfo*, std::pair<VkShaderModule, uint32_t>> g_xfb_mod;   // vertex shaders with the captured outputs, their stride       // fragment shaders with the second blend source at Location 0, Index 1
+// [hdr] and alpha-test fragment variants (resolve_stage_modules), under g_module_mu. They go with the other module caches
+// (clear_modules_locked), so a preparation batch boundary or a shutdown keeps none of them; the word maps below stay for the session so
+// that a variant cleared between batches is built again from the same words on its next draw.
+struct VariantModule {
+    VkShaderModule m = VK_NULL_HANDLE;
+    bool owned = false;   // created for this cache (not a module of g_modules)
+};
+std::unordered_map<const ShaderInfo*, VariantModule> g_hdr_frag_mod;
+std::unordered_map<const ShaderInfo*, VkShaderModule> g_post_mod;
+std::unordered_map<const ShaderInfo*, VkShaderModule> g_bloom_mod;
+std::unordered_map<const ShaderInfo*, VkShaderModule> g_gain_mod;
+std::map<std::pair<const ShaderInfo*, uint32_t>, VariantModule> g_alpha_test_mod;
+VkShaderModule g_grade_mod = VK_NULL_HANDLE;     // [hdr] grade: one module for every key
+VkShaderModule g_sharpen_mod = VK_NULL_HANDLE;   // [hdr] sharpen: one module for every key
+std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> g_gain_words;   // under g_module_mu
+std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> g_bloom_words;  // under g_module_mu
+std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> g_post_words;   // under g_module_mu
 // One pipeline per key. `up`: a linked pipeline (nvn_gpl.cpp) that a background thread is replacing with an optimised one; the lookup swaps it in.
 struct GfxEntry {
     GraphicsKey first;
@@ -454,21 +471,20 @@ static VkShaderModule no_output_module(const ShaderInfo* fs) {
 static VkShaderModule hdr_fragment_module(const ShaderInfo* fs) {
     if (!extras::hdr_scene_active() || fs->spirv.size() > 65536) return shader_module(fs);   // Pokopia's composite tone map is about 24.5k words
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    static std::unordered_map<const ShaderInfo*, VkShaderModule> cache;
-    auto it = cache.find(fs);
-    if (it != cache.end()) return it->second;
+    auto it = g_hdr_frag_mod.find(fs);
+    if (it != g_hdr_frag_mod.end()) return it->second.m;
     std::vector<uint32_t> patched;
-    VkShaderModule m = extras::hdr_tonemap_variant(fs->spirv, fs->hash, patched) ? create_module(patched, fs->hash.c_str()) : shader_module(fs);
-    cache[fs] = m;
-    return m;
+    VariantModule e;
+    if (extras::hdr_tonemap_variant(fs->spirv, fs->hash, patched)) e = {create_module(patched, fs->hash.c_str()), true};
+    else e = {shader_module(fs), false};   // g_modules owns it
+    g_hdr_frag_mod[fs] = e;
+    return e.m;
 }
 
 // [hdr] ui_nits. The answers are kept on the shader (ShaderInfo::hdr_ui, render thread) once the HDR scene runs; before that nothing is kept,
 // so a shader first seen while the HDR scene is off or switching is looked at again. The gain variant's words (the fragment shader, or its
 // HDR variant when it is the tone-map shader, with colour output 0's rgb times the push constant) wait in g_gain_words for hdr_gain_module.
 enum : uint8_t { kHdrUiTonemapKnown = 1, kHdrUiTonemap = 2, kHdrUiGainKnown = 4, kHdrUiGain = 8, kHdrUiGtKnown = 16, kHdrUiGt = 32, kBloomKnown = 64, kBloom = 128 };
-static std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> g_gain_words;   // under g_module_mu
-
 static bool hdr_ui_can_look(const ShaderInfo* fs) { return extras::hdr_scene_active() && fs->spirv.size() <= 65536; }   // as hdr_fragment_module
 
 bool hdr_tonemap_shader(const ShaderInfo* fs) {
@@ -515,14 +531,12 @@ bool hdr_gt_shader(const ShaderInfo* fs) {
 // [hdr] grade_*: the replacement tone map (GraphicsKey::grade), one module for every key.
 static VkShaderModule hdr_grade_module() {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    static VkShaderModule m = VK_NULL_HANDLE;
-    if (!m) m = create_module(extras::hdr_gt_grade_words(), "fefw_gt_grade");
-    return m;
+    if (!g_grade_mod) g_grade_mod = create_module(extras::hdr_gt_grade_words(), "fefw_gt_grade");
+    return g_grade_mod;
 }
 
 // [hdr] bloom. Fortune's Weave's bloom composite (ImageProcessing.bfsha variation 6): out = bloom.rgb * c3[1].x (0.125), alpha 1, blended
 // additively onto the scene before the tone map. Known by its hash: its shape (one texture times a constant) is too common to find otherwise.
-static std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> g_bloom_words;   // under g_module_mu
 bool bloom_shader(const ShaderInfo* fs) {
     if (!(fs->hdr_ui & kBloomKnown)) {
         bool ok = false;
@@ -555,7 +569,6 @@ bool sharpen_shader(const ShaderInfo* fs) {
 // max(1 - s * (1 - term), 0). [hdr] depth_of_field: fs f25437138604a382 writes the circle of confusion clamp(c4[1].x * (1 - c4[1].y / depth),
 // -1, 1) that the bokeh and the composite (dbdcae4a12205048: mix by smoothstep of it) follow; the aperture c4[1].x times the strength.
 constexpr uint16_t kPostKnown = 1024, kPostBlur = 2048, kPostVignette = 4096, kPostDof = 8192;
-static std::unordered_map<const ShaderInfo*, std::vector<uint32_t>> g_post_words;   // under g_module_mu
 int post_scale_shader(const ShaderInfo* fs) {
     if (!(fs->hdr_ui & kPostKnown)) {
         uint16_t kind = 0;
@@ -581,69 +594,61 @@ int post_scale_shader(const ShaderInfo* fs) {
 
 static VkShaderModule post_module(const ShaderInfo* fs) {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    static std::unordered_map<const ShaderInfo*, VkShaderModule> cache;
-    auto it = cache.find(fs);
-    if (it != cache.end()) return it->second;
+    auto it = g_post_mod.find(fs);
+    if (it != g_post_mod.end()) return it->second;
     auto w = g_post_words.find(fs);
     if (w == g_post_words.end()) return shader_module(fs);
     VkShaderModule m = create_module(w->second, fs->hash.c_str());
-    g_post_words.erase(w);
-    cache[fs] = m;
+    g_post_mod[fs] = m;
     return m;
 }
 
 static VkShaderModule sharpen_module() {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    static VkShaderModule m = VK_NULL_HANDLE;
-    if (!m) m = create_module(extras::sharpen_words(), "fefw_sharpen");
-    return m;
+    if (!g_sharpen_mod) g_sharpen_mod = create_module(extras::sharpen_words(), "fefw_sharpen");
+    return g_sharpen_mod;
 }
 
 static VkShaderModule bloom_module(const ShaderInfo* fs) {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    static std::unordered_map<const ShaderInfo*, VkShaderModule> cache;
-    auto it = cache.find(fs);
-    if (it != cache.end()) return it->second;
+    auto it = g_bloom_mod.find(fs);
+    if (it != g_bloom_mod.end()) return it->second;
     auto w = g_bloom_words.find(fs);
     if (w == g_bloom_words.end()) return shader_module(fs);   // not kept: never expected
     VkShaderModule m = create_module(w->second, fs->hash.c_str());
-    g_bloom_words.erase(w);
-    cache[fs] = m;
+    g_bloom_mod[fs] = m;
     return m;
 }
 
 // The scene-gain variant (GraphicsKey::scene_gain). Only keys of draws whose shader passed hdr_gain_shader have it, so the words are there.
 static VkShaderModule hdr_gain_module(const ShaderInfo* fs) {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    static std::unordered_map<const ShaderInfo*, VkShaderModule> cache;
-    auto it = cache.find(fs);
-    if (it != cache.end()) return it->second;
+    auto it = g_gain_mod.find(fs);
+    if (it != g_gain_mod.end()) return it->second;
     auto w = g_gain_words.find(fs);
     if (w == g_gain_words.end()) return hdr_fragment_module(fs);   // not kept: never expected
     VkShaderModule m = create_module(w->second, fs->hash.c_str());
-    g_gain_words.erase(w);
-    cache[fs] = m;
+    g_gain_mod[fs] = m;
     return m;
 }
 
 // The fragment shader with the game's alpha test (func; the reference is a push constant) as a kill before each return: one module per shader and function.
 static VkShaderModule alpha_test_module(const ShaderInfo* fs, uint32_t func) {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    static std::map<std::pair<const ShaderInfo*, uint32_t>, VkShaderModule> cache;
     const auto key = std::make_pair(fs, func);
-    auto it = cache.find(key);
-    if (it != cache.end()) return it->second;
-    VkShaderModule m = VK_NULL_HANDLE;
+    auto it = g_alpha_test_mod.find(key);
+    if (it != g_alpha_test_mod.end()) return it->second.m;
+    VariantModule e;
     std::vector<uint32_t> patched;
     if (spirv_alpha_test(fs->spirv, func, patched)) {
-        m = create_module(patched, fs->hash.c_str());
+        e = {create_module(patched, fs->hash.c_str()), true};
         NXLOG_I(kTag, "%s: alpha test (function %u, reference from a push constant) added to the fragment shader", fs->hash.c_str(), func);
     } else {
         NXLOG_W(kTag, "%s: alpha test (function %u) is on but the fragment shader has no vec4 float output at Location 0; the unpatched module is used", fs->hash.c_str(), func);
-        m = hdr_fragment_module(fs);
+        e = {hdr_fragment_module(fs), false};   // owned by g_hdr_frag_mod or g_modules
     }
-    cache[key] = m;
-    return m;
+    g_alpha_test_mod[key] = e;
+    return e.m;
 }
 
 static VkShaderModule dual_source_module(const ShaderInfo* fs) {
@@ -2349,9 +2354,9 @@ void pool_sets_shutdown() {
 
 size_t pipeline_count() { return static_cast<size_t>(g_pipeline_count.get()); }
 
-void module_cache_clear() {
-    VkDevice d = vkdev();
-    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+// Every cached shader module, under g_module_mu: the translated modules, the variants and the single [hdr] modules. The word maps are
+// left alone: a shader whose hdr_ui bits say a variant exists is built again from them on its next draw.
+static void clear_modules_locked(VkDevice d) {
     for (auto& [k, m] : g_modules) if (m) vkDestroyShaderModule(d, m, nullptr);
     g_modules.clear();
     for (auto& [k, m] : g_variants) if (m) vkDestroyShaderModule(d, m, nullptr);
@@ -2362,9 +2367,31 @@ void module_cache_clear() {
     g_no_out.clear();
     for (auto& [k, v] : g_xfb_mod) if (v.first) vkDestroyShaderModule(d, v.first, nullptr);
     g_xfb_mod.clear();
+    for (auto& [k, m] : g_int_samplers) if (m) vkDestroyShaderModule(d, m, nullptr);
+    g_int_samplers.clear();
+    for (auto& [k, e] : g_hdr_frag_mod) if (e.m && e.owned) vkDestroyShaderModule(d, e.m, nullptr);
+    g_hdr_frag_mod.clear();
+    for (auto& [k, m] : g_post_mod) if (m) vkDestroyShaderModule(d, m, nullptr);
+    g_post_mod.clear();
+    for (auto& [k, m] : g_bloom_mod) if (m) vkDestroyShaderModule(d, m, nullptr);
+    g_bloom_mod.clear();
+    for (auto& [k, m] : g_gain_mod) if (m) vkDestroyShaderModule(d, m, nullptr);
+    g_gain_mod.clear();
+    for (auto& [k, e] : g_alpha_test_mod) if (e.m && e.owned) vkDestroyShaderModule(d, e.m, nullptr);
+    g_alpha_test_mod.clear();
+    if (g_grade_mod) vkDestroyShaderModule(d, g_grade_mod, nullptr);
+    g_grade_mod = VK_NULL_HANDLE;
+    if (g_sharpen_mod) vkDestroyShaderModule(d, g_sharpen_mod, nullptr);
+    g_sharpen_mod = VK_NULL_HANDLE;
     std::lock_guard<std::mutex> lk2(g_module_id_mu);
     g_module_ids.clear();
     g_module_subgroups.clear();
+}
+
+void module_cache_clear() {
+    VkDevice d = vkdev();
+    std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+    clear_modules_locked(d);
 }
 
 uint64_t module_content_id(VkShaderModule m) {
@@ -2401,9 +2428,6 @@ void pipeline_shutdown() {
         if (p) vkDestroyPipeline(d, p, nullptr);
     g_compute.clear();
     for (CompFastSlot& s : g_comp_fast) s = CompFastSlot();
-    for (auto& [k, m] : g_int_samplers)
-        if (m) vkDestroyShaderModule(d, m, nullptr);
-    g_int_samplers.clear();
     g_compute_keys.sub(g_compute_keys.get());
     for (auto& [k, a] : g_alpha_layouts)
         if (a.layout) vkDestroyPipelineLayout(d, a.layout, nullptr);
@@ -2416,26 +2440,10 @@ void pipeline_shutdown() {
     }
     g_shared_layouts.clear();
     pool_sets_shutdown();
-    for (auto& [k, m] : g_modules)
-        if (m) vkDestroyShaderModule(d, m, nullptr);
-    g_modules.clear();
-    for (auto& [k, m] : g_variants)
-        if (m) vkDestroyShaderModule(d, m, nullptr);
-    g_variants.clear();
-    for (auto& [k, m] : g_dual_src)
-        if (m) vkDestroyShaderModule(d, m, nullptr);
-    g_dual_src.clear();
-    for (auto& [k, e] : g_no_out)
-        if (e.first && e.second) vkDestroyShaderModule(d, e.first, nullptr);
-    g_no_out.clear();
-    for (auto& [k, v] : g_xfb_mod)
-        if (v.first) vkDestroyShaderModule(d, v.first, nullptr);
-    g_xfb_mod.clear();
-    {
-        std::lock_guard<std::mutex> lk(g_module_id_mu);
-        g_module_ids.clear();
-        g_module_subgroups.clear();
-    }
+    module_cache_clear();               // every cached shader module, the [hdr] and alpha-test variants included
+    g_gain_words.clear();
+    g_bloom_words.clear();
+    g_post_words.clear();
     for (auto& [k, b] : g_const_bufs) device().destroy_buffer(b.first);
     g_const_bufs.clear();
     g_const_n.sub(g_const_n.get());
@@ -2483,10 +2491,44 @@ struct PipelineGauges {
             std::lock_guard<std::recursive_mutex> lk(g_module_mu);
             return static_cast<int64_t>(g_xfb_mod.size());
         });
+        nxrt::gauge_register("nvn.shader_modules.int_samplers", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_int_samplers.size());
+        });
+        nxrt::gauge_register("nvn.shader_modules.hdr", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_hdr_frag_mod.size());
+        });
+        nxrt::gauge_register("nvn.shader_modules.post", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_post_mod.size());
+        });
+        nxrt::gauge_register("nvn.shader_modules.bloom", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_bloom_mod.size());
+        });
+        nxrt::gauge_register("nvn.shader_modules.gain", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_gain_mod.size());
+        });
+        nxrt::gauge_register("nvn.shader_modules.alpha_test", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_alpha_test_mod.size());
+        });
+        nxrt::gauge_register("nvn.shader_modules.single", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>((g_grade_mod ? 1 : 0) + (g_sharpen_mod ? 1 : 0));
+        });
+        nxrt::gauge_register("nvn.shader_modules.words", [] {
+            std::lock_guard<std::recursive_mutex> lk(g_module_mu);
+            return static_cast<int64_t>(g_gain_words.size() + g_bloom_words.size() + g_post_words.size());
+        });
     }
     ~PipelineGauges() {
         for (const char* n : {"nvn.pipeline_layouts", "nvn.shared_layouts", "nvn.shader_modules", "nvn.shader_modules.variants",
-                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.xfb"})
+                              "nvn.shader_modules.dual_src", "nvn.shader_modules.no_out", "nvn.shader_modules.xfb",
+                              "nvn.shader_modules.int_samplers", "nvn.shader_modules.hdr", "nvn.shader_modules.post", "nvn.shader_modules.bloom",
+                              "nvn.shader_modules.gain", "nvn.shader_modules.alpha_test", "nvn.shader_modules.single", "nvn.shader_modules.words"})
             nxrt::gauge_unregister(n);
     }
 };

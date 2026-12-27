@@ -1423,6 +1423,10 @@ bool gpl_prepare(const PrepareOptions& o, PrepareResult* res) {
 
 void gpl_shutdown() {
     gpl_stop();
+    {
+        std::lock_guard<std::mutex> plk(g_pred_mu);
+        g_pred_cache.clear();   // per-shader predictions: cleared even when only a preparation run (no gpl_init) made them
+    }
     g_frame_seen_ns.store(0, std::memory_order_relaxed);
     g_frame_seen_presents.store(0, std::memory_order_relaxed);
     GplStats s;
