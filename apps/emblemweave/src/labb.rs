@@ -191,7 +191,7 @@ pub fn classify_host(s: &memory::Snapshot, t: &Thresholds) -> Option<(Level, Str
     ))
 }
 
-fn active_profile(config: &Config, profiles: &[crate::gpu::Profile]) -> Option<usize> {
+pub(crate) fn active_profile(config: &Config, profiles: &[crate::gpu::Profile]) -> Option<usize> {
     let wanted = config.graphics.gpu.trim();
     if !wanted.is_empty()
         && !wanted.eq_ignore_ascii_case("automatic")

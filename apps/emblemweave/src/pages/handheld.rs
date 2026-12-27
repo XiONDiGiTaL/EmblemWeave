@@ -65,6 +65,7 @@ pub fn page_subtitle(page: Page) -> &'static str {
         Page::About => "Version, updates and credits",
         Page::Requirements => "Build tools and dependencies",
         Page::Handheld => "Device, Steam, profiles and extensions",
+        Page::Features => "Install and verify optional enhancements",
     }
 }
 
@@ -1411,7 +1412,7 @@ mod tests {
         for page in Page::ALL {
             assert!(!page_subtitle(page).is_empty(), "{page:?}");
         }
-        assert_eq!(Page::ALL.len(), 18);
+        assert_eq!(Page::ALL.len(), 19);
     }
 
     #[test]

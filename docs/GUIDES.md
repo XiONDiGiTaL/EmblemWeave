@@ -5,6 +5,7 @@ These are the task-first guides. The [Using EmblemWeave](USAGE.md) page remains 
 | Guide | Use it for |
 | --- | --- |
 | [Launcher guide](LAUNCHER_GUIDE.md) | First run, build, Play, saves, mods, cheats, graphics/audio, diagnostics and updates. |
+| [Feature Center](FEATURES.md) | The hardware-aware component catalog: compatibility rules, statuses, installers and the `--components` command line. |
 | [F1 menu guide](F1_MENU_GUIDE.md) | The engine's in-game settings overlay, tab by tab, and how it differs from EmblemWeave's F10 menu. |
 | [Install and play](INSTALL.md) | Download, portable storage, game-data formats and the build tools. |
 | [Using EmblemWeave](USAGE.md) | The rail, every page, the slot editor, display settings and upscaling. |

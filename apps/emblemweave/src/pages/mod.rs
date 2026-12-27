@@ -6,6 +6,7 @@ pub mod appearance;
 pub mod cheats;
 pub mod controls;
 pub mod diagnostics;
+pub mod features;
 pub mod handheld;
 pub mod labb;
 pub mod log;
@@ -46,6 +47,7 @@ pub enum Page {
     About,
     Requirements,
     Handheld,
+    Features,
 }
 
 /// A named section inside a page that a link can bring into view.
@@ -80,7 +82,7 @@ impl PageLink {
 impl Page {
     /// Shortcut order. Kept stable so Ctrl+1..9 keep opening the same pages
     /// even though the sidebar now groups them differently.
-    pub const ALL: [Page; 18] = [
+    pub const ALL: [Page; 19] = [
         Page::Overview,
         Page::Setup,
         Page::Saves,
@@ -99,6 +101,7 @@ impl Page {
         Page::About,
         Page::Requirements,
         Page::Handheld,
+        Page::Features,
     ];
 
     pub fn label(self) -> &'static str {
@@ -121,6 +124,7 @@ impl Page {
             Page::About => "About",
             Page::Requirements => "Requirements",
             Page::Handheld => "Handheld",
+            Page::Features => "Feature Center",
         }
     }
 
@@ -366,6 +370,17 @@ impl Page {
                 painter.circle_filled(p(-4.6, 0.4), 1.0, color);
                 painter.circle_filled(p(4.6, 0.4), 1.0, color);
             }
+            Page::Features => {
+                // Three stacked layers: the catalog grouped into sections.
+                painter.line_segment([p(0.0, -5.6), p(5.6, -2.8)], s);
+                painter.line_segment([p(5.6, -2.8), p(0.0, 0.0)], s);
+                painter.line_segment([p(0.0, 0.0), p(-5.6, -2.8)], s);
+                painter.line_segment([p(-5.6, -2.8), p(0.0, -5.6)], s);
+                painter.line_segment([p(-5.6, 0.6), p(0.0, 3.4)], s);
+                painter.line_segment([p(0.0, 3.4), p(5.6, 0.6)], s);
+                painter.line_segment([p(-5.6, 3.6), p(0.0, 6.2)], s);
+                painter.line_segment([p(0.0, 6.2), p(5.6, 3.6)], s);
+            }
         }
     }
 }
@@ -422,6 +437,7 @@ impl NavGroup {
             NavGroup::Runtime => &[
                 Page::Recompile,
                 Page::Graphics,
+                Page::Features,
                 Page::Performance,
                 Page::Lab,
                 Page::Audio,
@@ -469,6 +485,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Page::About => about::show(app, ui),
         Page::Requirements => requirements::show(app, ui),
         Page::Handheld => handheld::show(app, ui),
+        Page::Features => features::show(app, ui),
     }
 }
 
@@ -518,7 +535,7 @@ mod tests {
             "no Trinity navigation group may be left"
         );
         assert!(Page::Mods.available(InterfaceMode::Standard));
-        assert_eq!(Page::ALL.len(), 18);
+        assert_eq!(Page::ALL.len(), 19);
     }
 
     #[test]

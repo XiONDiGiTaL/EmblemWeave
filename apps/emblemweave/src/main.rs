@@ -15,6 +15,7 @@ mod build_versioning_cli;
 mod cheats;
 mod compat;
 mod compat_runtime;
+mod components;
 mod config;
 mod controller;
 mod cpu;
@@ -4125,6 +4126,56 @@ fn main() -> eframe::Result<()> {
                 done.dir.display(),
                 done.installed
             );
+        }
+        std::process::exit(0);
+    }
+    // The Feature Center without the window: detected hardware, every catalog
+    // entry evaluated, and its status. `--components json` prints the same as JSON.
+    if let Some(i) = args.iter().position(|a| a == "--components") {
+        let json = args.get(i + 1).map(String::as_str) == Some("json");
+        let (config, _) = Config::load();
+        let hardware = components::detect_now(&config);
+        let evidence = components::collect(&config);
+        let assessments = components::assess_all(&hardware, &evidence);
+        if json {
+            let report = components::Report {
+                hardware,
+                components: assessments,
+            };
+            match serde_json::to_string_pretty(&report) {
+                Ok(text) => println!("{text}"),
+                Err(e) => {
+                    eprintln!("--components: {e}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            match hardware.active() {
+                Some(gpu) => println!(
+                    "GPU: {} ({} ID {:04X}:{:04X}, {}, driver {}, {})",
+                    gpu.name,
+                    gpu.vendor.label(),
+                    gpu.vendor_id,
+                    gpu.device_id,
+                    gpu.arch.label(),
+                    gpu.driver,
+                    gpu.api
+                ),
+                None => println!("GPU: none detected"),
+            }
+            println!(
+                "CPU: {} ({} logical), {} GB memory, {} ({})",
+                hardware.cpu,
+                hardware.cpu_logical,
+                hardware.memory_mb.unwrap_or(0) / 1024,
+                hardware.os_name,
+                hardware.arch
+            );
+            println!();
+            for a in &assessments {
+                println!("[{}] {} — {}", a.status.label(), a.name, a.reason);
+                println!("    hardware: {}", a.requirement);
+            }
         }
         std::process::exit(0);
     }

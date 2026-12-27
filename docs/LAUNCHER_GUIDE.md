@@ -31,7 +31,7 @@ A new installation starts in **Standard** mode and follows the desktop's light o
 | Home | Overview | Play, build, readiness, recent activity and next steps. |
 | Game | Game Setup, Requirements | Choose and validate the dump; check the build tools. |
 | Library | Saves, Mods, Cheats | Profiles and the slot editor; RomFS/code mods; quick and table cheats. |
-| Runtime | Graphics, Audio, Controls | Presets, resolution, upscaling, volume/equalizer and controller bindings. |
+| Runtime | Graphics, Feature Center, Performance, Performance Lab, Audio, Controls | Presets, resolution, upscaling; the hardware-aware component catalog; performance controller and measurements; volume/equalizer and controller bindings. |
 | System | Troubleshooter | Real checks, safe repairs and a diagnostic ZIP. |
 | Settings | Appearance, About | Interface mode, color scheme, storage, version and updates. |
 | Advanced | Recompilation, Diagnostics, Game Log | Pipeline detail, stop diagnostics and the live engine log. |
@@ -76,6 +76,19 @@ Mods are made and hosted by their authors. EmblemWeave does not review or host t
 
 The same quick switches appear in EmblemWeave's in-game menu on **F10**; the engine's own **F1** menu is separate and does not replace F10. Use cheats in single-player and back up your save first.
 
+## Feature Center
+
+**Feature Center** lists every optional enhancement EmblemWeave manages (
+FSR, DLSS, XeSS, frame generation, ReShade, the FFmpeg/D3D11VA movie decoder and
+the built-in performance features) for the hardware it detected. Each card
+shows its status (Compatible, Installed, Enabled, Active, Not applicable,
+Unsupported configuration, Driver update required, Unavailable, Update
+available, Verification failed or Installation failed), the reason, and only
+the actions that apply. **Install** starts the same download-and-verify job the
+Graphics page uses; **Configure** opens the page that owns the switches.
+The catalog, the compatibility rules and the `--components` command line are
+described in [Feature Center](FEATURES.md).
+
 ## Graphics and audio
 
 1. On **Graphics**, choose a preset (Performance, Balanced or Quality) or set resolution, display mode, VSync, frame cap, render scale, upscaling and sharpening yourself.
@@ -108,6 +121,7 @@ The engine's **F1** overlay holds the in-game versions of these controls. See th
 ## Related
 
 - [Documentation hub](GUIDES.md)
+- [Feature Center](FEATURES.md)
 - [F1 menu guide](F1_MENU_GUIDE.md)
 - [Using EmblemWeave](USAGE.md)
 - [Save recovery](SAVE_RECOVERY_GUIDE.md)
