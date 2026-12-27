@@ -142,6 +142,24 @@ bool read_hdr(const std::string& device, bool* supported, bool* enabled, float* 
     return true;
 }
 
+// The stable monitor path behind a GDI device name (CCD target device path). Empty when Windows cannot report it.
+std::string target_device_path(const std::string& device) {
+    const std::wstring wide(device.begin(), device.end());
+    LUID adapter{};
+    UINT32 target = 0;
+    if (!find_target(wide, &adapter, &target)) return {};
+    DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
+    name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+    name.header.size = sizeof name;
+    name.header.adapterId = adapter;
+    name.header.id = target;
+    if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS) return {};
+    std::string path;
+    for (const wchar_t* p = name.monitorDevicePath; *p && p < name.monitorDevicePath + 64; ++p)
+        path.push_back(*p < 128 ? static_cast<char>(*p) : '?');
+    return path;
+}
+
 // --- capture -----------------------------------------------------------------------------------------------------------
 
 struct CaptureContext {
@@ -177,6 +195,7 @@ BOOL CALLBACK capture_monitor(HMONITOR hmon, HDC, LPRECT, LPARAM param) {
 #endif
     }
 
+    m.monitor_path = target_device_path(m.device);
     std::string why;
     m.hdr_known = read_hdr(m.device, &m.hdr_supported, &m.hdr_enabled, &m.sdr_white_nits, &why);
     if (!m.hdr_known) NXLOG_D(kTag, "%s: HDR not readable: %s", m.device.c_str(), why.c_str());
@@ -241,6 +260,16 @@ public:
         return read_hdr(device, supported, enabled, &white, why);
     }
 
+    bool monitor_identity(const std::string& device, std::string* id, std::string* why) override {
+        const std::string path = target_device_path(device);
+        if (path.empty()) {
+            if (why) *why = "no active CCD target name";
+            return false;
+        }
+        *id = path;
+        return true;
+    }
+
     bool apply_hdr(const std::string& device, bool enable, std::string* why) override {
         // The OS answers this on Windows 11 24H2 and later; before that the call fails and the restore reports it.
         const std::wstring wide(device.begin(), device.end());
@@ -295,58 +324,30 @@ bool capture_display_state(DisplayState* out, std::string* err) {
 void begin_display_session(const std::string& ini_path) {
     const std::string path = display_state_path(ini_path);
     if (path.empty()) return;
+    DisplayBackend* backend = win_display_backend();
+    if (!backend) return;
 
     // A snapshot left behind means the last session did not reach its end (crash, kill, power loss). Put the desktop back
-    // before this session captures the (possibly still wrong) state, then drop the file either way.
-    DisplayState stale;
-    DisplayChanges changed;
-    std::string err;
-    if (load_display_state(&stale, &changed, path, &err)) {
-        RestoreReport report = restore_display_state(stale, changed, *win_display_backend());
-        NXLOG_W(kTag, "recovered a display snapshot from an earlier session: mode %d, HDR %d, unchanged %d, missing %d, failed %d%s%s",
-                report.restored_mode, report.restored_hdr, report.unchanged, report.missing, report.failed, report.detail.empty() ? "" : ": ",
-                report.detail.c_str());
-        std::remove(path.c_str());
-    } else if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
-        std::fclose(f);
-        std::remove(path.c_str());   // an unreadable leftover is not applied; keeping it would retry it forever
-        NXLOG_W(kTag, "dropped an unreadable display snapshot: %s", err.c_str());
+    // before this session captures the (possibly still wrong) state. If part of it could not be restored and the snapshot is
+    // kept for another attempt, do not overwrite it: the next start or the launcher's supervisor retries it.
+    if (std::FILE* probe = std::fopen(path.c_str(), "rb")) {
+        std::fclose(probe);
+        RestoreReport report;
+        if (!recover_display_session(ini_path, *backend, &report)) {
+            NXLOG_W(kTag, "a display snapshot from an earlier session is still pending (%d failed); this session keeps running without a new snapshot",
+                    report.failed);
+            return;
+        }
     }
 
     DisplayState now;
+    std::string err;
     if (!capture_display_state(&now, &err)) {
         NXLOG_W(kTag, "no display snapshot: %s", err.c_str());
         return;
     }
     if (!save_display_state(now, DisplayChanges{}, path, &err)) NXLOG_W(kTag, "cannot write the display snapshot: %s", err.c_str());
     else NXLOG_I(kTag, "display snapshot: %d monitor(s), saved to %s", now.count, path.c_str());
-}
-
-void mark_display_session_exclusive(const std::string& ini_path) {
-    const std::string path = display_state_path(ini_path);
-    if (path.empty()) return;
-    DisplayState state;
-    DisplayChanges changed;
-    std::string err;
-    if (!load_display_state(&state, &changed, path, &err)) return;
-    if (changed.mode) return;
-    changed.mode = changed.hdr = true;
-    if (!save_display_state(state, changed, path, &err)) NXLOG_W(kTag, "cannot mark the display snapshot: %s", err.c_str());
-}
-
-void end_display_session(const std::string& ini_path) {
-    const std::string path = display_state_path(ini_path);
-    if (path.empty()) return;
-    DisplayState state;
-    DisplayChanges changed;
-    std::string err;
-    if (!load_display_state(&state, &changed, path, &err)) return;   // nothing was captured (or it is already repaired)
-    if (changed.any()) {
-        RestoreReport report = restore_display_state(state, changed, *win_display_backend());
-        NXLOG_I(kTag, "display restore: mode %d, HDR %d, unchanged %d, missing %d, failed %d%s%s", report.restored_mode, report.restored_hdr,
-                report.unchanged, report.missing, report.failed, report.detail.empty() ? "" : ": ", report.detail.c_str());
-    }
-    std::remove(path.c_str());
 }
 
 }  // namespace nxrt::extras
@@ -366,8 +367,6 @@ bool capture_display_state(DisplayState* out, std::string* err) {
 }
 
 void begin_display_session(const std::string&) {}
-void mark_display_session_exclusive(const std::string&) {}
-void end_display_session(const std::string&) {}
 
 }  // namespace nxrt::extras
 

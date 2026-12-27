@@ -214,6 +214,11 @@ struct DisplaySettings {
     std::string astc_bc = "auto";        // ASTC storage: auto, off (BC7) or bc1 (opaque textures as BC1, half the video memory); becomes [gfx] astc_bc at the next start unless the ini or the environment set it
     // The display the window lives on, 1-based in the system's order; 0 = automatic (wherever the window opens). Applied live (the window moves).
     int monitor = 0;
+    // [display] windows_hdr: Windows display HDR (Advanced Color) management, separate from the game's [hdr] output.
+    //   preserve (default): never change Windows HDR; auto: enable it on the game's monitor for a session whose game HDR
+    //   mode needs it (On/Native), then restore the original state on exit; on: enable it while the game runs and restore.
+    //   Only a change EmblemWeave made is restored. Applies at the next start (the F1 Game page can also apply it now).
+    std::string windows_hdr = "preserve";
 };
 
 // ---- audio -------------------------------------------------------------------------------------------------------------------------

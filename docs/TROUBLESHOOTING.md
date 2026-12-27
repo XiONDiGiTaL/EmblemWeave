@@ -273,6 +273,15 @@ Graphics recovery snapshot, ReShade state, cache paths and the newest automatic 
 and is not uploaded automatically. Review it before attaching it to an issue; the Windows profile path is replaced
 with `%USERPROFILE%`.
 
+## Windows HDR stays on after the game closes
+
+EmblemWeave only restores Windows HDR that it enabled itself. HDR you enabled before starting the game is never disabled, and a change you make while the game runs is left alone.
+
+1. Check **F1 > Advanced > Game > Windows display HDR**. **Current Windows HDR state** shows the monitor's state, whether EmblemWeave changed it and the original state. **Restoration capability** shows whether Windows accepted the operation.
+2. **Windows 11 24H2 or later** is needed to switch Windows HDR through the public setter. On older Windows EmblemWeave can show the state but cannot change it; it reports the OS refusal instead of claiming success. Use Windows Settings > System > Display > HDR to change it yourself.
+3. If the game crashed or was force-killed, the snapshot `<run folder>\fefw.ini.display-state` is kept. The launcher runs `fefw.exe --restore-display --ini <run folder>\fefw.ini` after the game exits, and the next launch restores a stale snapshot before starting. You can run that command yourself while the game is closed; it prints `restore-display: done` when the snapshot is resolved.
+4. If automatic management is not wanted, set **Windows HDR management** to **Preserve** (the default). This leaves Windows HDR exactly as you configured it.
+
 ## The graphics device was lost on Intel graphics (#72)
 
 `GPU DEVICE LOST` in the first seconds of a launch on an Intel GPU (Iris Xe, UHD, Core Ultra or Arc) has two known

@@ -164,6 +164,10 @@ pub struct Graphics {
     pub video_decoder: String,
     /// `[media] movie_hwaccel`: ask FFmpeg for D3D11VA instead of its software decoder. Ignored by dav1d.
     pub video_hwaccel: bool,
+    /// `[display] windows_hdr` (controls.ini): whether the game may enable Windows HDR on its monitor for the session.
+    /// "Preserve" (default) never touches Windows HDR; "Auto" enables it only when game HDR output is Auto, On or Native;
+    /// "On" enables it for every game HDR mode. Only changes the runtime itself made are restored on exit.
+    pub windows_hdr: String,
     /// Threads the engine may use to compile shader parts while playing; 0 leaves the engine's own
     /// `min(4, cpus / 6)`.
     pub compile_threads: u32,
@@ -238,6 +242,7 @@ impl Default for Graphics {
             present_guard: "Automatic".into(),
             video_decoder: "dav1d (CPU)".into(),
             video_hwaccel: true,
+            windows_hdr: "Preserve".into(),
             // Two workers, below idle and in efficiency mode: a laptop stays a laptop. Players who want the
             // fastest first draw can raise this on Graphics.
             compile_threads: 2,
@@ -510,6 +515,23 @@ impl Graphics {
         }
         if self.video_decoder == "dav1d (CPU)" {
             self.video_hwaccel = false;
+        }
+
+        // Windows HDR management. The runtime's own words are preserve/auto/on; the launcher keeps the same three
+        // values. Linux builds keep the stored value but write "preserve" (see engine::desired_values), and the F1 page
+        // only offers the controls on Windows.
+        const WINDOWS_HDR: &[&str] = &["Preserve", "Auto", "On"];
+        if !WINDOWS_HDR
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case(self.windows_hdr.trim()))
+        {
+            self.windows_hdr = "Preserve".into();
+        } else {
+            let i = WINDOWS_HDR
+                .iter()
+                .position(|w| w.eq_ignore_ascii_case(self.windows_hdr.trim()))
+                .unwrap_or(0);
+            self.windows_hdr = WINDOWS_HDR[i].into();
         }
 
         // Native post-processing: keep every value inside the runtime's documented range.
@@ -1817,6 +1839,21 @@ mod tests {
             !cfg.show_debug_console,
             "show_debug_console should default to false"
         );
+    }
+
+    #[test]
+    fn windows_hdr_defaults_validates_and_round_trips() {
+        let mut g = Graphics::default();
+        assert_eq!(g.windows_hdr, "Preserve");
+        g.windows_hdr = " auto ".into();
+        g.normalize();
+        assert_eq!(g.windows_hdr, "Auto");
+        g.windows_hdr = "sometimes".into();
+        g.normalize();
+        assert_eq!(g.windows_hdr, "Preserve");
+        g.windows_hdr = "On".into();
+        let back: Graphics = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert_eq!(back.windows_hdr, "On");
     }
 
     #[test]

@@ -15,6 +15,7 @@ The historical 0.1.43 release notes remain available in [0.1.43.md](0.1.43.md).
 
 | Version | Date | In one line |
 | --- | --- | --- |
+| [0.1.48](0.1.48.md) | in development | Ownership-based Windows HDR lifecycle and recovery (Issue #78), expanded F1 Advanced > Game configuration with profiles and resets, and launcher/F1 `[display] windows_hdr` sync. Real Windows HDR hardware verification outstanding. |
 | [0.1.48-beta.2](0.1.48-beta.2.md) | historical development build | Linux x86-64 development build (not the planned release target): Issue #177 fixes for AV1 movie decoding, guest heap write-watch, page-protection parsing, and AppImage packaging checks. |
 | [0.1.48-beta.1](0.1.48-beta.1.md) | 2026-12-19 | Historical Linux x86-64 prerelease that introduced the AppImage: dependency management inside the launcher without terminal windows, opt-in prerelease updates, and a RecompLauncher-compatible unpacked AppImage with a backup tarball. |
 | [0.1.47](0.1.47.md) | 2026-12-14 | RecompLauncher build output in `{data}`, code mods no longer asked for a rebuild they already had (GameBanana 743476), `nxp.host`, a defined order for two mods at one hook site, and source-independent mod import shared with Trinity. |

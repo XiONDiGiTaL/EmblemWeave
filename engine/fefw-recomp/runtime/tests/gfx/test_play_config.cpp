@@ -104,7 +104,7 @@ bool same_settings(const Settings& a, const Settings& b) {
     if (!(ta.tap_ms == tb.tap_ms && ta.hold_ms == tb.hold_ms && ta.double_ms == tb.double_ms && ta.pulse_ms == tb.pulse_ms)) return false;
     const DisplaySettings &da = a.display, &db = b.display;
     if (!(da.window_mode == db.window_mode && da.vsync == db.vsync && da.fps_cap == db.fps_cap && da.width == db.width &&
-          da.height == db.height && da.keep_aspect == db.keep_aspect))
+          da.height == db.height && da.keep_aspect == db.keep_aspect && da.windows_hdr == db.windows_hdr))
         return false;
     if (!(da.render_scale == db.render_scale && da.render_width == db.render_width && da.render_height == db.render_height &&
           da.aspect == db.aspect && da.fov_offset == db.fov_offset && da.dynamic_resolution == db.dynamic_resolution &&
@@ -1164,6 +1164,32 @@ NXTEST(npc_distance_defaults_parses_and_round_trips) {
         Settings r;
         CHECK(!parse_settings(text, &r, &err));
         CHECK_MSG(starts_with(err, "line 2: npc_distance must be"), err);
+    }
+}
+
+NXTEST(windows_hdr_defaults_parses_validates_and_round_trips) {
+    // Preserve is the default: Windows display HDR is separate from the game's [hdr] mode and is never changed unless asked.
+    const Settings d = default_settings();
+    CHECK_EQ(d.display.windows_hdr, std::string("preserve"));
+    CHECK(format_settings(d).find("windows_hdr = preserve\n") != std::string::npos);
+
+    Settings s;
+    std::string err;
+    for (const char* word : {"preserve", "auto", "on"}) {
+        const std::string text = std::string("[display]\nwindows_hdr = ") + word + "\n";
+        REQUIRE_MSG(parse_settings(text, &s, &err), err);
+        CHECK_EQ(s.display.windows_hdr, std::string(word));
+        Settings w = default_settings();
+        w.display.windows_hdr = word;
+        Settings r;
+        REQUIRE_MSG(parse_settings(format_settings(w), &r, &err), err);
+        CHECK_EQ(r.display.windows_hdr, std::string(word));
+    }
+    for (const char* word : {"force", "off", "1", ""}) {
+        Settings r;
+        const std::string text = std::string("[display]\nwindows_hdr = ") + word + "\n";
+        CHECK(!parse_settings(text, &r, &err));
+        CHECK_MSG(starts_with(err, "line 2: windows_hdr must be preserve, auto or on"), err);
     }
 }
 

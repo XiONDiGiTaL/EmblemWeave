@@ -671,6 +671,30 @@ The frame rate counter (`[fps] corner`) defaults to `top_left`. The bottom corne
 
 New self-test steps (`NXRT_PLAY_SELFTEST`, see `play_selftest.h`). `gate:NAME` holds the script until the file `selftest_NAME` exists in the working folder. The file is then deleted and the script goes on. `report[:label]` logs the window mode, pixel size, focus and frame count.
 
+### Windows HDR lifecycle (`controls.ini`, `[display] windows_hdr`)
+
+Game HDR output (`[hdr] mode`, HDR10/scRGB swapchain) and Windows display HDR (Advanced Color, per monitor) are separate systems. Changing `[hdr] mode` does not change Windows HDR by itself.
+
+`windows_hdr`, default `preserve`, in `controls.ini` under `[display]`:
+
+- `preserve`: never reads or changes Windows HDR. The manual F1 status and Enable/Restore controls still work for the current session.
+- `auto`: at the next start, on the monitor the game uses (`[display] monitor`, 0 = primary), enable Windows HDR only when game HDR output is `Auto`, `On` or `Native`.
+- `on`: at the next start, enable Windows HDR for every game HDR mode.
+
+The session starts in `play::load()`, before the renderer is created, so an `Auto` game HDR decision sees Windows HDR already on. Only a change EmblemWeave itself made is owned and restored. If Windows HDR was already on, it is left on and never adopted; if Windows HDR was off and the runtime enabled it, the original off state is restored on exit. The persistent snapshot `<fefw.ini>.display-state` (header `nxdisplay 2`; `nxdisplay 1` still loads) records the target monitor's device path, its original mode and HDR state, and per-monitor ownership (`mode_owned`, `hdr_owned`, applied values, external-change flag).
+
+Before restoring a monitor, the runtime queries its current state and compares it with the value it last applied. A change made by the user, Windows or another process (`hdr_external`, or a mode that no longer matches) releases ownership and is never overwritten. An unplugged or reassigned monitor fails its device-path identity check and is skipped safely. Exclusive fullscreen only owns a mode that actually changed after the switch (`mark_display_session_exclusive`).
+
+Normal exits (F10 Quit game, window close, Alt+F4, launcher stop, graphics teardown) leave fullscreen first, then restore and remove the snapshot. A failed restore keeps the remaining work in the snapshot and counts the attempt; recovery runs at the next launch or from the launcher's `--restore-display` run (there is no background retry loop in the same session), and after 3 failed attempts the snapshot is dropped so it is not applied forever. Ownership is saved before each OS HDR write (rolled back if the OS write fails), so a snapshot write error cannot leave a successful HDR change unowned. After an abnormal exit (crash or forced kill) the launcher runs `fefw.exe --restore-display --ini <run dir>\fefw.ini` when the snapshot is still present; `play::load()` also recovers a stale snapshot before capturing a new session. If both processes were killed, the snapshot stays on disk for the next launch.
+
+Windows 11 24H2 and later: the public `SET_HDR_STATE` request is used and the result is verified by reading the state back. Older Windows: state can be read, but the setter is rejected; the log and F1 report the OS reason and the operation is not claimed as successful. No registry edits, undocumented APIs or display-mode switches are used as an HDR setter substitute.
+
+F1 **Advanced > Game** shows the current Windows HDR state, whether EmblemWeave changed it, the restoration capability, and the last result, with **Enable Windows HDR now**, **Restore Windows HDR now** and **Refresh HDR state**. The launcher's Graphics page has the same `windows_hdr` setting on Windows; on Linux the launcher writes `preserve` and never adopts `auto`/`on`.
+
+### Game configuration profiles (`<fefw.ini>.profiles`)
+
+F1 **Advanced > Game > Profiles and resets** saves named profiles in `<fefw.ini>.profiles` (`nxprofiles 1` header, `[profile "Name"]` sections). A profile carries only the Game page's verified keys (graphics quality, world detail, display/aspect, movies, advanced game, language, `display.windows_hdr`), never saves, mods, dumps or other launcher pages. Export writes one profile per file; importing a file with several profiles reports an error. Imports are sanitized: unknown keys are dropped, ranges are clamped to the runtime's limits, and platform restrictions hold (on Linux `ffmpeg` becomes `dav1d`, hardware video decode becomes `0`, and `windows_hdr` becomes `preserve`). Environment-locked keys are left untouched when a profile loads. The page also shows settings changed from defaults, settings waiting for a restart, per-setting/group/all resets, and the active value for restart-only rows.
+
 ## Adaptive performance controller (`fefw.ini`, `[perf]`)
 
 The controller in `src/gfx/perf.cpp` measures every presented frame and writes a once-a-second snapshot to `perf_status.json` beside `fefw.ini` for the launcher's Performance page. It changes one visual setting live: `[gfx]`-style sampler LOD bias, as the controller-owned offset `lod_bias_auto`. Your own `[nvn] lod_bias` is never rewritten.

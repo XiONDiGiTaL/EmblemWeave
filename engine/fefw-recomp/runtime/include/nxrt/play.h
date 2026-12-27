@@ -42,6 +42,10 @@ struct DisplayConfig {
 DisplayConfig display();
 FrameLimiter* limiter();                    // owned by play mode; pass to nvn::BackendDesc::limiter
 std::string settings_path();
+// Restores a display snapshot left by an earlier session (crash, forced kill, power loss) beside `ini_path` (the game's
+// fefw.ini). True when the snapshot is resolved (restored, or dropped after the last attempt / when unreadable); false when a
+// failed restore kept it for another try. Used by the launcher's supervisor and the --restore-display command.
+bool recover_display_state(const std::string& ini_path);
 
 struct StartOptions {
     gfx::Device* device = nullptr;          // needed for the overlay

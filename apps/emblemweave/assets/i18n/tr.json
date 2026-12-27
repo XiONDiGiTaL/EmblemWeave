@@ -2826,5 +2826,8 @@
   "Kind": "Tür",
   "Beginner": "Başlangıç",
   "Specialty": "Uzmanlık",
-  "Divine": "Kutsal"
+  "Divine": "Kutsal",
+  "Windows HDR": "Windows HDR",
+  "Preserve": "Koru",
+  "Manage Windows HDR (Advanced Color) on the game's monitor, separate from game HDR output ([hdr] mode, set in F1 Graphics). Preserve (default) never changes Windows HDR. Auto enables it at start only when game HDR output is Auto, On or Native. On enables it for every game HDR mode. Only a change EmblemWeave made is restored on exit; HDR you enabled yourself is left on. Windows 11 24H2 or later is needed to change HDR through the public setter; older Windows reports the state but cannot switch it. F1 Advanced > Game shows the state, the capability and Enable/Restore buttons. Applies at the game's next start ([display] windows_hdr).": "Oyunun monitöründe Windows HDR'yi (Gelişmiş Renk) oyunun HDR çıkışından ([hdr] mode, F1 Grafik) ayrı olarak yönetir. Koru (varsayılan) Windows HDR'yi asla değiştirmez. Otomatik, yalnızca oyun HDR çıkışı Otomatik, Açık veya Yerel ise başlangıçta etkinleştirir. Açık, her oyun HDR modunda etkinleştirir. Çıkışta yalnızca EmblemWeave'in yaptığı değişiklik geri alınır; kendi açtığınız HDR açık kalır. HDR'yi genel arayüzle değiştirmek için Windows 11 24H2 veya üzeri gerekir; eski Windows sürümleri durumu gösterir ama değiştiremez. F1 Gelişmiş > Oyun durumu, yeteneği ve Etkinleştir/Geri Yükle düğmelerini gösterir. Oyunun bir sonraki başlatılışında uygulanır ([display] windows_hdr)."
 }

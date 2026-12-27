@@ -147,6 +147,7 @@ const DLSS_UPSCALERS: &[&str] = &[
 const ASTC_QUALITIES: &[&str] = &["High", "Fast", "Uncompressed"];
 const GPU_CHOICES: &[&str] = &["Automatic", "Discrete", "Integrated"];
 const PRESENT_GUARDS: &[&str] = &["Automatic", "Always on", "Off"];
+const WINDOWS_HDR_CHOICES: &[&str] = &["Preserve", "Auto", "On"];
 const COMPILE_THREADS: &[(u32, &str)] = &[
     (0, "Automatic"),
     (1, "1"),
@@ -619,6 +620,21 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 widgets::toggle(ui, &p, &mut g.gamebanana_menu);
             },
         );
+        if cfg!(windows) {
+            widgets::setting_row(
+                ui,
+                &p,
+                "Windows HDR",
+                "Manage Windows HDR (Advanced Color) on the game's monitor, separate from game HDR output ([hdr] mode, set in F1 Graphics). \
+                 Preserve (default) never changes Windows HDR. Auto enables it at start only when game HDR output is Auto, On or Native. On enables it \
+                 for every game HDR mode. Only a change EmblemWeave made is restored on exit; HDR you enabled yourself is left on. Windows 11 24H2 \
+                 or later is needed to change HDR through the public setter; older Windows reports the state but cannot switch it. F1 Advanced > Game \
+                 shows the state, the capability and Enable/Restore buttons. Applies at the game's next start ([display] windows_hdr).",
+                |ui| {
+                    combo(ui, "winhdr", &mut g.windows_hdr, WINDOWS_HDR_CHOICES);
+                },
+            );
+        }
         if let Some((w, h)) = crate::engine::wide_output_size(g) {
             if g.ultrawide {
                 widgets::pending_note(

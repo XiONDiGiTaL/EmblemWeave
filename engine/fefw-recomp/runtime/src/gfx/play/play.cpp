@@ -515,7 +515,9 @@ void vib_sink(uint32_t slot, int hand, const hid::VibrationValue& v, void*) {
         st.dirty = false;
     }
     nxrt::perf::flush_status();   // keep the last second before exit in perf_status.json
-    // A normal exit restores the desktop; this path skips stop(), so put the display state back here too (Issue #78).
+    // A normal exit restores the desktop; this path skips stop(), so leave fullscreen first (the window releases the mode)
+    // and then put back only the display state EmblemWeave changed (Issue #78).
+    if (st.window && platform::fullscreen_mode() != platform::FullscreenMode::Windowed) platform::set_fullscreen(platform::FullscreenMode::Windowed);
     extras::end_display_session(config_file_path());
     nvn::backend_flush_caches();                    // the pipeline cache; this path does not shut the back end down
     nxrt::log_flush();
@@ -559,6 +561,9 @@ void set_window_mode(const std::string& mode) {
         }
     }
     st.limiter.reset_schedule();
+    // Exclusive fullscreen is what moves the desktop mode (and can take Windows HDR with it). Record only what actually
+    // changed right now, so restore owns that and never touches anything the user changes later.
+    if (platform::fullscreen_mode() == platform::FullscreenMode::Exclusive) extras::mark_display_session_exclusive(config_file_path());
 }
 
 void toggle_fullscreen() {
@@ -950,6 +955,13 @@ int update_hook(::Ctx*, uint64_t, void*) {
     const uint64_t now = now_ns();
     st.frames++;
     st.update_seq++;
+    // Watch the display values EmblemWeave changed once a second: a manual change by the user is released from ownership
+    // and never put back at exit (Issue #78).
+    static uint64_t s_next_display_poll = 0;
+    if (st.window && now >= s_next_display_poll) {
+        s_next_display_poll = now + 1000000000ull;
+        extras::poll_display_session(config_file_path());
+    }
 
     const bool on_pump_thread = std::this_thread::get_id() == st.pump_thread;
     if (on_pump_thread) g_last_pump_ms.store(SDL_GetTicks(), std::memory_order_relaxed);
@@ -1533,6 +1545,23 @@ bool load() {
     // Display extras: a value set in mpr.ini or in the environment (NXRT_HDR_MODE ...) overrides the file; the file overrides the built-in defaults.
     st.settings.extras = merge_env(st.settings.extras);
     extras::set_settings(st.settings.extras);
+    // Display session capture and optional Windows HDR management run here: before the renderer is created, so the game's
+    // HDR output decision (HDR10/scRGB) sees the Windows HDR state this session will use. The game HDR selector ([hdr] mode) is
+    // separate from [display] windows_hdr. begin also repairs a snapshot left by a crashed session before capturing this one.
+    extras::begin_display_session(config_file_path());
+    {
+        const std::string& wh = st.settings.display.windows_hdr;
+        const extras::HdrMode hm = st.settings.extras.hdr.mode;
+        const bool wants = wh == "on" || (wh == "auto" && (hm == extras::HdrMode::Auto || hm == extras::HdrMode::On || hm == extras::HdrMode::Native));
+        if (wants) {
+            const extras::HdrChangeResult r = extras::set_display_session_hdr(config_file_path(), st.settings.display.monitor, true);
+            if (r.ok)
+                NXLOG_I(kTag, "Windows HDR management ([display] windows_hdr = %s): %s%s", wh.c_str(), r.reason.c_str(), r.changed ? "" : " (no change)");
+            else NXLOG_W(kTag, "Windows HDR management ([display] windows_hdr = %s): %s", wh.c_str(), r.reason.c_str());
+        } else if (wh == "auto") {
+            NXLOG_I(kTag, "Windows HDR management: auto, but game HDR mode does not require HDR; Windows HDR is left as it is");
+        }
+    }
     // S38 GPU paths: the file's choice becomes [nvn] pool_mirror / pass_barriers unless mpr.ini or the environment set them. The replay
     // reads both once, at its first pool and its first submission, after this.
     if (!config_has("nvn", "pool_mirror")) config_set("nvn", "pool_mirror", st.settings.display.fast_gpu_memory ? "on" : "off");
@@ -1590,6 +1619,12 @@ FrameLimiter* limiter() {
 std::string settings_path() {
     load();
     return g().path;
+}
+
+bool recover_display_state(const std::string& ini_path) {
+    // config_file_path() is empty when the runtime runs without an ini file: nothing was ever captured for it.
+    if (ini_path.empty()) return true;
+    return extras::recover_display_session(ini_path);
 }
 
 bool start(const StartOptions& opt) {
@@ -1701,16 +1736,12 @@ bool start(const StartOptions& opt) {
     if (st.window || st.overlay) svc_set_busy_hook(&busy_pump);
     kernel::set_blocked_hook(platform::thread_id(), &keyboard_service);
     if (st.window && st.settings.display.monitor > 0) platform::move_to_display(st.settings.display.monitor);
-    // Snapshot the desktop before the window mode below can change it (Issue #78). begin also repairs a snapshot left by a
-    // session that crashed, so a mode switched by an earlier run is put back before this one reads it.
-    extras::begin_display_session(config_file_path());
+    // The desktop snapshot was captured in load() before the renderer was created (Issue #78). The window starts windowed:
+    // set_window_mode() below also records an exclusive mode change for restore.
     // The window starts windowed: also call this for "windowed" where that is not allowed (fefw-recomp #81). The saved setting is left as it is.
     const bool no_windowed = platform::allowed_mode(platform::FullscreenMode::Windowed) != platform::FullscreenMode::Windowed;
     if (st.window && (st.settings.display.window_mode != "windowed" || no_windowed)) {
         set_window_mode(st.settings.display.window_mode);
-        // Exclusive fullscreen is the only thing here that changes the desktop mode; record it so exit and crash recovery
-        // know those settings are ours to put back.
-        if (platform::fullscreen_mode() == platform::FullscreenMode::Exclusive) extras::mark_display_session_exclusive(config_file_path());
     }
 
     const GamePlay* gp = game_play();

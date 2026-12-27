@@ -539,6 +539,15 @@ bool apply_fixed(Sec sec, const std::string& k, const std::string& v, Settings* 
                 if (lower(v) == "auto") { s->display.monitor = 0; return true; }
                 return set_int(0, 32, &s->display.monitor);
             }
+            if (k == "windows_hdr") {
+                const std::string q = lower(v);
+                if (q != "preserve" && q != "auto" && q != "on") {
+                    *msg = "windows_hdr must be preserve, auto or on, got '" + v + "'";
+                    return false;
+                }
+                s->display.windows_hdr = q;
+                return true;
+            }
             break;
         case Sec::Audio:
             if (k == "volume") return set_real(0.0, 2.0, &s->audio.volume);   // above 1.0: boost (limited)
@@ -1100,6 +1109,7 @@ std::string format_settings(const Settings& s) {
     kv("astc_quality", s.display.astc_quality);
     kv("astc_bc", s.display.astc_bc);
     kv("monitor", s.display.monitor <= 0 ? std::string("auto") : std::to_string(s.display.monitor));
+    kv("windows_hdr", s.display.windows_hdr.empty() ? std::string("preserve") : s.display.windows_hdr);
 
     o += "\n[audio]\n";
     kv("volume", num_exact(s.audio.volume));

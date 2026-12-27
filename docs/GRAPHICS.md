@@ -217,6 +217,21 @@ The Graphics page now groups native picture controls, single-pass effects, the s
 graphics profiles and hardware/device information. The controls are not a second renderer: the runtime's Vulkan output
 pass applies them, and the launcher writes the same `[picture]` keys documented in `runtime/docs/CONFIG.md`.
 
+### Windows HDR lifecycle (Issue #78)
+
+Game HDR output (`[hdr] mode`, HDR10/scRGB swapchain, HDR scene grading) and Windows display HDR (Advanced Color, per monitor) are separate. Changing `[hdr] mode` does not change Windows HDR.
+
+Earlier builds captured a display snapshot and restored it at exit, but the restore path was not ownership-based: it could disable HDR on a monitor the user had enabled, did not track per-monitor ownership or verify the value it had applied, and a snapshot left by a crash could be lost or retried without limit. The lifecycle now works like this:
+
+1. **Capture before change.** `play::load()` begins the display session before the renderer exists, so the `Auto` game HDR choice sees the Windows HDR state. The per-monitor snapshot (`<fefw.ini>.display-state`, header `nxdisplay 2`, still reading `nxdisplay 1`) records the target monitor's device path, original mode and HDR state, support flag and current ownership. A stale snapshot from an interrupted session is restored first.
+2. **Ownership.** Windows HDR is enabled only when the user chose `[display] windows_hdr` = `auto` (and game HDR is Auto/On/Native) or `on`, or pressed **Enable Windows HDR now** in F1 > Advanced > Game. `preserve` is the default and never touches Windows HDR. HDR that is already on is left alone and never adopted or disabled. Exclusive fullscreen owns a mode only when the mode actually changed after the switch.
+3. **Protect user changes.** Before restoring, the runtime reads the monitor's current state and compares it with the last value it applied. A value changed by the user, Windows or another process releases ownership and is not put back. Unplugged, disconnected or reassigned monitors fail their device-path identity check and are skipped.
+4. **Normal exit.** Every normal path (F10 Quit game, window close, Alt+F4, launcher stop, graphics teardown) leaves fullscreen first so exclusive ownership cannot block the change, then restores only owned values and removes the snapshot. A failed write keeps the remaining work and retries up to three attempts; after that the snapshot is dropped.
+5. **Abnormal exit.** The snapshot stays on disk when the process is killed or crashes. The launcher's process watcher runs `fefw.exe --restore-display --ini <run dir>\fefw.ini` after the game exits if the snapshot is still there, and the next launch also recovers a stale snapshot before capturing a new one. If both the launcher and game are force-killed, the snapshot survives for the next start.
+6. **Compatibility.** Windows 11 24H2 and later uses the public `SET_HDR_STATE` request and verifies the result by reading the state back. Older Windows can read HDR state but rejects the setter; the log and F1 report that reason and never claim success. No registry manipulation, undocumented API or display-mode change is used as an HDR setter.
+
+The launcher's Graphics page exposes the same setting as **Windows HDR** (`[display] windows_hdr` in controls.ini) on Windows, maps Preserve/Auto/On to `preserve`/`auto`/`on`, adopts F1 changes back, and on Linux always writes `preserve` and never adopts an active value. F1 **Advanced > Game** shows the current state, ownership, capability and last result, with Enable/Restore/Refresh buttons. Mocked-backend tests cover ten ownership, external-change, multi-monitor, missing-monitor, crash-recovery and failed-restore cases; a real Windows HDR hardware end-to-end test has not been run in this tree, so Issue #78 is not closed by unit tests alone.
+
 ### Windows-to-Linux compatibility matrix
 
 | Feature | Windows implementation | Native Linux implementation | In-house potential and status |

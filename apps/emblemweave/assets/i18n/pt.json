@@ -2656,5 +2656,9 @@
   "Beginner": "Iniciante",
   "Specialty": "Especialidade",
   "Master": "Mestre",
-  "Divine": "Divino"
+  "Divine": "Divino",
+  "Windows HDR": "HDR do Windows",
+  "Preserve": "Preservar",
+  "Auto": "Automático",
+  "Manage Windows HDR (Advanced Color) on the game's monitor, separate from game HDR output ([hdr] mode, set in F1 Graphics). Preserve (default) never changes Windows HDR. Auto enables it at start only when game HDR output is Auto, On or Native. On enables it for every game HDR mode. Only a change EmblemWeave made is restored on exit; HDR you enabled yourself is left on. Windows 11 24H2 or later is needed to change HDR through the public setter; older Windows reports the state but cannot switch it. F1 Advanced > Game shows the state, the capability and Enable/Restore buttons. Applies at the game's next start ([display] windows_hdr).": "Gerencia o HDR do Windows (Cor avançada) no monitor do jogo, separado da saída HDR do jogo ([hdr] mode, em F1 Gráficos). Preservar (padrão) nunca altera o HDR do Windows. Automático o ativa ao iniciar apenas quando a saída HDR do jogo é Automático, Ativado ou Nativo. Ativado o ativa em todos os modos HDR do jogo. Apenas uma alteração feita pelo EmblemWeave é restaurada ao sair; o HDR que você ativou permanece ativado. É necessário Windows 11 24H2 ou posterior para alterar o HDR pela interface pública; versões anteriores mostram o estado mas não podem alterá-lo. F1 Avançado > Jogo mostra o estado, a capacidade e os botões Ativar/Restaurar. Aplica-se na próxima inicialização do jogo ([display] windows_hdr)."
 }

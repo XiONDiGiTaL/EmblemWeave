@@ -500,7 +500,7 @@ int fefw_run(int argc, char** argv) {
     std::string exefs_arg, main_arg, romfs_arg;
     const char* ini = nullptr;
     const char* logp = nullptr;
-    bool prepare_mode = false, prepare_if_needed = false, prepare_force = false, list_gpus = false;
+    bool prepare_mode = false, prepare_if_needed = false, prepare_force = false, list_gpus = false, restore_display_mode = false;
     std::vector<std::pair<std::string, std::string>> boot_opts;   // [boot] keys from the command line, applied after nxrt::init() loads the ini
     for (int i = 1; i < argc; i++) {
         auto arg = [&](const char* n) { return !std::strcmp(argv[i], n) && i + 1 < argc; };
@@ -513,6 +513,7 @@ int fefw_run(int argc, char** argv) {
         else if (arg("--link")) boot_opts.emplace_back("link", argv[++i]);
         else if (!std::strcmp(argv[i], "--prepare-shaders")) { prepare_mode = true; boot_opts.emplace_back("gfx", "headless"); }
         else if (!std::strcmp(argv[i], "--list-gpus")) list_gpus = true;
+        else if (!std::strcmp(argv[i], "--restore-display")) restore_display_mode = true;
         else if (!std::strcmp(argv[i], "--if-needed")) prepare_if_needed = true;
         else if (!std::strcmp(argv[i], "--force")) prepare_force = true;
         else if (!std::strcmp(argv[i], "--no-nvn")) boot_opts.emplace_back("nvn", "0");
@@ -551,6 +552,18 @@ int fefw_run(int argc, char** argv) {
     NXLOG_I("boot", "fefw.exe build: %s", fefw_cpu::build_name(g_cpu_needs));
     NXLOG_I("boot", "%s (update %s): exefs '%s', main '%s', romfs '%s'", nxrt::game::info().title, nxrt::game::info().version, exefs.c_str(),
             main_nso.c_str(), romfs.c_str());
+    // Launcher supervision / manual recovery (Issue #78): restore the display snapshot an abnormal exit left beside the ini,
+    // then leave without loading the game. The snapshot stays when a write failed, so a later run can retry it.
+    if (restore_display_mode) {
+        std::string ini_for_restore = nxrt::config_file_path();
+        if (ini_for_restore.empty()) ini_for_restore = "fefw.ini";
+        const bool restored = nxrt::play::recover_display_state(ini_for_restore);
+        NXLOG_I("boot", "restore-display: %s (%s)", restored ? "done" : "pending", ini_for_restore.c_str());
+        std::printf("restore-display: %s\n", restored ? "done" : "pending");
+        std::fflush(stdout);
+        nxrt::log_flush();
+        return restored ? 0 : 2;
+    }
     // a folder, or a .nup package served as the RomFS image; without either the game aborts in its first fs call (issue 142)
     if (!dir_exists(romfs) && !file_exists(romfs)) die_romfs(romfs);
 

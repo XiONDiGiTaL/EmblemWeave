@@ -8803,6 +8803,12 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         "media.movie_hwaccel".into(),
         if g.video_hwaccel { "1" } else { "0" }.into(),
     );
+    // Windows HDR management stays separate from game HDR output. Linux never writes an active value, so a copied
+    // Windows config cannot switch unavailable features on there.
+    d.insert(
+        "display.windows_hdr".into(),
+        if cfg!(windows) { windows_hdr_word(&g.windows_hdr) } else { "preserve" }.into(),
+    );
     d.insert(
         "upscale.sharpness".into(),
         sharpen_value(&g.sharpening).into(),
@@ -9068,6 +9074,24 @@ fn video_decoder_label(word: &str) -> Option<&'static str> {
     Some(match word.trim().to_ascii_lowercase().as_str() {
         "ffmpeg" => "FFmpeg (libavcodec)",
         "dav1d" | "dav1d_cpu" | "cpu" => "dav1d (CPU)",
+        _ => return None,
+    })
+}
+
+/// The launcher label for the engine's `[display] windows_hdr`.
+fn windows_hdr_word(label: &str) -> &'static str {
+    match label.trim().to_ascii_lowercase().as_str() {
+        "auto" => "auto",
+        "on" => "on",
+        _ => "preserve",
+    }
+}
+
+fn windows_hdr_label(word: &str) -> Option<&'static str> {
+    Some(match word.trim().to_ascii_lowercase().as_str() {
+        "preserve" => "Preserve",
+        "auto" => "Auto",
+        "on" => "On",
         _ => return None,
     })
 }
@@ -9376,6 +9400,13 @@ fn adopt_from(
     }
     if let Some(v) = take_back(desired, applied, on_file, "display.vsync") {
         changed |= put(&mut g.vsync, matches!(v, "1" | "true" | "on" | "yes"));
+    }
+    if cfg!(windows) {
+        if let Some(v) = take_back(desired, applied, on_file, "display.windows_hdr") {
+            if let Some(label) = windows_hdr_label(v) {
+                changed |= put(&mut g.windows_hdr, label.to_string());
+            }
+        }
     }
     // The files carry the render size in pixels while the page shows a ratio, so
     // the window (`display.width`) is the reference: a fixed resolution's size or
@@ -10179,6 +10210,9 @@ struct LaunchWatch {
     /// How long the wrapper's exit waits for the game process it started. The
     /// unit tests shorten it; Play uses the production grace period.
     follow_grace: std::time::Duration,
+    /// After the game process ends, run `fefw --restore-display` when a display snapshot is still beside fefw.ini (an
+    /// abnormal exit). Off in the unit test so the fake fefw.exe is not started.
+    recover_display: bool,
     /// Test seam for the game process lookup. Production leaves this `None` and
     /// the watcher finds `fefw.exe` itself; a test supplies a process it controls.
     find_game: Option<Box<dyn Fn() -> Option<u32> + Send>>,
@@ -10209,6 +10243,52 @@ fn artifact_is_new(
         .filter_map(|p| std::fs::metadata(p).ok())
         .filter_map(|m| m.modified().ok())
         .any(|t| t >= launched)
+}
+
+/// After the game process ends, restore a display snapshot that is still beside fefw.ini. A normal exit removes the
+/// snapshot itself (the runtime restores after releasing exclusive display ownership); one left behind means the
+/// runtime was killed or crashed before it could restore. The helper returns at once when there is no snapshot.
+fn recover_display_after_exit(input: &LaunchWatch) {
+    let ini = input.run_dir.join("fefw.ini");
+    let snapshot = PathBuf::from(format!("{}.display-state", ini.display()));
+    if !snapshot.is_file() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // A Windows fefw.exe under Proton/Wine cannot be started directly. Its snapshot stays for the next launch,
+        // which recovers an interrupted session before it captures a new one.
+        let native = std::fs::read(&input.exe)
+            .map(|b| b.starts_with(b"\x7fELF"))
+            .unwrap_or(false);
+        if !native {
+            crate::crash::note(
+                "display snapshot left after game exit; the next launch restores it before capturing a new session",
+            );
+            return;
+        }
+    }
+    let mut cmd = std::process::Command::new(&input.exe);
+    cmd.arg("--restore-display")
+        .arg("--ini")
+        .arg(&ini)
+        .current_dir(&input.run_dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    match cmd.output() {
+        Ok(out) => {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            crate::crash::note(&format!(
+                "display restore after game exit: {} {}",
+                if out.status.success() { "done" } else { "still pending" },
+                text
+            ));
+        }
+        Err(e) => crate::crash::note(&format!("display restore after game exit could not run: {e}")),
+    }
 }
 
 /// Watch a launch until the game process ends. A first frame is good news, not
@@ -10424,6 +10504,9 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
                 false,
             );
         }
+    }
+    if input.recover_display {
+        recover_display_after_exit(&input);
     }
     result
 }
@@ -11443,6 +11526,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             native_evidence: true,
             follow_game: true,
             follow_grace: crate::crash_report::ADOPT_GRACE,
+            recover_display: true,
             find_game: None,
         },
     );
@@ -16774,6 +16858,39 @@ exit /b 0
         assert_eq!(wide_output("32:9", 9999), Some((7680, 2160)));
     }
 
+    #[test]
+    fn windows_hdr_is_written_separately_and_adopted_back_from_f1() {
+        let g = crate::config::Graphics {
+            windows_hdr: "Auto".into(),
+            ..crate::config::Graphics::default()
+        };
+        let audio = crate::config::Audio::default();
+        let desired = desired_values(&g, &audio);
+        let expected = if cfg!(windows) { "auto" } else { "preserve" };
+        assert_eq!(desired.get("display.windows_hdr").unwrap(), expected);
+        assert_eq!(windows_hdr_word("Preserve"), "preserve");
+        assert_eq!(windows_hdr_word("auto"), "auto");
+        assert_eq!(windows_hdr_word("on"), "on");
+        assert_eq!(windows_hdr_label("preserve"), Some("Preserve"));
+        assert_eq!(windows_hdr_label("auto"), Some("Auto"));
+        assert_eq!(windows_hdr_label("bogus"), None);
+
+        // F1 changed [display] windows_hdr after the launcher wrote it: adopt the F1 value back. On Linux the
+        // Windows-only control is never adopted.
+        let mut file = desired.clone();
+        file.insert("display.windows_hdr".into(), "on".into());
+        let mut g2 = g.clone();
+        let mut audio2 = crate::config::Audio::default();
+        let changed = adopt_from(&mut g2, &mut audio2, &desired, &desired, &file);
+        if cfg!(windows) {
+            assert!(changed);
+            assert_eq!(g2.windows_hdr, "On");
+        } else {
+            assert!(!changed);
+            assert_eq!(g2.windows_hdr, "Auto");
+        }
+    }
+
     /// What F1 writes, the page reads back: turning the hooks off or changing
     /// the ratio in the game's own menu is the player's newer choice.
     #[test]
@@ -17110,6 +17227,7 @@ exit /b 0
             native_evidence: false,
             follow_game: false,
             follow_grace: std::time::Duration::from_millis(150),
+            recover_display: false,
             find_game: None,
         }
     }

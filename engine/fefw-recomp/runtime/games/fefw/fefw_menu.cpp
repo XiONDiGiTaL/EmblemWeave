@@ -19,6 +19,7 @@
 #include "fefw_game.h"
 #include "fefw_logo_rgba.h"   // the title mark: the official logo as RGBA (tools/make_menu_logo.py)
 #include "fefw_presets.h"
+#include "fefw_profiles.h"
 
 #include <algorithm>
 #include <array>
@@ -48,6 +49,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"   // NavMoveRequestCancel: left / right change a value instead of moving the cursor
 #include "play_audio_ui.h"
+#include "extras/display_state.h"
 #include "extras/framegen.h"
 #include "extras/framegen_ffx.h"
 #include "extras/temporal.h"
@@ -144,6 +146,12 @@ constexpr IniKey kIni[] = {
     {"fefw", "ambient_occlusion", "1", Norm::Bool, true, "ambient occlusion"},
     {"fefw", "crowd_detail", "full", Norm::Text, true, "crowd detail"},
     {"fefw", "scenery_detail", "full", Norm::Text, true, "scenery detail"},
+    {"fefw", "ultrawide_images", "fill", Norm::Text, true, "ultrawide images"},
+    {"fefw", "cloth_gravity", "accel", Norm::Text, true, "cloth timing"},
+    {"fefw", "file_cache_mb", "0", Norm::Number, true, "asset cache"},
+    {"fefw", "rt_pool_overflow_mb", "3072", Norm::Number, true, "render-target pool room"},
+    {"fefw", "cursor", "game", Norm::Text, true, "mouse cursor"},
+    {"fefw", "cursor_real_time", "1", Norm::Bool, true, "cursor timing"},
     {"fefw", "fps60", "0", Norm::Bool, true, "60 fps"},
     {"fefw", "fps120", "0", Norm::Bool, true, "120 fps"},
     {"fefw", "smooth_step", "auto", Norm::Text, true, "smooth time step"},
@@ -242,6 +250,21 @@ struct Menu {
     cpu::Load cpu_load;
     std::vector<cpu::ThreadLoad> cpu_threads;
     double cpu_at = -1;
+    // Advanced > Game: Windows HDR status (read about once a second) and the last explicit action's result
+    extras::DisplayHdrStatus win_hdr;
+    double win_hdr_at = -1e9;
+    std::string win_hdr_result;
+    bool win_hdr_result_err = false;
+    double win_hdr_result_until = 0;
+    // Advanced > Game: configuration profiles
+    profiles::Store profile_store;
+    bool profiles_loaded = false;
+    std::string profile_sel;
+    char profile_name[64] = {};
+    char profile_path[400] = {};
+    std::string profile_msg;
+    bool profile_msg_err = false;
+    double profile_msg_until = 0;
 };
 
 Menu& menu() {
@@ -592,18 +615,36 @@ bool button(Menu& m, const char* label) {
     return b;
 }
 
+// A small "Reset" button before a row's control when the value is not at its default. Returns true when pressed (the caller
+// then skips its own control this frame).
+bool ini_reset_first(Menu& m, const IniKey& k) {
+    if (normalized(k, ini_now(k)) == normalized(k, k.def)) return false;
+    ImGui::PushID(k.key);
+    const bool b = ImGui::SmallButton(tr("Reset"));
+    after_item(m);
+    ImGui::PopID();
+    if (b) {
+        ini_put(m, k, k.def);
+        return true;
+    }
+    ImGui::SameLine();
+    return false;
+}
+
 // A fefw.ini list row: the entries' values in `vals`, the label of the running value when it is pending.
 void ini_combo_row(Menu& m, const IniKey& k, const char* label, const char* help, const char* const* names, const char* const* vals, int n,
                    const char* other = "Custom (set in the ini)") {
     row(m, label, k.restart ? When::Restart : When::Live, help);
     if (env_locked(k)) return;
-    const std::string now = normalized(k, ini_now(k));
-    int idx = -1;
-    for (int i = 0; i < n; ++i)
-        if (normalized(k, vals[i]) == now) idx = i;
-    ImGui::PushID(k.key);
-    if (combo(m, "##v", &idx, names, n, other)) ini_put(m, k, vals[idx]);
-    ImGui::PopID();
+    if (!ini_reset_first(m, k)) {
+        const std::string now = normalized(k, ini_now(k));
+        int idx = -1;
+        for (int i = 0; i < n; ++i)
+            if (normalized(k, vals[i]) == now) idx = i;
+        ImGui::PushID(k.key);
+        if (combo(m, "##v", &idx, names, n, other)) ini_put(m, k, vals[idx]);
+        ImGui::PopID();
+    }
     if (k.restart && ini_pending(m, k)) {
         const std::string boot = normalized(k, ini_boot(m, k));
         std::string running = ini_boot(m, k);
@@ -616,32 +657,41 @@ void ini_combo_row(Menu& m, const IniKey& k, const char* label, const char* help
 void ini_check_row(Menu& m, const IniKey& k, const char* label, const char* help) {
     row(m, label, k.restart ? When::Restart : When::Live, help);
     if (env_locked(k)) return;
-    bool on = normalized(k, ini_now(k)) == "1";
-    ImGui::PushID(k.key);
-    if (check(m, "##v", &on)) ini_put(m, k, on ? "1" : "0");
-    ImGui::PopID();
+    if (!ini_reset_first(m, k)) {
+        bool on = normalized(k, ini_now(k)) == "1";
+        ImGui::PushID(k.key);
+        if (check(m, "##v", &on)) ini_put(m, k, on ? "1" : "0");
+        ImGui::PopID();
+    }
+    if (k.restart && ini_pending(m, k)) pending_note(true, normalized(k, ini_boot(m, k)) == "1" ? tr("On") : tr("Off"));
 }
 
 void ini_int_row(Menu& m, const IniKey& k, const char* label, const char* help, int lo, int hi, int step, const char* fmt) {
     row(m, label, k.restart ? When::Restart : When::Live, help);
     if (env_locked(k)) return;
-    int v = std::atoi(ini_now(k).c_str());
-    ImGui::PushID(k.key);
-    if (islider(m, "##v", &v, lo, hi, step, fmt)) ini_put(m, k, std::to_string(v));
-    ImGui::PopID();
+    if (!ini_reset_first(m, k)) {
+        int v = std::atoi(ini_now(k).c_str());
+        ImGui::PushID(k.key);
+        if (islider(m, "##v", &v, lo, hi, step, fmt)) ini_put(m, k, std::to_string(v));
+        ImGui::PopID();
+    }
+    if (k.restart && ini_pending(m, k)) pending_note(true, ini_boot(m, k));
 }
 
 void ini_float_row(Menu& m, const IniKey& k, const char* label, const char* help, double lo, double hi, double step, const char* fmt) {
     row(m, label, k.restart ? When::Restart : When::Live, help);
     if (env_locked(k)) return;
-    double v = std::atof(ini_now(k).c_str());
-    ImGui::PushID(k.key);
-    if (slider(m, "##v", &v, lo, hi, step, fmt)) {
-        char buf[32];
-        std::snprintf(buf, sizeof buf, "%.2f", v);
-        ini_put(m, k, buf);
+    if (!ini_reset_first(m, k)) {
+        double v = std::atof(ini_now(k).c_str());
+        ImGui::PushID(k.key);
+        if (slider(m, "##v", &v, lo, hi, step, fmt)) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.2f", v);
+            ini_put(m, k, buf);
+        }
+        ImGui::PopID();
     }
-    ImGui::PopID();
+    if (k.restart && ini_pending(m, k)) pending_note(true, ini_boot(m, k));
 }
 
 // ---- Display ----------------------------------------------------------------------------------------------------------------------------
@@ -829,27 +879,18 @@ void resolution_group(Menu& m) {
                 "The size the game renders its picture, UI and post effects at (its DLSS output). Up to 3840 x 2160 at 16:9; wider shapes "
                 "need Ultrawide, and up to 7680 x 2160 they are drawn at their own size ([fefw] wide_textures). The window scales it with the "
                 "upscaler (Graphics > Upscaling).");
-            if (!env_locked(out)) {
-                int idx = -1;
-                for (int i = 0; i < kOutputCount; ++i)
-                    if (cur == std::string(kOutputVals[i])) idx = i;
-                const std::string other = std::string(tr("Custom")) + ": " + ini_now(out);
-                if (combo(m, "##out", &idx, kOutputNames, kOutputCount, other.c_str(), true)) ini_put(m, out, kOutputVals[idx]);
+            const bool out_locked = env_locked(out);
+            if (!out_locked) {
+                if (!ini_reset_first(m, out)) {
+                    int idx = -1;
+                    for (int i = 0; i < kOutputCount; ++i)
+                        if (cur == std::string(kOutputVals[i])) idx = i;
+                    const std::string other = std::string(tr("Custom")) + ": " + ini_now(out);
+                    if (combo(m, "##out", &idx, kOutputNames, kOutputCount, other.c_str(), true)) ini_put(m, out, kOutputVals[idx]);
+                }
                 pending_note(ini_pending(m, out), ini_boot(m, out));
             }
         }
-        ini_combo_row(m, *ini_key("fefw", "ultrawide"), "Ultrawide",
-                      "An output wider than 16:9 (21:9, 32:9, or a wide window with Output size = the window's size) widens the 3D view and "
-                      "keeps the menus, HUD, text and movies in the centred 16:9 area, after Kompas9's ultrawide patch. A narrower output "
-                      "(16:10) gets the 16:9 picture letterboxed. Off: the game's 16:9 picture is stretched to a wide output.",
-                      kWideNames, kWideVals, 2);
-        ini_combo_row(m, *ini_key("fefw", "wide_textures"), "Ultrawide above 3840",
-                      "With Ultrawide on, an output wider than the game's 3840 x 2160 display (5120 x 1440, 5120 x 2160, 7680 x 2160; up to 2160 "
-                      "high) is drawn at its own size: the game makes its window textures that wide when it starts. It needs the 2160p display "
-                      "(docked) and room past the render-target pool ([fefw] rt_pool_overflow_mb: 2048 MiB at least, about 2500 for "
-                      "7680 x 2160; the render is lowered when it would not fit). Off: it is drawn "
-                      "3840 wide (5120 x 1440 at 3840 x 1080) and the window scales it up.",
-                      kWideTexNames, kWideVals, 2);
         ini_combo_row(m, *ini_key("fefw", "render_ratio"), "Render scale",
                       "The 3D render size per side as a share of the output; the game's upscaler (Graphics > Upscaler) fills the rest. "
                       "100% renders at the output size and only anti-aliases.",
@@ -873,6 +914,20 @@ void resolution_group(Menu& m) {
                       "Docked gives every render configuration the docked one's shadows and effects, so a handheld or 1080p answer keeps them. "
                       "Handheld gives every one the handheld configuration's lighter shadows and effects, for a slower GPU.",
                       kQualityNames, kQualityVals, 3);
+        {
+            const IniKey& room = *ini_key("fefw", "rt_pool_overflow_mb");
+            row(m, "Render-target pool room", When::Restart,
+                "How much memory beyond the game's own render-target pool may be used for outputs above 1440p and ultrawide rendering "
+                "(0 to 3072 MiB; the default 3072). 0 keeps the game's pool: above 1440p the render is lowered to half per side at most, "
+                "and wide outputs above 3840 fall back to 3840. A lower value also limits 5120 x 1440 and 7680 x 2160.");
+            if (!env_locked(room) && !ini_reset_first(m, room)) {
+                int v = std::clamp(std::atoi(ini_now(room).c_str()), 0, 3072);
+                ImGui::PushID(room.key);
+                if (islider(m, "##v", &v, 0, 3072, 256, "%d MiB")) ini_put(m, room, std::to_string(v));
+                ImGui::PopID();
+            }
+            if (!env_locked(room)) pending_note(ini_pending(m, room), ini_boot(m, room));
+        }
         end_rows();
     }
     // what the chosen sizes mean
@@ -1290,7 +1345,18 @@ void detail_group(UiHost& host, Menu& m) {
     for (int i = 0; i < static_cast<int>(std::size(kNpcVals)); ++i)
         if (std::fabs(m.edit.display.npc_distance - kNpcVals[i]) < 1e-6) nidx = i;
     const std::string nother = std::string(tr("Custom")) + ": " + npc_name(m.edit.display.npc_distance);
-    if (combo(m, "##npclimit", &nidx, kNpcNames, static_cast<int>(std::size(kNpcNames)), nother.c_str(), true)) {
+    bool reset_npc = false;
+    if (std::fabs(m.edit.display.npc_distance - 1.0) > 1e-6) {
+        reset_npc = ImGui::SmallButton(tr("Reset"));
+        after_item(m);
+        if (reset_npc) {
+            m.edit.display.npc_distance = 1.0;
+            apply(host, m);
+        } else {
+            ImGui::SameLine();
+        }
+    }
+    if (!reset_npc && combo(m, "##npclimit", &nidx, kNpcNames, static_cast<int>(std::size(kNpcNames)), nother.c_str(), true)) {
         m.edit.display.npc_distance = kNpcVals[nidx];
         apply(host, m);
     }
@@ -1346,9 +1412,7 @@ void appearance_group(Menu& m) {
 
 void graphics_page(UiHost& host, Menu& m) {
     appearance_group(m);
-    preset_group(m);
-    resolution_group(m);
-    detail_group(host, m);
+    ImGui::TextDisabled("%s", tr("Game graphics (presets, output size, render scale, shadows, detail, ultrawide and NPC limit) are under Advanced > Game. This page keeps the renderer's own controls."));
     hdr_group(host, m);
     grading_group(host, m);
     if (!extras::hdr_scene_active()) {   // SDR only: with HDR on, Scene grading takes its place
@@ -1966,8 +2030,558 @@ constexpr const char* kLangVals[] = {"",       "AmericanEnglish", "BritishEnglis
                                      "Italian", "Spanish",        "LatinAmericanSpanish", "Korean", "SimplifiedChinese", "TraditionalChinese"};
 constexpr int kLangCount = 13;
 
+// ---- Advanced > Game: display and aspect ratio, Windows HDR management, extra game settings, profiles --------------------------------
+constexpr const char* kUltraImgNames[] = {"Fill (cover the wide frame)", "Fit (the whole 16:9 picture, bars at the sides)", "Stretch (widen the picture)"};
+constexpr const char* kUltraImgVals[] = {"fill", "fit", "stretch"};
+constexpr const char* kClothNames[] = {"Game speed (accel: cloth moves with the frame rate, as the game does)", "Match real time (slower motion on high frame rates)"};
+constexpr const char* kClothVals[] = {"accel", "match"};
+constexpr const char* kCursorNames[] = {"Game cursor", "Windows cursor"};
+constexpr const char* kCursorVals[] = {"game", "system"};
+constexpr const char* kCursorTimeNames[] = {"Game clock (slows with the clock)", "Real time"};
+constexpr const char* kCursorTimeVals[] = {"1", "0"};
+constexpr const char* kWinHdrNames[] = {"Preserve the current Windows HDR state (default)", "Enable Windows HDR while the game runs when game HDR is Auto, On or Native",
+                                         "Enable Windows HDR while the game runs (always)"};
+constexpr const char* kWinHdrVals[] = {"preserve", "auto", "on"};
+
+bool host_is_windows() {
+#ifdef _WIN32
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::string win_hdr_state_text(const extras::DisplayHdrStatus& h) {
+    if (!h.available) return h.reason.empty() ? std::string(tr("Not available")) : std::string(tr("Not available: ")) + h.reason;
+    std::string s = h.enabled ? tr("On") : tr("Off");
+    if (h.owned) {
+        s += std::string(" - ") + tr("changed by EmblemWeave; original:") + " " + (h.originally_enabled ? tr("On") : tr("Off"));
+    } else {
+        s += std::string(" - ") + tr("not changed by EmblemWeave");
+    }
+    if (h.externally_changed) s += std::string("; ") + tr("changed outside EmblemWeave, so it will not be restored");
+    return s;
+}
+
+void refresh_win_hdr(Menu& m, bool force = false) {
+    const double now = ImGui::GetTime();
+    if (!force && now - m.win_hdr_at < 1.0) return;
+    m.win_hdr_at = now;
+    m.win_hdr = extras::display_hdr_status(config_file_path(), m.edit.display.monitor);
+}
+
+void windows_hdr_group(UiHost& host, Menu& m) {
+    section("Windows display HDR");
+    ImGui::TextWrapped("%s", tr("This manages Windows HDR (Advanced Color) on the game's monitor. It is separate from game HDR output (Graphics > HDR): a game HDR change does not change Windows HDR by itself. Default: preserve your Windows settings and never change them."));
+    refresh_win_hdr(m);
+    const extras::DisplayHdrStatus& h = m.win_hdr;
+    if (begin_rows("winhdr")) {
+        row(m, "Windows HDR management", When::Restart,
+            "Preserve: never change Windows HDR. Auto: enable Windows HDR on the game's monitor at start when game HDR output is Auto, On or Native, and restore the original state when the game exits. On: enable it at start for every game HDR mode. Only changes EmblemWeave itself made are restored; a monitor you enabled yourself is left alone.");
+        int idx = -1;
+        for (int i = 0; i < 3; ++i)
+            if (lower(m.edit.display.windows_hdr) == kWinHdrVals[i]) idx = i;
+        bool reset = false;
+        if (lower(m.edit.display.windows_hdr) != "preserve") {
+            reset = ImGui::SmallButton(tr("Reset"));
+            after_item(m);
+            if (reset) {
+                m.edit.display.windows_hdr = "preserve";
+                apply(host, m);
+            } else {
+                ImGui::SameLine();
+            }
+        }
+        if (!reset && combo(m, "##winhdr", &idx, kWinHdrNames, 3)) {
+            m.edit.display.windows_hdr = kWinHdrVals[idx];
+            apply(host, m);
+        }
+        pending_note(lower(m.edit.display.windows_hdr) != lower(m.boot.display.windows_hdr), m.boot.display.windows_hdr);
+
+        row(m, "Current Windows HDR state", When::Info, "Read from Windows for the monitor the game uses. EmblemWeave reports this every second while the page is open.");
+        ImGui::TextWrapped("%s", win_hdr_state_text(h).c_str());
+
+        row(m, "Restoration capability", When::Info,
+            "Windows 11 24H2 and later expose the public HDR state setter used here. Older Windows cannot change HDR through a public API: EmblemWeave reports that and never uses registry edits, undocumented calls or display-mode changes instead.");
+        if (h.available && h.supported)
+            ImGui::TextWrapped("%s", tr("The monitor reports HDR support. A change is confirmed only when Windows accepts it and the new state reads back."));
+        else if (!h.available)
+            ImGui::TextDisabled("%s", h.reason.empty() ? tr("Not available") : h.reason.c_str());
+        else
+            ImGui::TextWrapped("%s", tr("Windows reports that this monitor or its connection does not support HDR."));
+
+        row(m, "Automatic management", When::Info, "What the session has done so far. Opening the page does not enable anything.");
+        if (h.available)
+            ImGui::TextDisabled("%s", h.owned ? tr("EmblemWeave changed this monitor and will restore it on exit.")
+                                              : tr("EmblemWeave has not changed this monitor."));
+        else
+            ImGui::TextDisabled("%s", tr("No display session is active on this build or platform."));
+        end_rows();
+    }
+
+    const std::string ini = config_file_path();
+    ImGui::BeginDisabled(!h.available || !h.supported || h.enabled);
+    const bool enable_clicked = ImGui::Button(tr("Enable Windows HDR now"));
+    ImGui::EndDisabled();
+    if (enable_clicked) {
+        const extras::HdrChangeResult r = extras::set_display_session_hdr(ini, m.edit.display.monitor, true);
+        if (r.ok) {
+            m.win_hdr_result = r.already ? std::string(tr("Windows HDR was already on; EmblemWeave did not take ownership."))
+                                         : std::string(tr("Windows HDR is now on. EmblemWeave will restore the original state when the game exits."));
+            m.win_hdr_result_err = false;
+        } else {
+            m.win_hdr_result = std::string(tr("Windows HDR was not changed: ")) + (r.reason.empty() ? tr("the OS refused") : r.reason);
+            m.win_hdr_result_err = true;
+        }
+        m.win_hdr_result_until = ImGui::GetTime() + 10.0;
+        refresh_win_hdr(m, true);
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!h.available || !h.owned);
+    const bool restore_clicked = ImGui::Button(tr("Restore Windows HDR now"));
+    ImGui::EndDisabled();
+    if (restore_clicked) {
+        const extras::HdrChangeResult r = extras::set_display_session_hdr(ini, m.edit.display.monitor, false);
+        if (r.ok) {
+            m.win_hdr_result = r.already ? std::string(tr("Windows HDR was already off."))
+                                         : std::string(tr("Windows HDR is restored to its original state."));
+            m.win_hdr_result_err = false;
+        } else {
+            m.win_hdr_result = std::string(tr("Windows HDR was not restored: ")) + (r.reason.empty() ? tr("the OS refused") : r.reason);
+            m.win_hdr_result_err = true;
+        }
+        m.win_hdr_result_until = ImGui::GetTime() + 10.0;
+        refresh_win_hdr(m, true);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Refresh HDR state"))) refresh_win_hdr(m, true);
+    if (!m.win_hdr_result.empty() && ImGui::GetTime() < m.win_hdr_result_until)
+        ImGui::TextColored(m.win_hdr_result_err ? kRed : kGreen, "%s", m.win_hdr_result.c_str());
+    ImGui::TextDisabled("%s", tr("Windows 11 24H2 or later: supported public setter. Older Windows: read-only status; no registry or undocumented fallback."));
+}
+
+void advanced_game_group(Menu& m) {
+    section("Advanced game configuration");
+    ImGui::TextWrapped("%s", tr("Verified Fortune's Weave runtime settings that have no other home. All apply on restart; values are validated by the runtime."));
+    if (begin_rows("gameadv")) {
+        ini_combo_row(m, *ini_key("fefw", "cloth_gravity"), "Cloth timing",
+                      "How cloth simulation steps with the game clock. Accel is the game's own behaviour; Match real time keeps cloth motion at real-time speed when the clock runs faster or slower.",
+                      kClothNames, kClothVals, 2);
+        {
+            const IniKey& cache = *ini_key("fefw", "file_cache_mb");
+            row(m, "Asset cache budget", When::Restart,
+                "Memory budget for the game's decompressed asset cache in MiB. 0 leaves the game's own cache in charge; other values are clamped to 512-8192 MiB by the runtime. A larger cache keeps more assets ready and trades RAM for fewer loads.");
+            if (!env_locked(cache) && !ini_reset_first(m, cache)) {
+                int v = std::clamp(std::atoi(ini_now(cache).c_str()), 0, 8192);
+                ImGui::PushID(cache.key);
+                const bool moved = islider(m, "##v", &v, 0, 8192, 512, v == 0 ? "off" : "%d MiB");
+                ImGui::PopID();
+                if (moved) {
+                    if (v > 0 && v < 512) v = 512;
+                    ini_put(m, cache, std::to_string(v));
+                }
+            }
+            if (!env_locked(cache)) {
+                const std::string running = ini_boot(m, cache);
+                pending_note(ini_pending(m, cache), running == "0" ? tr("Off") : running);
+            }
+        }
+        ini_combo_row(m, *ini_key("fefw", "cursor"), "Mouse cursor",
+                      "Game draws the game's own cursor; Windows uses the desktop cursor theme. Game is the default and matches the game's pointer.",
+                      kCursorNames, kCursorVals, 2);
+        ini_combo_row(m, *ini_key("fefw", "cursor_real_time"), "Cursor timing",
+                      "Real time keeps the pointer moving at desktop speed while the game clock is slowed. Game clock is the default and follows the game's own time step.",
+                      kCursorTimeNames, kCursorTimeVals, 2);
+        end_rows();
+    }
+}
+
+// ---- Game profiles and resets -----------------------------------------------------------------------------------------------------------
+std::string pending_list(Menu& m);
+
+const char* kGraphicsGameKeys[] = {"fefw.output", "fefw.render_ratio", "fefw.render", "fefw.shadow_size", "fefw.quality", "fefw.rt_pool_overflow_mb"};
+const char* kWorldGameKeys[] = {"fefw.reflections", "fefw.ambient_occlusion", "fefw.crowd_detail", "fefw.scenery_detail", "display.npc_distance"};
+const char* kAspectGameKeys[] = {"fefw.ultrawide", "fefw.wide_textures", "fefw.ultrawide_images", "display.windows_hdr"};
+const char* kMovieGameKeys[] = {"media.movies", "media.movie_decoder", "media.movie_hwaccel"};
+const char* kAdvancedGameKeys[] = {"fefw.cloth_gravity", "fefw.file_cache_mb", "fefw.cursor", "fefw.cursor_real_time"};
+
+void profile_say(Menu& m, const std::string& text, bool err = false, double seconds = 5.0) {
+    m.profile_msg = text;
+    m.profile_msg_err = err;
+    m.profile_msg_until = ImGui::GetTime() + seconds;
+}
+
+std::string profile_store_path() {
+    const std::string ini = config_file_path();
+    return (ini.empty() ? std::string("fefw.ini") : ini) + ".profiles";
+}
+
+std::string profile_export_default() {
+    const std::string ini = config_file_path();
+    return ini.empty() ? std::string("fefw-profile.ini") : ini + ".profile.ini";
+}
+
+profiles::Profile capture_game_profile(Menu& m) {
+    profiles::Profile p;
+    for (const profiles::KeyDef& def : profiles::kProfileKeys) {
+        const std::string key = def.key;
+        const size_t dot = key.find('.');
+        const std::string sec = key.substr(0, dot), name = key.substr(dot + 1);
+        if (key == "tweaks.language") p.values[key] = m.edit.fastboot.language;
+        else if (key == "display.npc_distance") p.values[key] = profiles::num_text(m.edit.display.npc_distance);
+        else if (key == "display.windows_hdr") p.values[key] = m.edit.display.windows_hdr;
+        else if (const IniKey* k = ini_key(sec.c_str(), name.c_str())) p.values[key] = ini_now(*k);
+    }
+    return p;
+}
+
+int apply_game_profile(UiHost& host, Menu& m, const profiles::Profile& p) {
+    int skipped = 0;
+    for (const profiles::KeyDef& def : profiles::kProfileKeys) {
+        const std::string key = def.key;
+        const auto it = p.values.find(key);
+        if (it == p.values.end()) continue;
+        const std::string& value = it->second;
+        if (key == "tweaks.language") {
+            if (lower(m.edit.fastboot.language) != lower(value)) {
+                m.edit.fastboot.language = value;
+                apply(host, m);
+            }
+            continue;
+        }
+        if (key == "display.npc_distance") {
+            const double v = std::atof(value.c_str());
+            if (std::fabs(m.edit.display.npc_distance - v) > 1e-6) {
+                m.edit.display.npc_distance = v;
+                apply(host, m);
+            }
+            continue;
+        }
+        if (key == "display.windows_hdr") {
+            if (lower(m.edit.display.windows_hdr) != lower(value)) {
+                m.edit.display.windows_hdr = value;
+                apply(host, m);
+            }
+            continue;
+        }
+        const size_t dot = key.find('.');
+        const IniKey* k = ini_key(key.substr(0, dot).c_str(), key.substr(dot + 1).c_str());
+        if (!k) continue;
+        if (ini_env(*k)) {
+            ++skipped;
+            continue;
+        }
+        if (normalized(*k, ini_now(*k)) != normalized(*k, value)) ini_put(m, *k, value);
+    }
+    return skipped;
+}
+
+void reset_one_game_key(UiHost& host, Menu& m, const char* key) {
+    const std::string k = key;
+    if (k == "tweaks.language") {
+        if (!m.edit.fastboot.language.empty()) {
+            m.edit.fastboot.language.clear();
+            apply(host, m);
+        }
+        return;
+    }
+    if (k == "display.npc_distance") {
+        if (std::fabs(m.edit.display.npc_distance - 1.0) > 1e-6) {
+            m.edit.display.npc_distance = 1.0;
+            apply(host, m);
+        }
+        return;
+    }
+    if (k == "display.windows_hdr") {
+        if (lower(m.edit.display.windows_hdr) != "preserve") {
+            m.edit.display.windows_hdr = "preserve";
+            apply(host, m);
+        }
+        return;
+    }
+    const size_t dot = k.find('.');
+    const IniKey* ik = ini_key(k.substr(0, dot).c_str(), k.substr(dot + 1).c_str());
+    if (!ik || ini_env(*ik)) return;
+    if (normalized(*ik, ini_now(*ik)) != normalized(*ik, ik->def)) ini_put(m, *ik, ik->def);
+}
+
+template <size_t N>
+int reset_game_keys(UiHost& host, Menu& m, const char* const (&keys)[N]) {
+    int n = 0;
+    for (const char* key : keys) {
+        // count a change by comparing the profile capture's value before and after
+        const profiles::Profile before = capture_game_profile(m);
+        reset_one_game_key(host, m, key);
+        const profiles::Profile after = capture_game_profile(m);
+        if (before.values != after.values) ++n;
+    }
+    return n;
+}
+
+bool read_text_file(const std::string& path, std::string* out, std::string* err) {
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) {
+        if (err) *err = std::string(tr("Cannot open ")) + path;
+        return false;
+    }
+    out->clear();
+    char buf[4096];
+    size_t n = 0;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out->append(buf, n);
+    std::fclose(f);
+    return true;
+}
+
+bool write_text_file_atomic(const std::string& path, const std::string& text, std::string* err) {
+    const std::string tmp = path + ".tmp";
+    std::FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) {
+        if (err) *err = std::string(tr("Cannot write ")) + path;
+        return false;
+    }
+    const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size() && std::fclose(f) == 0;
+    if (!ok) {
+        std::remove(tmp.c_str());
+        if (err) *err = std::string(tr("Cannot write ")) + path;
+        return false;
+    }
+    std::remove(path.c_str());
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        if (err) *err = std::string(tr("Cannot replace ")) + path;
+        return false;
+    }
+    return true;
+}
+
+profiles::Profile* find_profile(Menu& m, const std::string& name) {
+    if (name.empty()) return nullptr;
+    for (profiles::Profile& p : m.profile_store.profiles)
+        if (p.name == name) return &p;
+    return nullptr;
+}
+
+bool persist_profiles(Menu& m, std::string* err) { return profiles::save_profiles(profile_store_path(), m.profile_store, err); }
+
+void profiles_group(UiHost& host, Menu& m) {
+    section("Profiles and resets");
+    ImGui::TextWrapped("%s", tr("Profiles hold only the Game page's settings (never saves, mods, dumps or other pages). Imports are sanitized: unknown keys are dropped, ranges are clamped, and platform limits hold (on Linux: dav1d, software decoding, Windows HDR left untouched). Restart-only rows show as waiting until the next start."));
+    if (!m.profiles_loaded) {
+        m.profiles_loaded = true;
+        std::string err;
+        if (!profiles::load_profiles(profile_store_path(), &m.profile_store, &err) && err != "no profiles yet") profile_say(m, err, true);
+        if (m.profile_path[0] == '\0') {
+            const std::string def = profile_export_default();
+            std::snprintf(m.profile_path, sizeof m.profile_path, "%s", def.c_str());
+        }
+    }
+
+    std::vector<const char*> names;
+    names.push_back(tr("(none)"));
+    int sel = 0;
+    for (size_t i = 0; i < m.profile_store.profiles.size(); ++i) {
+        names.push_back(m.profile_store.profiles[i].name.c_str());
+        if (m.profile_store.profiles[i].name == m.profile_sel) sel = static_cast<int>(i) + 1;
+    }
+    if (begin_rows("profiles")) {
+        row(m, "Saved profile", When::Info, "Choose a profile to load, export, duplicate or delete. Loading applies its values through the same rows above.");
+        if (combo(m, "##profsel", &sel, names.data(), static_cast<int>(names.size()))) {
+            if (sel == 0) {
+                m.profile_sel.clear();
+            } else {
+                m.profile_sel = names[sel];
+                std::snprintf(m.profile_name, sizeof m.profile_name, "%s", m.profile_sel.c_str());
+            }
+        }
+        row(m, "Profile name", When::Info, "The name used by Save and Duplicate. A name already in the list is replaced by Save. Up to 48 characters; quotes and brackets are not allowed.");
+        ImGui::InputText("##pname", m.profile_name, sizeof m.profile_name);
+        after_item(m);
+        row(m, "Profile file", When::Info, "File used by Export and Import. One profile per file; importing a file with several profiles reports an error instead of guessing.");
+        ImGui::InputText("##ppath", m.profile_path, sizeof m.profile_path);
+        after_item(m);
+        end_rows();
+    }
+
+    if (button(m, "Save current as profile")) {
+        std::string name;
+        if (!profiles::valid_name(m.profile_name[0] ? m.profile_name : m.profile_sel.c_str(), &name)) {
+            profile_say(m, tr("Enter a profile name first (up to 48 characters, no quotes or brackets)."), true);
+        } else {
+            profiles::Profile p = capture_game_profile(m);
+            p.name = name;
+            profiles::sanitize_profile(&p, host_is_windows());
+            if (profiles::Profile* old = find_profile(m, name)) *old = p;
+            else m.profile_store.profiles.push_back(p);
+            m.profile_sel = name;
+            std::snprintf(m.profile_name, sizeof m.profile_name, "%s", name.c_str());
+            std::string err;
+            if (persist_profiles(m, &err)) profile_say(m, std::string(tr("Saved profile ")) + name + ".");
+            else profile_say(m, err, true);
+        }
+    }
+    ImGui::SameLine();
+    if (button(m, "Load profile")) {
+        if (const profiles::Profile* p = find_profile(m, m.profile_sel)) {
+            profiles::Profile clean = *p;
+            const int dropped = profiles::sanitize_profile(&clean, host_is_windows());
+            const int skipped = apply_game_profile(host, m, clean);
+            std::string msg = std::string(tr("Loaded profile ")) + clean.name + ".";
+            if (dropped > 0) msg += " " + std::to_string(dropped) + " " + tr("invalid values were skipped.");
+            if (skipped > 0) msg += " " + std::to_string(skipped) + " " + tr("locked by environment variables were left alone.");
+            profile_say(m, msg);
+        } else {
+            profile_say(m, tr("Choose a saved profile first."), true);
+        }
+    }
+    ImGui::SameLine();
+    if (button(m, "Duplicate profile")) {
+        const profiles::Profile* src = find_profile(m, m.profile_sel);
+        if (!src) {
+            profile_say(m, tr("Choose a saved profile first."), true);
+        } else {
+            std::string name = m.profile_name;
+            if (!profiles::valid_name(name, &name) || name == src->name || find_profile(m, name)) {
+                name = src->name + " copy";
+                for (int n = 2; find_profile(m, name); ++n) name = src->name + " copy " + std::to_string(n);
+            }
+            profiles::Profile copy = *src;
+            copy.name = name;
+            if (name.size() > 48) {
+                profile_say(m, tr("The profile name is too long. Enter a shorter name."), true);
+            } else {
+                m.profile_store.profiles.push_back(copy);
+                m.profile_sel = name;
+                std::snprintf(m.profile_name, sizeof m.profile_name, "%s", name.c_str());
+                std::string err;
+                if (persist_profiles(m, &err)) profile_say(m, std::string(tr("Duplicated as ")) + name + ".");
+                else profile_say(m, err, true);
+            }
+        }
+    }
+    ImGui::SameLine();
+    if (button(m, "Delete profile")) {
+        auto& v = m.profile_store.profiles;
+        const auto it = std::find_if(v.begin(), v.end(), [&](const profiles::Profile& p) { return p.name == m.profile_sel; });
+        if (it == v.end()) {
+            profile_say(m, tr("Choose a saved profile first."), true);
+        } else {
+            const std::string gone = it->name;
+            v.erase(it);
+            m.profile_sel.clear();
+            std::string err;
+            if (persist_profiles(m, &err)) profile_say(m, std::string(tr("Deleted profile ")) + gone + ".");
+            else profile_say(m, err, true);
+        }
+    }
+
+    if (button(m, "Export selected profile")) {
+        const profiles::Profile* p = find_profile(m, m.profile_sel);
+        const std::string path = profiles::trim(m.profile_path);
+        if (!p) profile_say(m, tr("Choose a saved profile first."), true);
+        else if (path.empty()) profile_say(m, tr("Enter a file path first."), true);
+        else {
+            std::string err;
+            if (write_text_file_atomic(path, profiles::format_profile_file(*p), &err)) profile_say(m, std::string(tr("Exported ")) + p->name + " " + tr("to") + " " + path + ".");
+            else profile_say(m, err, true);
+        }
+    }
+    ImGui::SameLine();
+    if (button(m, "Import profile from file")) {
+        const std::string path = profiles::trim(m.profile_path);
+        std::string text, err;
+        if (path.empty()) profile_say(m, tr("Enter a file path first."), true);
+        else if (!read_text_file(path, &text, &err)) profile_say(m, err, true);
+        else {
+            profiles::Profile p;
+            if (!profiles::parse_profile_file(text, &p, &err)) {
+                profile_say(m, err, true);
+            } else {
+                const int dropped = profiles::sanitize_profile(&p, host_is_windows());
+                std::string base = p.name.empty() ? "Imported" : p.name;
+                std::string name = base;
+                for (int n = 2; find_profile(m, name); ++n) name = base + " (" + std::to_string(n) + ")";
+                if (name.size() > 48) name = base.substr(0, 40) + " (" + std::to_string(static_cast<int>(m.profile_store.profiles.size()) + 2) + ")";
+                p.name = name;
+                m.profile_store.profiles.push_back(p);
+                m.profile_sel = name;
+                std::snprintf(m.profile_name, sizeof m.profile_name, "%s", name.c_str());
+                std::string serr;
+                if (!persist_profiles(m, &serr)) {
+                    profile_say(m, serr, true);
+                } else {
+                    std::string msg = std::string(tr("Imported profile ")) + name + ".";
+                    if (dropped > 0) msg += " " + std::to_string(dropped) + " " + tr("unknown or invalid entries were dropped.");
+                    profile_say(m, msg);
+                }
+            }
+        }
+    }
+
+    if (!m.profile_msg.empty() && ImGui::GetTime() < m.profile_msg_until)
+        ImGui::TextColored(m.profile_msg_err ? kRed : kGreen, "%s", m.profile_msg.c_str());
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", tr("Reset"));
+    if (button(m, "Reset graphics quality")) {
+        const int n = reset_game_keys(host, m, kGraphicsGameKeys);
+        profile_say(m, n ? tr("Graphics quality settings are back at their defaults; restart-only rows apply on restart.") : tr("Graphics quality settings are already at their defaults."));
+    }
+    ImGui::SameLine();
+    if (button(m, "Reset world detail")) {
+        const int n = reset_game_keys(host, m, kWorldGameKeys);
+        profile_say(m, n ? tr("World detail settings are back at their defaults; restart-only rows apply on restart.") : tr("World detail settings are already at their defaults."));
+    }
+    ImGui::SameLine();
+    if (button(m, "Reset display and aspect ratio")) {
+        const int n = reset_game_keys(host, m, kAspectGameKeys);
+        profile_say(m, n ? tr("Display and aspect ratio settings are back at their defaults; restart-only rows apply on restart.") : tr("Display and aspect ratio settings are already at their defaults."));
+    }
+    if (button(m, "Reset movies and cutscenes")) {
+        const int n = reset_game_keys(host, m, kMovieGameKeys);
+        profile_say(m, n ? tr("Movie settings are back at their defaults; restart-only rows apply on restart.") : tr("Movie settings are already at their defaults."));
+    }
+    ImGui::SameLine();
+    if (button(m, "Reset advanced game settings")) {
+        const int n = reset_game_keys(host, m, kAdvancedGameKeys);
+        profile_say(m, n ? tr("Advanced game settings are back at their defaults; restart-only rows apply on restart.") : tr("Advanced game settings are already at their defaults."));
+    }
+    ImGui::SameLine();
+    if (button(m, "Reset language")) {
+        const bool changed = !m.edit.fastboot.language.empty();
+        reset_one_game_key(host, m, "tweaks.language");
+        profile_say(m, changed ? tr("Game language is back to Automatic (Windows language); applies on restart.") : tr("Game language is already Automatic."));
+    }
+    if (button(m, "Reset all Game settings")) {
+        int n = 0;
+        for (const profiles::KeyDef& def : profiles::kProfileKeys) {
+            const profiles::Profile before = capture_game_profile(m);
+            reset_one_game_key(host, m, def.key);
+            if (before.values != capture_game_profile(m).values) ++n;
+        }
+        profile_say(m, n ? tr("All Game settings are back at their defaults; restart-only rows apply on restart.") : tr("All Game settings are already at their defaults."));
+    }
+
+    const profiles::Profile cur = capture_game_profile(m);
+    const std::vector<std::string> diff = profiles::differences_from_defaults(cur.values, host_is_windows());
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", tr("Changed from defaults"));
+    if (diff.empty()) {
+        ImGui::TextDisabled("%s", tr("All Game settings are at their defaults."));
+    } else {
+        ImGui::TextWrapped(tr("%d settings differ from their defaults:"), static_cast<int>(diff.size()));
+        for (const std::string& key : diff) {
+            const auto it = cur.values.find(key);
+            const char* def = profiles::default_for(key);
+            ImGui::BulletText("%s = %s  (%s: %s)", key.c_str(), it == cur.values.end() ? "" : it->second.c_str(), tr("default"), def ? def : "");
+        }
+    }
+    const std::string waiting = pending_list(m);
+    if (!waiting.empty()) ImGui::TextColored(kOrange, tr("Waiting for a restart: %s"), waiting.c_str());
+}
+
 void game_page(UiHost& host, Menu& m) {
-    section("Language");
+    // 1. Language and localization
+    section("Language and localization");
     if (begin_rows("lang")) {
         row(m, "Game language", When::Restart,
             "The language of the game's text and voices. Automatic uses your Windows display language when the game has it, else English. "
@@ -1979,13 +2593,62 @@ void game_page(UiHost& host, Menu& m) {
             if (want.size() == lang.size() && std::equal(want.begin(), want.end(), lang.begin(), [](char a, char b) { return std::tolower(a) == std::tolower(b); }))
                 sel = i;
         }
-        if (combo(m, "##lang", &sel, kLangNames, kLangCount, lang.c_str())) {
+        bool reset = false;
+        if (!lang.empty()) {
+            reset = ImGui::SmallButton(tr("Reset"));
+            after_item(m);
+            if (reset) {
+                lang.clear();
+                apply(host, m);
+            } else {
+                ImGui::SameLine();
+            }
+        }
+        if (!reset && combo(m, "##lang", &sel, kLangNames, kLangCount, lang.c_str())) {
             lang = kLangVals[sel];
             apply(host, m);
         }
+        if (lower(lang) != lower(m.boot.fastboot.language)) {
+            std::string running = m.boot.fastboot.language.empty() ? std::string("Automatic") : m.boot.fastboot.language;
+            for (int i = 0; i < kLangCount; ++i)
+                if (lower(m.boot.fastboot.language) == lower(kLangVals[i])) running = kLangNames[i];
+            pending_note(true, running);
+        }
         end_rows();
     }
-    section("Movies");
+
+    // 2. Graphics quality
+    preset_group(m);
+    resolution_group(m);
+
+    // 3. World detail
+    detail_group(host, m);
+
+    // 4. Display and aspect ratio (with the separate Windows HDR management block)
+    section("Display and aspect ratio");
+    if (begin_rows("aspect")) {
+        ini_combo_row(m, *ini_key("fefw", "ultrawide"), "Ultrawide",
+                      "An output wider than 16:9 (21:9, 32:9, or a wide window with Output size = the window's size) widens the 3D view and "
+                      "keeps the menus, HUD, text and movies in the centred 16:9 area, after Kompas9's ultrawide patch. A narrower output "
+                      "(16:10) gets the 16:9 picture letterboxed. Off: the game's 16:9 picture is stretched to a wide output.",
+                      kWideNames, kWideVals, 2);
+        ini_combo_row(m, *ini_key("fefw", "wide_textures"), "Ultrawide above 3840",
+                      "With Ultrawide on, an output wider than the game's 3840 x 2160 display (5120 x 1440, 5120 x 2160, 7680 x 2160; up to 2160 "
+                      "high) is drawn at its own size: the game makes its window textures that wide when it starts. It needs the 2160p display "
+                      "(docked) and room past the render-target pool ([fefw] rt_pool_overflow_mb: 2048 MiB at least, about 2500 for "
+                      "7680 x 2160; the render is lowered when it would not fit). Off: it is drawn "
+                      "3840 wide (5120 x 1440 at 3840 x 1080) and the window scales it up.",
+                      kWideTexNames, kWideVals, 2);
+        ini_combo_row(m, *ini_key("fefw", "ultrawide_images"), "Ultrawide images",
+                      "How full-screen images that do not have a wider version (some cutscene stills and UI art) fill a wide output: Fill covers the "
+                      "frame and crops the top and bottom, Fit shows the whole picture with bars at the sides, Stretch widens it. Applies at the next start.",
+                      kUltraImgNames, kUltraImgVals, 3);
+        end_rows();
+    }
+    windows_hdr_group(host, m);
+
+    // 5. Movies and cutscenes
+    section("Movies and cutscenes");
     if (begin_rows("mov")) {
         constexpr const char* kNames[] = {"Play them", "Skip them"};
         constexpr const char* kVals[] = {"host", "skip"};
@@ -1994,15 +2657,21 @@ void game_page(UiHost& host, Menu& m) {
         constexpr const char* kDecoderNames[] = {"dav1d (CPU)", "FFmpeg (libavcodec)"};
         constexpr const char* kDecoderVals[] = {"dav1d", "ffmpeg"};
         ini_combo_row(m, *ini_key("media", "movie_decoder"), "Video decoder",
-                      "dav1d is the engine's own AV1 decoder. FFmpeg uses a user-supplied libavcodec (avcodec-62.dll, avutil-60.dll and swresample-6.dll in upscalers\\ffmpeg); its software path is libdav1d, and its hardware path is D3D11VA. Applies at the next start.",
+                      "dav1d is the engine's own AV1 decoder. FFmpeg uses a user-supplied libavcodec (avcodec-62.dll, avutil-60.dll and swresample-6.dll in upscalers\\ffmpeg); its software path is libdav1d, and its hardware path is D3D11VA (Windows only). Applies at the next start.",
                       kDecoderNames, kDecoderVals, 2);
-        constexpr const char* kHwNames[] = {"Hardware (D3D11VA)", "Software"};
+        constexpr const char* kHwNames[] = {"Hardware (D3D11VA, Windows only)", "Software"};
         constexpr const char* kHwVals[] = {"1", "0"};
         ini_combo_row(m, *ini_key("media", "movie_hwaccel"), "Video acceleration",
-                      "FFmpeg only: Hardware decodes AV1 on the GPU through D3D11VA and copies the NV12 frames back; if the GPU or driver cannot, FFmpeg's libdav1d runs. Software uses libdav1d directly. Applies at the next start.",
+                      "FFmpeg only: Hardware decodes AV1 on the GPU through D3D11VA and copies the NV12 frames back; if the GPU or driver cannot, or on Linux, FFmpeg's libdav1d runs. Software uses libdav1d directly. Applies at the next start.",
                       kHwNames, kHwVals, 2);
         end_rows();
     }
+
+    // 6. Advanced game configuration
+    advanced_game_group(m);
+
+    // 7. Profiles, per-group resets, default differences and pending restart list
+    profiles_group(host, m);
 }
 
 // ---- Mods -------------------------------------------------------------------------------------------------------------------------------
