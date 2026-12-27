@@ -848,15 +848,20 @@ fn ensure_cached_zip(
     Ok(path)
 }
 
-/// Files of another release of `vendor` that sit in `dir` and match their pin.
-/// Switching between exclusive releases removes them so the runtime loads the
-/// files of the release that was chosen. Unverified files are never touched.
+/// Files pinned by another release (of `vendor` or of the vendor that shares
+/// its folder) that sit in `dir` and match their pin, while the release being
+/// installed does not include them. Installing removes them, so the folder
+/// never mixes files of two releases. Unverified files are never listed.
 fn prunable_files(dir: &Path, vendor: Vendor, release: usize) -> Vec<&'static PinnedFile> {
     let Some(target) = vendor.releases().get(release) else {
         return Vec::new();
     };
+    let mut others: Vec<&'static Release> = vendor.releases().iter().collect();
+    if let Some(sibling) = vendor.sibling() {
+        others.extend(sibling.releases());
+    }
     let mut out: Vec<&'static PinnedFile> = Vec::new();
-    for other in vendor.releases() {
+    for other in others {
         for f in other.files {
             if target.files.iter().any(|t| t.name == f.name) {
                 continue;
@@ -868,6 +873,36 @@ fn prunable_files(dir: &Path, vendor: Vendor, release: usize) -> Vec<&'static Pi
         }
     }
     out
+}
+
+/// File names that only the sibling's package installs (the five DLSS Frame
+/// Generation DLLs inside the shared Streamline folder).
+fn sibling_only_files(vendor: Vendor) -> Vec<&'static PinnedFile> {
+    let Some(sibling) = vendor.sibling() else {
+        return Vec::new();
+    };
+    let own: Vec<&'static str> = vendor
+        .releases()
+        .iter()
+        .flat_map(|r| r.files.iter().map(|f| f.name))
+        .collect();
+    let mut out: Vec<&'static PinnedFile> = Vec::new();
+    for rel in sibling.releases() {
+        for f in rel.files {
+            if !own.contains(&f.name) && !out.iter().any(|o| o.name == f.name) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// True when the folder holds any file that only the sibling's package
+/// installs, so the folder is shared with the sibling.
+fn sibling_files_present(dir: &Path, vendor: Vendor) -> bool {
+    sibling_only_files(vendor)
+        .iter()
+        .any(|f| dir.join(f.name).exists())
 }
 
 /// Download (or reuse cached) files of one release and verify every digest
@@ -996,14 +1031,6 @@ pub fn prepare_release(
     })
 }
 
-/// Download and prepare the recommended release of `vendor`.
-pub fn prepare(
-    vendor: Vendor,
-    progress: &mut dyn FnMut(u64, u64),
-    cancel: &dyn Fn() -> bool,
-) -> Result<Prepared, String> {
-    prepare_release(vendor, 0, progress, cancel)
-}
 
 struct StagedFile {
     name: String,
@@ -1082,8 +1109,8 @@ fn rollback(committed: &[(PathBuf, Option<PathBuf>)]) {
 
 /// Stage every file beside its target, verify the staged copies, then swap
 /// them in. Any failure restores the previous files and removes staging files.
-/// When the release is exclusive, verified files of the other releases are
-/// removed after the swap so the folder holds exactly one release.
+/// Verified files of other releases that are not part of the target release
+/// are removed after the swap, so the folder holds one coherent release.
 pub fn install(prepared: &Prepared) -> Result<Outcome, String> {
     if prepared.already {
         return Ok(Outcome {
@@ -1114,11 +1141,9 @@ pub fn install(prepared: &Prepared) -> Result<Outcome, String> {
     }
     let installed = stage_and_swap(&prepared.dir, &files)?;
     let mut pruned = 0;
-    if rel.exclusive {
-        for old in prunable_files(&prepared.dir, prepared.vendor, prepared.release) {
-            if std::fs::remove_file(prepared.dir.join(old.name)).is_ok() {
-                pruned += 1;
-            }
+    for old in prunable_files(&prepared.dir, prepared.vendor, prepared.release) {
+        if std::fs::remove_file(prepared.dir.join(old.name)).is_ok() {
+            pruned += 1;
         }
     }
     Ok(Outcome {
@@ -1136,8 +1161,6 @@ pub struct Installed {
     pub already: bool,
     /// Verified files of another release removed by this install.
     pub pruned: usize,
-    /// Release index that was installed.
-    pub release: usize,
     /// Name of the release that was installed.
     pub version: &'static str,
 }
@@ -1146,9 +1169,10 @@ pub struct Installed {
 /// vendor, then clear the launcher's cached SDK and pin statuses. Both the job
 /// and the CLI call this one sequence so every caller refreshes the same state.
 ///
-/// DLSS and DLSS Frame Generation share the `streamline` folder. When both are
-/// installed, a release change installs the complete nine-file set, so the
-/// folder never holds two Streamline versions.
+/// DLSS and DLSS Frame Generation share the `streamline` folder. Whenever any
+/// Frame Generation DLL sits in that folder, a release change from the DLSS or
+/// Frame Generation card installs the complete nine-file set at the same
+/// release, so the folder never holds two Streamline versions.
 pub fn fetch_and_install_release(
     vendor: Vendor,
     release: usize,
@@ -1163,8 +1187,9 @@ pub fn fetch_and_install_release(
     let dir = dest_root.join(vendor.dir());
     let effective = match vendor.sibling() {
         Some(sibling)
-            if vendor_status_in(&dir, sibling).ready()
-                && sibling.releases().get(release).is_some() =>
+            if vendor == Vendor::Dlss
+                && sibling.releases().get(release).is_some()
+                && sibling_files_present(&dir, vendor) =>
         {
             sibling
         }
@@ -1177,7 +1202,6 @@ pub fn fetch_and_install_release(
             installed: 0,
             already: true,
             pruned: 0,
-            release,
             version: requested.name,
         }
     } else {
@@ -1187,7 +1211,6 @@ pub fn fetch_and_install_release(
             installed: outcome.installed,
             already: false,
             pruned: outcome.pruned,
-            release,
             version: requested.name,
         }
     };

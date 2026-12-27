@@ -34,7 +34,10 @@ conflicts, sources, licences, validation notes), so a new entry is one
    (`components::releases_of`): release name, date, release id and a one-line
    description; the installed release is marked. The recommended release is
    selected first. Selecting another release changes the button label and the
-   job that the button starts (`components::install_job`).
+   job that the button starts (`components::install_job`). When an older
+   release is installed and the status is **Update available**, the main button
+   targets the latest release even while the picker still shows the installed
+   one, so Update always moves forward.
 6. **Install, Repair, Update, Retry, Reinstall, Restore.** The label follows
    the selection and the status:
    - nothing installed: **Install <release name>**;
@@ -114,17 +117,21 @@ Rules the launcher applies:
   **Update available** even while it is selected in Graphics, so the game uses
   it until the user chooses Update.
 - **DLSS and DLSS Frame Generation share one Streamline folder.** Their release
-  ids line up by index. When both are installed, changing the release installs
-  the full nine-file set at the same index, so the folder never holds two
-  Streamline versions. When only one is installed, the four or nine files of
-  the selected release are installed.
+  ids line up by index. When any Frame Generation DLL sits in the folder (a
+  complete or partial Frame Generation install), a release change from either
+  card installs the full nine-file set at the selected release, so the folder
+  never holds two Streamline versions. When only the four DLSS files are
+  installed, a DLSS release change installs those four at the selected release.
+  Verified leftovers of another release that are not part of the target set
+  are removed after the swap.
 - **XeSS has one release.** Intel ships the same `libxess.dll` (same SHA-256)
   in the 2.1.1, 3.0.0, 3.0.1 and 3.0.2 SDK archives, so an older SDK id would
   install identical bytes. The catalog lists one release and says so.
 - **Safe switching.** Every file of the target release is downloaded, checked
   against its size and SHA-256, staged beside its target and swapped in with
   rollback on failure before any other-release file is removed. Files whose
-  hash does not match a pin are never deleted.
+  hash does not match a pin are never deleted. The FSR package and the
+  Streamline folder both keep one release on disk.
 - **Install state.** The installed release is the `installed_release` field in
   `--components json`, and the Details section names the installed version.
 - **Rollback** means selecting an older release on the card (or passing
@@ -193,18 +200,18 @@ All rules are evaluated against the active GPU; components without a GPU rule
   ReShade, installed, switched on, a game running and a ReShade log for this
   build. For the vendor upscalers and frame generators, **Active** means the
   component is installed, selected in Graphics, and the last game run's own
-  log (`upscalers\\..\\..\\play\\fefw.log` in the data folder, written by
-  the runtime) has a line that the backend initialized, with no later failure
-  line for that backend, and the log was written after the installed files
+  log (`play\fefw.log` in the launcher data folder, written by the runtime)
+  has a line that the backend initialized, with no later failure line for that
+  backend, and the log was written after the installed files
   (`components::parse_run_log`). The lines are:
 
   | Backend | Log tag | Confirms initialization | Reports a problem |
   | --- | --- | --- | --- |
-  | FSR Upscaling | `fsr3` | `context made:` | `not available`, `FSR off`, `failed`, `refused`, `could not`, `lacks` |
+  | FSR Upscaling | `fsr3` | `context made:` | `not available`, `FSR off`, `failed`, `refused`, `could not`, `lacks`, `the DLL does not export the FidelityFX API` |
   | XeSS | `xess` | `initialised in`, `context made and its pipelines built` | `XeSS off`, `not available`, `cannot run`, `failed`, `lacks`, `refused` |
-  | DLSS Super Resolution | `dlss` | `model preset` | `DLSS off`, `not usable`, `not available`, `failed`, `no valid NVIDIA signature`, `not loaded`, `could not run` |
-  | FSR Frame Generation | `framegen` | `FSR 3 frame generation on at frame`, `FSR 3 frame generation: swapchain` | `frame_gen = fsr3, but`, `FSR 3 frame generation` with `not made`, `failed` or `not usable` |
-  | DLSS Frame Generation | `framegen` | `DLSS Frame Generation available (` | `frame_gen = dlss, but`, `DLSS Frame Generation off`, `DLSS Frame Generation is not supported`, `DLSS-G unavailable`, `DLSS-G state unavailable` |
+  | DLSS Super Resolution | `dlss` | `model preset` | `DLSS off`, `not usable`, `not available`, `failed`, `no valid NVIDIA signature`, `not loaded`, `could not run`, `DLSS is not supported`, `DLSS needs Streamline from the start`. Lines starting `DLSS Frame Generation off` or `DLSS-G unavailable` under this tag belong to DLSS Frame Generation. |
+  | FSR Frame Generation | `framegen` | `FSR 3 frame generation on at frame`, `FSR 3 frame generation swapchain` | `frame_gen = fsr3, but`, `FSR 3 frame generation off at frame`, `FSR 3 frame generation` with `not made`, `failed`, `not usable`, `needs 4 queues`, `swapchain was not remade` or `no replacement swapchain functions` |
+  | DLSS Frame Generation | `framegen`, `dlss` | `DLSS Frame Generation available (` without `kept off` (the line with `kept off ([dlss] frame_gen = 2)` is ignored, not a failure) | `frame_gen = dlss, but`, `DLSS Frame Generation off`, `DLSS Frame Generation is not supported`, `DLSS-G unavailable`, `DLSS-G state unavailable`, `slDLSSGSetOptions failed`, `slReflexSetOptions failed` |
 
   The card's **Runtime verification** line quotes the last confirming or
   problem line with the log's age, or says that the log predates the installed

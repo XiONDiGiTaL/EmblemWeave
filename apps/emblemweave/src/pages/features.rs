@@ -132,6 +132,22 @@ fn install_label(status: Status) -> &'static str {
     }
 }
 
+/// Release index the main action button installs. Normally the selected
+/// release; but when an older release is installed and an update is
+/// available, the target is the latest release even if the picker still shows
+/// the installed one, so Update always moves forward.
+fn action_target(a: &Assessment, sel: usize, releases: &[crate::upscalers::Release]) -> usize {
+    if sel > 0
+        && a.installed_release == Some(sel)
+        && a.status == Status::UpdateAvailable
+        && releases.len() > 1
+    {
+        0
+    } else {
+        sel
+    }
+}
+
 /// Label for the main action button. When the selected release is not the
 /// installed one, the label names what the button installs, so "Update to ..."
 /// and "Restore ..." are explicit about the result.
@@ -529,12 +545,13 @@ fn card(
             }
         }
     }
-    let job_kind = components::install_job(spec, sel);
+    let target = action_target(a, sel, releases);
+    let job_kind = components::install_job(spec, target);
     let job = job_kind.and_then(|kind| {
         app.running(kind)
             .map(|j| j.snapshot(|pr| (pr.fraction, pr.message.clone())))
     });
-    let action_label = action_label(a, sel, releases);
+    let action_label = action_label(a, target, releases);
 
     ui.add_space(theme::SPACE_S);
     ui.horizontal_wrapped(|ui| {
@@ -727,12 +744,23 @@ mod tests {
         assert!(fsr.len() >= 2);
         // Older release installed, latest selected: Update names the latest.
         let a = sample(Status::UpdateAvailable, Some(1));
+        assert_eq!(action_target(&a, 0, fsr), 0);
         assert_eq!(action_label(&a, 0, fsr), format!("Update to {}", fsr[0].name));
-        // The installed release selected: the plain status label.
-        assert_eq!(action_label(&a, 1, fsr), "Update");
+        // The installed older release selected while an update is available:
+        // the button still targets the latest release, not the installed one.
+        assert_eq!(action_target(&a, 1, fsr), 0);
+        assert_eq!(
+            action_label(&a, action_target(&a, 1, fsr), fsr),
+            format!("Update to {}", fsr[0].name)
+        );
+        // Partial files (no complete release installed): the pick is used.
+        let partial = sample(Status::UpdateAvailable, None);
+        assert_eq!(action_target(&partial, 1, fsr), 1);
         // Latest installed, older selected: Restore names the older release.
         let a = sample(Status::Installed, Some(0));
+        assert_eq!(action_target(&a, 0, fsr), 0);
         assert_eq!(action_label(&a, 0, fsr), "Reinstall");
+        assert_eq!(action_target(&a, 1, fsr), 1);
         assert_eq!(action_label(&a, 1, fsr), format!("Restore {}", fsr[1].name));
         // Nothing installed: Install names the selected release.
         let a = sample(Status::Compatible, None);

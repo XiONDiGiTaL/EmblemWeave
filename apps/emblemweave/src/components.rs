@@ -584,6 +584,7 @@ pub fn parse_run_log(text: &str) -> RunLog {
                     || m.contains("refused")
                     || m.contains("could not")
                     || m.contains("lacks")
+                    || m.contains("does not export the fidelityfx api")
                 {
                     run.fsr.saw_problem(msg);
                 }
@@ -602,7 +603,14 @@ pub fn parse_run_log(text: &str) -> RunLog {
                 }
             }
             "dlss" => {
-                if m.contains("model preset") {
+                // The runtime also writes its Frame Generation diagnostics
+                // under this tag; those belong to the Frame Generation card.
+                if m.starts_with("dlss frame generation off")
+                    || m.starts_with("dlss-g unavailable")
+                    || m.starts_with("dlss-g state unavailable")
+                {
+                    run.dlss_fg.saw_problem(msg);
+                } else if m.contains("model preset") {
                     run.dlss.saw_ok(msg);
                 } else if m.contains("dlss off")
                     || m.contains("not usable")
@@ -611,27 +619,38 @@ pub fn parse_run_log(text: &str) -> RunLog {
                     || m.contains("no valid nvidia signature")
                     || m.contains("not loaded")
                     || m.contains("could not run")
+                    || m.contains("dlss is not supported")
+                    || m.contains("dlss needs streamline from the start")
                 {
                     run.dlss.saw_problem(msg);
                 }
             }
             "framegen" => {
                 if m.starts_with("fsr 3 frame generation on at frame")
-                    || m.starts_with("fsr 3 frame generation: swapchain")
+                    || m.starts_with("fsr 3 frame generation swapchain")
                 {
                     run.fsr_fg.saw_ok(msg);
-                } else if m.contains("dlss frame generation available (") {
+                } else if m.contains("dlss frame generation available (") && !m.contains("kept off")
+                {
                     run.dlss_fg.saw_ok(msg);
                 } else if m.contains("frame_gen = fsr3, but")
+                    || m.starts_with("fsr 3 frame generation off at frame")
                     || (m.contains("fsr 3 frame generation")
-                        && (m.contains("not made") || m.contains("failed") || m.contains("not usable")))
+                        && (m.contains("not made")
+                            || m.contains("failed")
+                            || m.contains("not usable")
+                            || m.contains("needs 4 queues")
+                            || m.contains("swapchain was not remade")
+                            || m.contains("no replacement swapchain functions")))
                 {
                     run.fsr_fg.saw_problem(msg);
                 } else if m.contains("frame_gen = dlss, but")
-                    || m.contains("dlss frame generation off")
+                    || m.starts_with("dlss frame generation off")
                     || m.contains("dlss frame generation is not supported")
                     || m.contains("dlss-g unavailable")
                     || m.contains("dlss-g state unavailable")
+                    || m.contains("sldlssgsetoptions failed")
+                    || m.contains("slreflexsetoptions failed")
                 {
                     run.dlss_fg.saw_problem(msg);
                 }
@@ -2257,11 +2276,11 @@ mod tests {
     }
 
     fn run_log_sample() -> &'static str {
-        "[  0.100000 I t12116 -] fsr3: context made: FSR 4.1.2, jitter 18\n\
-         [  0.200000 I t12116 -] xess: libxess 3.0.2 initialised in 12 ms\n\
-         [  0.300000 I t12116 -] dlss: DLSS on (quality), model preset K -> mode 2\n\
-         [  0.400000 I t12116 -] framegen: FSR 3 frame generation on at frame 10\n\
-         [  0.500000 I t12116 -] framegen: DLSS Frame Generation available (sl.dlss_g 2.14.16)\n"
+        "[  0.100000 I t12116 -] fsr3: context made: FSR 4.1.2, 3840x2160 -> 2560x1440, HDR, inverted depth, auto exposure\n\
+         [  0.200000 I t12116 -] xess: XeSS: 3840x2160 -> 2560x1440 (1.50x), quality setting 4, HDR, inverted depth, auto exposure (initialised in 12 ms)\n\
+         [  0.300000 I t12116 -] dlss: DLSS: mode Quality, model preset K, 3840x2160 -> 2560x1440 (input range 2560x1440 .. 3840x2160)\n\
+         [  0.400000 I t12116 -] framegen: FSR 3 frame generation on at frame 1\n\
+         [  0.500000 I t12116 -] framegen: DLSS Frame Generation available (status 0, at most 3 generated frames, minimum size 8)\n"
     }
 
     #[test]
@@ -2271,9 +2290,16 @@ mod tests {
         assert!(run.fsr.ok.as_deref().unwrap().contains("FSR 4.1.2"));
         assert!(run.xess.ok.is_some());
         assert!(run.dlss.ok.is_some());
-        assert!(run.fsr_fg.ok.as_deref().unwrap().contains("on at frame 10"));
+        assert!(run.fsr_fg.ok.as_deref().unwrap().contains("on at frame 1"));
         assert!(run.dlss_fg.ok.as_deref().unwrap().contains("available"));
         assert!(run.fsr.problem.is_none() && run.dlss.problem.is_none());
+        // The swapchain line is also a confirmation for FSR frame generation.
+        let run = parse_run_log("[  0.9 I t12116 -] framegen: FSR 3 frame generation swapchain 3840x2160, format 44\n");
+        assert!(run.fsr_fg.ok.is_some());
+        // "Available ... kept off" (frame_gen = 2) is not a confirmation.
+        let run = parse_run_log("[  0.9 I t12116 -] framegen: DLSS Frame Generation available (status 0, at most 3 generated frames, minimum size 8): kept off ([dlss] frame_gen = 2)\n");
+        assert!(run.dlss_fg.ok.is_none());
+        assert!(run.dlss_fg.problem.is_none());
         // Empty or unrelated text claims nothing.
         let empty = parse_run_log("   \n");
         assert!(!empty.found);
@@ -2283,22 +2309,63 @@ mod tests {
 
     #[test]
     fn a_failure_after_initialisation_wins_unless_a_later_line_recovers() {
-        let log = "[ 1.0 I t1 -] fsr3: context made: FSR 3.1.6\n\
-                   [ 2.0 W t1 -] fsr3: dispatching failed: device removed\n";
+        let log = "[ 1.0 I t1 -] fsr3: context made: FSR 3.1.6, 3840x2160 -> 2560x1440, HDR, inverted depth, auto exposure\n\
+                   [ 2.0 E t1 -] fsr3: ffxDispatch failed (3): FSR off\n";
         let run = parse_run_log(log);
         assert!(run.fsr.ok.is_some());
         assert!(run.fsr.problem.is_some());
         assert!(run.fsr.problem_last);
-        let log = "[ 1.0 W t1 -] xess: XeSS off: device lacks the required features\n\
-                   [ 2.0 I t1 -] xess: context made and its pipelines built\n";
+        let log = "[ 1.0 E t1 -] xess: libxess.dll lacks the XeSS Vulkan entry points: XeSS off\n\
+                   [ 2.0 I t1 -] xess: context made and its pipelines built in 41 ms\n";
         let run = parse_run_log(log);
         assert!(run.xess.problem.is_some());
         assert!(!run.xess.problem_last);
-        // A fallback line names the backend that did not run, not the other one.
-        let log = "[ 1.0 W t1 -] framegen: frame_gen = dlss, but DLSS-G is not usable\n";
-        let run = parse_run_log(log);
-        assert!(run.dlss_fg.problem.is_some());
-        assert!(run.fsr_fg.problem.is_none());
+        // The DLL exporting no FidelityFX API is an FSR problem line.
+        let run = parse_run_log("[ 1.0 E t1 -] fsr3: the DLL does not export the FidelityFX API\n");
+        assert!(run.fsr.problem.is_some());
+        // FSR frame generation failures from the runtime's own lines.
+        for line in [
+            "[ 1.0 W t1 -] framegen: FSR 3 frame generation needs 4 queues in the graphics family, it has 1: off\n",
+            "[ 1.0 E t1 -] framegen: FSR 3 frame generation context 3840x2160 was not made (3)\n",
+            "[ 1.0 E t1 -] framegen: FSR 3 frame generation: LoadLibrary of amd_fidelityfx_vk.dll failed (error 126)\n",
+            "[ 1.0 E t1 -] framegen: FSR 3 frame generation: configure failed (2)\n",
+            "[ 1.0 I t1 -] framegen: FSR 3 frame generation off at frame 12\n",
+            "[ 1.0 W t1 -] framegen: frame_gen = fsr3, but amd_fidelityfx_vk.dll is in none of the upscaler folders\n",
+        ] {
+            let run = parse_run_log(line);
+            assert!(run.fsr_fg.problem.is_some(), "{line}");
+            assert!(run.fsr_fg.ok.is_none(), "{line}");
+        }
+        // DLSS frame generation failures from the runtime's own lines.
+        for line in [
+            "[ 1.0 E t1 -] framegen: slDLSSGSetOptions failed (-5): frame generation off\n",
+            "[ 1.0 W t1 -] framegen: slReflexSetOptions failed (-5): frame generation off\n",
+            "[ 1.0 W t1 -] framegen: frame_gen = dlss, but DLSS-G is not usable\n",
+        ] {
+            let run = parse_run_log(line);
+            assert!(run.dlss_fg.problem.is_some(), "{line}");
+            assert!(run.fsr_fg.problem.is_none(), "{line}");
+        }
+        // Under the `dlss` tag the runtime also reports Frame Generation
+        // problems; they belong to Frame Generation, not to Super Resolution.
+        for line in [
+            "[ 1.0 W t1 -] dlss: DLSS Frame Generation off: sl.dlss_g.dll is not usable (missing) (Streamline SDK bin/x64; frame generation needs sl.dlss_g.dll)\n",
+            "[ 1.0 W t1 -] dlss: DLSS-G unavailable (slIsFeatureSupported 0): using ordinary presentation\n",
+        ] {
+            let run = parse_run_log(line);
+            assert!(run.dlss_fg.problem.is_some(), "{line}");
+            assert!(run.dlss.problem.is_none(), "{line}");
+        }
+        // Super Resolution problems under the same tag stay with DLSS.
+        for line in [
+            "[ 1.0 W t1 -] dlss: DLSS selected but sl.dlss.dll is not usable (missing): put the x64 Streamline DLLs\n",
+            "[ 1.0 W t1 -] dlss: DLSS is not supported on this GPU / driver (slIsFeatureSupported 0)\n",
+            "[ 1.0 E t1 -] dlss: nvngx_dlss.dll has no valid NVIDIA signature: not loaded\n",
+        ] {
+            let run = parse_run_log(line);
+            assert!(run.dlss.problem.is_some(), "{line}");
+            assert!(run.dlss_fg.problem.is_none(), "{line}");
+        }
     }
 
     #[test]
@@ -2309,7 +2376,7 @@ mod tests {
         ev.upscaling = "FSR 4.1.2".into();
         ev.log.found = true;
         ev.log.age_secs = Some(120);
-        ev.log.fsr.ok = Some("fsr3: context made: FSR 4.1.2".into());
+        ev.log.fsr.ok = Some("context made: FSR 4.1.2, 3840x2160 -> 2560x1440".into());
 
         // Log older than the installed files: not confirmed yet.
         let a = status(&hw, &ev, "fsr-upscaling");
@@ -2328,15 +2395,15 @@ mod tests {
         assert!(a.runtime.contains("2 min ago"));
 
         // A later failure in the same log: Enabled again, and the failure is shown.
-        ev.log.fsr.problem = Some("fsr3: dispatching failed".into());
+        ev.log.fsr.problem = Some("ffxDispatch failed (3): FSR off".into());
         ev.log.fsr.problem_last = true;
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::Enabled);
-        assert!(a.runtime.contains("dispatching failed"));
+        assert!(a.runtime.contains("ffxDispatch failed"));
 
         // Another backend's failure does not affect FSR.
         ev.log.fsr.problem = None;
-        ev.log.dlss.problem = Some("dlss: DLSS off: no valid NVIDIA signature".into());
+        ev.log.dlss.problem = Some("nvngx_dlss.dll has no valid NVIDIA signature: not loaded".into());
         ev.log.dlss.problem_last = true;
         ev.log.dlss.fresh = true;
         let a = status(&hw, &ev, "fsr-upscaling");
@@ -2358,7 +2425,7 @@ mod tests {
         ev.upscaling = "FSR 4.1.2".into();
         ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 1, total: 1, release: Some(1) };
         ev.log.fsr = BackendRun {
-            ok: Some("fsr3: context made: FSR 3.1.6".into()),
+            ok: Some("context made: FSR 3.1.6, 3840x2160 -> 2560x1440".into()),
             fresh: true,
             ..BackendRun::default()
         };
