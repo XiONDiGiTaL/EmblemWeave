@@ -198,6 +198,18 @@ A `.sites` file with a `@nsobid` for another build does not apply to this build;
 its sites do not create a false conflict. A malformed `.sites` file is still an
 installation/build error.
 
+A hook site from a **switched-off** mod (a folder starting with `_` or `-`) is
+not part of the active configuration, so it yields to an active patch: when a
+patch writes the instruction at such a site's address, the build leaves that
+site out of the merged list instead of refusing the patch, and the build log
+names the mod and the site. Switching the mod on again brings the site back,
+and the build then refuses the patch and names both files (disable either the
+mod or the patch). Removing the patch also brings the site back. A patch that
+writes a site of a switched-on mod, of `main.sites`, or a function start the
+patch cannot avoid is refused as before. The merged list and the stale check
+use the same rule, so a build that left the site out does not keep asking for
+a rebuild.
+
 ## IPSwitch `.pchtxt`
 
 The parser reads UTF-8 text, handles CRLF and LF, and ignores blank lines and

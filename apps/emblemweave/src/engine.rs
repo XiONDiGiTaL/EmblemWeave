@@ -6729,6 +6729,11 @@ fn build_steps(
     if let Some(note) = crate::sites::blocked_note(&crate::mods::list(&mods_dir)) {
         ctx.log(format!("hook sites: {note}"));
     }
+    // A switched-off mod's site yields to an active ExeFS patch that writes its instruction (sites.rs): say so, because
+    // the mod's hooks then do not run when it is switched on without a rebuild.
+    for note in crate::sites::left_out_for_patches(&root, &crate::mods::list(&mods_dir)) {
+        ctx.log(format!("hook sites: {note}"));
+    }
     // cmd.exe splits its command line at & | < > ^ ( ) % even when the line is quoted, which is how `G:\Games\PC Ports &
     // Recomps` became a command called `CMakeFiles\G_\Games\PC_Ports_`. The build runs through a spelling of the checkout
     // that has none of those characters, or stops with that explanation instead of building.

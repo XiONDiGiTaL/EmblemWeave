@@ -178,6 +178,19 @@ pub fn collect(mods: &Path, build_id: &str) -> Result<Vec<Site>, String> {
 /// The same collection when the caller already has the installed list, so a
 /// page does not walk every mod tree again just to read its `.sites` files.
 pub fn collect_from(installed: &[crate::mods::Mod], build_id: &str) -> Result<Vec<Site>, String> {
+    collect_for(installed, build_id, &std::collections::BTreeSet::new())
+}
+
+/// [`collect_from`], except that a site of a switched-off mod yields to an active ExeFS patch that writes the
+/// instruction at the site's address (`dropped` holds those main addresses, from `patches::patched_words`). A patch
+/// record and a site on one instruction cannot be combined; a mod that is switched off is not part of the active
+/// configuration, so the patch wins and that site is left out of the build. Switching the mod on again makes its site
+/// conflict again (the build refuses), and removing the patch brings the site back on the next build.
+fn collect_for(
+    installed: &[crate::mods::Mod],
+    build_id: &str,
+    dropped: &std::collections::BTreeSet<u64>,
+) -> Result<Vec<Site>, String> {
     let mut out = Vec::new();
     for m in installed {
         // A mod whose Windows DLL needs the runtime DLL this build does not ship
@@ -209,12 +222,66 @@ pub fn collect_from(installed: &[crate::mods::Mod], build_id: &str) -> Result<Ve
                     )
                 })?;
                 if bid_matches(&bid, build_id) {
-                    out.extend(sites);
+                    out.extend(sites.into_iter().filter(|s| m.enabled || !dropped.contains(&s.addr)));
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// The instruction words the active ExeFS patches write, as main addresses, from the installed mods and the prepared
+/// `main`: the same inputs `patches::inspect` reads, so the hook-site checks and the build see one active set.
+fn active_patch_words(root: &Path, installed: &[crate::mods::Mod]) -> std::collections::BTreeSet<u64> {
+    let main = crate::engine::lifted_main(root);
+    let size = std::fs::metadata(&main).ok().map(|m| m.len());
+    let ins = crate::patches::inspect_list(installed, main_build_id(root), size);
+    crate::patches::patched_words(&ins, &main).into_iter().collect()
+}
+
+/// One build-log line for each site a switched-off mod owns and an active ExeFS patch overrides. The patch wins over a
+/// mod that is off; this makes it visible instead of leaving the mod's hooks silently absent from the build.
+pub fn left_out_for_patches(root: &Path, installed: &[crate::mods::Mod]) -> Vec<String> {
+    let words = active_patch_words(root, installed);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let Some(bid) = main_build_id(root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in installed
+        .iter()
+        .filter(|m| !m.enabled && !crate::mods::uses_unshipped_runtime_dll(&m.path))
+    {
+        for exefs in crate::mods::exefs_dirs(&m.path) {
+            for f in sites_files(&exefs) {
+                let from = format!(
+                    "{}/exefs/{}",
+                    m.name,
+                    f.file_name().unwrap_or_default().to_string_lossy()
+                );
+                let Ok(text) = std::fs::read_to_string(&f) else {
+                    continue;
+                };
+                let Ok((Some(b), sites)) = parse(&text, &from) else {
+                    continue;
+                };
+                if !bid_matches(&b, &bid) {
+                    continue;
+                }
+                for s in sites {
+                    if words.contains(&s.addr) {
+                        out.push(format!(
+                            "mod '{}' is switched off: its {} site 0x{:x} ({}) is left out of this build because an active ExeFS patch writes that instruction",
+                            m.name, s.kind, s.addr, s.from
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Every instruction site a lift of main uses: the engine's `main.sites` (all kinds except `noinline`, which does not hook or
@@ -247,7 +314,9 @@ pub fn conflict_sites(root: &Path, mods: &Path) -> Result<Vec<crate::patches::Si
     }
     let bid =
         main_build_id(root).ok_or("main's build ID cannot be read from game\\dump\\exefs\\main")?;
-    for s in collect_from(&crate::mods::list(mods), &bid)? {
+    let installed = crate::mods::list(mods);
+    let dropped = active_patch_words(root, &installed);
+    for s in collect_for(&installed, &bid, &dropped)? {
         out.push(crate::patches::SiteRef {
             kind: s.kind,
             addr: s.addr,
@@ -409,7 +478,9 @@ pub fn prepare(root: &Path, mods: &Path) -> Result<(PathBuf, Vec<Site>), String>
 pub fn prepare_at(root: &Path, mods: &Path, path: &Path) -> Result<(PathBuf, Vec<Site>), String> {
     let bid =
         main_build_id(root).ok_or("main's build ID cannot be read from game\\dump\\exefs\\main")?;
-    let sites = collect(mods, &bid)?;
+    let installed = crate::mods::list(mods);
+    let dropped = active_patch_words(root, &installed);
+    let sites = collect_for(&installed, &bid, &dropped)?;
     if sites.is_empty() {
         return Ok((base_list(root), sites));
     }
@@ -446,7 +517,8 @@ pub fn stale(root: &Path, mods: &Path) -> Option<bool> {
 pub fn stale_for(root: &Path, installed: &[crate::mods::Mod]) -> Option<bool> {
     let built = std::fs::read_to_string(built_list(root)).ok()?;
     let bid = main_build_id(root)?;
-    let sites = collect_from(installed, &bid).ok()?;
+    let dropped = active_patch_words(root, installed);
+    let sites = collect_for(installed, &bid, &dropped).ok()?;
     let want = merged(root, &sites).ok()?;
     let norm = |s: &str| s.replace("\r\n", "\n").trim_end().to_string();
     if norm(&want) == norm(&built) {

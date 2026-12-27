@@ -796,13 +796,22 @@ fn inspect_file(
 /// Read every enabled mod's ExeFS folders and parse its patch files. Nothing is
 /// written here, so the Mods page can call it safely.
 pub fn inspect(mods: &Path, main_build: Option<String>, main_size: Option<u64>) -> Inspection {
+    inspect_list(&crate::mods::list(mods), main_build, main_size)
+}
+
+/// [`inspect`] over an installed list the caller already has, so a caller that just read the mods folder does not walk
+/// it again for every check. Only switched-on mods' patches are inspected: the active configuration decides.
+pub fn inspect_list(
+    installed: &[crate::mods::Mod],
+    main_build: Option<String>,
+    main_size: Option<u64>,
+) -> Inspection {
     let mut out = Inspection {
         main_build,
         main_size,
         ..Inspection::default()
     };
-    let list = crate::mods::list(mods);
-    for m in list.iter().filter(|m| m.enabled) {
+    for m in installed.iter().filter(|m| m.enabled) {
         let mut dirs = crate::mods::exefs_dirs(&m.path);
         dirs.sort();
         let mut files = Vec::new();
@@ -1172,6 +1181,47 @@ pub fn check_plan(ins: &Inspection, main: &Path, sites: &[SiteRef]) -> Result<()
     } else {
         Err(problems.join("\n"))
     }
+}
+
+/// The instruction words the active patches write, as absolute main addresses (word-aligned): the words a hook site
+/// must not sit on. Empty when no patch is active or `main` cannot be read as an NSO image. The build uses this to leave
+/// a switched-off mod's site out when a patch writes its instruction (sites.rs).
+pub fn patched_words(ins: &Inspection, main: &Path) -> Vec<u64> {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(main) else {
+        return Vec::new();
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return Vec::new();
+    };
+    let mut header = vec![0u8; NSO_HEADER];
+    if file.read_exact(&mut header).is_err() {
+        return Vec::new();
+    }
+    let Ok(segs) = nso_segments(&header, len) else {
+        return Vec::new();
+    };
+    let mut words = std::collections::BTreeSet::new();
+    for p in ins
+        .patches
+        .iter()
+        .filter(|p| p.error.is_none() && !p.records.is_empty())
+    {
+        for r in &p.records {
+            if r.bytes.is_empty() {
+                continue;
+            }
+            let Ok((_, lo, hi)) = record_memory_range(&segs, r) else {
+                continue;
+            };
+            let mut w = lo & !3;
+            while w < hi {
+                words.insert(MAIN_BASE + w);
+                w += 4;
+            }
+        }
+    }
+    words.into_iter().collect()
 }
 
 /// Write the ranges of bytes the active mods patched in main, as merged word-aligned `lo hi` memory offsets in hex (the
@@ -2385,5 +2435,104 @@ mod tests {
         base.from = "main.sites".into();
         let why = check_plan(&ins, &main, &[base]).unwrap_err();
         assert!(why.contains("patch site from main.sites"), "{why}");
+    }
+
+    /// A patch that writes the instruction of a switched-off mod's hook site applies: the active configuration decides,
+    /// so switching the conflicting mod off unblocks the patch and the build leaves that site out. Switching the mod on
+    /// again brings the conflict back, and removing the mod clears it for good.
+    #[test]
+    fn a_switched_off_mods_site_yields_to_an_active_patch_and_returns_with_the_mod() {
+        let root = temp("site-yield");
+        let exefs = root.join("game").join("dump").join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        std::fs::write(exefs.join("main"), segmented_main()).unwrap();
+        let bid = crate::sites::main_build_id(&root).expect("main's build ID");
+        let mods = root.join("mods");
+        // Mod B: a patch that writes the instruction word at main 0x10 (file 0x110..0x114).
+        let patcher = mods.join("Patcher").join("exefs");
+        std::fs::create_dir_all(&patcher).unwrap();
+        std::fs::write(
+            patcher.join("changes.pchtxt"),
+            format!("@nsobid-{bid}\n@flag offset_shift 0x100\n12 FF\n"),
+        )
+        .unwrap();
+        // Mod A: a hook site on that same instruction.
+        let hooker = mods.join("Hooker");
+        std::fs::create_dir_all(hooker.join("exefs")).unwrap();
+        std::fs::write(
+            hooker.join("exefs").join("hooker.sites"),
+            format!("@nsobid {bid}\ninline 0x7100000010\n"),
+        )
+        .unwrap();
+        let base = crate::sites::base_list(&root);
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        std::fs::write(&base, "midhook 0x7100000020\n").unwrap();
+
+        // The refusal for the current configuration: empty when the plan can be applied, else the message.
+        let refusal = |label: &str| -> String {
+            let ins = inspect(&mods, crate::sites::main_build_id(&root), Some(0x280));
+            assert!(ins.can_build(), "{label}: {:?}", ins.errors());
+            assert_eq!(ins.patches.len(), 1, "{label}: only the switched-on mod's patch is inspected");
+            assert!(ins.conflicts.is_empty(), "{label}: {:?}", ins.conflicts);
+            let sites = crate::sites::conflict_sites(&root, &mods).unwrap();
+            check_plan(&ins, &exefs.join("main"), &sites).err().unwrap_or_default()
+        };
+
+        // Both mods on: the site and the patch collide, and the refusal names the patch, the word and the site's file.
+        let why = refusal("both on");
+        assert!(
+            why.contains("Patcher / changes.pchtxt")
+                && why.contains("0x7100000010")
+                && why.contains("inline site from Hooker/exefs/hooker.sites"),
+            "{why}"
+        );
+        assert!(crate::sites::left_out_for_patches(&root, &crate::mods::list(&mods)).is_empty());
+
+        // Switch the hooking mod off: its site yields to the patch, so the plan applies and the build says why.
+        let off = mods.join("_Hooker");
+        std::fs::rename(&hooker, &off).unwrap();
+        assert_eq!(refusal("hooking mod off"), "");
+        let notes = crate::sites::left_out_for_patches(&root, &crate::mods::list(&mods));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("'Hooker'") && notes[0].contains("0x7100000010") && notes[0].contains("switched off"),
+            "{:?}",
+            notes[0]
+        );
+        // The merged list for the build keeps main.sites and leaves that one site out; a build stamped with it is current.
+        let (path, sites) = crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
+        assert!(sites.is_empty(), "{sites:?}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("0x7100000020") && !text.contains("0x7100000010"), "{text}");
+        crate::sites::stamp(&root, &path).unwrap();
+        assert_eq!(
+            crate::sites::stale_for(&root, &crate::mods::list(&mods)),
+            Some(false),
+            "the build that left the site out is not stale"
+        );
+        // Switch the mod on again: its site is back in the merged list and the conflict refuses the build again.
+        std::fs::rename(&off, &hooker).unwrap();
+        let why = refusal("hooking mod on again");
+        assert!(why.contains("inline site from Hooker/exefs/hooker.sites"), "{why}");
+        let (_, sites) = crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
+        assert_eq!(sites.len(), 1, "{sites:?}");
+
+        // Replace the patch with one for another instruction: the site no longer collides, so the mod stays usable.
+        std::fs::write(
+            patcher.join("changes.pchtxt"),
+            format!("@nsobid-{bid}\n@flag offset_shift 0x100\n16 FF\n"),
+        )
+        .unwrap();
+        assert_eq!(refusal("patch moved to another instruction"), "");
+        let (_, sites) = crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
+        assert_eq!(sites.len(), 1, "the site stays in the build beside the moved patch");
+
+        // Remove the conflicting mod: the patch is eligible and no site is left out.
+        std::fs::rename(&hooker, &off).unwrap();
+        assert_eq!(refusal("hooking mod off again"), "");
+        std::fs::remove_dir_all(&off).unwrap();
+        assert_eq!(refusal("hooking mod removed"), "");
+        assert!(crate::sites::left_out_for_patches(&root, &crate::mods::list(&mods)).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
