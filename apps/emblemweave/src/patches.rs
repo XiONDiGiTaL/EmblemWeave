@@ -2510,6 +2510,10 @@ mod tests {
             Some(false),
             "the build that left the site out is not stale"
         );
+        assert!(
+            crate::sites::missing_for(&root, &off).is_empty(),
+            "the Mods page must not ask for a rebuild because of the site the patch overrides"
+        );
         // Switch the mod on again: its site is back in the merged list and the conflict refuses the build again.
         std::fs::rename(&off, &hooker).unwrap();
         let why = refusal("hooking mod on again");

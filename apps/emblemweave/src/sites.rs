@@ -235,7 +235,9 @@ fn collect_for(
 fn active_patch_words(root: &Path, installed: &[crate::mods::Mod]) -> std::collections::BTreeSet<u64> {
     let main = crate::engine::lifted_main(root);
     let size = std::fs::metadata(&main).ok().map(|m| m.len());
-    let ins = crate::patches::inspect_list(installed, main_build_id(root), size);
+    // `patches::main_build_id`, not `sites::main_build_id`: the build checks patch file names against the 40-hex ID
+    // exactly as `patches::inspect` does, and a trimmed ID would refuse a patch for this build.
+    let ins = crate::patches::inspect_list(installed, crate::patches::main_build_id(&main), size);
     crate::patches::patched_words(&ins, &main).into_iter().collect()
 }
 
@@ -586,6 +588,18 @@ pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
                 .flatten()
         })
         .collect();
+    // A site of a switched-off mod that an active ExeFS patch overrides is left out of the build on purpose
+    // (collect_for): it is not missing, and a rebuild alone would not bring it back.
+    let dropped: std::collections::BTreeSet<u64> = match mod_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+    {
+        Some(folder) if folder.starts_with('_') || folder.starts_with('-') => mod_path
+            .parent()
+            .map(|mods| active_patch_words(root, &crate::mods::list(mods)))
+            .unwrap_or_default(),
+        _ => std::collections::BTreeSet::new(),
+    };
     let mut out = Vec::new();
     for exefs in crate::mods::exefs_dirs(mod_path) {
         let mut files: Vec<PathBuf> = std::fs::read_dir(&exefs)
@@ -607,6 +621,9 @@ pub fn missing_for(root: &Path, mod_path: &Path) -> Vec<Site> {
                 continue;
             }
             for s in sites {
+                if dropped.contains(&s.addr) {
+                    continue;
+                }
                 if !have.contains(&(s.kind.clone(), s.addr)) {
                     out.push(s);
                 }
