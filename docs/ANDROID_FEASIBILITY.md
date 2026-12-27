@@ -1,6 +1,6 @@
 # Android feasibility audit and port plan
 
-**Date:** 2026-12-27 (milestone A deliverable, with milestone B and the first platform-layer port in the same change).
+**Date:** 2026-12-27 (milestone A deliverable, updated with milestones B, C/D and E).
 **Target:** Samsung Galaxy S23 Ultra, Android ARM64 (`arm64-v8a`), native `.apk`.
 
 This page is the technical assessment requested before committing to a full Android port. It separates what the
@@ -23,6 +23,7 @@ were **not** run on a phone because no Android device was connected during this 
 | Gradle project | `android/` | AGP 8.11.1, Gradle 8.14 wrapper, `com.emblemweave.android`, minSdk 26, targetSdk 35, `arm64-v8a` only |
 | Build scripts | `scripts/android/build-deps.sh`, `build-apk.sh`, `install-apk.sh` | Reproducible native build, debug APK build, ADB install/launch workflow (install untested: no device) |
 | Built debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` | Debug-signed (APK Signature Scheme v2), 16 KB page-aligned, arm64-v8a libraries only; size recorded under section 9 after the clean milestone E build |
+| Game runtime host (milestones C/D) | `engine/fefw-recomp/android-game/` (`com.emblemweave.game`), `scripts/android/build-game.sh` | Separate Gradle project + APK: SDL3 3.4.20 static, full `nxrt` + `nxrt_gfx` + `nxrt_game_fefw` static library and `libmain.so` (`SDL_main`) for `arm64-v8a`, minSdk 26, targetSdk 35. Runs the `nxrt_gfx` test scene; source/APK/ELF verified, no device run |
 
 `libfefw_rt.so` is the real `nxrt::platform` POSIX implementation compiled for Android Bionic, not a stub. The Rust
 shell `dlopen`s it by soname and shows the answer of its self-check (page size, reserve/commit/protect, clock, thread
@@ -114,22 +115,29 @@ presence. It has not been executed on a device yet.
 
 ### 3.2 Full `nxrt` build for Android
 
-Only the platform layer is built for Android so far. The rest of the runtime (`src/kernel`, `services`, `loader`,
-`media`, `core`, game modules) is guarded by `WIN32` / `NOT WIN32` in `runtime/CMakeLists.txt`, but those guards
-assume desktop Linux, not Android:
+Milestone D implements the Android branch in `runtime/CMakeLists.txt` and `cmake/*.cmake`. The full runtime (`nxrt`)
+and graphics shell (`nxrt_gfx`) cross-compile for `arm64-v8a` with NDK r28c and link into `libmain.so` of the
+separate `engine/fefw-recomp/android-game/` APK (milestone C):
 
-* **Required Android branch in CMake**: `NXRT_BUILD_GFX` and the SDL3 audio sink pull dependencies through
-  `cmake/sdl_deps.cmake`, `zstd_deps.cmake`, `gfx_deps.cmake`, `media_deps.cmake`. SDL3 3.4.20 supports Android
-  through its own CMake (`SDLActivity` Java sources, `SDL_main`), and zstd/dav1d can be cross-compiled with the NDK.
-  `libvpx` (vcpkg) is not available for Android and stays off; AV1 movies use dav1d (`NXRT_DAV1D=ON`). None of this
-  is wired for Android yet (milestone D).
-* **Desktop-only pieces to exclude on Android**: Win32 diagnostics/Media Foundation/XAudio2 were already excluded
-  from the Linux build; Linux-only probes (`nxrt_linux_probe`) are now excluded from Android builds in CMake; X11/
-  Wayland specifics disappear behind SDL; vendor upscaler SDKs (DLSS/FSR/XeSS) are desktop-only and off.
-* **Audio**: the SDL3 audio sink is the natural Android path (SDL selects AAudio/OpenSL ES). Audio focus, calls and
-  interruptions need lifecycle handling (milestone C/J).
+* **Android CMake branch**: Android defaults are platform layer + graphics shell on, tests and demo executables off,
+  and the Linux link check off; `scripts/android/build-game.sh` configures `nxrt` + `nxrt_gfx` + `nxrt_game_fefw`
+  with `ANDROID_STL=c++_static` and 16 KB `LOAD` alignment. SDL3 3.4.20 is built as a static Android library from
+  `sdl_deps.cmake` with OpenGL ES off and its Java sources off (the separate `android-game` project carries SDL's
+  Java bridge). zstd cross-compiles with the NDK; volk loads `libvulkan.so.1` then `libvulkan.so` at run time.
+* **Platform gaps found and fixed during the port**: Bionic has no `<execinfo.h>` backtrace (`diag_posix.cpp`);
+  NDK libc++ lacks `std::atomic_ref` (`hid.cpp`, `nvn/api_device.cpp` use `__atomic_*` builtins);
+  `FloatingPointHelper.h` had an x86-only SSE2 guard; NVN spin loops and timestamps use AArch64 `yield` and the
+  virtual counter (`nvn_cpu.h`).
+* **Still off on Android**: `libvpx` (vcpkg, desktop only), dav1d (`NXRT_DAV1D=OFF`; no Android package wired in
+  yet), ASTC-to-BC7 (`NXRT_ASTC2BC7=OFF`; the C++ transcoder is x86/AVX2/SSE only, so ASTC textures are not
+  prepared on Android), and vendor upscaler SDKs (desktop only).
+* **Game executable not built**: `nxrt_game_fefw` compiles as a static library, but `fefw` needs the six lifted
+  module archives, which are not generated for Android yet; the APK therefore runs the graphics-shell test scene.
+* **Audio**: the SDL3 audio sink builds for Android (SDL selects AAudio/OpenSL ES). Background/foreground lifecycle
+  pauses output and clears sinks. Audio focus and call interruptions are not handled separately, and the audio path
+  is untested on a device.
 * **Unverified**: whether every service (`fs_volume` locking, IPC, movie decode, loader) behaves under Android
-  SELinux/seccomp. Only a real build and device run can show this.
+  SELinux/seccomp, and whether the Android `nxrt` build runs correctly. Compilation is proven; execution is not.
 
 ### 3.3 Graphics and Vulkan
 
@@ -144,13 +152,21 @@ loader), VMA, ImGui overlay, NVN front end. Findings:
 * **Device expectation, not evidence:** the S23 Ultra's Adreno GPU is expected to expose Vulkan 1.3. This has not
   been checked on the device in this work. The exact loader version, device API version, enabled feature bits and
   compressed texture format support must be recorded during Stage 2 testing. Do not hardcode the S23 Ultra GPU.
-* **Surface and swapchain:** `create_vulkan_surface()` uses `SDL_Vulkan_CreateSurface(window, instance, ...)`. On
-  Android SDL creates the `ANativeWindow` surface with `VK_KHR_android_surface`; the renderer must be adapted to
-  (a) SDL's Android window creation path (`SDLActivity`/native activity or a custom GameActivity host), (b) surface
-  destruction on backgrounding and recreation on resume (`VK_ERROR_OUT_OF_DATE_KHR`, `VK_ERROR_SURFACE_LOST_KHR`,
-  `SDL_EVENT_WINDOW_DESTROYED`/`SDL_EVENT_WINDOW_RESTORED`), (c) orientation, resolution and refresh-rate changes,
-  (d) device loss recovery, and (e) pipeline cache storage under the app cache directory keyed by driver/device.
-  None of this is implemented for Android yet (milestone C).
+* **Surface and swapchain (milestone C, source only so far):** `create_vulkan_surface()` uses
+  `SDL_Vulkan_CreateSurface(window, instance, ...)`, which on Android creates a `VK_KHR_android_surface` from SDL's
+  `ANativeWindow`. Implemented: (a) the SDL3 `SDLActivity` host in `engine/fefw-recomp/android-game/` with a static
+  SDL3 and a `SDL_main` entry (`libmain.so`); (b) backgrounding destroys the swapchain and then releases the
+  `VkSurfaceKHR` via `Device::release_surface()` while the native window is still valid, and pauses audio;
+  foregrounding creates a new `VkSurfaceKHR` from SDL's current native window via `Device::recreate_surface()` and
+  rebuilds the swapchain (`Renderer::suspend_surface()`, `begin_frame()`, `scene_runner.cpp`). SDL3 delivers the
+  lifecycle events only to event watchers, so `platform.cpp` registers one with `SDL_AddEventWatch` (with
+  `SDL_HINT_ANDROID_BLOCK_ON_PAUSE=0`); `platform::app_active()`/`platform::surface_available()` guard the renderer.
+  (c) resize/pixel-size events and
+  `VK_ERROR_OUT_OF_DATE_KHR` recreate the swapchain, and `VK_ERROR_SURFACE_LOST_KHR` during acquire/present/query
+  marks the surface for recreation on the next frame; (d) surface-lost during surface recreation is retried on the
+  next frame. Not implemented: (e) pipeline cache storage under the app cache directory keyed by driver/device, and
+  (f) in-process device-loss recovery (device loss keeps the existing report and exit code 5). None of this has run
+  on a device yet.
 * **Shader and pipeline caches:** the existing shader cache is SPIR-V produced at build time; pipeline caches must
   be per driver/device and stored in app-private storage. The build-time cache path itself is part of the build
   pipeline problem (section 4).
@@ -178,6 +194,21 @@ pressure callbacks, and termination. Audio interruptions and focus must pause/re
 controller input need a touch control scheme and on-screen menus; the desktop UI cannot simply be scaled down
 (milestone H).
 
+**Milestone C implementation:** option 1 was taken. `EmblemWeaveGameActivity` extends SDL3's `SDLActivity` in the
+separate `com.emblemweave.game` package (`engine/fefw-recomp/android-game/`); SDL3 is static inside `libmain.so`.
+`SDL_HINT_ANDROID_BLOCK_ON_PAUSE=0` is set before SDL init so the event loop keeps running while paused. SDL3
+3.4.20 sends `WILL/DID_ENTER_BACKGROUND`, `WILL/DID_ENTER_FOREGROUND` and `TERMINATING` only to event watchers (its
+`SDL_SendAppEvent` does not queue them), so `platform.cpp` registers an event watch: the callback records
+`app_active()` and the desired audio state, and the main thread applies `set_sdl_output_suspended(true/false)`
+(pauses/resumes the SDL audio stream and drops writes while backgrounded) after the event pump. `run_scene` waits
+instead of rendering while `app_active()` is false or `surface_available()` is false, calls
+`Renderer::suspend_surface()` before waiting, and lets `begin_frame()` recreate the surface and swapchain on
+foreground. The manifest declares `configChanges` for
+orientation/screen size and layout so rotation does not recreate the Activity; `singleInstance`,
+`alwaysRetainTaskState` and `preferMinimalPostProcessing` are set. Memory-pressure callbacks and audio-focus/call
+handlers are not added beyond SDL's own defaults. As with every item in this document, none of this has been
+observed on a device.
+
 ## 4. Build pipeline audit
 
 The Linux pipeline (`docs/LINUX_BUILD_PIPELINE.md`) is the reference. Every executable, script and dependency is
@@ -195,7 +226,7 @@ mapped below against what can run on Android.
 | 7 | Build configuration | CMake + Ninja (`recomp/scripts/build_game.sh`, `NxRecomp.cmake`) | **No official Android-hosted binaries** | Could be replaced by an in-app scheduler generating the same compile commands and build fingerprints (CMake is used as generator only); still requires a compiler on device |
 | 8 | Guest C++ compile | clang/clang++ (desktop), NDK clang (PC cross-compile) | **Blocked on device** | NDK toolchains are PC-host binaries; they do not run on Android. LLVM/Clang can be cross-built for Android arm64 (Termux proves this is possible) but is not an officially supported NDK host toolchain and is large; executing bundled compiler helpers from app storage is restricted (see below). Must be reviewed as a bundled-toolchain project: package read-only executables as native libs, embed resource headers, replace the driver script logic |
 | 9 | Archiving / linking modules | `llvm-ar`, `ld.lld`, clang driver | **Blocked on device** (same as 8) | Same bundled-toolchain question; NDK has `llvm-ar`/`lld` for PC host only |
-| 10 | Runtime and game executable | CMake + Ninja + clang + `nxrt` + `nxrt_gfx` + six module archives | **PC works for Linux x64; Android target not wired** | Needs Android CMake branch (section 3.2) and an Android game entry (Activity + native lib). Generated modules must be compiled and linked for `aarch64-linux-android` |
+| 10 | Runtime and game executable | CMake + Ninja + clang + `nxrt` + `nxrt_gfx` + six module archives | **Android runtime + graphics shell cross-compile (C/D); game executable not built** | Android CMake branch (section 3.2), the separate `android-game` SDL3 host and `libmain.so` exist. `fefw` still needs the six lifted module archives generated and compiled for `aarch64-linux-android` (milestones F/G) |
 | 11 | Launch and packaging | Launcher launches a `fefw` ELF on desktop | **Android-specific** | Android starts an Activity, not a console executable. The game runtime and modules must be loaded inside an app process (native libs or packaged app update). The launcher cannot exec an app-private binary |
 
 ### Android-specific compilation requirements found
@@ -360,8 +391,8 @@ should clean or let the user clean generated intermediates.
 | --- | --- | --- |
 | A | Android architecture and feasibility audit | This document; runtime platform layer ported and compiled; pipeline audited |
 | B | Installable Rust/egui launcher APK | Source compile, native libs, debug APK built and inspected. Installation, startup, storage probe, diagnostics and background/resume on the S23 Ultra are **not yet verified** |
-| C | SDL3 Android Activity and Vulkan presentation | Not started. Needs Android SDL3 build, surface/swapchain lifecycle, device-loss handling |
-| D | Native C++ runtime compiling for Android ARM64 | Partly started: POSIX platform layer builds; full `nxrt`/`nxrt_gfx` Android build not started |
+| C | SDL3 Android Activity and Vulkan presentation | Implemented in source and packaged in the separate `com.emblemweave.game` debug APK: SDL3 3.4.20 static + `SDLActivity` host (`EmblemWeaveGameActivity`) + `libmain.so` running the `nxrt_gfx` test scene; background/foreground surface + swapchain suspend/recreate, out-of-date/surface-lost handling, resize recreation, and audio suspend/resume. ELF (16 KB aligned), APK (`zipalign -P 16`, v2 signature, arm64-v8a only) and DEX inspected. Installation, startup, rendering, lifecycle, audio and stability are **not yet verified on a device**; pipeline cache storage and in-process device-loss recovery are not implemented |
+| D | Native C++ runtime compiling for Android ARM64 | Full `nxrt` + `nxrt_gfx` + `nxrt_imgui` + SDL3 cross-compile and link into `libmain.so` for `arm64-v8a`; `nxrt_game_fefw` static library compiles. The lifted `fefw` executable is not built (six lifted module archives absent for Android). Android branch excludes tests/demo executables and the Linux link check; ASTC-to-BC7, dav1d and libvpx are off. Desktop Windows `fefw` rebuild and launcher Cargo checks pass. No runtime execution on Android yet |
 | E | Android storage and `.nup`/dump import | Implemented in source and packaged: SAF picker bridge, persistent URI grants with release on forget/replace, seekable `.nup` descriptor with `/proc/self/fd` symlink, document-tree scan and app-private folder staging with cancel and safer replacement, URI/request-tagged folder poll results, storage preflight (folder sizes and `.nup` ExeFS + add-on working sizes, each with a 512 MiB margin) with clear errors, saved-source restore, cancellable background validation. Desktop unit tests and Android compile pass; picking, provider behaviour, staging, restore and validation are **not yet verified on a device** |
 | F | Representative on-device build experiment | Not started. Gate: compile a small generated module (e.g. `rtld`) on device, measure and load it |
 | G | Complete Android game-building pipeline | Not started; only if F passes |
@@ -391,15 +422,35 @@ Verified in this workspace (2026-12-27):
   `classes3.dex`; the third dex holds the compiled `SafBridge`/`MainActivity` JNI methods; signed with the debug key
   (v2 scheme), `zipalign -P 16` pass, `aapt2` badging shows `com.emblemweave.android`, minSdk 26, targetSdk 35,
   launchable `MainActivity`.
-* Desktop `cargo check -p emblemweave --all-targets` passes after the library/binary split. Desktop build outputs
-  and scripts are unchanged; Android outputs live under `android/`, `build/android/` and the Android Cargo target.
+* Milestones C/D Android build (2026-12-27): `scripts/android/build-game.sh` built `libnxrt.a`, `libnxrt_gfx.a`,
+  `libnxrt_imgui.a`, `libnxrt_game_fefw.a`, `libSDL3.a` and `libmain.so` (18,193,440 bytes) for `arm64-v8a` with
+  NDK r28c. `llvm-readelf` shows ELF64 AArch64, three `LOAD` segments aligned `0x4000`, exports `SDL_main`,
+  `JNI_OnLoad`, `SDL_Vulkan_CreateSurface`, and NEEDED `libm.so`, `libOpenSLES.so`, `liblog.so`, `libandroid.so`,
+  `libdl.so`, `libc.so` (no link-time Vulkan loader). The Android build log shows only pre-existing unused-variable
+  warnings in `nvn_replay.cpp` and `haptic.cpp`; no new warning comes from the Android/lifecycle changes.
+* Milestones C/D APK: `engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk` (18,264,805 bytes,
+  about 17.4 MiB), `com.emblemweave.game`, label `EmblemWeave Runtime`, minSdk 26, targetSdk 35, only
+  `arm64-v8a`, `uses-feature android.hardware.vulkan.version` 1.3 required, `libmain.so` stored uncompressed and
+  16 KB aligned; `zipalign -c -P 16` passes; APK Signature Scheme v2 valid with the debug key; DEX contains
+  `com.emblemweave.game.EmblemWeaveGameActivity`, `org.libsdl.app.SDLActivity` and `org.libsdl.app.SDL`.
+* Desktop regression after the C/D runtime edits: the Windows `fefw` target (clang-cl, Ninja) rebuilt and linked
+  (`fefw.exe`, 17,260,032 bytes); `cargo check -p emblemweave --locked --all-targets` and the 22 focused launcher
+  tests (`saf::tests`, `platform::tests`, `config::tests::config_round_trips`, `pickers::tests`) pass. Desktop build
+  outputs and scripts are unchanged; Android outputs live under `android/`, `engine/fefw-recomp/android-game/`,
+  `build/android/` and the Android Cargo target.
 
 Not verified (no Android device was connected; `adb devices` was empty):
 
 * APK installation, launch, first frame, UI appearance, touch input, safe-area insets, and the launcher shell's
   storage probe and native platform self-check on the S23 Ultra.
 * Background/resume, screen lock, rotation, process death and Activity recreation.
-* Any Vulkan presentation, swapchain recreation, device loss or audio on Android.
+* The game host APK (`com.emblemweave.game`): installation, `SDL_main`, SDL window/native window handover,
+  Vulkan 1.3 device creation on the Adreno GPU, first frame, test-scene visuals and frame pacing, logcat/file logs,
+  background/foreground `VkSurfaceKHR` + swapchain recreation, out-of-date/surface-lost handling, rotation and
+  multi-window resize, audio output and its pause/resume, screen lock, process death, and stability. None of the C/D
+  lifecycle code has executed on a device or emulator.
+* Any Vulkan presentation, swapchain recreation, device loss recovery, pipeline cache persistence or audio on Android.
+* Running `nxrt_game_fefw` or a lifted game on Android.
 * SAF picking, persistent URI access across restarts, provider document-tree traversal, seekable descriptor
   handover, folder staging/cancel, staged-folder restore, or validation on Android. The Java bridge's worker
   code paths (tree walk, copy, delete, rename) have only been compiled, not run on a device.

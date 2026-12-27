@@ -35,6 +35,13 @@ if(NOT TARGET SDL3::SDL3-static)
     set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
     set(SDL_DISABLE_INSTALL_DOCS ON CACHE BOOL "" FORCE)
     set(SDL_VENDOR_INFO "nxrt" CACHE STRING "" FORCE)
+    if(ANDROID)
+        # SDL3 Android branch: build SDL's Android video (Vulkan surface through ANativeWindow), audio (AAudio/OpenSL ES),
+        # joystick/haptic/sensor and JNI bridge into SDL3-static. The Java side (org.libsdl.app.SDLActivity) is shipped by
+        # android-game, so SDL's own SDL3.jar build is off; SDL creates the VkSurfaceKHR through vkCreateAndroidSurfaceKHR.
+        set(SDL_ANDROID_JAR OFF CACHE BOOL "" FORCE)
+        set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
+    endif()
     if(NOT NXRT_BUILD_GFX)
         # A runtime-only build needs audio, not a window or a gamepad. Turning the other SDL subsystems off keeps the build free
         # of X11/Wayland development packages, which a headless server or CI runner does not have.

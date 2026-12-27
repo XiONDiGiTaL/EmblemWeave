@@ -76,6 +76,9 @@ std::shared_ptr<AudioSink> make_xaudio2_sink();       // src/services/audio_xaud
 // src/services/audio_sdl.cpp; nullptr only when SDL3 audio is unusable. open() returns false when there is no output server
 // (SDL's dummy/disk drivers are rejected) or no endpoint; callers keep the null sink in that case.
 std::shared_ptr<AudioSink> make_sdl_sink();
+// Android/POSIX app lifecycle: pause every open SDL output stream while the app is in the background and let the next write
+// after resume restart playback. Writes while suspended are counted as dropped. No-op when no SDL sink is open.
+void set_sdl_output_suspended(bool suspended);
 #endif
 // A simulated device: consumes queued frames at the sample rate (times 1 + skew_ppm / 1e6) on the host clock, counts the times it
 // ran dry and the lowest and highest queue level. No output. [audio] sink = paced ([audio] paced_ppm sets the skew); what the tests and

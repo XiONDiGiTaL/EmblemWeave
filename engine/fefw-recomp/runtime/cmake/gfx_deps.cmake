@@ -50,6 +50,10 @@ if(WIN32)
     target_compile_definitions(nxrt_volk PUBLIC VK_USE_PLATFORM_WIN32_KHR)
 elseif(APPLE)
     target_compile_definitions(nxrt_volk PUBLIC VK_USE_PLATFORM_METAL_EXT)
+elseif(ANDROID)
+    # SDL creates the Android surface (vkCreateAndroidSurfaceKHR), so no VK_USE_PLATFORM_ANDROID_KHR type is needed here.
+    # volk's loader branch (__ANDROID__) opens libvulkan.so.1, then libvulkan.so.
+    message(STATUS "nxrt: Android surface creation goes through SDL3 (volk loads libvulkan.so)")
 endif()
 set_target_properties(nxrt_volk PROPERTIES C_STANDARD 11)
 

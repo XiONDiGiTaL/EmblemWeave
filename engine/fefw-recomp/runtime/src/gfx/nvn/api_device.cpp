@@ -413,15 +413,15 @@ void nvnEventFinalize(NVNevent* event) {
 uint32_t nvnEventGetValue(const NVNevent* event) {
     uint32_t* w = event_word(be::host_of<be::Event>(event));
     if (!w) return 0;
-    return std::atomic_ref<uint32_t>(*w).load(std::memory_order_acquire);
+    // NDK r28's libc++ has no std::atomic_ref; the event word is a plain shared-memory uint32_t.
+    return __atomic_load_n(w, __ATOMIC_ACQUIRE);
 }
 
 void nvnEventSignal(NVNevent* event, NVNeventSignalMode mode, uint32_t value) {
     uint32_t* w = event_word(be::host_of<be::Event>(event));
     if (!w) return;
-    std::atomic_ref<uint32_t> a(*w);
-    if (mode == NVN_EVENT_SIGNAL_MODE_ADD) a.fetch_add(value, std::memory_order_release);
-    else a.store(value, std::memory_order_release);
+    if (mode == NVN_EVENT_SIGNAL_MODE_ADD) __atomic_fetch_add(w, value, __ATOMIC_ACQ_REL);
+    else __atomic_store_n(w, value, __ATOMIC_RELEASE);
 }
 
 ptrdiff_t nvnEventGetMemoryOffset(const NVNevent* event) {

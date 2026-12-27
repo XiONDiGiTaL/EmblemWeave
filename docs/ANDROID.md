@@ -1,7 +1,7 @@
 # Android build and device workflow
 
-**Status (2026-12-27):** milestone B scaffolding and milestone E game-data import are built and the debug APK is
-packaged. It has **not** been installed, launched or tested on a phone yet. See
+**Status (2026-12-27):** milestone B scaffolding, milestone E game-data import and the milestones C/D game runtime
+graphics-shell APK are built and packaged. Neither APK has been installed, launched or tested on a phone yet. See
 [ANDROID_FEASIBILITY.md](ANDROID_FEASIBILITY.md) for the audit and milestone plan.
 
 ## What the APK contains
@@ -21,6 +21,48 @@ permissions: Android's document picker grants access to the chosen file or folde
 
 Android outputs are separate from desktop outputs: `android/`, `build/android/` and the
 `target/aarch64-linux-android/` cargo target. No desktop build scripts were changed.
+
+## Game runtime host APK (milestones C and D)
+
+Milestones C and D add a second, separate Android project: `engine/fefw-recomp/android-game/` (`com.emblemweave.game`,
+label `EmblemWeave Runtime`). It does not share the package, Activity, native library or Gradle files of the launcher
+shell in `android/`; only the Gradle wrapper files are copies. `scripts/android/build-game.sh` builds it without
+touching the launcher scripts.
+
+* **Native library:** `libmain.so` (about 18.2 MB) statically links SDL3 3.4.20, the full `nxrt` runtime,
+  `nxrt_gfx` + `nxrt_imgui` and `SDL_main`. `EmblemWeaveGameActivity` extends `org.libsdl.app.SDLActivity` (SDL3's
+  Java bridge, checked in under `android-game/app/src/main/java/org/libsdl/app/`) and loads only `main`.
+* **What runs:** the built-in `nxrt_gfx` test scene through `nxrt::gfx::run_scene` (FIFO, 1280x720 logical size,
+  real surface pixels) until quit. It is a runtime/graphics shell, not the lifted game: the six lifted fefw module
+  archives are absent for Android, so `fefw.exe` is not built. `nxrt_game_fefw` does compile as a static library.
+* **Android CMake branch:** the runtime defaults on Android are platform + graphics shell on, tests/demo executables
+  off; SDL3 is built static with Android Java sources off and OpenGL ES off; volk loads `libvulkan.so.1` then
+  `libvulkan.so`; `NXRT_DAV1D=OFF`, `NXRT_LIBVPX=OFF`, `NXRT_ASTC2BC7=OFF` (the C++ transcoder is x86-only).
+  Bionic/arm64 fixes: no `<execinfo.h>` backtrace in `diag_posix.cpp`, non-SSE2 rounding in
+  `FloatingPointHelper.h`, `__atomic_*` builtins instead of libc++ `std::atomic_ref` in `hid.cpp` and
+  `nvn/api_device.cpp`, and AArch64 `yield`/virtual-counter helpers in `nvn_cpu.h`.
+* **Lifecycle:** `SDL_HINT_ANDROID_BLOCK_ON_PAUSE=0` keeps the event loop running while paused. SDL3 sends the
+  background/foreground/terminating events only to event watchers, so `platform.cpp` registers one with
+  `SDL_AddEventWatch`. Background pauses SDL audio output, clears sinks, waits for the GPU, destroys the swapchain
+  and then releases the `VkSurfaceKHR` through `Device::release_surface()`; foreground creates a new `VkSurfaceKHR`
+  from SDL's current `ANativeWindow` and rebuilds the swapchain. Out-of-date/surface-lost results and
+  resize/pixel-size events recreate the swapchain; a lost surface is released and recreated on the next frame.
+* **Outputs:** `engine/fefw-recomp/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so` and
+  `engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk` (debug-signed, about 18.3 MB,
+  arm64-v8a only, `libmain.so` stored uncompressed and 16 KB aligned). Logs go to logcat tag `EmblemWeaveGame` and
+  `files/nxrt_android.log` in the app's private files folder.
+
+```bash
+export ANDROID_SDK_ROOT="$PWD/tmp/android-sdk"
+scripts/android/build-game.sh                # libmain.so + debug APK
+scripts/android/build-game.sh --native-only  # libmain.so only
+# on a connected device (not yet done):
+"$ANDROID_SDK_ROOT/platform-tools/adb" install -r engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk
+"$ANDROID_SDK_ROOT/platform-tools/adb" shell am start -n com.emblemweave.game/.EmblemWeaveGameActivity
+"$ANDROID_SDK_ROOT/platform-tools/adb" logcat -s EmblemWeaveGame SDL
+```
+
+See `engine/fefw-recomp/android-game/README.md` for the verified build facts and the list of unverified behaviour.
 
 ## Prerequisites
 
@@ -197,6 +239,13 @@ duplicates the dump (about 27 GiB for the reference dump); a virtual document-tr
    `adb shell run-as com.emblemweave.android du -sh files/EmblemWeave files/EmblemWeave/source` for a small test
    folder only; never copy the full 27 GiB dump in a test unless the phone has space.
 
+9. **Game host APK (milestones C/D):** install `com.emblemweave.game`, start `EmblemWeaveGameActivity`, and
+   capture `adb logcat -s EmblemWeaveGame SDL`. Confirm `SDL_main starting`, a Vulkan GPU line, the test scene
+   presenting frames, and no validation errors. Press Home, open from recents, lock/unlock, rotate, and change
+   split-screen/multi-window state; check the log for swapchain creates/out-of-date counts and that the scene
+   redraws at the new size. Kill the process and check `adb shell run-as com.emblemweave.game cat files/nxrt_android.log`.
+   Installation, startup, rendering, lifecycle, audio and stability are all unverified until this is recorded.
+
 Record the results as device evidence. Do not treat a successful install or shell start as validation of the game
 runtime, storage import, building or gameplay.
 
@@ -222,6 +271,7 @@ it with `dlopen("libfefw_rt.so")` in the app's linker namespace.
   implemented. A `.nup` is never copied for random access, but validation copies the ExeFS and unpacks add-on
   packs into the work folder. zstd-packed RomFS entries are reported as a build-time note and are not unpacked
   during validation; the on-device build is not implemented yet.
-* No game build, no PC-assisted game build, no Vulkan game runtime, no gameplay, no touch controls, and no mods.
+* The milestones C/D game host runs only the graphics-shell test scene, not the lifted game; no game build, no
+  PC-assisted game build, no gameplay, no touch controls and no mods. It has not been run on a device.
 * Full desktop launcher pages are compiled into the shared library but not routed in the Android shell.
 * `rfd` dialogs are replaced by the picker shim; desktop builds are unaffected.

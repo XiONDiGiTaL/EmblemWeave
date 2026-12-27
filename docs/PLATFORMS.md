@@ -82,9 +82,15 @@ executable, and it is **not** a supported release target yet.
   bridge for `.nup` packages (seekable descriptor, read in place, saved URI permission) and extracted folders
   (document-tree scan, free-space preflight, staging in app-private storage, saved staging record), plus background
   game-data validation. It is compiled and packaged, but not yet run on a device.
-* **Not verified:** the APK has not been installed, started, backgrounded/resumed or tested on a device, and the
-  Storage Access Framework import has not been exercised on a device. There is no Android Vulkan game runtime, no
-  on-device game build, no Android gameplay and no Android mod support yet.
+* **Game runtime host (milestones C/D, source and packaging only):** a separate debug APK (`com.emblemweave.game`,
+  `engine/fefw-recomp/android-game/`, built by `scripts/android/build-game.sh`) statically links SDL3 3.4.20, the
+  full `nxrt` runtime and the `nxrt_gfx` graphics shell into `libmain.so` and runs the graphics-shell test scene.
+  It includes background/foreground surface + swapchain suspend/recreate, resize/out-of-date/surface-lost handling
+  and audio suspend/resume hooks. The lifted `fefw` game executable is not built for Android (the six lifted module
+  archives are absent), and ASTC-to-BC7, dav1d and libvpx are off.
+* **Not verified:** neither APK has been installed, started, backgrounded/resumed or tested on a device; Storage
+  Access Framework import and the game host's Vulkan rendering, swapchain recreation, lifecycle and audio have not
+  been exercised on a device. There is no on-device game build, no Android gameplay and no Android mod support yet.
 * **Feasibility:** the [Android feasibility audit](ANDROID_FEASIBILITY.md) records what can be reused, what needs an
   Android-specific implementation, and why complete on-device building is blocked today by the missing
   Android-hosted compiler, Python and .NET shader-translator toolchains. [Android workflow](ANDROID.md) has the

@@ -113,8 +113,22 @@ SceneRunResult run_scene(const SceneRunDesc& desc) {
         double lat_sum = 0, lat_max = 0;
         bool overlay_shown = false;
         while (d.frames == 0 || rendered < d.frames) {
+            if (window && !platform::app_active()) {
+                // Android background: release the swapchain/VkSurfaceKHR before surfaceDestroyed, then wait for events (the
+                // resume event wakes pump_events; SDL's blocking-on-pause is off so the loop stays responsive).
+                rend->suspend_surface();
+                platform::pump_events(true, 100);
+                limiter.reset_schedule();
+                if (platform::quit_requested()) break;
+                continue;
+            }
             limiter.begin_frame();                      // 1. wait for the frame start, before touching input
             if (window) platform::pump_events();        // 2. sample input as late as possible
+            if (window && !platform::app_active()) {     // WILL_ENTER_BACKGROUND arrived in this pump
+                rend->suspend_surface();
+                limiter.reset_schedule();
+                continue;
+            }
             const uint64_t t_input = FrameLimiter::now_ns();
             if (overlay && d.overlay_visible_from_frame >= 0 && !overlay_shown && static_cast<int64_t>(rendered) >= d.overlay_visible_from_frame) {
                 input::Event ev;                        // the real path: a key event through the queue
@@ -133,9 +147,12 @@ SceneRunResult run_scene(const SceneRunDesc& desc) {
 
             FrameInfo fi;
             if (!rend->begin_frame(&fi)) {
-                if (window) platform::pump_events(true, 50);   // minimised: wait for the window to come back
+                // Minimised: wait for the window to come back. Background/Android surface detach: wait a little longer for the
+                // lifecycle or surfaceCreated events; begin_frame recreates the surface and swapchain once both are back.
+                if (window) platform::pump_events(true, platform::app_active() && platform::surface_available() ? 50 : 100);
                 limiter.reset_schedule();
-                if (++attempts > rendered + 100000) return fail("begin_frame keeps failing");
+                if (platform::initialised() && platform::quit_requested()) break;
+                if (++attempts > 100000) return fail("begin_frame keeps failing");
                 continue;
             }
             if (d.screenshot_frame >= 0 && rendered == static_cast<uint64_t>(d.screenshot_frame) && !d.screenshot_path.empty())
@@ -143,6 +160,7 @@ SceneRunResult run_scene(const SceneRunDesc& desc) {
             scene->record(fi);
             rend->end_frame();
             ++rendered;
+            attempts = 0;   // the limit above is consecutive failed begin_frame calls, not a lifetime budget
             if (!d.warmup_frames || rendered > d.warmup_frames) {
                 const double ms = static_cast<double>(FrameLimiter::now_ns() - t_input) * 1e-6;
                 lat_sum += ms;

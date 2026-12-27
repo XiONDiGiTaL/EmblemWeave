@@ -88,7 +88,7 @@ endif()
 # Precompiled header for graphics (heavy headers: SDL3, Vulkan, ImGui, VMA, Volk)
 if(NXRT_PCH)
     set(NXRT_GFX_PCH_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/nxrt_gfx_pch.h")
-    file(WRITE "${NXRT_GFX_PCH_HEADER}"
+    nxrt_write_if_changed("${NXRT_GFX_PCH_HEADER}"
         "// nxrt_gfx precompiled header\n"
         "#include <SDL3/SDL.h>\n"
         "#include <SDL3/SDL_vulkan.h>\n"
@@ -148,16 +148,19 @@ target_compile_definitions(nxrt_gfx PUBLIC
     NXRT_UPSCALER_MAKO=${_nxrt_upscaler_mako}
 )
 
-add_executable(nxrt_gfx_demo apps/gfx_demo.cpp)
-target_link_libraries(nxrt_gfx_demo PRIVATE nxrt_gfx)
-if(MSVC)
-    target_link_options(nxrt_gfx_demo PRIVATE /MAP /DEBUG /STACK:8388608)
+# Desktop test executable; on Android the graphics shell is linked into the android-game host (libmain.so).
+if(NOT ANDROID)
+    add_executable(nxrt_gfx_demo apps/gfx_demo.cpp)
+    target_link_libraries(nxrt_gfx_demo PRIVATE nxrt_gfx)
+    if(MSVC)
+        target_link_options(nxrt_gfx_demo PRIVATE /MAP /DEBUG /STACK:8388608)
+    endif()
+    foreach(dll ${NXRT_A2B_DLLS})
+        add_custom_command(TARGET nxrt_gfx_demo POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:nxrt_gfx_demo>")
+    endforeach()
 endif()
-foreach(dll ${NXRT_A2B_DLLS})
-    add_custom_command(TARGET nxrt_gfx_demo POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:nxrt_gfx_demo>")
-endforeach()
 
-if(NXRT_BUILD_TESTS)
+if(NXRT_BUILD_TESTS AND NOT ANDROID)
     file(GLOB_RECURSE NXRT_GFX_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/gfx/*.cpp")
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/games/mpr")   # the prompt icon test reads Metroid's paks through games/mpr's pak reader
         list(FILTER NXRT_GFX_TEST_SOURCES EXCLUDE REGEX "test_prompts[.]cpp$")
@@ -216,5 +219,5 @@ if(NXRT_BUILD_TESTS)
     message(STATUS "nxrt gfx test groups: ${NXRT_GFX_GROUPS}")
 endif()
 
-# The launcher (apps/launcher).
+# The launcher (apps/launcher). Win32 only; launcher.cmake returns for other hosts.
 include(${CMAKE_CURRENT_LIST_DIR}/launcher.cmake)

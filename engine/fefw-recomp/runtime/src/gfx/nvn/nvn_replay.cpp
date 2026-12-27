@@ -22,11 +22,6 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
-#ifdef _WIN32
-#include <intrin.h>
-#else
-#include <x86intrin.h>
-#endif
 #include <bit>
 
 #include "nxrt/write_watch.h"
@@ -36,6 +31,7 @@
 #include "nxrt/gauge.h"
 #include "nxrt/gfx_tuning.h"
 #include "nvn_depth_probe.h"
+#include "nvn_cpu.h"
 #include "nxrt/log.h"
 #include "nxrt/movie_vdec.h"
 #include "nxrt/renderer_profiling.h"
@@ -569,17 +565,17 @@ int64_t rs_every() {
     return n;
 }
 inline bool rs_on() { return rs_every() > 0; }
-inline void rs_start() { if (rs_on()) g_rs_t = __rdtsc(); }
+inline void rs_start() { if (rs_on()) g_rs_t = nxrt::nvn::be::cpu::ticks(); }
 inline void rs_mark(int zone) {
     if (!rs_on()) return;
-    const uint64_t t = __rdtsc();
+    const uint64_t t = nxrt::nvn::be::cpu::ticks();
     g_rs.cyc[zone] += t - g_rs_t;
     g_rs_t = t;
 }
 struct RsScope {
     int zone; uint64_t t0;
-    explicit RsScope(int z) : zone(z), t0(rs_on() ? __rdtsc() : 0) {}
-    ~RsScope() { if (t0) g_rs.cyc[zone] += __rdtsc() - t0; }
+    explicit RsScope(int z) : zone(z), t0(rs_on() ? nxrt::nvn::be::cpu::ticks() : 0) {}
+    ~RsScope() { if (t0) g_rs.cyc[zone] += nxrt::nvn::be::cpu::ticks() - t0; }
 };
 void rs_report() {
     using clk = std::chrono::steady_clock;
@@ -591,9 +587,9 @@ void rs_report() {
     static uint64_t last_scans = 0, last_looks = 0;      // pool_textures_to_prepare: full scans of every registered texture, and all calls
     uint64_t scans = 0, looks = 0;
     pool_scan_counts(&scans, &looks);
-    if (!last_tsc) { last_p = p; last_tsc = __rdtsc(); last_t = clk::now(); g_rs = RStats(); last_scans = scans; last_looks = looks; return; }
+    if (!last_tsc) { last_p = p; last_tsc = nxrt::nvn::be::cpu::ticks(); last_t = clk::now(); g_rs = RStats(); last_scans = scans; last_looks = looks; return; }
     if (p < last_p + static_cast<uint64_t>(every)) return;
-    const uint64_t tsc = __rdtsc();
+    const uint64_t tsc = nxrt::nvn::be::cpu::ticks();
     const clk::time_point now = clk::now();
     const double sec = std::chrono::duration<double>(now - last_t).count();
     const double us_per_cyc = sec > 0 ? sec * 1e6 / static_cast<double>(tsc - last_tsc) : 0.0;

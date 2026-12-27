@@ -37,6 +37,14 @@ bool minimized();
 bool focused();
 bool visible();
 
+// App lifecycle (Android). app_active() is false from WILL_ENTER_BACKGROUND until the app is resumed (SDL3 delivers these
+// events to event watchers only; platform.cpp installs one); it is always true on desktop. surface_available() is true when
+// the window has a native drawable: on Android the ANativeWindow attached by surfaceCreated
+// (SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER) must be present; desktop windows always have one. A renderer must release its
+// swapchain and VkSurfaceKHR while either is false and recreate them from the new window surface on resume.
+bool app_active();
+bool surface_available();
+
 enum class FullscreenMode { Windowed, Borderless, Exclusive };
 // Borderless: desktop-resolution borderless window. Exclusive: SDL fullscreen with a real display mode closest to w x h at hz
 // (zeros: the desktop mode). Returns false when the change failed (the mode is then unchanged). Synchronous: waits until SDL

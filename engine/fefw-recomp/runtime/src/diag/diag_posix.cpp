@@ -33,7 +33,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
-#if defined(__has_include)
+// Bionic ships an <execinfo.h> header without the glibc backtrace functions, so Android has no host stack here.
+#if !defined(__ANDROID__) && defined(__has_include)
 #if __has_include(<execinfo.h>)
 #include <execinfo.h>
 #define NXRT_POSIX_BACKTRACE 1

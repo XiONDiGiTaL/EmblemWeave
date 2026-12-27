@@ -6,10 +6,8 @@
 #endif
 #ifdef _WIN32
 #include <windows.h>
-#include <intrin.h>
 #else
 #include <cstdlib>
-#include <x86intrin.h>   // _mm_pause / __rdtsc
 #endif
 
 #include <volk.h>
@@ -28,6 +26,7 @@
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/log.h"
+#include "nvn_cpu.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "synchronization.lib")   // WaitOnAddress / WakeByAddressSingle
@@ -100,7 +99,7 @@ uint8_t* q_begin(Exec exec, size_t payload) {
             q.pub.store(q.head, std::memory_order_seq_cst);
             wake_worker();
             while (q.head + pad + total - (q.tail_seen = q.tail.load(std::memory_order_acquire)) > kRingBytes) {
-                _mm_pause();
+                nxrt::nvn::be::cpu::relax();
 #ifdef _WIN32
                 SwitchToThread();
 #else
@@ -160,9 +159,18 @@ void worker_main() {
         if (p == t) {
             if (q.stop.load()) break;
             // idle: spin a little (inside a Scope the next record is usually a microsecond away), then sleep until a record or a Scope comes
-            const uint64_t t0 = __rdtsc();
-            const uint64_t spin = q.active.load(std::memory_order_relaxed) ? 400000ull : 40000ull;   // ~100 us / ~10 us at ~4 GHz
-            while ((p = q.pub.load(std::memory_order_acquire)) == t && __rdtsc() - t0 < spin) _mm_pause();
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+            // ~100 us / ~10 us at ~4 GHz; the x86 tick instruction keeps the loop cheap and avoids a clock call per spin.
+            const uint64_t t0 = nxrt::nvn::be::cpu::ticks();
+            const uint64_t spin = q.active.load(std::memory_order_relaxed) ? 400000ull : 40000ull;
+            while ((p = q.pub.load(std::memory_order_acquire)) == t && nxrt::nvn::be::cpu::ticks() - t0 < spin)
+                nxrt::nvn::be::cpu::relax();
+#else
+            const auto spin_end = std::chrono::steady_clock::now() +
+                                  std::chrono::microseconds(q.active.load(std::memory_order_relaxed) ? 100 : 10);
+            while ((p = q.pub.load(std::memory_order_acquire)) == t && std::chrono::steady_clock::now() < spin_end)
+                nxrt::nvn::be::cpu::relax();
+#endif
             if (p == t) {
                 q.sleeping.store(1, std::memory_order_seq_cst);
 #ifdef _WIN32
@@ -197,7 +205,7 @@ void do_sync() {
     if (q.tail.load(std::memory_order_acquire) >= want) return;
     const auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; q.tail.load(std::memory_order_acquire) < want; ++i) {
-        if (i < 4000) _mm_pause();
+        if (i < 4000) nxrt::nvn::be::cpu::relax();
         else {
             wake_worker();
 #ifdef _WIN32

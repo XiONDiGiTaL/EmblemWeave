@@ -207,12 +207,14 @@ void ring_push(Ring<T>* r, T value) {
     const uint64_t n = r->entries[r->index].sampling / 2 + 1;
     set_sampling(value, n);
     const uint64_t next = (r->index + 1) % kRingEntries;
-    std::atomic_ref<uint64_t> seq(r->entries[next].sampling);
-    seq.store(2 * n - 1, std::memory_order_relaxed);
+    // NDK r28's libc++ has no std::atomic_ref yet, so the shared-memory fields use the compiler atomics directly (64-bit
+    // atomic load/store are lock-free on arm64 and x86-64).
+    uint64_t* seq = &r->entries[next].sampling;
+    __atomic_store_n(seq, 2 * n - 1, __ATOMIC_RELAXED);
     std::atomic_thread_fence(std::memory_order_release);
     r->entries[next].state = value;
-    seq.store(2 * n, std::memory_order_release);
-    std::atomic_ref<uint64_t>(r->index).store(next, std::memory_order_release);
+    __atomic_store_n(seq, 2 * n, __ATOMIC_RELEASE);
+    __atomic_store_n(&r->index, next, __ATOMIC_RELEASE);
     if (r->count < kRingMaxCount) r->count++;
 }
 

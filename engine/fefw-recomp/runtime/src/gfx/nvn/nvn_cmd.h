@@ -19,9 +19,7 @@
 
 #include <atomic>
 #include <thread>
-#if defined(_M_X64) || defined(__x86_64__)
-#include <immintrin.h>
-#endif
+#include "nvn_cpu.h"
 
 namespace nxrt::nvn::be {
 
@@ -130,11 +128,8 @@ class CmdLock {
 public:
     void lock() {
         for (int spins = 0; held_.exchange(true, std::memory_order_acquire); ++spins) {
-            if (spins < 64) {
-#if defined(_M_X64) || defined(__x86_64__)
-                _mm_pause();
-#endif
-            } else std::this_thread::yield();
+            if (spins < 64) cpu::relax();
+            else std::this_thread::yield();
         }
     }
     bool try_lock() { return !held_.exchange(true, std::memory_order_acquire); }

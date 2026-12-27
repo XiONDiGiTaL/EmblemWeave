@@ -386,6 +386,9 @@ struct Renderer::Impl {
     };
     std::vector<Target> targets;
     bool dirty = true;
+    bool surface_suspended = false;   // swapchain released (app background / Android native window gone)
+    bool surface_lost = false;        // VK_ERROR_SURFACE_LOST_KHR seen: rebuild the VkSurfaceKHR on the next frame
+    uint64_t resume_fail_logs = 0;
     int last_px_w = -1, last_px_h = -1;
     uint32_t stalls = 0;    // begin_frame waits in a row that timed out (frame_wait_ns())
 
@@ -760,7 +763,11 @@ struct Renderer::Impl {
         VkPhysicalDevice pd = dev->physical();
         VkSurfaceKHR surf = dev->surface();
         VkSurfaceCapabilitiesKHR caps;
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &caps) != VK_SUCCESS) return false;
+        const VkResult caps_r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &caps);
+        if (caps_r != VK_SUCCESS) {
+            if (caps_r == VK_ERROR_SURFACE_LOST_KHR) surface_lost = true;
+            return false;
+        }
         uint32_t n = 0;
         vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surf, &n, nullptr);
         supported_modes.assign(n, VK_PRESENT_MODE_FIFO_KHR);
@@ -853,6 +860,7 @@ struct Renderer::Impl {
         }
         swapchain = VK_NULL_HANDLE;
         if (r != VK_SUCCESS) {
+            if (r == VK_ERROR_SURFACE_LOST_KHR) surface_lost = true;
             NXLOG_E(kTag, "vkCreateSwapchainKHR failed (%d)", static_cast<int>(r));
             return false;
         }
@@ -976,6 +984,56 @@ struct Renderer::Impl {
         if (stalls % kStallRecreate == 0) dirty = true;
     }
 
+    // Destroys the swapchain and the per-swapchain image views/semaphores; frame slots and scene pipelines stay.
+    void destroy_swapchain() {
+        destroy_targets();
+        extras::framegen_swapchain_reset();
+        if (swapchain) {
+            std::lock_guard<std::mutex> ql(dev->queue_mutex());
+            if (latency) latency->swapchain_destroyed(swapchain);
+            vkDestroySwapchainKHR(vk(), swapchain, nullptr);
+            vk_gauge_swapchains().sub(1);
+        }
+        swapchain = VK_NULL_HANDLE;
+        extent = {0, 0};
+    }
+
+    // Android background / detach: the native window is going away, so the swapchain must be gone before the surface.
+    // Idempotent; requires that no frame is open (end_frame first if one is).
+    void suspend_for_surface() {
+        if (headless || surface_suspended) return;
+        dev->wait_idle();
+        destroy_swapchain();
+        // Release the VkSurfaceKHR while the ANativeWindow is still valid: Android destroys the window while the app is in
+        // the background, and the surface is made from that window. A surface-lost path may already have lost it.
+        dev->release_surface();
+        dirty = true;
+        surface_suspended = true;
+        surface_lost = false;
+        NXLOG_I(kTag, "swapchain and surface released: app background or native surface gone");
+    }
+
+    // Android resume: wrap the new ANativeWindow in a fresh VkSurfaceKHR and let begin_frame rebuild the swapchain.
+    bool resume_surface() {
+        if (headless || !surface_suspended) return true;
+        if (!platform::app_active() || !platform::surface_available()) return false;
+        std::string why;
+        if (!dev->recreate_surface(&why)) {
+            if (resume_fail_logs++ % 30 == 0) NXLOG_W(kTag, "Vulkan surface recreation failed: %s", why.c_str());
+            return false;
+        }
+        resume_fail_logs = 0;
+        surface_suspended = false;
+        surface_lost = false;
+        dirty = true;
+        int pw = static_cast<int>(headless_w), ph = static_cast<int>(headless_h);
+        platform::pixel_size(&pw, &ph);
+        last_px_w = pw;
+        last_px_h = ph;
+        NXLOG_I(kTag, "native surface recreated: rebuilding the swapchain at %dx%d", pw, ph);
+        return true;
+    }
+
     void destroy_all() {
         dev->wait_idle();
         probe_stop_join();
@@ -990,16 +1048,8 @@ struct Renderer::Impl {
             }
         }
         slots.clear();
-        destroy_targets();
         grade_destroy();
-        extras::framegen_swapchain_reset();
-        if (swapchain) {
-            std::lock_guard<std::mutex> ql(dev->queue_mutex());
-            if (latency) latency->swapchain_destroyed(swapchain);
-            vkDestroySwapchainKHR(vk(), swapchain, nullptr);
-            vk_gauge_swapchains().sub(1);
-        }
-        swapchain = VK_NULL_HANDLE;
+        destroy_swapchain();
     }
 };
 
@@ -1033,7 +1083,10 @@ std::unique_ptr<Renderer> Renderer::create(Device& dev, const RendererDesc& desc
     }
     int pw = static_cast<int>(s.headless_w), ph = static_cast<int>(s.headless_h);
     if (!s.headless) platform::pixel_size(&pw, &ph);
-    if (!s.headless && (pw == 0 || ph == 0)) {
+    if (!s.headless && (!platform::app_active() || !platform::surface_available())) {
+        s.surface_suspended = true;   // started in the background / before surfaceCreated: begin_frame resumes it
+        s.dirty = true;
+    } else if (!s.headless && (pw == 0 || ph == 0)) {
         s.dirty = true;   // created while minimised: the first begin_frame builds the swapchain
     } else if (!s.recreate(static_cast<uint32_t>(pw), static_cast<uint32_t>(ph))) {
         if (error) *error = "could not create the swapchain";
@@ -1054,6 +1107,26 @@ Renderer::~Renderer() {
 bool Renderer::begin_frame(FrameInfo* out) {
     Impl& s = *impl_;
     if (s.in_frame) end_frame();   // a forgotten end_frame must not wedge the slot
+    if (!s.headless) {
+        if (s.surface_lost) {
+            // The surface itself is unusable (VK_ERROR_SURFACE_LOST_KHR): drop the swapchain first, then rebuild the surface.
+            s.dev->wait_idle();
+            s.destroy_swapchain();
+            s.dev->release_surface();
+            s.surface_lost = false;
+            s.surface_suspended = true;
+            s.dirty = true;
+        }
+        if (!platform::app_active() || !platform::surface_available()) {
+            s.suspend_for_surface();
+            s.st.skipped++;
+            return false;
+        }
+        if (s.surface_suspended && !s.resume_surface()) {
+            s.st.skipped++;
+            return false;
+        }
+    }
     int pw = static_cast<int>(s.headless_w), ph = static_cast<int>(s.headless_h);
     if (!s.headless) platform::pixel_size(&pw, &ph);
     if (!s.headless && (pw == 0 || ph == 0)) {
@@ -1108,6 +1181,7 @@ bool Renderer::begin_frame(FrameInfo* out) {
         }
         if (r == VK_ERROR_DEVICE_LOST) device_lost("vkAcquireNextImageKHR", r, s.st.frames);
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
+            if (r == VK_ERROR_SURFACE_LOST_KHR) s.surface_lost = true;
             s.dirty = true;
             s.st.out_of_date++;
             s.st.skipped++;
@@ -1365,6 +1439,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 if (r == VK_ERROR_DEVICE_LOST) {
                     device_lost("vkQueuePresentKHR", r, s.st.frames);
                 } else if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
+                    if (r == VK_ERROR_SURFACE_LOST_KHR) s.surface_lost = true;
                     s.dirty = true;
                     s.st.out_of_date++;
                     NXLOG_W(kTag, "vkQueuePresentKHR: %s, the swapchain is rebuilt", r == VK_ERROR_SURFACE_LOST_KHR ? "surface lost" : "out of date");
@@ -1489,6 +1564,14 @@ bool Renderer::present_mode_supported(PresentMode m) const {
     if (impl_->headless) return true;
     return std::find(impl_->supported_modes.begin(), impl_->supported_modes.end(), to_vk(m)) != impl_->supported_modes.end();
 }
+
+void Renderer::suspend_surface() {
+    Impl& s = *impl_;
+    if (s.in_frame) end_frame();   // normally called between frames; never leave a half-recorded frame on a released swapchain
+    s.suspend_for_surface();
+}
+
+bool Renderer::surface_suspended() const { return impl_->surface_suspended; }
 
 bool Renderer::resize_headless(uint32_t w, uint32_t h) {
     Impl& s = *impl_;

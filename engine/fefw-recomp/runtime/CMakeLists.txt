@@ -24,10 +24,11 @@ endif()
 # Default: Windows builds the whole runtime; Linux and SteamOS build the platform layer and its self-test, the part of the
 # runtime that has a POSIX backend and a passing test today. -DNXRT_PLATFORM_ONLY=OFF builds the rest of the runtime on
 # Linux, which is the port in progress (docs/LINUX.md has the exact state per subsystem).
-if(NOT WIN32)
-    set(_nxrt_platform_only_default ON)
-else()
+if(ANDROID OR WIN32)
+    # Android is a game host build: it gets the full runtime and graphics shell, not only the platform layer.
     set(_nxrt_platform_only_default OFF)
+else()
+    set(_nxrt_platform_only_default ON)
 endif()
 option(NXRT_PLATFORM_ONLY "Build only nxrt's platform layer and its self-test" ${_nxrt_platform_only_default})
 if(NXRT_PLATFORM_ONLY)
@@ -58,7 +59,14 @@ if(NXRT_PLATFORM_ONLY)
     return()
 endif()
 
-option(NXRT_BUILD_TESTS "Build the nxrt_tests executable and register its CTest entries" ON)
+# The test executables are desktop programs; an Android build of the runtime only produces libraries for the game host
+# (android-game/native/CMakeLists.txt, libmain.so), so tests default off there and the block below skips Android.
+if(ANDROID)
+    set(_nxrt_build_tests_default OFF)
+else()
+    set(_nxrt_build_tests_default ON)
+endif()
+option(NXRT_BUILD_TESTS "Build the nxrt_tests executable and register its CTest entries" ${_nxrt_build_tests_default})
 
 # The product this runtime is built into, reported to mods through nxp.host (Trinity's NxpHostInfoApi). The runtime's source
 # is shared by several hosts (EmblemWeave, fefw-recomp, ObeliskChamber), so the identity is a build input rather than a
@@ -152,8 +160,9 @@ endif()
 
 # The graphics shell is portable in its core (SDL3 window/input, Vulkan, ImGui) but still carries Windows-only pieces
 # (DLSS/FFX/XeSS backends, the Win32 display-mode helper, the crash shortcut), so a Linux configure turns it off until those
-# are ported. Windows keeps it on, which is the regression configuration.
-if(WIN32)
+# are ported. Windows keeps it on, which is the regression configuration. Android builds the SDL3/Vulkan graphics shell
+# (its host is the separate android-game app, not the launcher shell).
+if(WIN32 OR ANDROID)
     set(_nxrt_gfx_default ON)
 else()
     set(_nxrt_gfx_default OFF)
@@ -208,10 +217,23 @@ if(NOT WIN32)
     include(cmake/sdl_deps.cmake)   # SDL3 audio sink (PipeWire/PulseAudio/ALSA through SDL)
 endif()
 
+# Writes a generated PCH header only when its content changed. file(WRITE) touches the file on every configure, which makes
+# every object that includes the PCH rebuild after a no-op re-configure (Gradle, IDE, build scripts).
+function(nxrt_write_if_changed path)
+    string(JOIN "" _nxrt_content ${ARGN})
+    if(EXISTS "${path}")
+        file(READ "${path}" _nxrt_old)
+        if(_nxrt_old STREQUAL "${_nxrt_content}")
+            return()
+        endif()
+    endif()
+    file(WRITE "${path}" "${_nxrt_content}")
+endfunction()
+
 # Precompiled header for nxrt core
 if(NXRT_PCH)
     set(NXRT_PCH_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/src/nxrt_pch.h")
-    file(WRITE "${NXRT_PCH_HEADER}"
+    nxrt_write_if_changed("${NXRT_PCH_HEADER}"
         "// nxrt precompiled header\n"
         "#include <nxrt/platform.h>\n"
         "#include <nxrt/memory.h>\n"
@@ -259,12 +281,14 @@ if(WIN32)
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(nxrt PUBLIC Threads::Threads ${CMAKE_DL_LIBS} SDL3::SDL3-static)
-    # A native ELF that forces the full portable runtime through the linker and starts it. This is a link/start smoke
-    # test, not a game executable: it has no graphics shell or lifted modules, but it does link the SDL3 audio sink. It
-    # makes an unresolved symbol in the portable runtime a build failure instead of a surprise when the game target is
-    # finally linked.
-    add_executable(nxrt_linux_link_check tools/linux_link_check.cpp)
-    target_link_libraries(nxrt_linux_link_check PRIVATE nxrt)
+    if(NOT ANDROID)
+        # A native ELF that forces the full portable runtime through the linker and starts it. This is a link/start smoke
+        # test, not a game executable: it has no graphics shell or lifted modules, but it does link the SDL3 audio sink. It
+        # makes an unresolved symbol in the portable runtime a build failure instead of a surprise when the game target is
+        # finally linked. Android has no standalone executable: its link check is the libmain.so of android-game.
+        add_executable(nxrt_linux_link_check tools/linux_link_check.cpp)
+        target_link_libraries(nxrt_linux_link_check PRIVATE nxrt)
+    endif()
 endif()
 # Convert ON/OFF option() values to 1/0 for C++ #if expressions
 if(NXRT_UPSCALER_FSR)
@@ -311,11 +335,11 @@ if(NXRT_BUILD_COMMIT)
 endif()
 include(cmake/media_deps.cmake)   # libvpx for the Switch 2 video decoders (optional)
 
-if(NXRT_BUILD_TESTS)
+if(NXRT_BUILD_TESTS AND NOT ANDROID)
     enable_testing()
     # The self-test clears a started worker's TID to cover thread_set_priority's pre-record fallback.
     target_compile_definitions(nxrt PRIVATE NXRT_PLATFORM_TESTING)
-    if(NOT WIN32)
+    if(NOT WIN32 AND NOT ANDROID)
         add_test(NAME linux_link_check COMMAND nxrt_linux_link_check WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
     file(GLOB NXRT_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
@@ -360,7 +384,7 @@ if(NXRT_BUILD_TESTS)
     target_compile_definitions(nxrt_platform_selftest PRIVATE NXRT_PLATFORM_TESTING)
     add_test(NAME platform_selftest COMMAND nxrt_platform_selftest)
     add_executable(nxrt_tests ${NXRT_TEST_SOURCES})
-    if(NOT WIN32)
+    if(NOT WIN32 AND NOT ANDROID)
         add_dependencies(nxrt_tests nxrt_linux_link_check)   # ctest's linux_link_check entry must exist when nxrt_tests is the build target
     endif()
     target_include_directories(nxrt_tests PRIVATE tests)

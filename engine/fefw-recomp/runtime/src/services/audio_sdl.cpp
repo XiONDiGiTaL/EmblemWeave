@@ -36,6 +36,9 @@ constexpr uint32_t kMaxReopens = 3;
 constexpr uint64_t kReopenWindowMs = 30000;
 constexpr uint64_t kDeviceCheckMs = 1000;
 
+// Background suspension (Android lifecycle): a true value makes every live SdlSink pause its device and drop writes until resumed.
+std::atomic<bool> g_output_suspended{false};
+
 std::string lower_ascii(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -88,12 +91,16 @@ SDL_AudioDeviceID pick_device(const std::vector<OutputDevice>& devices, const st
 
 class SdlSink final : public AudioSink {
 public:
-    ~SdlSink() override { close(); }
+    SdlSink();
+    ~SdlSink() override;
 
     bool open(uint32_t sample_rate, uint32_t channels) override;
     void close() override;
     uint32_t write(const int16_t* pcm, uint32_t frames) override;
     uint32_t queued_frames() override;
+    void set_suspended(bool suspended);
+    static std::mutex& registry_mu();
+    static std::vector<SdlSink*>& registry();
     bool has_device_clock() const override { return true; }
     const char* name() const override { return "sdl"; }
     SinkStats stats() override;
@@ -119,6 +126,7 @@ private:
     SDL_AudioStream* stream_ = nullptr;
     bool owns_audio_ = false;       // this sink called SDL_InitSubSystem and must balance it
     bool resumed_ = false;          // the stream was resumed; SDL opens it paused
+    bool suspended_ = g_output_suspended.load();   // app in background: device paused, writes dropped
     std::atomic<bool> started_{false};          // a frame has been submitted since the stream opened
     std::atomic<bool> callback_starved_{false}; // the callback already counted this dry stretch
     uint32_t want_rate_ = 0, want_channels_ = 0;
@@ -143,6 +151,43 @@ private:
     uint32_t queue_low_frames_ = 0xffffffffu;
     uint32_t queue_peak_buffers_ = 0;
 };
+
+std::mutex& SdlSink::registry_mu() {
+    static std::mutex mu;
+    return mu;
+}
+
+std::vector<SdlSink*>& SdlSink::registry() {
+    static std::vector<SdlSink*> sinks;
+    return sinks;
+}
+
+SdlSink::SdlSink() {
+    std::lock_guard<std::mutex> lk(registry_mu());
+    registry().push_back(this);
+}
+
+SdlSink::~SdlSink() {
+    close();
+    std::lock_guard<std::mutex> lk(registry_mu());
+    auto& sinks = registry();
+    sinks.erase(std::remove(sinks.begin(), sinks.end(), this), sinks.end());
+}
+
+void SdlSink::set_suspended(bool suspended) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (suspended_ == suspended) return;
+    suspended_ = suspended;
+    if (!stream_) return;
+    if (suspended) {
+        SDL_PauseAudioStreamDevice(stream_);
+        SDL_ClearAudioStream(stream_);
+        resumed_ = false;
+        callback_starved_.store(false, std::memory_order_relaxed);
+    } else {
+        resumed_ = false;   // the next write resumes the device
+    }
+}
 
 bool SdlSink::ensure_audio_locked() {
     if (!SDL_WasInit(SDL_INIT_AUDIO)) {
@@ -275,7 +320,7 @@ void SdlSink::close() {
 }
 
 void SdlSink::follow_device_locked() {
-    if (want_rate_ == 0) return;
+    if (want_rate_ == 0 || suspended_) return;
     const uint64_t now = SDL_GetTicks();
     if (now < next_device_check_ms_) return;
     next_device_check_ms_ = now + kDeviceCheckMs;
@@ -339,6 +384,11 @@ void SdlSink::note_queue_locked(uint32_t frames) {
 
 uint32_t SdlSink::write(const int16_t* pcm, uint32_t frames) {
     std::lock_guard<std::mutex> lk(mu_);
+    if (suspended_) {
+        frames_written_ += frames;
+        frames_dropped_ += frames;
+        return 0;
+    }
     follow_device_locked();
     const uint32_t accepted = (pcm && frames) ? submit_locked(pcm, frames) : 0;
     frames_written_ += frames;
@@ -428,5 +478,12 @@ SinkStats SdlSink::stats() {
 }  // namespace
 
 std::shared_ptr<AudioSink> make_sdl_sink() { return std::make_shared<SdlSink>(); }
+
+void set_sdl_output_suspended(bool suspended) {
+    if (g_output_suspended.exchange(suspended) == suspended) return;
+    std::lock_guard<std::mutex> lk(SdlSink::registry_mu());
+    for (SdlSink* s : SdlSink::registry()) s->set_suspended(suspended);
+    NXLOG_I("audio", "sdl: output %s", suspended ? "paused (app in background)" : "resumed (app in foreground)");
+}
 
 }  // namespace nxrt::audio

@@ -688,6 +688,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
 #endif
     const bool want_validation = desc.validation >= 0 ? desc.validation != 0 : config_get_bool("gfx", "validation", kDebugBuild);
     const bool headless = desc.headless >= 0 ? desc.headless != 0 : config_get_bool("gfx", "headless", false);
+    headless_ = headless;
     std::string gpu_want = !desc.gpu.empty() ? desc.gpu : config_get_str("gfx", "gpu", "");
 
     disable_overwolf_vulkan_layers();   // Overwolf's installed Vulkan layers collide with the driver hooks Streamline and NGX install
@@ -1369,6 +1370,53 @@ Device::~Device() {
     if (messenger_) vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
     if (instance_) vkDestroyInstance(instance_, nullptr);
     delete impl_;
+}
+
+void Device::release_surface() {
+#ifdef __ANDROID__
+    if (headless_ || !instance_ || !surface_) return;
+    // The caller has already waited for the GPU and destroyed the swapchain. On the normal background path this runs on
+    // WILL_ENTER_BACKGROUND, before Android's surfaceDestroyed releases the ANativeWindow the surface was made from.
+    if (owns_platform_surface_) platform::destroy_vulkan_surface(instance_, reinterpret_cast<uint64_t>(surface_));
+    else vkDestroySurfaceKHR(instance_, surface_, nullptr);
+    surface_ = VK_NULL_HANDLE;
+    owns_platform_surface_ = false;
+    NXLOG_I(kTag, "Android window surface released");
+#else
+    // Desktop surfaces belong to the window and are destroyed with the device.
+#endif
+}
+
+bool Device::recreate_surface(std::string* error) {
+#ifdef __ANDROID__
+    if (headless_) return true;
+    if (!instance_) return false;
+    // suspend_surface() released the old surface before the previous ANativeWindow went away. Release again only if a
+    // surface-lost path still holds one; the caller has already destroyed the swapchain.
+    release_surface();
+    uint64_t s = 0;
+    if (!platform::create_vulkan_surface(instance_, &s)) {
+        if (error) *error = "could not create the Vulkan surface for the new Android window";
+        return false;
+    }
+    surface_ = reinterpret_cast<VkSurfaceKHR>(s);
+    owns_platform_surface_ = true;
+    VkBool32 present = VK_FALSE;
+    const VkResult r = vkGetPhysicalDeviceSurfaceSupportKHR(physical_, queue_family_, surface_, &present);
+    if (r != VK_SUCCESS || !present) {
+        platform::destroy_vulkan_surface(instance_, s);
+        surface_ = VK_NULL_HANDLE;
+        owns_platform_surface_ = false;
+        if (error) *error = "the new Android window surface does not support the present queue (VkResult " + std::to_string(static_cast<int>(r)) + ")";
+        return false;
+    }
+    NXLOG_I(kTag, "Android window surface created from the current ANativeWindow");
+    return true;
+#else
+    // The desktop surface survives backgrounding and resizes; only Android replaces its native window.
+    (void)error;
+    return true;
+#endif
 }
 
 // ---- validation -------------------------------------------------------------------------------------------------------

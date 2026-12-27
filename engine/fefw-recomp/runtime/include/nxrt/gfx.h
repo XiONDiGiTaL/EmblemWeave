@@ -208,8 +208,15 @@ public:
     uint32_t queue_family() const { return queue_family_; }
     std::mutex& queue_mutex() { return queue_mutex_; }              // hold while calling vkQueueSubmit / vkQueuePresentKHR
     VmaAllocator allocator() const { return vma_; }
-    VkSurfaceKHR surface() const { return surface_; }              // null when headless
-    bool headless() const { return surface_ == VK_NULL_HANDLE; }
+    VkSurfaceKHR surface() const { return surface_; }              // null when headless, or on Android between release_surface() and recreate_surface()
+    bool headless() const { return headless_; }
+    // Android background: releases the VkSurfaceKHR after the caller destroyed every swapchain that used it, while the
+    // ANativeWindow is still valid. The device stays non-headless. Desktop: no-op.
+    void release_surface();
+    // Creates the VkSurfaceKHR from the current platform window (Android: the ANativeWindow SDL attached for surfaceCreated/
+    // resume), verifies present support and makes it the device surface. The caller must have destroyed the old swapchain.
+    // Headless: true. Desktop: no-op true.
+    bool recreate_surface(std::string* error = nullptr);
     const VkPhysicalDeviceProperties& properties() const { return props_; }
     const DeviceFeatures& features() const { return features_; }
     // Imports one host pointer of `size` bytes as Vulkan memory and frees it again: the answer to whether this driver takes
@@ -275,6 +282,7 @@ private:
     bool gpu_override_matched_ = true;
     bool validation_ = false;
     bool debug_utils_ = false;
+    bool headless_ = false;
     bool owns_platform_surface_ = false;
     Impl* impl_ = nullptr;
 };
@@ -386,6 +394,14 @@ public:
     bool present_mode_supported(PresentMode m) const;
     // Headless mode only: change the size of the offscreen images (the resize path without a window).
     bool resize_headless(uint32_t w, uint32_t h);
+
+    // Surface lifecycle (Android background/resume, surface loss). suspend_surface() waits for the GPU, destroys the
+    // swapchain and its images and releases the VkSurfaceKHR (Device::release_surface), keeping the device, frame slots and
+    // scene resources. Call it between frames when the app enters the background (the scene loop does this when app_active()
+    // turns false). While the app is inactive or the Android ANativeWindow is detached, begin_frame() skips; after resume it
+    // creates a new VkSurfaceKHR from the current native window and builds a new swapchain at the current pixel size.
+    void suspend_surface();
+    bool surface_suspended() const;
 
     // Display extras (S14). The swapchain flavour in use: SDR 8 bit, HDR10 (ST 2084 on A2B10G10R10) or scRGB (linear float16). It is decided when the
     // renderer is created from [hdr] and what the surface offers; it can fall back to Sdr8 when the display leaves HDR mode. format_serial() changes

@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +14,9 @@
 #include <vector>
 
 #include "nxrt/config.h"
+#ifndef _WIN32
+#include "nxrt/audio_sink.h"
+#endif
 #include "nxrt/haptic.h"
 #include "nxrt/input.h"
 #include "nxrt/log.h"
@@ -33,6 +37,47 @@ bool g_close_requested = false;
 SDL_Window* g_window = nullptr;
 SDL_Cursor* g_cursor = nullptr;   // set_cursor_images' cursor: SDL uses it while it is set, so it lives until replaced (SDL_Quit frees it)
 bool g_borderless_only = false;
+#ifdef __ANDROID__
+// Android lifecycle. SDL3 delivers WILL/DID_ENTER_BACKGROUND and WILL/DID_ENTER_FOREGROUND only to event watchers (it does
+// not queue them), so lifecycle_watch records the state here and the main thread applies the audio pause/resume after the
+// pump, outside SDL's watcher lock. The main loop keeps pumping in the background (SDL blocking-on-pause is off) so the
+// renderer can release its surface before surfaceDestroyed and bring it back on resume.
+std::atomic<bool> g_app_active{true};
+std::atomic<bool> g_want_audio_suspended{false};
+bool g_audio_suspended_applied = false;   // main thread only
+
+bool SDLCALL lifecycle_watch(void*, SDL_Event* ev) {
+    switch (ev->type) {
+        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        case SDL_EVENT_DID_ENTER_BACKGROUND:
+            g_app_active.store(false, std::memory_order_release);
+            g_want_audio_suspended.store(true, std::memory_order_release);
+            break;
+        case SDL_EVENT_WILL_ENTER_FOREGROUND:
+        case SDL_EVENT_DID_ENTER_FOREGROUND:
+            // The new ANativeWindow may not be attached yet; surface_available() and begin_frame() wait for surfaceCreated.
+            g_app_active.store(true, std::memory_order_release);
+            g_want_audio_suspended.store(false, std::memory_order_release);
+            break;
+        case SDL_EVENT_TERMINATING:
+            // Sent on the main thread from SDL's Android event pump, right after SDL_OnDestroy queues SDL_EVENT_QUIT.
+            g_quit = true;
+            break;
+        default:
+            break;
+    }
+    return true;
+}
+
+void sync_lifecycle_audio() {
+    const bool suspend = g_want_audio_suspended.load(std::memory_order_acquire);
+    if (suspend == g_audio_suspended_applied) return;
+    g_audio_suspended_applied = suspend;
+    audio::set_sdl_output_suspended(suspend);
+    NXLOG_I(kTag, "app entering %s: %s", suspend ? "background" : "foreground",
+            suspend ? "audio suspended, Vulkan surface will be released" : "audio resumed, Vulkan surface will be recreated");
+}
+#endif
 
 struct OpenPad {
     SDL_JoystickID id;
@@ -248,12 +293,18 @@ void translate(const SDL_Event& ev) {
             // for the last window. Without a close request and with the window still open, it is an outside signal:
             // a game the player is playing must not end from it. The log names it, so the next run shows the cause
             // instead of the misleading "window closed".
+#ifdef __ANDROID__
+            // Android sends QUIT when the activity is finishing (back gesture, task removed, destroy): the app must end.
+            g_quit = true;
+            input::queue_push(make_event(input::EventType::Quit, ts));
+#else
             if (g_close_requested || g_window == nullptr || window_flag(SDL_WINDOW_HIDDEN)) {
                 g_quit = true;
                 input::queue_push(make_event(input::EventType::Quit, ts));
             } else {
                 NXLOG_W(kTag, "a quit signal arrived (SIGINT, SIGTERM or the session asking to quit) and the window is still open: the game keeps running");
             }
+#endif
             break;
 
         case SDL_EVENT_KEY_DOWN:
@@ -454,6 +505,11 @@ bool init(const InitOptions& opt) {
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0");
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SPEED_SCALE, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#ifdef __ANDROID__
+    // Keep the event loop running while the activity is paused, so the lifecycle watcher runs and the renderer can release
+    // its surface before surfaceDestroyed. nxrt pauses and resumes the SDL audio device itself.
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
+#endif
 
     SDL_InitFlags flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS;
     if (opt.gamepads) flags |= SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD;
@@ -464,6 +520,13 @@ bool init(const InitOptions& opt) {
     g_inited = true;
     g_quit = false;
     g_close_requested = false;
+#ifdef __ANDROID__
+    g_app_active.store(true, std::memory_order_release);
+    g_want_audio_suspended.store(false, std::memory_order_release);
+    g_audio_suspended_applied = false;
+    // SDL3's lifecycle events are callback-only (SDL_SendAppEvent calls event watchers, it does not queue them).
+    if (!SDL_AddEventWatch(lifecycle_watch, nullptr)) NXLOG_W(kTag, "SDL_AddEventWatch failed: %s", SDL_GetError());
+#endif
     const int v = SDL_GetVersion();
     NXLOG_I(kTag, "SDL %d.%d.%d initialised (gamepads %s)", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
             SDL_VERSIONNUM_MICRO(v), opt.gamepads ? "on" : "off");
@@ -499,6 +562,9 @@ void shutdown() {
         for (size_t i = 0; i < n; ++i) input::mouse_remove_info(mice[i].id);
     }
     g_cursor = nullptr;
+#ifdef __ANDROID__
+    SDL_RemoveEventWatch(lifecycle_watch, nullptr);
+#endif
     SDL_Quit();
     g_inited = false;
     NXLOG_I(kTag, "shutdown");
@@ -561,6 +627,24 @@ bool minimized() { return window_flag(SDL_WINDOW_MINIMIZED); }
 bool focused() { return window_flag(SDL_WINDOW_INPUT_FOCUS); }
 
 bool visible() { return g_window != nullptr && !window_flag(SDL_WINDOW_HIDDEN); }
+
+bool app_active() {
+#ifdef __ANDROID__
+    return g_app_active.load(std::memory_order_acquire);
+#else
+    return true;
+#endif
+}
+
+bool surface_available() {
+    if (!g_window) return false;
+#ifdef __ANDROID__
+    // SDL sets this property to NULL in onNativeSurfaceDestroyed and to the new ANativeWindow in onNativeSurfaceCreated.
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr) != nullptr;
+#else
+    return true;
+#endif
+}
 
 // ---- fullscreen ---------------------------------------------------------------------------------------------------
 
@@ -770,6 +854,9 @@ int pump_events(bool wait, int timeout_ms) {
         translate(ev);
         have = SDL_PollEvent(&ev);
     }
+#ifdef __ANDROID__
+    sync_lifecycle_audio();
+#endif
     rescan_missed_pads();
     if (g_pad_snapshot_at != 0 && SDL_GetTicks() >= g_pad_snapshot_at) {
         g_pad_snapshot_at = 0;

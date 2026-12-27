@@ -1,0 +1,5 @@
+// fefw-recomp Android game host project. Build libmain.so first (scripts/android/build-game.sh), then run Gradle with
+// ANDROID_HOME/ANDROID_SDK_ROOT set or sdk.dir in local.properties.
+plugins {
+    id 'com.android.application' version '8.11.1' apply false
+}
