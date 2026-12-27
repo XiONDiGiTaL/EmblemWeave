@@ -474,19 +474,47 @@ void set_overlay(Node& n, size_t overlay) {
     for (Node& k : n.kids) set_overlay(k, overlay);
 }
 
-// Records the files a later layer replaces that came from an installed mod. The count is per earlier mod, and `first` names the
-// first path so one warning line is enough. A later mod layer also counts: when two mods touch the same file, the later one wins.
+// Records the files a later layer replaces that came from an installed mod. The count is per earlier mod, and `first` is the
+// lexicographically smallest path (byte order) so the warning names the same file whatever order the tree was walked in. A later mod
+// layer also counts: when two mods touch the same file, the later one wins.
 void note_shadows(const Node& n, size_t layer, const std::vector<RomfsOverlay>& overlays, std::map<size_t, ShadowInfo>& shadows) {
     if (!n.is_dir) {
         if (n.overlay >= 0 && static_cast<size_t>(n.overlay) < overlays.size() &&
             overlays[static_cast<size_t>(n.overlay)].installed_mod && static_cast<size_t>(n.overlay) != layer) {
             ShadowInfo& s = shadows[static_cast<size_t>(n.overlay)];
             s.files++;
-            if (s.first.empty()) s.first = n.path;
+            if (s.first.empty() || n.path < s.first) s.first = n.path;
         }
         return;
     }
     for (const Node& k : n.kids) note_shadows(k, layer, overlays, shadows);
+}
+
+std::string ascii_lower(std::string s) {
+    for (char& c : s) {
+        unsigned char u = static_cast<unsigned char>(c);
+        if (u >= 'A' && u <= 'Z') c = static_cast<char>(u + 32);
+    }
+    return s;
+}
+
+// An overlay can carry two names in one folder that differ only by ASCII case (a case-sensitive file system allows it; the game's
+// file system cannot tell them apart). merge() takes names in byte order, so the later name wins: report every such group, so the
+// result is visible and never depends on the order the folder was listed in.
+size_t report_case_clashes(const Node& dir, const char* tag, const std::string& layer, size_t& files) {
+    std::map<std::string, std::vector<std::string>> groups;
+    for (const Node& k : dir.kids) groups[ascii_lower(k.name)].push_back(k.name);
+    for (const auto& [key, names] : groups) {
+        if (names.size() < 2) continue;
+        std::string list;
+        for (const std::string& n : names) list += (list.empty() ? "'" : ", '") + n + "'";
+        NXLOG_W(tag, "%s: folder '%s' has %zu entries that differ only by letter case: %s; they are merged in byte order, so '%s' wins",
+                layer.c_str(), dir.path.empty() ? "/" : dir.path.c_str(), names.size(), list.c_str(), names.back().c_str());
+        files += names.size() - 1;
+    }
+    for (const Node& k : dir.kids)
+        if (k.is_dir) files = report_case_clashes(k, tag, layer, files);
+    return files;
 }
 
 // Lays the overlay directory `add` over `base`. `taken` counts the files taken from the overlay; `added` counts the files whose paths
@@ -681,6 +709,7 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
         NXLOG_I("fs", "nx: %s, %zu top-level RomFS entries", host_dir.c_str(), root.kids.size());
     }
     uint32_t taken = 0, installed_mod_files = 0, installed_mod_added_files = 0, package_overlay_files = 0, shadowed_mod_files = 0;
+    size_t case_clash_files = 0;
     for (size_t i = 0; i < overlays.size(); i++) {
         const RomfsOverlay& o = overlays[i];
         std::error_code oec;
@@ -713,6 +742,8 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
             const auto marker = [](const Node& k) { return !k.is_dir && (k.name == ".source" || k.name == ".written"); };
             ov.kids.erase(std::remove_if(ov.kids.begin(), ov.kids.end(), marker), ov.kids.end());
         }
+        const std::string layer_label = o.installed_mod ? ("mod '" + o.name + "'") : ("package overlay '" + o.path + "'");
+        report_case_clashes(ov, o.installed_mod ? "mods" : "fs", layer_label, case_clash_files);
         // merge into a copy, so an overlay that fails halfway (a path too long) leaves the tree as it was
         Node merged = root;
         uint32_t n = 0, added = 0;
@@ -744,6 +775,16 @@ bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& o
                         o.path.c_str(), shadow.files, from.name.c_str(), shadow.first.c_str());
             }
         }
+    }
+    // One summary line for the startup log: every per-layer warning above names a mod and its first file, this says how many files
+    // were decided by layer order (or by byte order inside one layer) in the whole image.
+    if (shadowed_mod_files > 0 || case_clash_files > 0) {
+        std::string line = "RomFS overlay collisions: ";
+        if (shadowed_mod_files) line += std::to_string(shadowed_mod_files) + " file(s) from earlier installed mods replaced by a later layer";
+        if (shadowed_mod_files && case_clash_files) line += "; ";
+        if (case_clash_files) line += std::to_string(case_clash_files) + " file(s) differing only by letter case inside one layer merged in byte order";
+        line += "; the warnings above name each layer, file and winner";
+        NXLOG_W("mods", "%s", line.c_str());
     }
     if (!overlays.empty()) sort_tree(root);
 

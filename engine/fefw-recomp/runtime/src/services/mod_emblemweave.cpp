@@ -1187,7 +1187,8 @@ bool deps_ready(const NxModApi* api, std::string* reason) {
         for (Owner* other : m.owners) {
             if (!other || other == o || other->id != d.id) continue;
             ++matches;
-            if (other->active && other->state != EMBLEMWEAVE_MOD_STATE_DECLINED && !provider) provider = other;
+            // Keep the owner even when it declined: its own reason is the cause this mod names.
+            if (!provider) provider = other;
         }
         if (matches == 0) {
             if (reason) *reason = "requires " + d.id + " >= " + std::to_string(d.min_version) + " (not available)";
@@ -1198,8 +1199,11 @@ bool deps_ready(const NxModApi* api, std::string* reason) {
             return false;
         }
         if (!provider || provider->state != EMBLEMWEAVE_MOD_STATE_STARTED) {
-            if (reason)
-                *reason = "requires " + d.id + " >= " + std::to_string(d.min_version) + " (provider did not start)";
+            if (reason) {
+                *reason = "requires " + d.id + " >= " + std::to_string(d.min_version) + " (provider did not start";
+                if (provider && !provider->reason.empty()) *reason += ": " + provider->reason;
+                *reason += ")";
+            }
             return false;
         }
         if (provider->version < d.min_version) {
@@ -1285,7 +1289,11 @@ ResolveResult resolve_dependencies() {
                         o->optional_missing = true;
                         o->flags |= EMBLEMWEAVE_MOD_FLAG_OPTIONAL_MISSING;
                     } else {
-                        fail[o] = "requires " + d.id + " >= " + std::to_string(d.min_version) + " (provider unavailable)";
+                        // Name the provider's own cause, so a chain of requirements ends at the missing or too-old provider.
+                        std::string why = "requires " + d.id + " >= " + std::to_string(d.min_version) + " (provider unavailable";
+                        if (const auto pf = fail.find(p); pf != fail.end() && !pf->second.empty()) why += ": " + pf->second;
+                        why += ")";
+                        fail[o] = std::move(why);
                         changed = true;
                         break;
                     }

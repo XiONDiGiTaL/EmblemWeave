@@ -697,7 +697,14 @@ pub fn list(mods: &Path) -> Vec<Mod> {
             installed_at,
         });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    // Case-insensitive folder order, the order the runtime lays RomFS overlays and starts code mods in; names that differ only
+    // by case fall back to their bytes, as the runtime's installed_mods() does, so ties never depend on the file system's order.
+    out.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
     out
 }
 
@@ -798,6 +805,9 @@ pub fn conflicts(list: &[Mod]) -> Vec<Conflict> {
         let Some(root) = romfs_of(m) else { continue };
         let mut files = Vec::new();
         walk_rel(&root, &root, &mut files);
+        // Two spellings of one path inside one mod are one file to the game: count the mod once, in a stable order.
+        files.sort();
+        files.dedup();
         for f in files {
             seen.entry(f).or_default().push(m.info.title.clone());
         }
@@ -7027,6 +7037,60 @@ mod tests {
         let mut who = c[0].mods.clone();
         who.sort();
         assert_eq!(who, vec!["Alpha".to_string(), "Beta".to_string()]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Shared-file conflicts are listed in the order the engine layers the mods
+    /// (folder name, ignoring case), not in title order; a mod that lists a path
+    /// twice with different spellings is still one mod.
+    #[test]
+    fn conflicts_follow_folder_order_not_title_order() {
+        let root = temp("conflict-order");
+        let mods = root.join("mods");
+        write(&mods.join("Alpha/romfs/Data/Item.bin"));
+        write(&mods.join("beta/romfs/Data/Item.bin"));
+        write(&mods.join("Gamma/romfs/Data/Item.bin"));
+        std::fs::write(
+            mods.join("Alpha/emblemweave.json"),
+            serde_json::to_string(&Info {
+                title: "Zeta title".into(),
+                ..Info::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            mods.join("Gamma/emblemweave.json"),
+            serde_json::to_string(&Info {
+                title: "Aardvark title".into(),
+                ..Info::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let installed = list(&mods);
+        let c = conflicts(&installed);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].file, "data/item.bin");
+        // Engine order is folder order: Alpha, beta, Gamma; titles do not reorder the layers.
+        assert_eq!(
+            c[0].mods,
+            vec![
+                "Zeta title".to_string(),
+                "beta".to_string(),
+                "Aardvark title".to_string()
+            ]
+        );
+        // The launcher's installed list is in the same order; on a case-sensitive file system names that differ only by
+        // case also sort by their bytes, never by the order the folder was listed in.
+        let names: Vec<String> = list(&mods).into_iter().map(|m| m.name).collect();
+        assert_eq!(names, vec!["Alpha", "beta", "Gamma"]);
+        #[cfg(not(windows))]
+        {
+            write(&mods.join("BETA/romfs/Data/Other.bin"));
+            let names: Vec<String> = list(&mods).into_iter().map(|m| m.name).collect();
+            assert_eq!(names, vec!["Alpha", "BETA", "beta", "Gamma"]);
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

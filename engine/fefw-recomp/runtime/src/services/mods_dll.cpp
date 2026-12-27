@@ -64,7 +64,8 @@ struct Mod {
     NxModShutdownFn shutdown = nullptr;   // optional nxmod_shutdown export
     std::string dir;             // the mod's folder, UTF-8
     std::vector<uint32_t> hooks; // added during nxmod_init, removed if the mod declines
-    bool declined = false;       // nxmod_early returned nonzero: nxmod_init is not called
+    bool declined = false;       // nxmod_early returned nonzero, a requirement failed, or nxmod_init returned nonzero
+    bool declined_before_start = false;   // declined during load (nxmod_early or dependency resolution): nxmod_init is never called
     bool shutdown_called = false;
     std::string decline_reason;  // why a dependency/early/init check stopped the mod
     int early_rc = -1;           // nxmod_early's answer (-1: the DLL has no nxmod_early)
@@ -242,13 +243,14 @@ bool site_ok(const char* kind, uint64_t addr) {
     return l.sites.count({kind, addr}) != 0;
 }
 
-void check_hook(const char* api_fn, const char* kind, uint64_t addr) {
-    if (site_ok(kind, addr)) return;
+// False when this build has no such site; the caller counts the registration as missing only when hook_add_* returned an id.
+bool check_hook(const char* api_fn, const char* kind, uint64_t addr) {
+    if (site_ok(kind, addr)) return true;
     Mod* m = st().in_init;
     NXLOG_W(kTag, "%s: %s(0x%llx): this build has no %s site there, the hook will never run (a mod lists its sites in "
                   "exefs/*.sites; building the game again lifts them in)", m ? m->name.c_str() : "a code mod", api_fn,
             static_cast<unsigned long long>(addr), kind);
-    if (m) ++m->hooks_missing;
+    return false;
 }
 
 std::string u8(const std::filesystem::path& p);   // defined below, with the other path helpers
@@ -293,11 +295,15 @@ void write_mods_report(const char* phase) {
     const std::string path = report_target();
     if (path.empty()) return;
     std::vector<Mod*> mods;
-    std::unordered_map<const Mod*, int> panels;
+    std::unordered_map<const Mod*, int> panels, edits, frames;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         mods = st().mods;
         for (const Panel& p : st().panels) ++panels[p.owner];
+        for (const Editor& e : st().editors)
+            if (e.owner) ++edits[e.owner];
+        for (const FrameFn& f : st().frame)
+            if (f.owner) ++frames[f.owner];
     }
     std::vector<std::pair<std::string, std::string>> failures;
     {
@@ -321,14 +327,20 @@ void write_mods_report(const char* phase) {
         row.dll = m->name;
         row.early_rc = m->early_rc;
         row.init_rc = m->init_rc;
-        row.declined_at_load = m->declined;
+        row.declined = m->declined;
+        row.declined_at_load = m->declined_before_start;
         row.decline_reason = m->decline_reason;
         row.inline_hooks = m->hooks_inline;
         row.mid_hooks = m->hooks_mid;
         row.entry_hooks = m->hooks_entry;
+        row.hooks_missing = m->hooks_missing;
         row.missing_sites = sites_missing(m->dir);
         const auto it = panels.find(m);
         row.panels = it == panels.end() ? 0 : it->second;
+        const auto eit = edits.find(m);
+        row.edits = eit == edits.end() ? 0 : eit->second;
+        const auto fit = frames.find(m);
+        row.frames = fit == frames.end() ? 0 : fit->second;
         rows.push_back(std::move(row));
     }
     ModReportMeta meta;
@@ -345,6 +357,22 @@ void write_mods_report(const char* phase) {
     meta.platform = "linux";
 #endif
     meta.notices = true;
+    // Every mod folder found, enabled or not: the report says what the runtime discovered and what it was allowed to load.
+    for (const InstalledMod& im : all_mods()) {
+        ModDiscovered d;
+        d.folder = im.folder.empty() ? im.name : im.folder;
+        d.enabled = im.enabled;
+        std::error_code ec;
+        const std::filesystem::path dir = std::filesystem::u8path(mods_dir()) / std::filesystem::u8path(d.folder);
+        d.has_romfs = std::filesystem::is_directory(dir / "romfs", ec);
+        ec.clear();
+        d.has_code = std::filesystem::is_directory(dir / "exefs", ec);
+        if (!d.has_code) {
+            ec.clear();
+            d.has_code = std::filesystem::is_directory(dir / "lib", ec);
+        }
+        meta.discovered.push_back(std::move(d));
+    }
     if (mods_report_file(path, meta, rows)) NXLOG_I(kTag, "mods report: %s", path.c_str());
 }
 
@@ -391,32 +419,44 @@ void note_hook_clash(uint32_t id, uint64_t addr, const char* kind_name, const ch
 // The site is described before the hook goes in (so the chain names the other mods and not this one twice) and reported only
 // after the registration succeeded: a hook that failed to register (a null function) never runs, so it is not a clash.
 uint32_t api_hook_inline(uint64_t addr, NxModInlineFn fn, void* user) {
-    check_hook("hook_inline", "inline", addr);
+    const bool site_present = check_hook("hook_inline", "inline", addr);
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Inline, owners, sizeof owners);
     const uint32_t id = track(hook_add_inline(addr, fn, user));
-    if (id)
-        if (Mod* m = st().in_init) ++m->hooks_inline;
+    if (id) {
+        if (Mod* m = st().in_init) {
+            ++m->hooks_inline;
+            if (!site_present) ++m->hooks_missing;   // only a registration that exists can never run
+        }
+    }
     note_hook_clash(id, addr, "inline", owners);
     return id;
 }
 uint32_t api_hook_mid(uint64_t addr, NxModSiteFn fn, void* user) {
-    check_hook("hook_mid", "midhook", addr);
+    const bool site_present = check_hook("hook_mid", "midhook", addr);
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Mid, owners, sizeof owners);
     const uint32_t id = track(hook_add_mid(addr, fn, user));
-    if (id)
-        if (Mod* m = st().in_init) ++m->hooks_mid;
+    if (id) {
+        if (Mod* m = st().in_init) {
+            ++m->hooks_mid;
+            if (!site_present) ++m->hooks_missing;
+        }
+    }
     note_hook_clash(id, addr, "midhook", owners);
     return id;
 }
 uint32_t api_hook_entry(uint64_t addr, NxModSiteFn fn, void* user) {
-    check_hook("hook_entry", "entryhook", addr);
+    const bool site_present = check_hook("hook_entry", "entryhook", addr);
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Entry, owners, sizeof owners);
     const uint32_t id = track(hook_add_entry(addr, fn, user));
-    if (id)
-        if (Mod* m = st().in_init) ++m->hooks_entry;
+    if (id) {
+        if (Mod* m = st().in_init) {
+            ++m->hooks_entry;
+            if (!site_present) ++m->hooks_missing;
+        }
+    }
     note_hook_clash(id, addr, "entryhook", owners);
     return id;
 }
@@ -660,6 +700,7 @@ void start_all() {
         st().in_init = nullptr;
         ::nxrt::services::modext::mark_started(&m->api, rc);
         if (rc != 0) {
+            m->declined = true;
             m->decline_reason = "nxmod_init returned " + std::to_string(rc);
             withdraw(m);
             NXLOG_W(kTag, "%s: declined to start (nxmod_init returned %d); its hooks are removed", m->name.c_str(), rc);
@@ -709,6 +750,233 @@ bool has_extension(const std::filesystem::path& p, const char* want) {
     return ext == want;
 }
 
+#ifdef _WIN32
+std::wstring widen(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+std::string narrow(const wchar_t* w, int n) {
+    if (!w || n <= 0) return {};
+    const int len = WideCharToMultiByte(CP_UTF8, 0, w, n, nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string s(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, n, s.data(), len, nullptr, nullptr);
+    return s;
+}
+
+// The system message of a Win32 error code, on one line, with %1 replaced by the file name. Empty when Windows has no message.
+std::string win_error_text(unsigned long code, const std::string& file) {
+    wchar_t* buf = nullptr;
+    const DWORD n = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                   nullptr, static_cast<DWORD>(code), 0, reinterpret_cast<LPWSTR>(&buf), 0, nullptr);
+    if (!n || !buf) return {};
+    std::string text = narrow(buf, static_cast<int>(n));
+    LocalFree(buf);
+    if (const size_t p = text.find("%1"); p != std::string::npos) text.replace(p, 2, file);
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ' || text.back() == '\t')) text.pop_back();
+    if (!text.empty() && text.back() == '.') text.pop_back();
+    return text;
+}
+
+// ---- why LoadLibraryExW refused a code-mod DLL ------------------------------------------------------------------------------------
+// Windows error 126 (module not found) and 127 (procedure not found) do not say which DLL or symbol is missing. Read the DLL's own
+// PE import table and name them: a mod that imports fefw_rt.dll on a single-executable build fails with 126, and the log and report
+// should say so. Modules are mapped with DONT_RESOLVE_DLL_REFERENCES (no DllMain, no import resolution), so the check has no side effects.
+struct PeImport {
+    std::string dll;
+    std::vector<std::string> symbols;   // named imports only; ordinals carry no name
+};
+
+uint16_t rd16(const std::vector<uint8_t>& b, size_t o) {
+    return o + 2 <= b.size() ? static_cast<uint16_t>(b[o] | (static_cast<uint16_t>(b[o + 1]) << 8)) : 0;
+}
+uint32_t rd32(const std::vector<uint8_t>& b, size_t o) {
+    return o + 4 <= b.size() ? static_cast<uint32_t>(b[o]) | (static_cast<uint32_t>(b[o + 1]) << 8) |
+                                   (static_cast<uint32_t>(b[o + 2]) << 16) | (static_cast<uint32_t>(b[o + 3]) << 24)
+                             : 0;
+}
+
+bool read_pe_imports(const std::filesystem::path& file, std::vector<PeImport>& out) {
+    out.clear();
+    std::ifstream f(file, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    const std::streamoff size = f.tellg();
+    if (size < 0x40 || size > (256 << 20)) return false;
+    std::vector<uint8_t> b(static_cast<size_t>(size));
+    f.seekg(0);
+    f.read(reinterpret_cast<char*>(b.data()), size);
+    if (static_cast<std::streamoff>(f.gcount()) != size) return false;
+    if (b[0] != 'M' || b[1] != 'Z') return false;
+    const size_t pe = rd32(b, 0x3c);
+    if (pe + 24 > b.size() || std::memcmp(b.data() + pe, "PE\0\0", 4) != 0) return false;
+    const size_t nsec = rd16(b, pe + 6);
+    const size_t optsz = rd16(b, pe + 20);
+    const size_t opt = pe + 24;
+    if (nsec == 0 || nsec > 256 || opt + optsz > b.size() || optsz < 2) return false;
+    const uint16_t magic = rd16(b, opt);
+    size_t dirs = 0, thunk = 0;
+    if (magic == 0x10b) {
+        dirs = 96;
+        thunk = 4;
+    } else if (magic == 0x20b) {
+        dirs = 112;
+        thunk = 8;
+    } else {
+        return false;
+    }
+    if (optsz < dirs + 8) return false;
+    const uint32_t import_rva = rd32(b, opt + dirs + 8);
+    if (!import_rva) return false;
+    const size_t sec = opt + optsz;
+    if (sec + nsec * 40 > b.size()) return false;
+    const auto rva_to_off = [&](uint32_t rva, size_t span, size_t* off) -> bool {
+        for (size_t i = 0; i < nsec; ++i) {
+            const size_t s = sec + i * 40;
+            const uint32_t vsize = rd32(b, s + 8), va = rd32(b, s + 12), rsize = rd32(b, s + 16), raw = rd32(b, s + 20);
+            const uint32_t mapped = std::max(vsize, rsize);
+            if (rva < va || rva - va >= mapped) continue;
+            const uint64_t delta = rva - va;
+            if (delta + span > rsize) return false;
+            const uint64_t at = raw + delta;
+            if (at + span > b.size()) return false;
+            *off = static_cast<size_t>(at);
+            return true;
+        }
+        return false;
+    };
+    const auto cstr = [&](size_t off, size_t limit) {
+        std::string s;
+        for (size_t i = off; i < b.size() && s.size() < limit && b[i]; ++i) s.push_back(static_cast<char>(b[i]));
+        return s;
+    };
+    size_t desc = 0;
+    if (!rva_to_off(import_rva, 20, &desc)) return false;
+    for (size_t i = 0; i < 512; ++i, desc += 20) {
+        if (desc + 20 > b.size()) break;
+        const uint32_t name_rva = rd32(b, desc + 12);
+        if (!name_rva) break;
+        const uint32_t oft = rd32(b, desc), ft = rd32(b, desc + 16);
+        PeImport imp;
+        size_t noff = 0;
+        if (rva_to_off(name_rva, 1, &noff)) imp.dll = cstr(noff, 256);
+        if (imp.dll.empty()) continue;
+        const uint32_t lookup = oft ? oft : ft;
+        size_t toff = 0;
+        if (lookup && rva_to_off(lookup, thunk, &toff)) {
+            for (size_t k = 0; k < 4096; ++k, toff += thunk) {
+                if (toff + thunk > b.size()) break;
+                const uint64_t val = thunk == 8 ? static_cast<uint64_t>(rd32(b, toff)) | (static_cast<uint64_t>(rd32(b, toff + 4)) << 32)
+                                                : rd32(b, toff);
+                if (!val) break;
+                const bool by_ordinal = thunk == 8 ? (val >> 63) != 0 : (val >> 31) != 0;
+                if (by_ordinal) continue;
+                size_t soff = 0;
+                if (rva_to_off(static_cast<uint32_t>(val), 2, &soff)) {
+                    const std::string sym = cstr(soff + 2, 256);
+                    if (!sym.empty()) imp.symbols.push_back(sym);
+                }
+            }
+        }
+        out.push_back(std::move(imp));
+    }
+    return !out.empty();
+}
+
+// Maps a DLL without running DllMain or resolving its imports; null when Windows cannot find or map it.
+HMODULE open_for_check(const std::string& name, const std::filesystem::path& loader_dir, bool* temporary) {
+    *temporary = false;
+    const std::wstring wn = widen(name);
+    if (wn.empty()) return nullptr;
+    if (HMODULE loaded = GetModuleHandleW(wn.c_str())) return loaded;
+    HMODULE h = nullptr;
+    std::error_code ec;
+    const std::filesystem::path beside = loader_dir / std::filesystem::u8path(name);
+    if (std::filesystem::is_regular_file(beside, ec)) h = LoadLibraryExW(beside.wstring().c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (!h) h = LoadLibraryExW(wn.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!h) h = LoadLibraryExW(wn.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (h) *temporary = true;
+    return h;
+}
+
+void scan_missing_dlls(const std::filesystem::path& file, const std::filesystem::path& loader_dir, int depth,
+                       std::set<std::string>& checked, std::vector<std::string>& missing) {
+    if (depth > 2) return;
+    std::vector<PeImport> imports;
+    if (!read_pe_imports(file, imports)) return;
+    for (const PeImport& imp : imports) {
+        if (!checked.insert(upper(imp.dll)).second) continue;
+        bool temporary = false;
+        HMODULE hm = open_for_check(imp.dll, loader_dir, &temporary);
+        if (!hm) {
+            missing.push_back(imp.dll);
+            continue;
+        }
+        if (depth < 2) {
+            wchar_t buf[32768];
+            const DWORD n = GetModuleFileNameW(hm, buf, 32768);
+            if (n && n < 32768) scan_missing_dlls(std::filesystem::path(std::wstring(buf, n)), loader_dir, depth + 1, checked, missing);
+        }
+        if (temporary) FreeLibrary(hm);
+    }
+}
+
+void scan_missing_symbols(const std::filesystem::path& file, const std::filesystem::path& loader_dir, std::vector<std::string>& missing) {
+    std::vector<PeImport> imports;
+    if (!read_pe_imports(file, imports)) return;
+    for (const PeImport& imp : imports) {
+        bool temporary = false;
+        HMODULE hm = open_for_check(imp.dll, loader_dir, &temporary);
+        if (hm) {
+            for (const std::string& sym : imp.symbols)
+                if (!GetProcAddress(hm, sym.c_str())) missing.push_back("'" + sym + "' from '" + imp.dll + "'");
+        }
+        if (temporary) FreeLibrary(hm);
+    }
+}
+
+std::string join_names(const std::vector<std::string>& names, size_t max) {
+    std::string out;
+    for (size_t i = 0; i < names.size() && i < max; ++i) {
+        if (i) out += ", ";
+        out += names[i];
+    }
+    if (names.size() > max) out += " (+ " + std::to_string(names.size() - max) + " more)";
+    return out;
+}
+
+// What load_one records when LoadLibraryExW fails: the error code, its system message, and the missing imported DLL or symbol the
+// import table names when the error is 126 or 127.
+std::string describe_windows_load_failure(const std::filesystem::path& path, unsigned long code) {
+    std::string text = "Windows error " + std::to_string(code);
+    const std::string msg = win_error_text(code, u8(path.filename()));
+    if (!msg.empty()) text += " (" + msg + ")";
+    const std::filesystem::path loader_dir = path.parent_path();
+    if (code == 126) {
+        std::vector<std::string> missing;
+        std::set<std::string> checked;
+        checked.insert(upper(u8(path.filename())));
+        scan_missing_dlls(path, loader_dir, 0, checked, missing);
+        if (!missing.empty())
+            text += ": missing imported DLL " + join_names(missing, 3);
+        else
+            text += ": an imported DLL or one of its dependencies is missing";
+    } else if (code == 127) {
+        std::vector<std::string> missing;
+        scan_missing_symbols(path, loader_dir, missing);
+        if (!missing.empty())
+            text += ": missing imported symbol " + join_names(missing, 3);
+        else
+            text += ": an imported symbol is missing";
+    }
+    return text;
+}
+#endif
+
 void load_one(const std::string& mod, const std::filesystem::path& mod_dir, const std::filesystem::path& file, uint64_t base) {
     const std::string name = mod + "/" + u8(file.filename());
 #ifndef _WIN32
@@ -730,7 +998,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
     std::string load_error;
 #ifdef _WIN32
     dll = LoadLibraryExW(load_path.wstring().c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (!dll) load_error = "Windows error " + std::to_string(static_cast<unsigned long>(GetLastError()));
+    if (!dll) load_error = describe_windows_load_failure(load_path, static_cast<unsigned long>(GetLastError()));
 #else
     dll = platform::library_open(u8(load_path).c_str());
     if (!dll) {
@@ -783,6 +1051,7 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
         ::nxrt::services::modext::mark_early(&m->api, rc);
         if (rc != 0) {
             m->declined = true;
+            m->declined_before_start = true;
             m->decline_reason = "nxmod_early returned " + std::to_string(rc);
             withdraw(m);
             NXLOG_W(kTag, "%s: declined at load (nxmod_early returned %d): not started", name.c_str(), rc);
@@ -1067,6 +1336,7 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         Mod* m = it->second;
         if (m->declined) continue;
         m->declined = true;
+        m->declined_before_start = true;
         m->decline_reason = reason;
         withdraw(m);
         NXLOG_W(kTag, "%s: declined (%s): %s", m->name.c_str(), ::nxrt::services::modext::identity_for(api).c_str(),
@@ -1158,9 +1428,18 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
     const auto status = [](const ModReportRow& r) {
         if (!r.error.empty()) return "failed";
         if (r.declined_at_load) return "declined-at-load";
+        if (r.declined || r.init_rc > 0) return "declined";
         if (r.init_rc < 0) return "waiting";
         if (r.init_rc != 0) return "declined";
         return "started";
+    };
+    // The activation stage: a started mod is operational only when the runtime saw a live effect it can check (a runnable hook, a
+    // panel, a file edit or a frame callback); otherwise it is initialized. All other stages are the status itself.
+    const auto state = [&](const ModReportRow& r) -> std::string {
+        const std::string s = status(r);
+        if (s != "started") return s;
+        const int live = std::max(0, r.inline_hooks + r.mid_hooks + r.entry_hooks - r.hooks_missing);
+        return live > 0 || r.panels > 0 || r.edits > 0 || r.frames > 0 ? "operational" : "initialized";
     };
     std::string out = "{\"phase\":" + json_text(meta.phase) + ",\"game\":" + json_text(meta.game) +
                       ",\"dll_mods\":" + (meta.dll_mods ? "true" : "false") +
@@ -1175,11 +1454,22 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
         out += "{\"folder\":" + json_text(r.folder) + ",\"dll\":" + json_text(r.dll) + ",\"status\":\"" + status(r) +
                "\",\"early\":" + (r.early_rc < 0 ? "null" : std::to_string(r.early_rc)) +
                ",\"init\":" + (r.init_rc < 0 ? "null" : std::to_string(r.init_rc)) +
-               ",\"hooks\":{\"inline\":" + std::to_string(r.inline_hooks) + ",\"midhook\":" + std::to_string(r.mid_hooks) +
-               ",\"entryhook\":" + std::to_string(r.entry_hooks) + "},\"panels\":" + std::to_string(r.panels) +
+               ",\"state\":\"" + state(r) +
+               "\",\"hooks\":{\"inline\":" + std::to_string(r.inline_hooks) + ",\"midhook\":" + std::to_string(r.mid_hooks) +
+               ",\"entryhook\":" + std::to_string(r.entry_hooks) + "},\"hooks_missing\":" + std::to_string(r.hooks_missing) +
+               ",\"panels\":" + std::to_string(r.panels) + ",\"edits\":" + std::to_string(r.edits) +
+               ",\"frames\":" + std::to_string(r.frames) +
                ",\"missing_sites\":" + std::to_string(r.missing_sites) +
                (r.decline_reason.empty() ? "" : ",\"declined_reason\":" + json_text(r.decline_reason)) +
                (r.error.empty() ? "" : ",\"error\":" + json_text(r.error)) + "}";
+    }
+    // After the code-mod rows, so a reader that scans the text for the first row of a folder still finds the code-mod row.
+    out += "],\"discovered\":[";
+    for (size_t i = 0; i < meta.discovered.size(); ++i) {
+        const ModDiscovered& d = meta.discovered[i];
+        if (i) out += ',';
+        out += "{\"folder\":" + json_text(d.folder) + ",\"enabled\":" + (d.enabled ? "true" : "false") +
+               ",\"has_romfs\":" + (d.has_romfs ? "true" : "false") + ",\"has_code\":" + (d.has_code ? "true" : "false") + "}";
     }
     return out + "]}";
 }
@@ -1191,6 +1481,15 @@ bool mods_report_file(const std::string& path, const ModReportMeta& meta, const 
     if (!out) return false;
     out << mods_report_json(meta, rows) << '\n';
     return out.good();
+}
+
+std::string windows_load_failure_text_for_tests(const std::string& dll_path, unsigned long error) {
+#ifdef _WIN32
+    return describe_windows_load_failure(std::filesystem::u8path(dll_path), error);
+#else
+    (void)dll_path;
+    return "Windows error " + std::to_string(error);
+#endif
 }
 
 // The pure half of the clash report (services_api.h explains the arguments): the anonymous helper above builds it, this puts it

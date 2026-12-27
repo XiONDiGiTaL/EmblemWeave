@@ -1169,6 +1169,65 @@ NXTEST(romfs_overlay_diagnostics_separate_mods_from_package) {
     CHECK(has_line(reversed_log, "below mods, so the mod's files are not used"));
 }
 
+// Overlay collision reporting is deterministic and visible: a later mod shadowing files from an earlier mod logs the count, the
+// lexicographically smallest shadowed path (byte order) and the winner, and one summary line gives the total for the image.
+NXTEST(romfs_overlay_collision_report_is_deterministic_and_summarized) {
+    TempTree base, alpha, beta;
+    write_host(base.root, {{"/Zed/One.bin", false, pattern(1, 1)}, {"/Aaa/Two.bin", false, pattern(1, 2)}});
+    write_host(alpha.root, {{"/zed/one.bin", false, pattern(2, 1)}, {"/aaa/two.bin", false, pattern(2, 2)}});
+    write_host(beta.root, {{"/Zed/One.bin", false, pattern(3, 1)}, {"/Aaa/Two.bin", false, pattern(3, 2)}});
+    const std::vector<RomfsOverlay> overlays{{utf8(alpha.root), "Alpha", true}, {utf8(beta.root), "Beta", true}};
+    std::vector<std::vector<std::string>> runs;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        std::vector<std::string> lines;
+        LogCapture capture(lines);
+        RomfsImage img;
+        std::string err;
+        REQUIRE(img.build(utf8(base.root), &err, overlays));
+        CHECK_EQ(img.stats().shadowed_mod_files, 2u);
+        CHECK_EQ(img.stats().installed_mod_files, 4u);
+        check_tree(img, {{"/Zed/One.bin", false, pattern(3, 1)}, {"/Aaa/Two.bin", false, pattern(3, 2)}});
+        runs.push_back(lines);
+    }
+    // Log lines start with a timestamp and thread id; the message text after "-] " is what has to be the same on both runs.
+    const auto relevant = [](const std::vector<std::string>& lines) {
+        std::vector<std::string> out;
+        for (const std::string& l : lines) {
+            if (l.find("shadows") == std::string::npos && l.find("RomFS overlay collisions") == std::string::npos) continue;
+            const size_t at = l.find("-] ");
+            out.push_back(at == std::string::npos ? l : l.substr(at + 3));
+        }
+        return out;
+    };
+    CHECK(has_line(runs[0], "mod 'Beta' shadows 2 file(s) from installed mod 'Alpha' (first: /Aaa/Two.bin); the later mod wins"));
+    CHECK(has_line(runs[0], "RomFS overlay collisions: 2 file(s) from earlier installed mods replaced by a later layer"));
+    CHECK(relevant(runs[0]) == relevant(runs[1]));
+}
+
+// Two entries in one overlay folder that differ only by letter case cannot both exist in the game's file system. They are merged in
+// byte order (the later name wins), and the warning names the folder, both entries and the winner.
+NXTEST(romfs_overlay_letter_case_clash_inside_one_layer_is_reported) {
+#ifdef _WIN32
+    nxtest::skip("Windows folders cannot hold two names that differ only by case");
+#else
+    TempTree base, mod;
+    write_host(base.root, {{"/keep.bin", false, pattern(1, 1)}});
+    write_host(mod.root, {{"/Data/Item.bin", false, pattern(2, 1)}, {"/Data/item.bin", false, pattern(2, 2)}});
+    std::vector<std::string> lines;
+    {
+        LogCapture capture(lines);
+        RomfsImage img;
+        std::string err;
+        REQUIRE(img.build(utf8(base.root), &err, {{utf8(mod.root), "Case Mod", true}}));
+        uint64_t off = 0, sz = 0;
+        REQUIRE(img.file_extent("/Data/item.bin", &off, &sz));   // base had no spelling; byte order merges Item.bin first, then item.bin
+    }
+    CHECK(has_line(lines, "mod 'Case Mod': folder '/Data' has 2 entries that differ only by letter case: 'Item.bin', 'item.bin'"));
+    CHECK(has_line(lines, "so 'item.bin' wins"));
+    CHECK(has_line(lines, "RomFS overlay collisions: 1 file(s) differing only by letter case inside one layer merged in byte order"));
+#endif
+}
+
 // A package overlay whose launcher write was interrupted has `.source` but no matching `.written`. Serving it can shadow the
 // package with stale or missing files, so it is left out and the package itself supplies the game files.
 NXTEST(romfs_package_overlay_interrupted_write_is_left_out) {

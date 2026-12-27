@@ -430,6 +430,7 @@ pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String
         "{}\n",
         crate::mods::mod_safe_mode_label(app.config.mod_safe_mode)
     ));
+    let runtime = crate::runtime_report::latest();
     if let Some(mods_dir) = crate::mods::dir() {
         let list = crate::mods::list(&mods_dir);
         let active = list.iter().filter(|m| m.enabled).count();
@@ -451,22 +452,31 @@ pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String
             ));
         }
         for m in &list {
+            let last = runtime
+                .as_ref()
+                .and_then(|(_, r)| r.row(&m.name))
+                .map(|row| format!(" · last run: {}", row.state().phrase()))
+                .unwrap_or_default();
             s.push_str(&format!(
-                "  {}: {}{}{}\n",
+                "  {}: {}{}{}{}\n",
                 m.name,
                 if m.enabled { "enabled" } else { "disabled" },
                 if m.has_code { ", code" } else { "" },
-                if m.has_patches { ", patches" } else { "" }
+                if m.has_patches { ", patches" } else { "" },
+                last
             ));
         }
     } else {
         s.push_str("no run folder yet\n");
     }
-    if let Some((_, report)) = crate::runtime_report::latest() {
+    if let Some((_, report)) = &runtime {
         s.push_str(&format!(
-            "latest engine mods report: code mods {} · {} code mod(s) reported\n",
+            "latest engine mods report: code mods {} · {} code mod(s) reported · discovered {} ({} enabled, {} disabled)\n",
             if report.dll_mods { "on" } else { "off" },
-            report.mods.len()
+            report.mods.len(),
+            report.discovered.len(),
+            report.discovered_enabled(),
+            report.discovered_disabled()
         ));
     }
 

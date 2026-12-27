@@ -453,6 +453,18 @@ bool has_so_file(const std::filesystem::path& dir) {
     }
     return false;
 }
+// Mod folder order: case-insensitive, as _stricmp; names that differ only by case fall back to their bytes, so the order is a
+// total one and does not depend on the order the file system listed the folders in.
+bool mod_name_less(const std::string& a, const std::string& b) {
+    const auto fold = [](unsigned char c) { return static_cast<unsigned char>(std::tolower(c)); };
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char x = fold(static_cast<unsigned char>(a[i])), y = fold(static_cast<unsigned char>(b[i]));
+        if (x != y) return x < y;
+    }
+    if (a.size() != b.size()) return a.size() < b.size();
+    return a < b;
+}
 void find_mods(const std::filesystem::path& dir, const std::string& name, int depth, std::vector<RomfsMod>& out) {
     namespace stdfs = std::filesystem;
     std::error_code ec;
@@ -501,10 +513,7 @@ std::vector<RomfsMod> installed_mods() {
     }
     const std::filesystem::path abs = std::filesystem::absolute(root, ec);
     NXLOG_I("mods", "mods folder %s: %zu installed", u8str(ec ? root : abs).c_str(), out.size());
-    std::sort(out.begin(), out.end(), [](const RomfsMod& a, const RomfsMod& b) {   // case-insensitive, like _stricmp
-        return std::lexicographical_compare(a.name.begin(), a.name.end(), b.name.begin(), b.name.end(),
-                                            [](unsigned char x, unsigned char y) { return std::tolower(x) < std::tolower(y); });
-    });
+    std::sort(out.begin(), out.end(), [](const RomfsMod& a, const RomfsMod& b) { return mod_name_less(a.name, b.name); });
     return out;
 }
 
@@ -553,10 +562,7 @@ std::vector<RomfsMod> all_mods() {
     } catch (const std::exception& e) {
         NXLOG_W("mods", "reading %s stopped: %s", mods_dir().c_str(), e.what());
     }
-    std::sort(out.begin(), out.end(), [](const RomfsMod& a, const RomfsMod& b) {
-        return std::lexicographical_compare(a.name.begin(), a.name.end(), b.name.begin(), b.name.end(),
-                                            [](unsigned char x, unsigned char y) { return std::tolower(x) < std::tolower(y); });
-    });
+    std::sort(out.begin(), out.end(), [](const RomfsMod& a, const RomfsMod& b) { return mod_name_less(a.name, b.name); });
     return out;
 }
 

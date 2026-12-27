@@ -2,6 +2,7 @@
 // The mods report (<log>.mods.json): the JSON a mod's row becomes, the status the launcher reads, escaping, and the file writer.
 // The rows come from the loader (mods_dll.cpp); these tests build them directly, which is what the public struct is for.
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -67,10 +68,14 @@ NXTEST(a_started_mod_reports_its_hooks_panels_and_sites) {
     CHECK(json.find("\"folder\":\"Firebird's Weave - main\"") != std::string::npos);
     CHECK(json.find("\"dll\":\"Firebird's Weave - main/exefs/G0.dll\"") != std::string::npos);
     CHECK(json.find("\"status\":\"started\"") != std::string::npos);
+    CHECK(json.find("\"state\":\"operational\"") != std::string::npos);
     CHECK(json.find("\"early\":0") != std::string::npos);
     CHECK(json.find("\"init\":0") != std::string::npos);
     CHECK(json.find("\"hooks\":{\"inline\":4,\"midhook\":2,\"entryhook\":1}") != std::string::npos);
+    CHECK(json.find("\"hooks_missing\":0") != std::string::npos);
     CHECK(json.find("\"panels\":1") != std::string::npos);
+    CHECK(json.find("\"edits\":0") != std::string::npos);
+    CHECK(json.find("\"frames\":0") != std::string::npos);
     CHECK(json.find("\"missing_sites\":0") != std::string::npos);
 }
 
@@ -196,5 +201,190 @@ NXTEST(a_dll_that_did_not_load_is_a_row_with_its_reason) {
     r.error = "no nxmod_init export";
     const std::string json = services::modapi::mods_report_json(meta(), {r});
     CHECK(json.find("\"status\":\"failed\"") != std::string::npos);
+    CHECK(json.find("\"state\":\"failed\"") != std::string::npos);
     CHECK(json.find("\"error\":\"no nxmod_init export\"") != std::string::npos);
 }
+
+// The state separates initialized (nxmod_init returned 0, no live effect seen) from operational (a runnable hook, panel, file edit
+// or frame callback), and a hook registration whose site this build lacks is not counted as live.
+NXTEST(the_state_separates_initialized_from_operational) {
+    services::modapi::ModReportRow quiet = started_row();
+    quiet.inline_hooks = 0;
+    quiet.mid_hooks = 0;
+    quiet.entry_hooks = 0;
+    quiet.panels = 0;
+    std::string json = services::modapi::mods_report_json(meta(), {quiet});
+    CHECK(json.find("\"status\":\"started\"") != std::string::npos);
+    CHECK(json.find("\"init\":0,\"state\":\"initialized\"") != std::string::npos);
+
+    services::modapi::ModReportRow all_missing = quiet;
+    all_missing.inline_hooks = 2;
+    all_missing.hooks_missing = 2;
+    json = services::modapi::mods_report_json(meta(), {all_missing});
+    CHECK(json.find("\"state\":\"initialized\"") != std::string::npos);
+    CHECK(json.find("\"hooks_missing\":2") != std::string::npos);
+
+    services::modapi::ModReportRow hooks = quiet;
+    hooks.mid_hooks = 2;
+    hooks.hooks_missing = 1;   // one runnable site remains
+    CHECK(services::modapi::mods_report_json(meta(), {hooks}).find("\"state\":\"operational\"") != std::string::npos);
+
+    // A missing count larger than the registered hooks (a mod from an older/buggy counter) must not make live negative.
+    services::modapi::ModReportRow over = quiet;
+    over.inline_hooks = 1;
+    over.hooks_missing = 2;
+    CHECK(services::modapi::mods_report_json(meta(), {over}).find("\"state\":\"initialized\"") != std::string::npos);
+
+    services::modapi::ModReportRow edit = quiet;
+    edit.edits = 1;
+    CHECK(services::modapi::mods_report_json(meta(), {edit}).find("\"state\":\"operational\"") != std::string::npos);
+
+    services::modapi::ModReportRow frame = quiet;
+    frame.frames = 1;
+    CHECK(services::modapi::mods_report_json(meta(), {frame}).find("\"state\":\"operational\"") != std::string::npos);
+
+    services::modapi::ModReportRow panel = quiet;
+    panel.panels = 1;
+    CHECK(services::modapi::mods_report_json(meta(), {panel}).find("\"state\":\"operational\"") != std::string::npos);
+
+    services::modapi::ModReportRow declined;
+    declined.folder = "Old";
+    declined.dll = "Old/exefs/Old.dll";
+    declined.early_rc = 0;
+    declined.init_rc = 3;
+    declined.declined = true;
+    declined.decline_reason = "nxmod_init returned 3";
+    json = services::modapi::mods_report_json(meta(), {declined});
+    CHECK(json.find("\"status\":\"declined\"") != std::string::npos);
+    CHECK(json.find("\"state\":\"declined\"") != std::string::npos);
+    CHECK(json.find("\"declined_reason\":\"nxmod_init returned 3\"") != std::string::npos);
+
+    // A mod whose required provider did not start is declined at the first frame boundary, before its own nxmod_init; it is not
+    // waiting and not declined-at-load.
+    services::modapi::ModReportRow stopped;
+    stopped.folder = "Dependent";
+    stopped.dll = "Dependent/exefs/Dependent.dll";
+    stopped.early_rc = 0;
+    stopped.declined = true;
+    stopped.decline_reason = "requires fixture.broken >= 1 (provider did not start: nxmod_init returned 9)";
+    json = services::modapi::mods_report_json(meta(), {stopped});
+    CHECK(json.find("\"status\":\"declined\"") != std::string::npos);
+    CHECK(json.find("\"state\":\"declined\"") != std::string::npos);
+    CHECK(json.find("provider did not start: nxmod_init returned 9") != std::string::npos);
+
+    // nxmod_init can return a negative failure code; the mod still declined, it is not waiting for nxmod_init.
+    services::modapi::ModReportRow negative;
+    negative.folder = "Negative";
+    negative.dll = "Negative/exefs/Negative.dll";
+    negative.early_rc = 0;
+    negative.init_rc = -2;
+    negative.declined = true;
+    negative.decline_reason = "nxmod_init returned -2";
+    json = services::modapi::mods_report_json(meta(), {negative});
+    CHECK(json.find("\"status\":\"declined\"") != std::string::npos);
+    CHECK(json.find("\"state\":\"declined\"") != std::string::npos);
+}
+
+// The report lists every discovered mod folder with its enabled state, so a disabled folder is visibly discovered and skipped,
+// not missing from the report or confused with a folder whose code failed to load.
+NXTEST(the_report_lists_discovered_mods_with_enabled_state) {
+    services::modapi::ModReportMeta m = meta();
+    services::modapi::ModDiscovered on;
+    on.folder = "On";
+    on.enabled = true;
+    on.has_romfs = true;
+    services::modapi::ModDiscovered off;
+    off.folder = "_Off";
+    off.enabled = false;
+    off.has_romfs = true;
+    off.has_code = true;
+    m.discovered = {on, off};
+    const std::string json = services::modapi::mods_report_json(m, {});
+    const std::string first = "\"discovered\":[{\"folder\":\"On\",\"enabled\":true,\"has_romfs\":true,\"has_code\":false},";
+    const std::string second = "{\"folder\":\"_Off\",\"enabled\":false,\"has_romfs\":true,\"has_code\":true}]";
+    CHECK(json.find(first) != std::string::npos);
+    CHECK(json.find(second) != std::string::npos);
+    CHECK(json.find("\"mods\":[],\"discovered\":") != std::string::npos);
+}
+
+#ifdef _WIN32
+namespace {
+
+// A PE32+ image with one import descriptor: `dll` importing the named symbols. Enough for the import reader in mods_dll.cpp.
+std::vector<uint8_t> pe_with_import(const std::string& dll, const std::vector<std::string>& symbols) {
+    const size_t PE = 0x40, OPT = PE + 24, OPT_SIZE = 0xf0, SECTION = OPT + OPT_SIZE, RAW = 0x200, RDATA = 0x1000;
+    std::vector<uint8_t> b(RAW + RDATA, 0);
+    auto w16 = [&](size_t o, uint16_t v) { b[o] = static_cast<uint8_t>(v); b[o + 1] = static_cast<uint8_t>(v >> 8); };
+    auto w32 = [&](size_t o, uint32_t v) {
+        for (int i = 0; i < 4; ++i) b[o + static_cast<size_t>(i)] = static_cast<uint8_t>(v >> (8 * i));
+    };
+    b[0] = 'M';
+    b[1] = 'Z';
+    w32(0x3c, static_cast<uint32_t>(PE));
+    b[PE] = 'P'; b[PE + 1] = 'E';
+    w16(PE + 4, 0x8664);
+    w16(PE + 6, 1);
+    w16(PE + 20, static_cast<uint16_t>(OPT_SIZE));
+    w16(PE + 22, 0x2022);
+    w16(OPT, 0x20b);
+    // Import directory: one descriptor plus the null terminator.
+    w32(OPT + 112 + 8, 0x2000);
+    w32(OPT + 112 + 12, 40);
+    b[SECTION] = '.'; b[SECTION + 1] = 'r'; b[SECTION + 2] = 'd'; b[SECTION + 3] = 'a';
+    b[SECTION + 4] = 't'; b[SECTION + 5] = 'a';
+    w32(SECTION + 8, RDATA);
+    w32(SECTION + 12, 0x2000);
+    w32(SECTION + 16, RDATA);
+    w32(SECTION + 20, static_cast<uint32_t>(RAW));
+    const size_t thunk = 8;
+    const auto rva = [&](size_t raw) { return static_cast<uint32_t>(0x2000 + (raw - RAW)); };
+    const size_t ilt = RAW + 40;                            // ILT after the two descriptors, null-terminated
+    const size_t dll_raw = ilt + (symbols.size() + 1) * thunk;
+    size_t sym_raw = (dll_raw + dll.size() + 2) & ~size_t{1};
+    w32(RAW + 12, rva(dll_raw));                            // Name
+    w32(RAW + 0, rva(ilt));                                 // OriginalFirstThunk
+    w32(RAW + 16, rva(ilt));                                // FirstThunk
+    std::memcpy(&b[dll_raw], dll.data(), dll.size());
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        w32(ilt + i * thunk, rva(sym_raw));
+        b[sym_raw] = 0;
+        b[sym_raw + 1] = 0;
+        std::memcpy(&b[sym_raw + 2], symbols[i].data(), symbols[i].size());
+        sym_raw += 2 + symbols[i].size() + 1;
+        sym_raw = (sym_raw + 1) & ~size_t{1};
+    }
+    return b;
+}
+
+}  // namespace
+
+// Windows error 126 and 127 do not name what is missing; the loader's message names the imported DLL or symbol from the PE import table.
+NXTEST(windows_load_failure_names_the_missing_dll_or_symbol) {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+                                       ("nxrt-load-diag-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())));
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    REQUIRE(!ec);
+    const std::filesystem::path missing_dll = root / "MissingImport.dll";
+    {
+        std::ofstream out(missing_dll, std::ios::binary | std::ios::trunc);
+        const std::vector<uint8_t> pe = pe_with_import("fefw_rt_test_absent_9f3c.dll", {"call_indirect"});
+        out.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
+    }
+    const std::string dll_text = services::modapi::windows_load_failure_text_for_tests(missing_dll.string(), 126);
+    CHECK(dll_text.find("Windows error 126") != std::string::npos);
+    CHECK_MSG(dll_text.find("missing imported DLL fefw_rt_test_absent_9f3c.dll") != std::string::npos, dll_text);
+
+    const std::filesystem::path missing_symbol = root / "MissingSymbol.dll";
+    {
+        std::ofstream out(missing_symbol, std::ios::binary | std::ios::trunc);
+        const std::vector<uint8_t> pe = pe_with_import("kernel32.dll", {"nxmod_symbol_that_does_not_exist"});
+        out.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
+    }
+    const std::string symbol_text = services::modapi::windows_load_failure_text_for_tests(missing_symbol.string(), 127);
+    CHECK(symbol_text.find("Windows error 127") != std::string::npos);
+    CHECK_MSG(symbol_text.find("missing imported symbol 'nxmod_symbol_that_does_not_exist' from 'kernel32.dll'") != std::string::npos,
+              symbol_text);
+    std::filesystem::remove_all(root, ec);
+}
+#endif

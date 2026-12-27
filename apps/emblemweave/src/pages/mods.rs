@@ -1719,16 +1719,33 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             .color(p.muted),
         );
     }
+    if !report.discovered.is_empty() {
+        widgets::status_line(
+            ui,
+            p,
+            Tone::Neutral,
+            "Discovered in that run",
+            &format!(
+                "{} mod folder(s): {} enabled, {} disabled. A disabled folder is discovered but not offered to the code loader or the RomFS overlays.",
+                report.discovered.len(),
+                report.discovered_enabled(),
+                report.discovered_disabled()
+            ),
+        );
+    }
     for m in &report.mods {
         let (tone, status) = match m.state() {
-            State::Started => (Tone::Ok, "loaded and initialized".to_string()),
-            State::Silent => (
+            State::Operational => (Tone::Ok, "loaded, initialized and operational".to_string()),
+            State::Initialized => (
                 Tone::Warn,
-                "loaded and initialized; no site hooks or panels were reported (the mod may still use file edits, frame callbacks, vtable patches or its own UI)".to_string(),
+                "loaded and initialized, but not operational: no runnable hooks, panels, file edits or frame callbacks were reported (the mod may still patch code in ways the report cannot see)".to_string(),
             ),
-            State::Waiting => (Tone::Warn, "detected and loaded, but nxmod_init has not run".to_string()),
-            State::Declined(code) => (Tone::Bad, format!("loaded, but initialization was declined: nxmod_init returned {code}")),
-            State::DeclinedAtLoad(code) => (Tone::Bad, format!("detected, but declined at load: nxmod_early returned {code}")),
+            State::Loaded => (Tone::Warn, "loaded, not initialized: nxmod_init has not run".to_string()),
+            State::Declined { ref reason, .. } => (
+                Tone::Bad,
+                format!("loaded, but initialization was declined: {reason}"),
+            ),
+            State::DeclinedAtLoad { ref reason, .. } => (Tone::Bad, format!("declined at load: {reason}")),
             State::Failed(ref why) => {
                 if why.contains("Windows DLL") && cfg!(not(windows)) {
                     (Tone::Bad, format!("unsupported on this platform: {why}"))
@@ -1739,18 +1756,39 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             State::Unknown(ref s) => (Tone::Warn, format!("unrecognized runtime status: {s}")),
         };
         let hooks = m.hooks.total();
+        let live = m.live_hooks();
         let mut detail = format!(
-            "{status} · {hooks} hook{} ({} inline, {} midhook, {} entryhook)",
-            if hooks == 1 { "" } else { "s" },
+            "{status} · {live} runnable hook{} of {hooks} registered ({} inline, {} midhook, {} entryhook)",
+            if live == 1 { "" } else { "s" },
             m.hooks.inline,
             m.hooks.midhook,
             m.hooks.entryhook
         );
+        if m.hooks_missing > 0 {
+            detail += &format!(
+                " · {} registration(s) have no site in this build",
+                m.hooks_missing
+            );
+        }
         if m.panels > 0 {
             detail += &format!(
                 " · {} panel{}",
                 m.panels,
                 if m.panels == 1 { "" } else { "s" }
+            );
+        }
+        if m.edits > 0 {
+            detail += &format!(
+                " · {} registered file edit{}",
+                m.edits,
+                if m.edits == 1 { "" } else { "s" }
+            );
+        }
+        if m.frames > 0 {
+            detail += &format!(
+                " · {} frame callback{}",
+                m.frames,
+                if m.frames == 1 { "" } else { "s" }
             );
         }
         widgets::status_line(ui, p, tone, &m.folder, &detail);
@@ -1763,6 +1801,18 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 &format!(
                     "{} of this mod's hook sites are not in this build: rebuild the game so its hooks are lifted in.",
                     m.missing_sites
+                ),
+            );
+        }
+        if m.hooks_missing > 0 {
+            widgets::status_line(
+                ui,
+                p,
+                Tone::Warn,
+                "Hook registrations without a site",
+                &format!(
+                    "{} hook registration(s) of this mod point at a site this build was not lifted with: they never run. Rebuild the game to lift them in.",
+                    m.hooks_missing
                 ),
             );
         }
@@ -3034,6 +3084,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .as_ref()
         .map(|scan| scan.conflicts.clone())
         .unwrap_or_default();
+    // A code mod the last run failed to load, or that declined at load, also loses its RomFS overlay: the runtime
+    // applies only active code mods' files. The conflict list still counts it as switched on, so name the mods whose
+    // files the runtime left out in the last run.
+    let inactive_overlays: Vec<(String, String)> = match &app.mods_ui.runtime {
+        Some((_, report)) => {
+            let mut by_title = std::collections::BTreeMap::new();
+            for c in &shared {
+                for title in &c.mods {
+                    let Some(m) = installed.iter().find(|m| &m.info.title == title) else { continue };
+                    let Some(row) = report.row(&m.name) else { continue };
+                    match row.state() {
+                        crate::runtime_report::State::Failed(why) => {
+                            by_title.insert(title.clone(), why);
+                        }
+                        crate::runtime_report::State::DeclinedAtLoad { reason, .. } => {
+                            by_title.insert(title.clone(), reason);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            by_title.into_iter().collect()
+        }
+        None => Vec::new(),
+    };
     let clashes = app
         .mods_ui
         .scan
@@ -3577,6 +3652,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // The running game holds a switched-on code mod's library: its folder cannot be renamed or
             // moved. One switched on now would only load when the game starts again.
             let held = running && m.has_code;
+            // The activation chain for this row: discovered and enabled are the launcher's state now; the stages after that
+            // are what the last runtime report said for the same folder.
+            let activation = {
+                let runtime = app.mods_ui.runtime.as_ref().map(|(_, r)| r);
+                let row = runtime.and_then(|r| r.row(&m.name));
+                (m.has_code || row.is_some()).then(|| {
+                    crate::runtime_report::activation_line(m.enabled, m.has_code, m.has_romfs, row, runtime)
+                })
+            };
             // Trinity Core is the bundled runtime component: switching it off
             // would break every mod that uses its bridge, so it is not an
             // ordinary removable mod.
@@ -3700,11 +3784,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 bits.push(line);
                             }
                         }
-                        if let Some((_, report)) = &app.mods_ui.runtime {
-                            if let Some(row) = report.mods.iter().find(|row| row.folder == m.name) {
-                                bits.push(format!("last run: {}", row.state().phrase()));
-                            }
-                        }
                         // A code mod whose hook sites the built game lacks still needs
                         // a build: that is a build fact, not a compatibility class.
                         let missing = missing_code
@@ -3721,6 +3800,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             bits.push("Trinity / NXP".into());
                         }
                         ui.label(RichText::new(bits.join("  ·  ")).size(12.5).color(p.muted));
+                        if let Some(line) = &activation {
+                            ui.label(RichText::new(line).size(11.5).color(p.muted)).on_hover_text(
+                                "Activation chain: discovered → enabled → loaded → initialized → operational. Discovered and enabled are the launcher's state now (a switch applies at the next start); loaded, initialized and operational are what the runtime reported for the last run.",
+                            );
+                        }
                         if let CompatLine::Ready(info) = &compat {
                             let CompatReady {
                                 reasons,
@@ -3932,6 +4016,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // every file again would repeat one sentence hundreds of times and make
         // the page crawl. Only the other shared files are listed and composed.
         let listed = listed_conflicts(&shared, &variants);
+        for (title, why) in &inactive_overlays {
+            widgets::status_line(
+                ui,
+                &p,
+                Tone::Warn,
+                &format!("{}: its RomFS overlay was left out in the last run", title),
+                &format!("Its code mod is not active ({why}), so the runtime applied none of its files; the collisions below may not happen until it loads again."),
+            );
+        }
+        if !inactive_overlays.is_empty() {
+            ui.add_space(theme::SPACE_S);
+        }
         if !shared.is_empty() && listed.is_empty() {
             return;
         }

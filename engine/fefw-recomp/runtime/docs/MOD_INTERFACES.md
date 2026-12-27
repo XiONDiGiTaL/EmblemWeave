@@ -172,6 +172,55 @@ two overlays stay out and the other two apply. `nxrt_tests mod_api`
 (`code_mod_inactive_names_failed_and_declined_folders_only`, Windows and Linux) checks the answer for a failed, a
 declined, a loaded and a data-only folder.
 
+### Activation states
+
+The launcher and the runtime keep five stages apart instead of treating "enabled" as "working":
+
+| Stage | Decided by | Visible as |
+| --- | --- | --- |
+| discovered | a folder under `[fs] mods`, enabled or not | launcher `mods::list()`; report `discovered[]` (`folder`, `enabled`, `has_romfs`, `has_code`) |
+| enabled | folder name does not start with `-` or `_`; a switch applies at the next start | launcher `Mods` row toggle; report `discovered[].enabled`; a disabled folder is never opened |
+| loaded | the code library opened and `nxmod_init` was found (a data-only mod keeps its RomFS overlay) | report row `status` `waiting`/`started`/`declined-at-load`/`failed`, `state` `waiting` or later; arrival in `mods[]` |
+| initialized | `nxmod_early` did not decline, requirements and identities resolved, `nxmod_init` returned 0 | report `status: "started"`, `state: "initialized"` or `"operational"` |
+| operational | initialized with a live effect the runtime can see: a hook registration at a site this build has, a panel, a file edit or a frame callback | report `state: "operational"`; `hooks_missing` counts registrations with no site and they are not live |
+
+- `status` keeps its old values (`started`, `waiting`, `declined`, `declined-at-load`, `failed`) for older readers. `state`
+  adds the split between `initialized` and `operational`, and is set to the status for the other stages.
+- A mod declined at the first frame boundary because a required provider did not start is `declined` (its `nxmod_init`
+  never ran), distinct from `declined-at-load` (stopped during load by `nxmod_early`, an identity clash or dependency
+  resolution). `declined_reason` names the cause, for example `requires fixture.absent >= 1 (not available)`,
+  `requires fixture.broken >= 1 (provider did not start: nxmod_init returned 9)`,
+  `requires fixture.chain >= 1 (provider unavailable: requires fixture.absent >= 1 (not available))`,
+  `duplicate mod id '<id>'`, `dependency cycle`, `nxmod_early returned <n>` or `nxmod_init returned <n>`. A negative
+  `nxmod_init` return (or an `nxmod_early` return before init) is still `declined`/`declined-at-load`, never `waiting`.
+  `hooks_missing` counts hook registrations that got an id but whose site this build lacks; a failed registration is not
+  counted, and `live = max(0, hooks - hooks_missing)` is clamped.
+- The launcher builds its row line from both: `discovered; enabled; last run: loaded → initialized → operational` (or
+  where it stopped and why). `discovered` and `enabled` are the launcher's state now; the stages after `last run:`
+  come from the report for the same folder. Reports without `state`/`discovered` still read, with `started` and a live
+  hook or panel counting as operational.
+- Load failures name the cause. On Windows `load_one` records the Win32 code, its system message and, for error 126 or
+  127, reads the DLL's PE import table (modules mapped with `DONT_RESOLVE_DLL_REFERENCES`) to name the missing imported
+  DLL or symbol: `Windows error 126 (The specified module could not be found): missing imported DLL fefw_rt.dll`. On
+  Linux `dlerror()` names the undefined symbol. `windows_load_failure_text_for_tests` exposes the text for
+  `mods_report.windows_load_failure_names_the_missing_dll_or_symbol`.
+
+## RomFS overlay collision reporting
+
+`fs_romfs.cpp` lays overlays in `installed_mods()` order. `installed_mods()` and `all_mods()` sort folder names
+case-insensitively with a byte-order tie-break, so layer order does not depend on file-system listing order; the
+launcher's `mods::list()` uses the same order for its shared-file conflict list (`mods::conflicts`).
+
+- When a later layer replaces a file that belongs to an earlier installed mod, the build logs `mod '<later>' shadows
+  <N> file(s) from installed mod '<earlier>' (first: <path>); the later mod wins` (or the package-overlay variant).
+  `(first: <path>)` is the lexicographically smallest shadowed path in byte order, whatever order the tree was walked in.
+- Two entries in one overlay folder that differ only by ASCII case (possible on a case-sensitive file system) are merged
+  in byte order; a warning names the layer, folder, entries and winning name.
+- One summary line follows the warnings: `RomFS overlay collisions: <N> file(s) from earlier installed mods replaced by
+  a later layer; ...`, with the letter-case count when there is one. `Stats::shadowed_mod_files` carries the cross-layer
+  count. `nxrt_tests svc_fs_romfs` covers the wording, the stable `first` path across repeated builds and the case-clash
+  warning (the last is skipped on Windows, whose folders cannot hold both names).
+
 ## Mod shutdown lifecycle
 
 `nxmod_shutdown` is an optional EmblemWeave host extension exported by a mod, not an `NxModApi` member; the table stays

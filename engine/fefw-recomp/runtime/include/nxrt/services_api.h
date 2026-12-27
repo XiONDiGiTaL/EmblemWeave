@@ -138,8 +138,18 @@ bool site_in_build(uint64_t main_base, const char* kind, uint64_t addr);
 // (no hooks, no panels) is visible without reading the log. A row says what each mod did: early/init are nxmod_early's and
 // nxmod_init's answers (-1: not called), missing_sites is sites_missing(folder) (-1: unknown), panels is the panels the mod added.
 // status is "started", "waiting" (loaded, nxmod_init not run yet), "declined", "declined-at-load" or "failed" (the library did
-// not load; `error` says why). The meta also records the NxModApi version, host platform and whether host-rendered notices are
-// available, so the launcher can tell which capabilities a run had.
+// not load; `error` says why). state separates the activation stages: "operational" (nxmod_init returned 0 and the mod has a live
+// effect: a hook registration at a site this build has, a panel, a file edit or a frame callback), "initialized" (nxmod_init
+// returned 0, no live effect seen), "waiting" (loaded, not initialized), "declined", "declined-at-load" or "failed".
+// The meta also records the NxModApi version, host platform and whether host-rendered notices are available, so the launcher can
+// tell which capabilities a run had, and every mod folder discovered under [fs] mods with whether it was enabled in that run.
+// One mod folder under [fs] mods: discovered, and whether its name let this run enable it.
+struct ModDiscovered {
+    std::string folder;  // relative folder below [fs] mods, with any disabled prefix
+    bool enabled = true; // false: the folder name starts with '-' or '_' and the loader skipped it
+    bool has_romfs = false;
+    bool has_code = false; // exefs/ or a lib/ folder with a code library
+};
 struct ModReportMeta {
     std::string phase;   // "loaded" or "started"
     std::string game;    // the game id (nxrt/game.h)
@@ -149,6 +159,7 @@ struct ModReportMeta {
     int api_version = 0; // NxModApi version the runtime offered (7 when notice is present; 0 in older reports)
     std::string platform; // "windows" or "linux" (empty in older reports)
     bool notices = false; // the NxModApi notice entry point and nxp.notice are available in this runtime
+    std::vector<ModDiscovered> discovered; // every mod folder found under [fs] mods, enabled or not
 };
 struct ModReportRow {
     std::string folder;  // the installed mod's folder
@@ -158,11 +169,15 @@ struct ModReportRow {
     int inline_hooks = 0;
     int mid_hooks = 0;
     int entry_hooks = 0;
+    int hooks_missing = 0; // of the registrations above: this build has no such site, so they never run
     int panels = 0;
+    int edits = 0;       // file edits the mod still has registered (edit_file)
+    int frames = 0;      // frame callbacks the mod registered (on_frame)
     int missing_sites = -1;
-    bool declined_at_load = false;
+    bool declined = false;       // stopped: nxmod_early, a requirement/identity check, or nxmod_init
+    bool declined_at_load = false; // stopped before any nxmod_init call, during load (nxmod_early or dependency resolution)
     std::string decline_reason; // why a requirement, cycle, early or init check stopped it (optional)
-    std::string error;   // why the DLL could not be loaded at all (empty: it was)
+    std::string error;   // why the DLL could not be loaded at all (empty: it was); names the missing DLL or symbol when known
 };
 // The report's JSON text (promised fields above; strings escaped).
 std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModReportRow>& rows);
@@ -170,6 +185,9 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
 bool mods_report_file(const std::string& path, const ModReportMeta& meta, const std::vector<ModReportRow>& rows);
 // Where the runtime writes it: the log's path with `.mods.json` in place of `.log` (empty until the log is set).
 std::string mods_report_path();
+// The text load_one records for a Windows load failure at `error` (a Win32 error code): the system message and, when the import
+// table allows it, the missing imported DLL or symbol. On other platforms it returns "Windows error <n>". For tests and diagnostics.
+std::string windows_load_failure_text_for_tests(const std::string& dll_path, unsigned long error);
 // What the overlay shows on screen at start about code mods (installed mods whose sites are missing): lines, "" for nothing.
 std::string notice();
 bool file_edit_run(const std::string& image_path, std::vector<uint8_t>& data);

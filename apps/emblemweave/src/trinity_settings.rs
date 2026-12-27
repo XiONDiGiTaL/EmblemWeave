@@ -195,9 +195,9 @@ fn summarize_game_report(report: &crate::runtime_report::Report) -> GameReport {
         let state = m.state();
         let entry = format!("{} ({})", m.folder, state.phrase());
         match state {
-            State::Started | State::Silent | State::Waiting => out.started.push(entry),
-            State::Declined(_)
-            | State::DeclinedAtLoad(_)
+            State::Operational | State::Initialized | State::Loaded => out.started.push(entry),
+            State::Declined { .. }
+            | State::DeclinedAtLoad { .. }
             | State::Failed(_)
             | State::Unknown(_) => out.failed.push(entry),
         }
@@ -678,7 +678,7 @@ mod tests {
         assert_eq!(summary.started, vec!["Waiting (loaded, not initialized)"]);
         assert_eq!(
             summary.failed,
-            vec!["Declined (initialization declined (3))"]
+            vec!["Declined (initialization declined: nxmod_init returned 3)"]
         );
     }
 

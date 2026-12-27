@@ -1036,9 +1036,14 @@ NXTEST(real_loader_dependency_order_events_and_cleanup) {
         CHECK(started.find("\"folder\":\"D_Broken\",\"dll\":\"D_Broken/Broken." + std::string(kExt) +
                            "\",\"status\":\"declined\"") != std::string::npos);
         CHECK(started.find("\"init\":9") != std::string::npos);
+        // E_Dependent passed load-time resolution and was stopped at the first frame boundary when D_Broken's nxmod_init
+        // failed: declined, not declined-at-load, with the provider's own cause in the reason.
         CHECK(started.find("\"folder\":\"E_Dependent\",\"dll\":\"E_Dependent/Dependent." + std::string(kExt) +
-                           "\",\"status\":\"declined-at-load\"") != std::string::npos);
-        CHECK(started.find("provider did not start") != std::string::npos);
+                           "\",\"status\":\"declined\"") != std::string::npos);
+        CHECK(started.find("\"init\":null,\"state\":\"declined\"") != std::string::npos);
+        CHECK(started.find("provider did not start: nxmod_init returned 9") != std::string::npos);
+        CHECK(started.find("\"folder\":\"E_Dependent\",\"dll\":\"E_Dependent/Dependent." + std::string(kExt) +
+                           "\",\"status\":\"declined-at-load\"") == std::string::npos);
     }
     // A second frame boundary does not call nxmod_init again.
     CHECK_EQ(nx_hook_entry(&ctx, kBase + kFrameUpdate), 0);

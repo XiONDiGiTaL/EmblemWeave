@@ -293,6 +293,7 @@ NXTEST(code_mod_inactive_names_failed_and_declined_folders_only) {
     std::filesystem::create_directories(mods / "Declined Mod" / "exefs", ec);
     std::filesystem::create_directories(mods / "Good Mod" / "exefs", ec);
     std::filesystem::create_directories(mods / "Data Only" / "romfs", ec);
+    std::filesystem::create_directories(mods / "_Off Mod" / "romfs", ec);
     REQUIRE(!ec);
     // A broken image in exefs: .dll on Windows, .so on Linux (a .dll-only folder is a failed code mod on Linux too).
     std::ofstream(mods / "Failed Mod" / "exefs" / ("Bad" + ext), std::ios::binary) << "MZ not a library\n";
@@ -325,6 +326,25 @@ NXTEST(code_mod_inactive_names_failed_and_declined_folders_only) {
     CHECK(!services::modapi::code_mod_inactive("Good Mod", &why));
     CHECK(!services::modapi::code_mod_inactive("Data Only", &why));
     CHECK(!services::modapi::code_mod_inactive("", &why));
+
+    // The report separates what was discovered and enabled from what loaded: the disabled folder is listed as discovered and
+    // disabled, the loaded mod is waiting for nxmod_init, and the broken one failed with its reason.
+    {
+        std::ifstream in(services::modapi::mods_report_path(), std::ios::binary);
+        const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string failed_discovered = "{\"folder\":\"Failed Mod\",\"enabled\":true";
+        const std::string off_discovered = "{\"folder\":\"_Off Mod\",\"enabled\":false,\"has_romfs\":true";
+        const std::string good_waiting = "\"folder\":\"Good Mod\",\"dll\":\"Good Mod/Good" + ext + "\",\"status\":\"waiting\"";
+        const std::string failed_row = "\"folder\":\"Failed Mod\",\"dll\":\"Failed Mod/Bad" + ext + "\",\"status\":\"failed\"";
+        const std::string waiting_state = "\"init\":null,\"state\":\"waiting\"";
+        const std::string failed_state = "\"init\":null,\"state\":\"failed\"";
+        CHECK(report.find(failed_discovered) != std::string::npos);
+        CHECK(report.find(off_discovered) != std::string::npos);
+        CHECK(report.find(good_waiting) != std::string::npos);
+        CHECK(report.find(failed_row) != std::string::npos);
+        CHECK(report.find(waiting_state) != std::string::npos);
+        CHECK(report.find(failed_state) != std::string::npos);
+    }
 
     config_set("fs", "mods", saved.c_str());
     services::modapi::reset_loader_for_tests();
