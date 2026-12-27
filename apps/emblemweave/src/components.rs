@@ -166,7 +166,7 @@ impl Arch {
             Arch::NvidiaTuring => "Turing (GeForce RTX 20 / GTX 16)",
             Arch::NvidiaOlder => "older or unidentified NVIDIA GPU",
             Arch::IntelArc => "Intel Arc",
-            Arch::IntelIrisXe => "Intel Iris Xe",
+            Arch::IntelIrisXe => "Intel Xe / Iris Xe integrated graphics",
             Arch::IntelOther => "older or unidentified Intel GPU",
             Arch::Unknown => "unknown GPU family",
         }
@@ -179,7 +179,10 @@ impl Arch {
     /// 0x2200–0x25FF, TU10x/TU11x (RTX 20, GTX 16) is 0x1E00–0x1FFF and
     /// 0x2180–0x21FF, GB20x (RTX 50) is 0x2B85–0x2FFF.
     /// Intel: DG2/Arc A is 0x5690–0x56FF, Battlemage/Arc B is 0x2000-based
-    /// 0xE200–0xE2FF; Xe-LP integrated graphics (Iris Xe) is 0x9A40–0x9AFF.
+    /// 0xE200–0xE2FF. Xe-LP and Xe-LPG integrated graphics: Tiger Lake/Iris Xe
+    /// 0x9A40–0x9AFF, Alder/Raptor Lake 0x4680–0x46FF, Rocket Lake
+    /// 0x4C80–0x4CFF, DG1 0x4900–0x49FF, Meteor Lake 0x7D40–0x7DFF, Lunar
+    /// Lake 0x6400–0x64FF.
     pub fn from_pci(vendor: GpuVendor, device_id: u32, name: &str) -> Arch {
         let lower = name.to_ascii_lowercase();
         match vendor {
@@ -199,7 +202,12 @@ impl Arch {
             },
             GpuVendor::Intel => match device_id {
                 0x5690..=0x56FF | 0xE200..=0xE2FF => Arch::IntelArc,
-                0x9A40..=0x9AFF => Arch::IntelIrisXe,
+                0x9A40..=0x9AFF
+                | 0x4680..=0x46FF
+                | 0x4C80..=0x4CFF
+                | 0x4900..=0x49FF
+                | 0x7D40..=0x7DFF
+                | 0x6400..=0x64FF => Arch::IntelIrisXe,
                 _ if lower.contains("arc") => Arch::IntelArc,
                 _ if lower.contains("iris") && lower.contains("xe") => Arch::IntelIrisXe,
                 _ => Arch::IntelOther,
@@ -291,17 +299,113 @@ impl Gpu {
         }
     }
 
-    /// The AMD Software: Adrenalin Edition version, when `driver` carries one.
-    /// AMD releases are numbered like `26.10.1`; a different packing (a display
-    /// driver pack or raw hex) is not treated as an Adrenalin release.
-    pub fn adrenalin(&self) -> Option<(u32, u32, u32)> {
-        let v = parse_dotted(&self.driver)?;
-        if (24..=99).contains(&v.0) && (1..=12).contains(&v.1) {
-            Some(v)
-        } else {
-            None
+}
+
+/// An AMD Software: Adrenalin Edition release from text like `26.10.1`.
+/// AMD releases are numbered 24.x–99.x with a month 1..=12; other numbers (a
+/// Vulkan driver version such as `64.13.16`, a Windows display driver version
+/// such as `32.0.32031.5009`) are not Adrenalin releases.
+pub fn parse_adrenalin(text: &str) -> Option<(u32, u32, u32)> {
+    let v = parse_dotted(text)?;
+    ((24..=99).contains(&v.0) && (1..=12).contains(&v.1)).then_some(v)
+}
+
+/// Read the Adrenalin release of the active AMD GPU. AMD's Vulkan driver
+/// string does not carry the Adrenalin release, so Windows reads it from the
+/// display driver's registry entry (`RadeonSoftwareVersion`), matched to the
+/// adapter name when the machine has more than one AMD entry. The result is
+/// read once per process.
+fn read_adrenalin(gpu_name: &str) -> Option<(u32, u32, u32)> {
+    #[cfg(windows)]
+    {
+        use std::sync::OnceLock;
+        static CACHE: OnceLock<Option<(u32, u32, u32)>> = OnceLock::new();
+        *CACHE.get_or_init(|| read_adrenalin_uncached(gpu_name))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = gpu_name;
+        None
+    }
+}
+
+#[cfg(windows)]
+const DISPLAY_CLASS_KEY: &str =
+    r"HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+/// Run `reg query KEY /s /v NAME` without a console window and return the
+/// (subkey, data) pairs.
+#[cfg(windows)]
+fn reg_values(key: &str, value: &str) -> Option<Vec<(String, String)>> {
+    let out = crate::process::new_hidden("reg.exe")
+        .args(["query", key, "/s", "/v", value])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(parse_reg_output(&String::from_utf8_lossy(&out.stdout), value))
+}
+
+#[cfg(windows)]
+fn read_adrenalin_uncached(gpu_name: &str) -> Option<(u32, u32, u32)> {
+    let versions = reg_values(DISPLAY_CLASS_KEY, "RadeonSoftwareVersion")?;
+    if versions.is_empty() {
+        return None;
+    }
+    let descs = reg_values(DISPLAY_CLASS_KEY, "DriverDesc").unwrap_or_default();
+    let wanted = gpu_name.trim().to_ascii_lowercase();
+    for (key, value) in &versions {
+        let Some(version) = parse_adrenalin(value) else {
+            continue;
+        };
+        let desc = descs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, d)| d.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !wanted.is_empty()
+            && !desc.is_empty()
+            && (desc == wanted || wanted.contains(&desc) || desc.contains(&wanted))
+        {
+            return Some(version);
         }
     }
+    // One Radeon Software version on the machine: it belongs to the active AMD GPU.
+    let mut parsed: Vec<(u32, u32, u32)> = versions
+        .iter()
+        .filter_map(|(_, v)| parse_adrenalin(v))
+        .collect();
+    parsed.sort_unstable();
+    parsed.dedup();
+    (parsed.len() == 1).then_some(parsed[0])
+}
+
+/// Parse `reg query /s /v NAME` output into (subkey, data) pairs. A block
+/// starts with a line that begins with `HKEY_`; value lines read
+/// `    NAME    REG_SZ    data`.
+#[cfg(any(windows, test))]
+fn parse_reg_output(text: &str, value: &str) -> Vec<(String, String)> {
+    let mut key = String::new();
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("HKEY_") {
+            key = line.to_string();
+            continue;
+        }
+        if key.is_empty() || line.is_empty() {
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        if words.next() != Some(value) {
+            continue;
+        }
+        let _kind = words.next();
+        let data = words.collect::<Vec<_>>().join(" ");
+        out.push((key.clone(), data));
+    }
+    out
 }
 
 /// The machine the Feature Center evaluates components for.
@@ -315,6 +419,10 @@ pub struct Hardware {
     pub cpu: String,
     pub cpu_logical: usize,
     pub memory_mb: Option<u64>,
+    /// AMD Software: Adrenalin Edition release of the active AMD GPU, from the
+    /// display driver entry on Windows. `None` on other vendors and platforms
+    /// and when no AMD display driver entry is present.
+    pub adrenalin: Option<(u32, u32, u32)>,
 }
 
 impl Hardware {
@@ -332,6 +440,10 @@ pub fn from_profiles(config: &Config, profiles: &[crate::gpu::Profile]) -> Hardw
         .enumerate()
         .map(|(i, p)| Gpu::from_profile(p, Some(i) == active_gpu))
         .collect();
+    let adrenalin = active_gpu
+        .and_then(|i| gpus.get(i))
+        .filter(|g| g.vendor == GpuVendor::Amd)
+        .and_then(|g| read_adrenalin(&g.name).or_else(|| parse_adrenalin(&g.driver)));
     let cpu = crate::labb::probe_cpu();
     let memory = crate::memory::snapshot();
     Hardware {
@@ -343,6 +455,7 @@ pub fn from_profiles(config: &Config, profiles: &[crate::gpu::Profile]) -> Hardw
         cpu: cpu.brand,
         cpu_logical: cpu.logical,
         memory_mb: memory.total_mb,
+        adrenalin,
     }
 }
 
@@ -391,10 +504,10 @@ pub struct Evidence {
     pub dlss: FileFacts,
     pub dlss_fg: FileFacts,
     pub xess: FileFacts,
-    /// The FFmpeg + D3D11VA movie runtime is in `upscalers\ffmpeg`.
-    pub d3d11va: bool,
+    /// The FFmpeg 8.1 movie runtime is installed. This is the same check the
+    /// Graphics page's video card uses (`engine::sdk().ffmpeg`).
+    pub ffmpeg_runtime: bool,
     pub reshade_installed: bool,
-    pub reshade_configured: bool,
     pub reshade_logged: bool,
     pub re_shade: bool,
     pub upscaling: String,
@@ -407,6 +520,8 @@ pub struct Evidence {
     /// `Some(enabled)` while a game is running and its perf_status.json is
     /// fresh; `None` when no game is running.
     pub live_controller: Option<bool>,
+    /// A game is running and its perf_status.json is fresh.
+    pub game_running: bool,
     /// Components whose last installation attempt failed, with the message.
     pub failures: BTreeMap<String, String>,
 }
@@ -418,19 +533,14 @@ pub fn collect(config: &Config) -> Evidence {
     let sdk = crate::engine::sdk();
     let reshade = crate::engine::reshade_status();
     let live = crate::performance::runtime_status();
-    let d3d11va = crate::video_hw::target_dir().is_some_and(|dir| {
-        crate::video_hw::FILES
-            .iter()
-            .all(|f| dir.join(f.name).is_file())
-    });
+    let game_running = live.is_some();
     Evidence {
         fsr: FileFacts::of(&files.fsr),
         dlss: FileFacts::of(&files.dlss),
         dlss_fg: FileFacts::of(&files.dlss_fg),
         xess: FileFacts::of(&files.xess),
-        d3d11va: cfg!(windows) && d3d11va && sdk.ffmpeg.is_some(),
+        ffmpeg_runtime: cfg!(windows) && sdk.ffmpeg.is_some(),
         reshade_installed: reshade.installed,
-        reshade_configured: reshade.configured,
         reshade_logged: reshade.logged,
         re_shade: config.graphics.re_shade,
         upscaling: config.graphics.upscaling.clone(),
@@ -445,6 +555,7 @@ pub fn collect(config: &Config) -> Evidence {
         controller: config.performance.controller,
         shader_precompile: config.graphics.shader_precompile,
         live_controller: live.as_ref().map(|s| s.enabled),
+        game_running,
         failures: BTreeMap::new(),
     }
 }
@@ -541,6 +652,16 @@ impl Control {
     }
 }
 
+/// The launcher switch a component card shows. The manifest owns which switch
+/// belongs to which component, so the page does not match on ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    None,
+    LoadReshade,
+    PerformanceController,
+    ShaderPrecompile,
+}
+
 /// One component's manifest. Every field is data: the evaluator and the page
 /// read it instead of repeating a compatibility assumption.
 #[derive(Clone, Copy, Debug)]
@@ -569,6 +690,8 @@ pub struct Component {
     /// The package version offered today.
     pub version: &'static str,
     pub control: Control,
+    /// The configuration switch shown on the card, when the component has one.
+    pub switch: Switch,
     /// Why the component is not integrated; empty when it is.
     pub unavailable: &'static str,
 }
@@ -596,6 +719,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Upscaler(Vendor::Fsr),
         stage: Stage::RuntimeIntegrated,
         version: "FidelityFX SDK 2.4.0 + 1.1.4 (3 DLLs)",
+        switch: Switch::None,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -617,6 +741,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Upscaler(Vendor::Dlss),
         stage: Stage::RuntimeIntegrated,
         version: "Streamline 2.14.16 (4 DLLs)",
+        switch: Switch::None,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -638,6 +763,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Upscaler(Vendor::Xess),
         stage: Stage::RuntimeIntegrated,
         version: "XeSS SDK 3.0.2 (1 DLL)",
+        switch: Switch::None,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -659,6 +785,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Native,
         stage: Stage::RuntimeIntegrated,
         version: "Built in",
+        switch: Switch::None,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -680,6 +807,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Upscaler(Vendor::Fsr),
         stage: Stage::RuntimeIntegrated,
         version: "FidelityFX SDK 1.1.4 (amd_fidelityfx_vk.dll)",
+        switch: Switch::None,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -701,6 +829,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Upscaler(Vendor::DlssFg),
         stage: Stage::RuntimeIntegrated,
         version: "Streamline 2.14.16 (9 DLLs with DLSS)",
+        switch: Switch::None,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -722,6 +851,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::None,
         stage: Stage::NotIntegrated,
         version: "Not available",
+        switch: Switch::None,
         control: Control::None,
         unavailable: "XeSS Frame Generation is a DirectX 12 swapchain feature; EmblemWeave renders with Vulkan and has no integration for it. No package is offered and nothing is downloaded.",
     },
@@ -743,6 +873,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Reshade,
         stage: Stage::RuntimeIntegrated,
         version: "Latest ReShade full add-on setup (fetched at install time)",
+        switch: Switch::LoadReshade,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -764,6 +895,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::VideoRuntime,
         stage: Stage::LauncherManaged,
         version: "FFmpeg 8.1 (D3D11VA runtime, 3 DLLs + notes)",
+        switch: Switch::None,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -785,6 +917,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Native,
         stage: Stage::RuntimeIntegrated,
         version: "Built in",
+        switch: Switch::PerformanceController,
         control: Control::Performance,
         unavailable: "",
     },
@@ -806,6 +939,7 @@ pub const CATALOG: &[Component] = &[
         action: Action::Native,
         stage: Stage::RuntimeIntegrated,
         version: "Built in",
+        switch: Switch::ShaderPrecompile,
         control: Control::Graphics,
         unavailable: "",
     },
@@ -813,6 +947,39 @@ pub const CATALOG: &[Component] = &[
 
 pub fn find(id: &str) -> Option<&'static Component> {
     CATALOG.iter().find(|c| c.id == id)
+}
+
+/// Remove the launcher-installed files of one component. Only files whose name
+/// is in the pinned package and whose SHA-256 matches it are deleted; a file
+/// with other contents (another version, a player's own file) stays in place.
+/// Returns `None` for components whose files the launcher does not own.
+pub fn remove(spec: &Component) -> Option<Result<String, String>> {
+    let text = |removed: usize, kept: usize| match (removed, kept) {
+        (0, 0) => format!(
+            "{}: no installed pinned files were found to remove.",
+            spec.name
+        ),
+        (n, 0) => format!(
+            "{}: removed {n} verified file{} from the launcher's folder.",
+            spec.name,
+            if n == 1 { "" } else { "s" }
+        ),
+        (n, k) => format!(
+            "{}: removed {n} verified file{}; left {k} file{} with different contents in place.",
+            spec.name,
+            if n == 1 { "" } else { "s" },
+            if k == 1 { "" } else { "s" }
+        ),
+    };
+    match spec.action {
+        Action::Upscaler(vendor) => Some(
+            crate::upscalers::remove_pinned(vendor).map(|r| text(r.removed, r.kept)),
+        ),
+        Action::VideoRuntime => {
+            Some(crate::video_hw::remove_runtime().map(|r| text(r.removed, r.kept)))
+        }
+        _ => None,
+    }
 }
 
 /// The compatibility status of one component on one machine. This is the full
@@ -833,7 +1000,8 @@ pub enum Status {
     /// Hardware may support it, but the current renderer, API, driver or game
     /// integration does not.
     UnsupportedConfiguration,
-    /// A specific driver requirement is unmet.
+    /// A specific driver requirement is unmet. Where the package has a
+    /// documented fallback for older drivers (FSR 3.1.6), it still installs.
     DriverUpdateRequired,
     /// No approved compatible package is available.
     Unavailable,
@@ -874,6 +1042,7 @@ impl Status {
                 | Status::UpdateAvailable
                 | Status::VerificationFailed
                 | Status::InstallationFailed
+                | Status::DriverUpdateRequired
         )
     }
 }
@@ -906,7 +1075,7 @@ enum Verdict {
     DriverUpdate(String),
 }
 
-fn fsr_upscaling(gpu: &Gpu) -> Verdict {
+fn fsr_upscaling(gpu: &Gpu, adrenalin: Option<(u32, u32, u32)>) -> Verdict {
     if !gpu.vulkan_at_least(1, 2) {
         return Verdict::Unsupported(format!(
             "FSR Upscaling needs a Vulkan 1.2 device; this driver reports {}.",
@@ -915,17 +1084,17 @@ fn fsr_upscaling(gpu: &Gpu) -> Verdict {
     }
     if matches!(gpu.arch, Arch::AmdRdna2 | Arch::AmdRdna3 | Arch::AmdRdna4) {
         let arch = gpu.arch.label();
-        match gpu.adrenalin() {
+        match adrenalin {
             Some(v) if v >= (26, 10, 1) => Verdict::Ready(format!(
-                "FSR Upscaling 4.1.2 is officially supported on this {arch} GPU, and the detected driver ({}) meets AMD's Adrenalin 26.10.1 requirement for the Vulkan FSR 4.1 path.",
-                gpu.driver
+                "FSR Upscaling 4.1.2 is officially supported on this {arch} GPU, and AMD Software: Adrenalin Edition {}.{}.{} meets AMD's 26.10.1 requirement for the Vulkan FSR 4.1 path.",
+                v.0, v.1, v.2
             )),
-            Some(_) => Verdict::DriverUpdate(format!(
-                "FSR Upscaling 4.1.2 on Vulkan needs AMD Software: Adrenalin Edition 26.10.1 or later. The detected driver is {}, so the FidelityFX API selects FSR 3.1.6 instead of 4.1.2.",
-                gpu.driver
+            Some(v) => Verdict::DriverUpdate(format!(
+                "FSR Upscaling 4.1.2 on Vulkan needs AMD Software: Adrenalin Edition 26.10.1 or later; the detected Adrenalin release is {}.{}.{}. The FidelityFX API selects FSR 3.1.6 instead of 4.1.2: installing now sets up FSR 3.1.6, and updating the driver enables 4.1.2.",
+                v.0, v.1, v.2
             )),
             None => Verdict::Ready(format!(
-                "FSR Upscaling 4.1.2 is officially supported on this {arch} GPU. It needs AMD Software: Adrenalin Edition 26.10.1 or later for the Vulkan FSR 4.1 path; the detected driver ({}) is not an Adrenalin-style version, so the FidelityFX API falls back to FSR 3.1.6 if the driver is older.",
+                "FSR Upscaling 4.1.2 is officially supported on this {arch} GPU. It needs AMD Software: Adrenalin Edition 26.10.1 or later for the Vulkan FSR 4.1 path; no Adrenalin release was detected (the Vulkan driver string is {}), so the FidelityFX API selects FSR 3.1.6 if the installed driver is older.",
                 gpu.driver
             )),
         }
@@ -1085,7 +1254,7 @@ fn xess_upscaling(gpu: &Gpu) -> Verdict {
     }
 }
 
-fn verdict(rule: GpuRule, gpu: &Gpu) -> Verdict {
+fn verdict(rule: GpuRule, gpu: &Gpu, adrenalin: Option<(u32, u32, u32)>) -> Verdict {
     match rule {
         GpuRule::Native => Verdict::Ready("No GPU capability gate.".into()),
         GpuRule::SpatialUpscaling => {
@@ -1098,7 +1267,7 @@ fn verdict(rule: GpuRule, gpu: &Gpu) -> Verdict {
                 ))
             }
         }
-        GpuRule::FsrUpscaling => fsr_upscaling(gpu),
+        GpuRule::FsrUpscaling => fsr_upscaling(gpu, adrenalin),
         GpuRule::FsrFrameGen => fsr_framegen(gpu),
         GpuRule::DlssUpscaling => dlss_upscaling(gpu),
         GpuRule::DlssFrameGen => dlss_framegen(gpu),
@@ -1200,41 +1369,47 @@ fn state(spec: &Component, ev: &Evidence) -> State {
             s
         }
         Action::VideoRuntime => {
+            let files = crate::video_hw::FILES.len();
             let mut s = file_state(FileFacts {
-                ready: ev.d3d11va,
-                any_present: ev.d3d11va,
+                ready: ev.ffmpeg_runtime,
+                any_present: ev.ffmpeg_runtime,
                 mismatched: false,
-                verified: usize::from(ev.d3d11va) * crate::video_hw::FILES.len(),
-                total: crate::video_hw::FILES.len(),
+                verified: usize::from(ev.ffmpeg_runtime) * files,
+                total: files,
             });
-            s.enabled = ev.d3d11va && ev.video_decoder_ffmpeg && ev.video_hwaccel;
-            s.installed_version = ev.d3d11va.then(|| "FFmpeg 8.1 (D3D11VA runtime)".to_string());
+            s.enabled = ev.ffmpeg_runtime && ev.video_decoder_ffmpeg && ev.video_hwaccel;
+            s.installed_version = ev
+                .ffmpeg_runtime
+                .then(|| "FFmpeg 8.1 (D3D11VA runtime)".to_string());
             s.runtime = "The engine log and the Graphics page's video card name the decoder that ran for each movie.".into();
             s
         }
         Action::Reshade => {
-            let mut s = State {
+            // Active needs all of: installed, switched on, and a game running
+            // with a ReShade log for this build.
+            let active =
+                ev.reshade_installed && ev.re_shade && ev.reshade_logged && ev.game_running;
+            let runtime = if active {
+                "The game is running and ReShade has written its log for this build.".into()
+            } else if ev.reshade_installed && ev.re_shade && ev.reshade_logged {
+                "ReShade has written a log for this build (it loaded at least once). No game is running now, so it is not marked active.".into()
+            } else if ev.reshade_installed && ev.re_shade {
+                "No ReShade log for this build yet; start the game once to confirm that it loads.".into()
+            } else if ev.reshade_installed {
+                "Installed, but switched off for this build.".into()
+            } else {
+                "Not installed; nothing to load.".into()
+            };
+            State {
                 installed: ev.reshade_installed,
                 enabled: ev.reshade_installed && ev.re_shade,
-                active: ev.reshade_installed && ev.re_shade && ev.reshade_logged,
+                active,
                 installed_version: ev
                     .reshade_installed
                     .then(|| "ReShade layer installed".to_string()),
-                runtime: if ev.reshade_logged {
-                    "ReShade has written a log for this build: it loaded at least once.".into()
-                } else if ev.reshade_installed {
-                    "No ReShade log for this build yet; start the game once with it enabled.".into()
-                } else {
-                    "Not installed; nothing to load.".into()
-                },
+                runtime,
                 ..State::default()
-            };
-            if ev.reshade_installed && !ev.re_shade {
-                s.enabled = false;
-                s.active = false;
             }
-            let _ = ev.reshade_configured;
-            s
         }
         Action::Native => {
             let mut s = State {
@@ -1242,12 +1417,12 @@ fn state(spec: &Component, ev: &Evidence) -> State {
                 installed_version: Some("Built in".into()),
                 ..State::default()
             };
-            match spec.id {
-                "native-spatial" => {
+            match spec.switch {
+                Switch::None => {
                     s.enabled = SPATIAL_UPSCALING.contains(&ev.upscaling.as_str());
                     s.runtime = "Compiled into the runtime on this platform.".into();
                 }
-                "adaptive-controller" => {
+                Switch::PerformanceController => {
                     s.enabled = ev.controller;
                     s.active = ev.controller && ev.live_controller == Some(true);
                     s.runtime = match ev.live_controller {
@@ -1256,11 +1431,11 @@ fn state(spec: &Component, ev: &Evidence) -> State {
                         None => "No running game: start the game to confirm the controller is active.".into(),
                     };
                 }
-                "shader-cache" => {
+                Switch::ShaderPrecompile => {
                     s.enabled = ev.shader_precompile;
                     s.runtime = "Precompilation runs before each start; the pipeline cache lives in the game folder and is inspected in the Performance Lab.".into();
                 }
-                _ => {}
+                Switch::LoadReshade => {}
             }
             s
         }
@@ -1315,7 +1490,7 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
             a.requirement = spec.requires.to_string();
             return a;
         };
-        match verdict(spec.gpu, gpu) {
+        match verdict(spec.gpu, gpu, hw.adrenalin) {
             Verdict::Ready(note) => a.requirement = note,
             Verdict::NotApplicable(why) => {
                 a.status = Status::NotApplicable;
@@ -1487,6 +1662,8 @@ mod tests {
         hw.cpu = "Test CPU".into();
         hw.cpu_logical = 16;
         hw.memory_mb = Some(32_768);
+        // Tests that care about the driver release set it explicitly.
+        hw.adrenalin = None;
         if os == Os::Linux {
             hw.os_name = "Test Linux".into();
         }
@@ -1496,7 +1673,9 @@ mod tests {
     fn rx7900xt(os: Os, driver: &str) -> Hardware {
         let mut p = profile(0x1002, 0x744C, "AMD Radeon RX 7900 XT", "Discrete", AMD_EXTS);
         p.driver = driver.into();
-        hardware(os, &[p])
+        let mut hw = hardware(os, &[p]);
+        hw.adrenalin = parse_adrenalin(driver);
+        hw
     }
 
     fn status(hw: &Hardware, ev: &Evidence, id: &str) -> Assessment {
@@ -1604,19 +1783,107 @@ mod tests {
         let ev = Evidence::default();
         let fsr = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(fsr.status, Status::DriverUpdateRequired);
+        assert!(fsr.reason.contains("25.5.1"));
         assert!(fsr.reason.contains("26.10.1"));
         assert!(fsr.reason.contains("FSR 3.1.6"));
-        assert!(!fsr.status.installable());
+        // The same package still installs the FSR 3.1.6 fallback on an older driver.
+        assert!(fsr.status.installable());
     }
 
     #[test]
     fn non_adrenalin_driver_string_does_not_fake_a_driver_failure() {
         let hw = rx7900xt(Os::Windows, "32.0.32031.5009");
-        assert_eq!(hw.active().unwrap().adrenalin(), None);
+        assert_eq!(hw.adrenalin, None);
         let fsr = status(&hw, &Evidence::default(), "fsr-upscaling");
         assert_eq!(fsr.status, Status::Compatible);
         assert!(fsr.requirement.contains("26.10.1"));
         assert!(fsr.requirement.contains("FSR 3.1.6"));
+    }
+
+    #[test]
+    fn adrenalin_release_is_compared_with_26_10_1() {
+        let ev = Evidence::default();
+        for (driver, expected) in [
+            ("25.12.1", Status::DriverUpdateRequired),
+            ("26.9.9", Status::DriverUpdateRequired),
+            ("26.10.1", Status::Compatible),
+            ("26.12.1", Status::Compatible),
+        ] {
+            let hw = rx7900xt(Os::Windows, driver);
+            assert_eq!(hw.adrenalin, parse_adrenalin(driver), "{driver}");
+            let fsr = status(&hw, &ev, "fsr-upscaling");
+            assert_eq!(fsr.status, expected, "{driver}");
+            assert!(fsr.status.installable(), "{driver}");
+        }
+        let hw = rx7900xt(Os::Windows, "26.12.1");
+        let fsr = status(&hw, &ev, "fsr-upscaling");
+        assert!(fsr.requirement.contains("26.12.1"));
+        assert!(!fsr.requirement.contains("FSR 3.1.6"));
+        // Numbers that are not Adrenalin releases.
+        for text in ["32.0.32031.5009", "64.13.16", "Mesa 25.0.1", "", "26.13.1", "26.0.1"] {
+            assert_eq!(parse_adrenalin(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn switch_manifest_matches_the_three_toggles() {
+        for c in CATALOG {
+            if c.switch != Switch::None {
+                assert!(
+                    matches!(c.action, Action::Reshade) || matches!(c.action, Action::Native),
+                    "{} has a switch but no configuration source",
+                    c.id
+                );
+            }
+            if !matches!(c.action, Action::Reshade) && !matches!(c.action, Action::Native) {
+                assert!(
+                    c.switch == Switch::None,
+                    "{} has a switch but the launcher owns no configuration for it",
+                    c.id
+                );
+            }
+        }
+        assert_eq!(find("reshade").unwrap().switch, Switch::LoadReshade);
+        assert_eq!(find("adaptive-controller").unwrap().switch, Switch::PerformanceController);
+        assert_eq!(find("shader-cache").unwrap().switch, Switch::ShaderPrecompile);
+        assert_eq!(find("video-decoder").unwrap().switch, Switch::None);
+        let removable = CATALOG
+            .iter()
+            .filter(|c| matches!(c.action, Action::Upscaler(_) | Action::VideoRuntime))
+            .count();
+        assert_eq!(removable, 6, "the five vendor packages and the movie runtime are removable");
+    }
+
+    #[test]
+    fn removal_deletes_only_files_that_match_the_pinned_hash() {
+        let dir = std::env::temp_dir().join(format!("ew-remove-test-{}", std::process::id()));
+        let xess_dir = dir.join("xess");
+        std::fs::create_dir_all(&xess_dir).expect("temp dir");
+        // Nothing installed yet.
+        let out = crate::upscalers::remove_pinned_in(&xess_dir, crate::upscalers::Vendor::Xess);
+        assert_eq!((out.removed, out.kept), (0, 0));
+        assert_eq!(out.absent, crate::upscalers::Vendor::Xess.files().len());
+        // A file with a pinned name but other contents belongs to the player and stays.
+        let user_file = xess_dir.join("libxess.dll");
+        std::fs::write(&user_file, b"not the pinned dll").expect("write");
+        let out = crate::upscalers::remove_pinned_in(&xess_dir, crate::upscalers::Vendor::Xess);
+        assert_eq!((out.removed, out.kept), (0, 1));
+        assert!(user_file.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // The movie runtime follows the same rule.
+        let ff = dir.join("ffmpeg");
+        std::fs::create_dir_all(&ff).expect("temp dir");
+        std::fs::write(ff.join("README.md"), b"player notes").expect("write");
+        let out = crate::video_hw::remove_runtime_in(&ff);
+        assert_eq!((out.removed, out.kept), (0, 1));
+        assert_eq!(out.absent, crate::video_hw::FILES.len() - 1);
+        assert!(ff.join("README.md").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Components the launcher does not own refuse removal.
+        assert!(remove(find("reshade").unwrap()).is_none());
+        assert!(remove(find("adaptive-controller").unwrap()).is_none());
     }
 
     #[test]
@@ -1727,6 +1994,12 @@ mod tests {
         let hw = hardware(Os::Windows, &[uhd]);
         assert_eq!(hw.active().unwrap().arch, Arch::IntelOther);
         assert_eq!(status(&hw, &ev, "xess-upscaling").status, Status::NotApplicable);
+
+        // Xe-LP integrated graphics (UHD 770, 0x4680) are listed for XeSS SR.
+        let uhd770 = profile(0x8086, 0x4680, "Intel(R) UHD Graphics 770", "Integrated", INTEL_EXTS);
+        let hw = hardware(Os::Windows, &[uhd770]);
+        assert_eq!(hw.active().unwrap().arch, Arch::IntelIrisXe);
+        assert_eq!(status(&hw, &ev, "xess-upscaling").status, Status::Compatible);
     }
 
     #[test]
@@ -1772,6 +2045,9 @@ mod tests {
         let r = status(&hw, &ev, "reshade");
         assert_eq!(r.status, Status::Enabled);
         ev.reshade_logged = true;
+        // A past log alone is not a live confirmation.
+        assert_eq!(status(&hw, &ev, "reshade").status, Status::Enabled);
+        ev.game_running = true;
         let r = status(&hw, &ev, "reshade");
         assert_eq!(r.status, Status::Active);
     }
@@ -1810,7 +2086,11 @@ mod tests {
         ev.re_shade = true;
         assert_eq!(status(&hw, &ev, "reshade").status, Status::Enabled);
         ev.reshade_logged = true;
+        assert_eq!(status(&hw, &ev, "reshade").status, Status::Enabled);
+        ev.game_running = true;
         assert_eq!(status(&hw, &ev, "reshade").status, Status::Active);
+        ev.game_running = false;
+        assert_eq!(status(&hw, &ev, "reshade").status, Status::Enabled);
     }
 
     #[test]

@@ -307,6 +307,40 @@ pub fn install(cache: &Path) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+/// What `remove_runtime_in` did to an installed runtime folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Removed {
+    pub removed: usize,
+    pub absent: usize,
+    /// Files that carry a pinned name but other contents; left in place.
+    pub kept: usize,
+}
+
+/// Remove the pinned FFmpeg runtime files from `dir`. Only a file whose
+/// SHA-256 matches the pin is deleted.
+pub fn remove_runtime_in(dir: &Path) -> Removed {
+    let mut out = Removed::default();
+    for file in FILES {
+        let path = dir.join(file.name);
+        if !path.exists() {
+            out.absent += 1;
+        } else if matches(&path, file) && fs::remove_file(&path).is_ok() {
+            out.removed += 1;
+        } else {
+            out.kept += 1;
+        }
+    }
+    out
+}
+
+/// Remove the installed movie runtime and forget the cached SDK scan.
+pub fn remove_runtime() -> Result<Removed, String> {
+    let dir = target_dir().ok_or("the play folder is not set, so the runtime folder is not known")?;
+    let out = remove_runtime_in(&dir);
+    crate::engine::forget_sdk();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

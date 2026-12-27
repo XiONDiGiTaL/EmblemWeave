@@ -1343,6 +1343,7 @@ impl App {
                 }
                 Some(JobResult::VideoRuntime(dir)) => {
                     drop(p);
+                    crate::engine::forget_sdk();
                     self.notify(
                         format!("D3D11VA runtime installed in {}. Enable it on Graphics when you want it.", dir.display()),
                         Tone::Ok,
@@ -1354,6 +1355,7 @@ impl App {
                     installed,
                 }) => {
                     drop(p);
+                    crate::engine::forget_sdk();
                     let text = if installed == 0 {
                         format!(
                             "{} files were already installed and verified in {}",
@@ -4162,6 +4164,12 @@ fn main() -> eframe::Result<()> {
                     gpu.api
                 ),
                 None => println!("GPU: none detected"),
+            }
+            if let Some(v) = hardware.adrenalin {
+                println!(
+                    "Adrenalin: {}.{}.{} (AMD Software: Adrenalin Edition, read from the display driver entry)",
+                    v.0, v.1, v.2
+                );
             }
             println!(
                 "CPU: {} ({} logical), {} GB memory, {} ({})",

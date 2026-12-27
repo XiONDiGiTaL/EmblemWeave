@@ -7,7 +7,7 @@
 //! Install starts the same job the Graphics page starts, Configure opens the
 //! page that owns the switches, and Refresh re-reads the files on disk.
 
-use crate::components::{self, Action, Assessment, Category, Hardware, Status};
+use crate::components::{self, Action, Assessment, Category, Hardware, Status, Switch};
 use crate::theme;
 use crate::widgets::{self, Tone};
 use crate::App;
@@ -197,6 +197,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .as_ref()
         .is_some_and(|c| now.saturating_sub(c.at_ms) > TTL_MS);
     if cached.is_none() || due || !finished.is_empty() {
+        if !finished.is_empty() {
+            // A finished install job writes files that a cached scan cannot see yet.
+            crate::engine::forget_sdk();
+        }
         cached = Some(rebuild(app, &failures));
         if !finished.is_empty() {
             if let Some(c) = &cached {
@@ -277,6 +281,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .size(11.5)
                 .color(p.muted),
             );
+            if let Some(v) = hw.adrenalin {
+                let meets = v >= (26, 10, 1);
+                ui.label(
+                    crate::i18n::text(format!(
+                        "AMD Software: Adrenalin Edition {}.{}.{}  ·  FSR Upscaling 4.1.2 on Vulkan needs 26.10.1 or later: {}",
+                        v.0,
+                        v.1,
+                        v.2,
+                        if meets {
+                            "requirement met"
+                        } else {
+                            "update the driver; FSR 3.1.6 still works"
+                        }
+                    ))
+                    .size(11.5)
+                    .color(p.muted),
+                );
+            }
         } else if hw.gpus.is_empty() {
             ui.label(
                 crate::i18n::text("No Vulkan GPU was detected. Components that need one cannot be evaluated.")
@@ -316,6 +338,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if refresh {
+        crate::engine::forget_sdk();
+        crate::upscalers::forget_statuses();
         cached = Some(rebuild(app, &failures));
     }
     let Some(current) = cached.clone() else {
@@ -396,8 +420,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "Change the filter or clear the search to see the catalog again.",
         );
     }
+    let mut latest = current;
+    if changed {
+        // A toggle, a removal or a started job changes what the cards must say;
+        // rebuild at once so no status pill shows a stale state.
+        latest = rebuild(app, &failures);
+    }
     ui.ctx().data_mut(|d| {
-        d.insert_temp(cache_id, current);
+        d.insert_temp(cache_id, latest);
         d.insert_temp(failures_id, failures);
         d.insert_temp(pending_id, pending);
         d.insert_temp(search_id, search);
@@ -422,6 +452,7 @@ fn card(
     let t = tone(a.status);
     let mut changed = false;
     let mut start: Option<(crate::jobs::JobKind, &'static str)> = None;
+    let mut remove: Option<&components::Component> = None;
 
     ui.horizontal_wrapped(|ui| {
         widgets::status_dot(ui, p, t);
@@ -460,6 +491,15 @@ fn card(
                         start = Some((kind, spec.id));
                     }
                 }
+                if a.installed
+                    && widgets::button(ui, p, "Remove", job.is_none())
+                        .on_hover_text(crate::i18n::tr(
+                            "Deletes the files this launcher installed for the component when their SHA-256 matches the pinned package. Files with other contents are left in place.",
+                        ))
+                        .clicked()
+                {
+                    remove = Some(spec);
+                }
             }
             Action::Reshade => {
                 if cfg!(windows) && a.status == Status::Compatible {
@@ -475,8 +515,8 @@ fn card(
             }
             _ => {}
         }
-        match spec.id {
-            "reshade" if a.installed => {
+        match spec.switch {
+            Switch::LoadReshade if a.installed => {
                 let mut on = app.config.graphics.re_shade;
                 ui.label(crate::i18n::text("Load ReShade").size(12.0).color(p.body));
                 if widgets::toggle(ui, p, &mut on).changed() {
@@ -492,7 +532,7 @@ fn card(
                     changed = true;
                 }
             }
-            "adaptive-controller" => {
+            Switch::PerformanceController => {
                 let mut on = app.config.performance.controller;
                 ui.label(
                     crate::i18n::text("Adaptive Performance Controller")
@@ -512,7 +552,7 @@ fn card(
                     changed = true;
                 }
             }
-            "shader-cache" => {
+            Switch::ShaderPrecompile => {
                 let mut on = app.config.graphics.shader_precompile;
                 ui.label(
                     crate::i18n::text("Shader precompilation")
@@ -543,6 +583,17 @@ fn card(
     if let Some((fraction, message)) = &job {
         ui.label(crate::i18n::text(message).size(11.5).color(p.muted));
         widgets::progress_bar(ui, p, Some(*fraction));
+    }
+    if let Some(target) = remove {
+        match components::remove(target) {
+            Some(Ok(message)) => {
+                app.notify(message, Tone::Ok);
+                failures.remove(target.id);
+                changed = true;
+            }
+            Some(Err(error)) => app.notify(error, Tone::Bad),
+            None => {}
+        }
     }
 
     let open_id = egui::Id::new(("feature-details", spec.id));
@@ -577,10 +628,13 @@ fn card(
     }
 
     if let Some((kind, id)) = start {
-        failures.remove(id);
-        pending.push((kind, id.to_string()));
         app.start(kind);
-        changed = true;
+        // `start` refuses when another job (an updater, for example) is busy.
+        if app.running(kind).is_some() {
+            failures.remove(id);
+            pending.push((kind, id.to_string()));
+            changed = true;
+        }
     }
     changed
 }

@@ -28,14 +28,22 @@ conflicts, sources, licences, validation notes), so a new entry is one
    status, the actions that apply, and a **Details** section (publisher,
    source, licence, integration stage, requirement, hardware finding, what was
    validated, version, runtime verification, dependencies, conflicts).
+   A card rebuilds its status as soon as a toggle, a removal or a started job
+   changes the configuration or the files on disk.
 5. **Install, Repair, Update, Retry, Reinstall.** The label follows the status.
    The button starts the existing background job (`jobs::upscalers` or
    `jobs::video_runtime`), shows its progress on the card, and keeps the
    launcher usable while it runs. Incompatible components have no install
    button; the card shows the reason instead.
-6. **Configure.** Opens the page that owns the switches (Graphics or
+6. **Remove.** Shown on an installed vendor package (FSR, DLSS, DLSS Frame
+   Generation, XeSS) or the FFmpeg movie runtime. It deletes only files whose
+   name is in the pinned package and whose SHA-256 matches the pin; a file with
+   other contents is left in place and named in the result message.
+7. **Configure.** Opens the page that owns the switches (Graphics or
    Performance). ReShade, the Adaptive Performance Controller and shader
-   precompilation can also be switched on and off directly on the card.
+   precompilation can also be switched on and off directly on the card; the
+   catalog entry carries the switch it owns (`components::Switch`), so the page
+   does not match on component ids.
 
 The hardware report and the status refresh while the page is open (about every
 four seconds, and immediately when a job started there finishes).
@@ -78,9 +86,18 @@ component is downloaded or installed without the user pressing its button.
     `0x2200–0x25FF`, Turing `0x1E00–0x1FFF` and `0x2180–0x21FF`. GeForce GTX
     16 cards share Turing IDs, so DLSS Super Resolution also requires the name
     to contain `RTX`.
-  - Intel: Arc `0x5690–0x56FF` (DG2) and `0xE200–0xE2FF` (Battlemage), Iris Xe
-    `0x9A40–0x9AFF`; the name is a fallback for unlisted IDs.
+  - Intel: Arc `0x5690–0x56FF` (DG2) and `0xE200–0xE2FF` (Battlemage); Xe
+    integrated graphics: Iris Xe/Tiger Lake `0x9A40–0x9AFF`, Alder/Raptor Lake
+    `0x4680–0x46FF` (UHD 730/770), Rocket Lake `0x4C80–0x4CFF`, DG1
+    `0x4900–0x49FF`, Meteor Lake `0x7D40–0x7DFF`, Lunar Lake
+    `0x6400–0x64FF`; the name is a fallback for unlisted IDs.
 - **CPU and memory:** `labb::probe_cpu()` and `memory::snapshot()`.
+- **AMD driver release:** the Vulkan driver string on Windows is a raw version
+  (for example `64.13.16`), not the Adrenalin release. On Windows the launcher
+  reads `RadeonSoftwareVersion` from the display driver's registry entry
+  (`HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-…}`), matched to
+  the adapter name when several AMD entries exist, once per process. Other
+  platforms report no Adrenalin release.
 - **OS and architecture:** the host the launcher was built for.
 
 ## Compatibility rules
@@ -91,7 +108,7 @@ All rules are evaluated against the active GPU; components without a GPU rule
 
 | Rule | Verdict |
 | --- | --- |
-| FSR Upscaling | Needs Vulkan 1.2. On AMD RDNA 2/3/4: **Compatible** for FSR Upscaling 4.1.2 when the driver string is an Adrenalin release of 26.10.1 or later; **Driver update required** for an older Adrenalin release; when the driver string is not an Adrenalin version (AMD's Vulkan driver version, e.g. `64.13.16`) the card is **Compatible** and says that the FidelityFX API falls back to FSR 3.1.6 on an older driver. Other AMD GPUs and all other vendors get FSR 3.1.6; the card says AMD lists FSR Upscaling 4.1.2 for Radeon RX 9000/7000/6000 and select Ryzen AI processors only. |
+| FSR Upscaling | Needs Vulkan 1.2. On AMD RDNA 2/3/4: **Compatible** when the Adrenalin release is 26.10.1 or later (FSR Upscaling 4.1.2, and the card names the release); **Driver update required** for an older Adrenalin release, and the card still offers Install because the same package runs FSR 3.1.6 on that driver. When no Adrenalin release can be read (no registry entry, another platform) the card is **Compatible** and says that the FidelityFX API falls back to FSR 3.1.6 if the Vulkan driver is older than 26.10.1. Other AMD GPUs and all other vendors get FSR 3.1.6; the card says AMD lists FSR Upscaling 4.1.2 for Radeon RX 9000/7000/6000 and select Ryzen AI processors only. |
 | FSR 3 Frame Generation | Needs Vulkan 1.2 and Radeon RX 5000 (RDNA) or newer, or an equivalent GPU (NVIDIA Turing or newer, Intel Arc/Iris Xe). Older AMD GPUs and unidentified vendors are **Unsupported configuration**. The card notes that other vendors are not officially listed by AMD. |
 | DLSS Super Resolution | NVIDIA GeForce RTX 20 series or newer (Turing with RT cores, Ampere, Ada, Blackwell) and Vulkan 1.2. Any other GPU is **Not applicable**. |
 | DLSS Frame Generation | NVIDIA GeForce RTX 40 series (Ada) or newer and Vulkan 1.2. Other NVIDIA GPUs and all other vendors are **Not applicable**. |
@@ -109,17 +126,19 @@ All rules are evaluated against the active GPU; components without a GPU rule
 - **Enabled:** installed and selected in the launcher's configuration
   (upscaler mode, frame generation choice, Load ReShade, controller,
   precompilation).
-- **Active:** the runtime confirmed it. Today this is confirmed for the
-  Adaptive Performance Controller (the running game writes `enabled` in
-  `perf_status.json`) and ReShade (its log for this build exists and it is
-  switched on). The runtime has no live signal for the active upscaler or
-  frame generator; their cards say so and point to the F1 Upscaling tab and
-  the engine log.
+- **Active:** the runtime confirmed it while a game is running. This is
+  confirmed for the Adaptive Performance Controller (the running game writes
+  `enabled` in `perf_status.json`) and ReShade (installed, switched on, a game
+  is running, and a ReShade log for this build exists). A log from a past run
+  alone stays **Enabled**. The runtime has no live signal for the active
+  upscaler or frame generator; their cards say so and point to the F1 Upscaling
+  tab and the engine log.
 - **Not applicable:** the platform or GPU cannot support it.
 - **Unsupported configuration:** the hardware may support it, but the
   renderer, API, driver features or game integration do not.
 - **Driver update required:** a specific driver release is required and the
-  detected driver is older.
+  detected driver is older. The FSR package still installs its FSR 3.1.6
+  fallback, so the card keeps its Install button and names both versions.
 - **Unavailable:** no working integration exists (XeSS Frame Generation).
 - **Installation failed:** a job started on the page ended without the
   component installed. The card offers Retry until a later install succeeds.
@@ -135,9 +154,12 @@ All rules are evaluated against the active GPU; components without a GPU rule
 - GPU: AMD Radeon RX 7900 XT, PCI `1002:744C` (Navi 31), RDNA 3, discrete,
   20480 MB, driver string `64.13.16`, Vulkan 1.4.367, 226 extensions,
   `VK_KHR_video_decode_av1` and `VK_EXT_mutable_descriptor_type` present.
+- Driver: AMD Software: Adrenalin Edition `26.12.1` (read from the display
+  driver registry entry; the project's own validation runs used 26.10.1).
 - Verdicts: FSR Upscaling **Compatible** (official FSR Upscaling 4.1.2 support
   for Radeon RX 7000 since FidelityFX SDK 2.3, June 2026; AMD requires
-  Adrenalin 26.10.1 or later for the Vulkan path), FSR 3 Frame Generation
+  Adrenalin 26.10.1 or later for the Vulkan path, and 26.12.1 meets it),
+  FSR 3 Frame Generation
   **Compatible**, DLSS Super Resolution and Frame Generation **Not
   applicable**, XeSS Super Resolution **Compatible** (cross-vendor DP4a path),
   XeSS Frame Generation **Unavailable**, ReShade **Enabled** (installed and
@@ -165,8 +187,9 @@ FSR 3.1.6. FSR Frame Generation 4.0.2 needs a Radeon RX 9000 GPU and Windows
 
 ## Command line
 
-`EmblemWeave.exe --components` prints the detected hardware and every catalog
-entry with its status, reason and hardware finding. `--components json` prints
+`EmblemWeave.exe --components` prints the detected hardware (including the
+Adrenalin release when one was read) and every catalog entry with its status,
+reason and hardware finding. `--components json` prints
 the same report as JSON (`hardware` and `components`). It reads the same
 configuration and files as the window and exits without opening it.
 
@@ -177,9 +200,14 @@ configuration and files as the window and exits without opening it.
   with a launcher release. The pinned packages are the only versions offered:
   "Update available" means older or partial local files, not a newer release
   published elsewhere.
-- There is no per-component uninstall button yet. Vendor files can be replaced
-  by the pinned package (Reinstall/Repair); removing them is a manual step in
-  the run folder's `upscalers` directory.
+- Remove (uninstall) covers the vendor upscaler packages and the FFmpeg movie
+  runtime, and only deletes files that still match the pinned SHA-256. It keeps
+  no separate rollback snapshot; Reinstall/Repair restores the pinned package.
+  ReShade and the built-in features have no Remove button: ReShade is managed
+  by its own installer or the system's layer package, and the native features
+  have no files to remove.
+- Old upscaler files left by hand or by another version (different SHA-256)
+  stay on disk after Remove and are listed in the message.
 - No capability-based optimization profiles (Balanced, Performance, Visual
   Quality, Low-End, High-End) are generated on this page yet. The Graphics
   page's three presets and the Performance page's controller modes remain the

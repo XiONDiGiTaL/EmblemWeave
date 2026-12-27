@@ -840,6 +840,44 @@ pub fn fetch_and_install(
     Ok(result)
 }
 
+/// What `remove_pinned_in` did to one vendor's package folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Removed {
+    pub removed: usize,
+    pub absent: usize,
+    /// Files that carry a pinned name but other contents. They belong to the
+    /// player and are left in place.
+    pub kept: usize,
+}
+
+/// Remove the pinned files of one vendor from `dir`. Only a file whose name is
+/// in the package and whose SHA-256 matches the pin is deleted.
+pub fn remove_pinned_in(dir: &Path, vendor: Vendor) -> Removed {
+    let mut out = Removed::default();
+    for pinned in vendor.files() {
+        let path = dir.join(pinned.name);
+        if !path.exists() {
+            out.absent += 1;
+        } else if matches(&path, pinned.sha256) && std::fs::remove_file(&path).is_ok() {
+            out.removed += 1;
+        } else {
+            out.kept += 1;
+        }
+    }
+    out
+}
+
+/// Remove one vendor's pinned files from the launcher's upscaler folder and
+/// forget the cached status, so the next page frame sees them gone.
+pub fn remove_pinned(vendor: Vendor) -> Result<Removed, String> {
+    let root = crate::engine::upscalers_dir()
+        .ok_or("the play folder is not set, so the upscaler folder is not known")?;
+    let out = remove_pinned_in(&root.join(vendor.dir()), vendor);
+    forget_statuses();
+    crate::engine::forget_sdk();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
