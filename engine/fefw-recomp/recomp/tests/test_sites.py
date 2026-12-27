@@ -44,6 +44,15 @@ class SiteLiftTest(unittest.TestCase):
         self.assertLess(text.index('c->fn = 0x1000ULL;'), text.index(check), 'after the entry sets c->fn')
         self.assertLess(text.index(check), text.index('return;\n  return;'), 'before the first instruction runs')
 
+    def test_a_midhook_on_an_entry_runs_again_when_a_loop_jumps_back_to_it(self):
+        # subs x1, x1, #1 ; b.ne 0x1000 (the entry) ; ret ; ret: the loop back edge targets the entry label, so the
+        # midhook check must sit inside that label before the entry instruction, not above it (a loop would skip it)
+        env = tiny_env(words=(0xF1000421, 0x54FFFFE1, 0xd65f03c0, 0xd65f03c0))
+        env.sites['midhook'] = {0x1000}
+        text = lifted(env)
+        self.assertIn('L_1000: { if (nx_site_midhook(c, 0x1000ULL)) return; c->x[1] =', text, text)
+        self.assertEqual(text.count('nx_site_midhook(c, 0x1000ULL)'), 1, text)
+
     def test_a_midhook_inside_a_function_stays_before_its_instruction(self):
         env = tiny_env()
         env.sites['midhook'] = {0x1004}

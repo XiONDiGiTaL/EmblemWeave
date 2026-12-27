@@ -64,8 +64,9 @@ def load_sites(path, env):
                                                writes to one address chain: each orig = the previous new)
       inline   <addr>   `nx_site_inline(c, addr);` before the instruction (all registers are in c)
       midhook  <addr>   `if (nx_site_midhook(c, addr)) return;` before the instruction, and a new lifted function f_<addr>
-                        starting there: the runtime's "original" to continue with. On a function entry the check is the
-                        first statement of that function, so a site that sits exactly on an entry still runs its hooks
+                        starting there: the runtime's "original" to continue with. On a function entry the check sits before
+                        the entry instruction, inside the entry's label: it runs when the function is entered and again
+                        whenever a branch inside the function goes back to the entry (a loop whose header is the entry)
       entryhook <addr>  `if (nx_hook_entry(c, addr)) return;` at the start of the function (a function hook); the function is
                         noinline so no caller in its translation unit inlines the check away
       dynimm   <addr>   the immediate of the add/sub-immediate or movz/movn at addr is read from guest memory each time it runs
@@ -388,7 +389,7 @@ def lift_function(env, entry):
         pre = ''
         if pc in env.sites['inline']:
             pre += 'nx_site_inline(c, 0x%xULL); ' % pc
-        if pc in env.sites['midhook'] and pc != entry:
+        if pc in env.sites['midhook']:                 # also at the entry: a branch back to it must run the check again
             pre += 'if (nx_site_midhook(c, 0x%xULL)) return; ' % pc
         if pre:
             stmt = '{ %s%s }' % (pre, stmt)
@@ -406,8 +407,6 @@ def lift_function(env, entry):
            '  c->fn = 0x%xULL;' % entry]
     if entry in env.sites['entryhook']:
         out.append('  if (nx_hook_entry(c, 0x%xULL)) return;' % entry)
-    if entry in env.sites['midhook']:               # a midhook that lands on the entry: the check belongs at the start
-        out.append('  if (nx_site_midhook(c, 0x%xULL)) return;' % entry)
     if fn.has_br_fallback:
         out.append('  uint64_t jt = 0;')
         out.append('  const uint64_t lr0 = c->x[30];')   # where the caller resumes: an indirect branch there is a return
