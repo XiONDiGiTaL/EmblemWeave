@@ -29,7 +29,8 @@ What is measured:
   pipeline cache renderer.csv counters (hits, misses, builds, links, prewarm) plus the cache file/log lines
 
 The frame CSV's time zero is the log line `frame csv ...: its time 0 is the time of this line`; the tool uses
-that line's log timestamp to align frame_csv with the marker times.
+that line's log timestamp to align frame_csv with the marker times. Renderer CSV rows are also selected by
+time from that origin (their `timestamp_s`), not by `rt_frames` against presented frame numbers.
 
 This is intentionally only a measurement tool.  It does not change `nvn_replay.cpp` and leaves `rt_check` off
 because it is a correctness check, not a benchmark setting.
@@ -270,27 +271,38 @@ def read_renderer_rows(path: Path):
         raise BenchError(f"cannot read renderer CSV {path}: {e}") from e
     with f:
         reader = csv.DictReader(f)
-        if not reader.fieldnames or "rt_frames" not in reader.fieldnames:
+        if not reader.fieldnames or "rt_frames" not in reader.fieldnames or "timestamp_s" not in reader.fieldnames:
             return []
         rows = []
         for row in reader:
-            frame = _float(row.get("rt_frames"))
-            if frame is None:
+            if _float(row.get("rt_frames")) is None or _float(row.get("timestamp_s")) is None:
                 continue
             rows.append(row)
-    rows.sort(key=lambda r: _float(r.get("rt_frames"), 0.0))
+    rows.sort(key=lambda r: _float(r.get("timestamp_s"), 0.0))
     return rows
 
 
-def renderer_window(rows, start_frame: float, end_frame: float):
+def renderer_window(rows, start_s: float, end_s: float):
+    """Select the `renderer.csv` rows that bracket a window in seconds after its first row.
+
+    Row 0 is written on the first present, the same event that sets frame CSV time zero. Window
+    selection uses `timestamp_s`, never `rt_frames`: `rt_frames` is a cumulative render-thread frame
+    count, not a presented frame number.
+    """
+    rows = [r for r in rows if _float(r.get("timestamp_s")) is not None]
     if not rows:
         return []
+    rows.sort(key=lambda r: _float(r.get("timestamp_s"), 0.0))
+    t0 = _float(rows[0].get("timestamp_s"))
+    start_t = t0 + start_s
+    end_t = t0 + end_s
     i0 = 0
     i1 = len(rows) - 1
     for i, row in enumerate(rows):
-        if _float(row.get("rt_frames"), 0.0) <= start_frame:
+        t = _float(row.get("timestamp_s"), 0.0)
+        if t <= start_t:
             i0 = i
-        if _float(row.get("rt_frames"), 0.0) >= end_frame:
+        if t >= end_t:
             i1 = i
             break
     if i1 <= i0:
@@ -315,9 +327,10 @@ def _per_frame(rows, key):
     return _delta(rows, key) / frames
 
 
-def renderer_section(rows, start_frame, end_frame):
+def renderer_section(rows, start_s, end_s):
+    usable = bool(rows) and any(_float(r.get("timestamp_s")) is not None for r in rows)
     out = {
-        "available": bool(rows),
+        "available": usable,
         "rows": len(rows),
         "frames": None,
         "render_cpu_ms_per_frame": None,
@@ -344,9 +357,9 @@ def renderer_section(rows, start_frame, end_frame):
             "prewarm_waited": None,
         },
     }
-    if not rows:
+    if not usable:
         return out
-    win = renderer_window(rows, start_frame, end_frame)
+    win = renderer_window(rows, start_s, end_s)
     if len(win) < 2:
         # A very short capture may fit inside one one-second row; use the whole file as the delta base.
         win = rows
@@ -523,7 +536,8 @@ def build_report(run_dir: Path, log_path: Path, frame_path: Path, renderer_path:
     start_frame = min(presents) if presents else 0
     end_frame = max(presents) if presents else 0
     renderer_rows = read_renderer_rows(renderer_path)
-    renderer = renderer_section(renderer_rows, start_frame, end_frame)
+    # frame CSV time zero is the first present; renderer.csv row 0 is also written on the first present.
+    renderer = renderer_section(renderer_rows, start_s - origin_s, end_s - origin_s)
 
     gpu, hitch, rstats, cache, pipe_keys, pipe_bg, pipe_deferred, prewarm = log_section(entries, start_s, end_s)
 
@@ -715,8 +729,8 @@ def render_markdown(report):
 
 
 def write_report(report, run_dir: Path, json_out: Path | None, md_out: Path | None):
-    json_path = json_out or (run_dir / "benchmark.json")
-    md_path = md_out or (run_dir / "benchmark.md")
+    json_path = json_out if json_out is not None else (run_dir / "benchmark.json")
+    md_path = md_out if md_out is not None else (run_dir / "benchmark.md")
     json_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.parent.mkdir(parents=True, exist_ok=True)
     json_path.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
@@ -887,6 +901,25 @@ def capture(args):
     return 0
 
 
+REPORT_CAPTURE_KEYS = (
+    "start_marker", "end_marker", "start_marker_line", "end_marker_line",
+    "start_s", "end_s", "duration_s", "frame_range",
+)
+
+
+def _existing_capture_meta(report_path: Path):
+    """Return non-marker capture fields from an existing report, or None when unreadable."""
+    try:
+        old = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    capture = old.get("capture") if isinstance(old, dict) else None
+    if not isinstance(capture, dict):
+        return None
+    preserved = {k: v for k, v in capture.items() if k not in REPORT_CAPTURE_KEYS}
+    return preserved or None
+
+
 def report_cmd(args):
     run_dir = Path(args.run_dir).expanduser().resolve()
     log_path = Path(args.log).expanduser() if args.log else run_dir / args.log_name
@@ -895,8 +928,10 @@ def report_cmd(args):
     for path, what in ((log_path, "log"), (frame_path, "frame CSV")):
         if not path.exists():
             raise BenchError(f"{what} does not exist: {path}")
+    json_out = args.json_out if args.json_out is not None else run_dir / "benchmark.json"
+    capture_meta = _existing_capture_meta(json_out)
     report = build_report(run_dir, log_path, frame_path, renderer_path, args.tag or run_dir.name,
-                          args.start_marker, args.end_marker)
+                          args.start_marker, args.end_marker, capture_meta=capture_meta)
     json_path, md_path = write_report(report, run_dir, args.json_out, args.md_out)
     print(render_markdown(report))
     print(f"wrote {json_path}")

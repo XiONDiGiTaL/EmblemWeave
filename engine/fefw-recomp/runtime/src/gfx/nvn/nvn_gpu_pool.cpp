@@ -998,12 +998,13 @@ struct Mirror {
     std::vector<uint64_t> tv;           // bitmap: the page holds such a copy for the submission being recorded
     std::vector<uint32_t> tv_list;      // the pages with a tv bit (cleared at the next submission start)
     std::vector<uint8_t> sig;           // per page: bit i = a bind read it from host memory (or from its copy) in the i-th submission of a frame
-    std::vector<uint32_t> sig_pages;    // the pages with a non-zero sig
+    std::vector<uint32_t> sig_pages;    // pages ever given a non-zero sig (append-only: sig bits are never cleared)
     std::vector<uint32_t> copied_at;    // present count of the last copy (0: never)
     std::vector<uint64_t> used;         // bitmap: a draw read the page from the copy since it was copied
     std::vector<uint8_t> score;         // copies in a row that the CPU overwrote before any draw read them
     std::vector<uint8_t> backoff;       // how often the page has been hot in a row (the hold doubles each time)
     std::vector<uint32_t> hot_until;    // present count until which the page is not copied
+    std::vector<uint32_t> hot_pages;    // pages with hot_until > now (pruned at each submission; scanned by hot copy instead of sig_pages)
     bool any_want = false;
     int pool_flags = 0;
     int64_t st_written = 0, st_copied = 0;   // pages the CPU wrote after a copy, pages copied (summary line)
@@ -1262,6 +1263,12 @@ Mirror* mirror_for(PoolGpu* pg, MemoryPool* mp) {
 // was wasted (data the game writes for one frame, a ring buffer): after kHotHits of those in a row the page is hot and stays in the pool for
 // a hold that doubles every time it comes back.
 void absorb_writes(Mirror& m, uint32_t now) {
+    if (!m.hot_pages.empty()) {
+        size_t keep = 0;
+        for (uint32_t p : m.hot_pages)
+            if (m.hot_until[p] > now) m.hot_pages[keep++] = p;
+        m.hot_pages.resize(keep);
+    }
     g_written_tmp.clear();
     mem::ww::take_written(m.ww, g_written_tmp);
     m.st_written += static_cast<int64_t>(g_written_tmp.size());
@@ -1276,8 +1283,10 @@ void absorb_writes(Mirror& m, uint32_t now) {
             continue;
         }
         if (++m.score[i] >= kHotHits) {
-            if (m.hot_until[i] <= now) g_st_hot.fetch_add(1, std::memory_order_relaxed);
+            const bool was_hot = m.hot_until[i] > now;
+            if (!was_hot) g_st_hot.fetch_add(1, std::memory_order_relaxed);
             m.hot_until[i] = now + (kHotHold << m.backoff[i]);
+            if (!was_hot) m.hot_pages.push_back(static_cast<uint32_t>(p));
             if (m.backoff[i] < kHotMaxShift) ++m.backoff[i];
             m.score[i] = 0;
         }
@@ -1735,21 +1744,19 @@ void mirror_begin_submit(Frame& f, bool on) {
     for (Mirror* mp : g_mirrors) {
         Mirror& m = *mp;
         absorb_writes(m, now);
-        if (hot_copy_on() && !m.sig_pages.empty()) {
-            // hot pages that earlier submissions at this position of the frame read from host memory: a snapshot copy for this submission
+        if (hot_copy_on() && !m.hot_pages.empty()) {
+            // hot pages that earlier submissions at this position of the frame read from host memory: a snapshot copy for this submission.
+            // Scan only pages that are currently hot (hot_until > now), not every page that ever had a sig bit.
             const uint8_t sb = static_cast<uint8_t>(1u << std::min<uint32_t>(g_sub_idx, 7));
             static std::vector<uint64_t> cand;
             cand.clear();
-            size_t keep = 0;
-            for (uint32_t p : m.sig_pages) {
-                if (!m.sig[p]) continue;
-                m.sig_pages[keep++] = p;
+            for (uint32_t p : m.hot_pages) {
                 if (!(m.sig[p] & sb) || page_valid(m, p) || new_get(m, p) || m.hot_until[p] <= now || mem::ww::page_banned(m.ww, p)) continue;
                 cand.push_back(p);
             }
-            m.sig_pages.resize(keep);
             if (!cand.empty()) {
                 std::sort(cand.begin(), cand.end());
+                cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
                 g_copy_tmp.clear();
                 uint64_t hb = kHotCopyBudget;
                 const uint64_t chunk_pages = kChunkBytes / kPageBytes;

@@ -550,9 +550,11 @@ inspection justified. All runs are from one Windows machine; no Linux run exists
   windows (`gpu.*`). The scene inside the fixed route is not identical across runs: draws per frame in the 60 s
   window ranged 478-764 with the same save. Treat frame-rate deltas as indicative; sampler counts and
   `nvn.rstats` per-draw costs are the direct evidence for the code change. Report fields computed from
-  `renderer.csv` (`cpu.renderer.*`, `vram.*`, `pipeline_cache.hits/misses/created`) do not cover the bench
-  window because of a selector defect described in the noise-floor section; values quoted from them in this
-  earlier round are historical only and are not used as evidence.
+  `renderer.csv` (`cpu.renderer.*`, `vram.*`, `pipeline_cache.hits/misses/created`) in this earlier round did
+  not cover the bench window because of a selector defect described in the noise-floor section; values quoted
+  from them are historical only and are not used as evidence. The `base-current` and `opt-r2` reports were not
+  re-run; only the archived noise-floor captures were re-reported after the selector fix (see the noise-floor
+  section).
 
 ### Baseline: `base-current` (old binary, partial 17 MB cache, 60 s window 37.45-97.45 s)
 
@@ -672,12 +674,15 @@ warm cache and shader pack, then use `scene_bench.py compare` to measure the run
   new-2, old-3, new-3; all exited 0. Route: 32 s pre-roll, 60 s `BENCH start`..`BENCH end` window. Each run
   logged 1,763 keys loaded from file, 1,763 built ahead, 0 failed, 0 new keys and 0 draws waited. Draws/frame
   were 758-765.
-- Tool caveat: `scene_bench.py` selects `renderer.csv` rows for the window by comparing `rt_frames` with
-  presented frame numbers from `frames.csv`. These are different counters, so fields derived from
-  `renderer.csv` (`cpu.renderer.*`, `vram.*`, `pipeline_cache.hits/misses/created`) do not cover the bench
-  window and are not used here or in the earlier round. Frame metrics (`frames.csv` timestamps) and log
-  fields (`gpu.*`, `nvn.rstats`, key/prewarm counts) are valid. Fixing that selector and its tests is a
-  follow-up.
+- Tool caveat at the time of these runs: `scene_bench.py` selected `renderer.csv` rows for the window by
+  comparing `rt_frames` with presented frame numbers from `frames.csv`. These are different counters, so the
+  original reports covered only about 7.6k-8.4k render frames instead of the full 60 s bench window. The
+  selector now uses `timestamp_s` relative to frame CSV time zero. All six archived captures were re-reported
+  with the fixed tool (`work/bench/noise-floor/rerun-report.log`) and all 15 compare pairs regenerated
+  (`work/bench/noise-floor/rerun-compare.log`); the table and frame/log findings below are unchanged, and the
+  renderer-derived check is added after the compare bullets. The rerun overwrote the pre-fix compare files; the
+  pre-fix verdict and flagged-metric lists were recorded in the session log and match the regenerated lists for
+  all 15 pairs. The reports keep the original capture metadata (binary, route, hashes and run settings).
 
 | Run | Mean fps | 1% low | 0.1% low | P99 frame ms | Max frame ms | GPU avg ms | Draws/frame | `nvn.rstats` replay ms/frame |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -706,6 +711,23 @@ frame 10% + 0.5; GPU 10% + 0.25; JSON/Markdown for all 15 pairs in `work/bench/n
   2.35-2.36 ms/frame (median 2.360) new, a median drop of 0.175 ms/frame (-6.9%; mean 2.527 -> 2.357, -6.7%),
   with similar draws/frame. This matches the ~0.17 ms/frame estimate from the key-path change. It is a
   render-thread CPU counter, not a frame-rate gain.
+- Renderer.csv metrics after the selector fix: all 15 pair verdicts and flagged-metric lists are identical to
+  the pre-fix comparison. Renderer fields now cover the bench window (49.4k-50.9k render frames vs 7.6k-8.4k
+  in the old reports). Metrics marked not a compare metric come from report JSON only (`compare` ignores them):
+
+| Renderer metric | old median (range) | new median (range) | Old-vs-new compare result |
+| --- | ---: | ---: | --- |
+| Renderer frames | 50,824 (49,923-50,901) | 49,832 (49,438-50,068) | -2.0% median; not a compare metric |
+| Render CPU ms/frame | 1.183 (1.182-1.184) | 1.182 (1.181-1.185) | unchanged; pair deltas -0.25% to +0.25% |
+| Renderer replay ms/frame | 0.376 (0.375-0.381) | 0.351 (0.350-0.353) | unchanged; -5.9% to -8.1% (0.022-0.031 ms) |
+| Renderer pipeline ms/frame | 0.040 (0.040-0.040) | 0.013 (0.013-0.014) | not a compare metric; -67% median |
+| VRAM total/GPU peak MB | 4,795.5 (4,759.8-4,861.6) | 4,814.2 (4,746.5-4,865.9) | unchanged; pair deltas -2.4% to +2.2% |
+| Pipeline cache hit rate / misses | 1.000 (174/141/141) | 1.000 (176/138/138) | unchanged; 0 created both, prewarm taken 137-169 vs 134-170 |
+
+  The corrected renderer replay and pipeline times are lower for new in all nine old-vs-new pairs, in the same
+  direction as the direct `nvn.rstats` replay drop, but both are inside compare tolerance and do not change a
+  verdict. VRAM peak, allocation count (median 81 vs 83), and cache hit rate show no old-vs-new difference.
+  Limiter wait (`limiter_ms_per_frame`, not a compare metric) is 0.632 old vs 0.655 ms/frame new.
 
 Stalls: each new run had at least one present gap above 100 ms (max frame 621, 874 and 241 ms); old-1 had one
 911 ms gap, old-2 and old-3 had max frames 14 and 53 ms. In the hitch lines the render thread was idle for
@@ -717,7 +739,9 @@ Decision: no mean FPS, 1% low or 0.1% low gain is kept. `opt-r2` was one run; it
 `base-current` is smaller than the 1.77% old-vs-old spread, the three new runs average 1.35% lower than the
 three old runs, and the new runs did not reproduce the `opt-r2` lows (95.256 / 43.636). The direct counters
 stand: key-path sample share 7.3% -> 1.6% in the sampled pair, `nvn.rstats` pipe 0.55 -> 0.26 us/draw, and
-replay 2.535 -> 2.360 ms/frame median over these three runs each.
+replay 2.535 -> 2.360 ms/frame median over these three runs each. Re-running the reports with the corrected
+`renderer.csv` window selector leaves all 15 verdicts unchanged; it confirms a small renderer replay and
+pipeline-time drop for new, but no new old-vs-new regression or improvement.
 
 ### Pack activation and boot-time check (176 MiB `preload.pack.new`)
 
@@ -793,32 +817,195 @@ The offset frames show where the spin time is:
 - `do_sync+0x174` 111 samples and `+0x172` 31 samples. Disassembly at RVA `0x7328880`-`0x7328896` is the
   tail-load pause loop (`i < 4000` before `SwitchToThread`).
 - Tool caveat: `[prof] sample_offsets` splits its value on commas, so functions whose demangled signature has a
-  comma (`build_set_impl`, `mirror_begin_submit`) did not get `+0x` frames in this capture.
+  comma (`build_set_impl`, `mirror_begin_submit`) did not get `+0x` frames in this capture. Fixed afterwards;
+  see the `build_set_impl` offset profile below.
 
 Decision: the `cmdq` worker spin is the one worth changing first. Its 20.3% of one core is larger than the
 worker's useful replay work (14.8%) and larger than any render-thread item above. `active` stays set for the
 whole `Scope`, so the worker polls up to 400000 ticks (~100 us) in a tight `rdtsc` loop at every gap before it
 sleeps. A shorter active-scope budget (for example 50000-100000 ticks, ~12-25 us) could cut this CPU, but it may
-add wake latency at sync points. Before keeping a change, measure spin timeouts/episodes (no counter exists
-today), `nvn.cmdq` waited ms/s and worker busy, and compare noise-floor captures. The render thread is running
-only 50.1% of wall in this scene (the 120 fps limiter is the largest wait), so render-thread CPU savings may not
-show as mean fps.
+add wake latency at sync points. Before keeping a change, measure spin timeouts/episodes (the `nvn.cmdq` stats
+line prints spin episodes and timeouts, total and while a Scope is open), `nvn.cmdq` waited ms/s and worker busy,
+and compare noise-floor captures. The render thread is running only 50.1% of wall in this scene (the 120 fps
+limiter is the largest wait), so render-thread CPU savings may not show as mean fps.
+
+The first capture with the spin counters (`work/bench/spin-stats`, 3550 frames, mean 119.89 fps; rebuilt binary
+SHA-256 `9f313bff...`) has three 10 s stats lines in the BENCH window: 428k-489k spin episodes (420k-482k
+active) and 8.0k-8.3k spin timeouts (258-293 active). Active spins reach the 400000-tick budget only ~0.06% of
+the time; inactive episodes (~7.7k-8.0k) almost all reach the 40000-tick budget before sleep. The same lines
+show `nvn.cmdq` waited 11.2-12.8 ms/s and worker busy 133-152 ms/s.
 
 Why not the others first:
 
-- `build_set_impl` is the largest render-thread cost, but it is real descriptor construction (1366 sets/frame,
-  only 27% cache hits, plus `resolve_read`, `note_gpu_write` and texture-view work). It needs instruction-level
-  profiling inside the function (blocked here by the comma in its symbol), and changes touch descriptor
-  correctness; it is the next candidate only if more render-thread headroom is needed.
+- `build_set_impl` is the largest render-thread cost (0.81 ms/frame; instruction-level profile below). Most of
+  it is the write-building loop that runs for every built set; the cache-miss branch is ~6.9% (0.056 ms/frame).
+  The "27% cached" counter is hits over all built sets, including set-0 push-descriptor sets that skip the cache
+  (split below). Changes touch descriptor correctness; it is the next candidate only if more render-thread
+  headroom is needed.
 - `mirror_begin_submit` loops all 145 mirrors on every submission. An active-mirror list could skip idle mirrors,
   but it touches write-watch and mirror validity rules and is capped at under 3.5% of one core.
 - `do_sync` is mostly waiting for the worker to drain the queue, about 8 waits/frame. Faster replay or fewer sync
   points would reduce it; shortening the spin alone is not the target.
 
+### Inside `build_set_impl` (instruction-level offset capture)
+
+`[prof] sample_offsets` splits its value on commas, so functions whose demangled signature has a comma
+(`build_set_impl`, `mirror_begin_submit`) could not be matched by full signature. `src/diag/sampler.cpp` now
+also accepts a plain function name: an entry `o` matches symbols equal to `o`, or containing `"::" + o + "("`
+or `" " + o + "("` (the same rule as `ObeliskChamber-src/runtime/src/diag/sampler.cpp`);
+`runtime/docs/CONFIG.md` documents it. The incremental build compiled only `sampler.cpp` and relinked
+`fefw.exe` (SHA-256 `4278b99b...`); the replay code is unchanged. All five target names (`build_set_impl`,
+`mirror_begin_submit`, `resolve_read`, `note_gpu_write`, `w_vkUpdateDescriptorSets`) got `+0x` frames.
+
+Capture: `work/bench/profile-r2` (warm `profile-r` template, same 32 s pre-roll + 30 s BENCH route; offsets
+`build_set_impl,mirror_begin_submit,resolve_read,note_gpu_write,w_vkUpdateDescriptorSets`; `--replay-stats 30
+--gpu-stats 30`; `NXRT_PROF_SAMPLE_HZ=200`). Exit 0; 3572 frames, mean 119.76 fps; BENCH window 37.205-67.199 s
+(29.994 s); 5865 samples per thread (≈5.11 ms/sample, so 1 sample ≈ 1.43 us/frame). `nvn-render` 3042 running /
+2823 waiting (51.9% running); `nvn-rec` 2228 running / 3637 waiting. Map addresses (Rva+Base column):
+`build_set_impl` 0x1472f06f0, `resolve_read` 0x14730f840, `note_gpu_write` 0x147310db0,
+`w_vkUpdateDescriptorSets` 0x147327750.
+
+Counters (120 `nvn.rstats` lines in the window; means so the parts add up): 1488.7 sets/frame, 5202.7
+writes/frame, 849.7 draws/frame, sets 1.03 us/draw (median 1.02; `alloc+update` 0.06 us/draw). The `cached`
+field (27.2% mean, 27.05% median) divides hits by **all** built sets; set-0 push-descriptor sets (`is_push0`)
+return before the cache check and still increment `g_rs.sets`. The split is 405.3 cache hits (27.2% of sets),
+335.5 cache misses (22.5%) and 747.9 push0 sets (50.2%) that skip the cache. Misses are 45.3% of the 740.8
+cache-checked sets (54.7% hits). Miss reasons per frame (means): new layout or submission 42.3, textures
+182.1, other 111.1, uniform offsets/buffers 0; these sum to the 335.5 misses. The median line has 1348
+sets/frame and the same ratios (44.8% of cache-checked sets miss, 22.3% of all sets miss, push0 49.8%). The
+earlier "73% cache-miss path" wording counted push0 sets as misses and is wrong; the earlier capture
+(`profile-r`, 120 lines) has the same split: 1491.3 sets/frame = 405.9 hits + 336.0 misses + 749.5 push0, with
+45.3% of cache-checked sets missing.
+
+| Item | Samples | Share of one core | ms/frame |
+| --- | ---: | ---: | ---: |
+| `build_set_impl` inclusive | 563 | 9.60% | 0.806 |
+| self | 175 | 2.98% | 0.250 |
+| shared write-building path (setup, loop, copy, case bodies, non-miss children) | 500 | 8.53% | 0.716 |
+| cache-miss branch only (excluding `rs_on` stats block) | 39 | 0.66% | 0.056 |
+| `rs_on` miss-reason stats block (10 self + 3 `l.assign` memcpy helpers) | 13 | 0.22% | 0.019 |
+| cache find (7) + hit return (1) + epilogue (3) | 11 | 0.19% | 0.016 |
+
+The shared write-building path is 500 of 563 samples (88.8%, 0.716 ms/frame): the per-binding loop and `writes`
+case bodies run for every built set, before the cache check. Self samples (175): `writes.push_back` 64-byte copy
+41 (0.059 ms/frame; 23% of self; +0x875 20, +0x87c 16 in the +0x860..+0x890 bucket); case bodies 64
+(0.092 ms/frame); loop head/switch dispatch 25 (+0x8c8 6, +0x999 6, +0x9af 3); entry/setup 16 (prologue 3,
+setup 13); cache probe `SetCache::find` 7 (all +0x3d8c after `mix`); hit return 1 (+0x3dd8); miss entry 1
+(+0x3e0f); `rs_on()` stats block self 10 (+0x3f14..+0x4a93; its `l.assign` memcpy adds 3 child samples at
++0x4ada); miss core self 7 (+0x4b32..+0x4c1c, mostly the `RsScope` `rdtsc` start/stop); epilogue 3.
+
+Direct children (inclusive, 388 samples): `resolve_read` 126, `note_gpu_write` 52, `tex_bind_sampled` 37,
+`std::min` initializer-list helper (`__std_minmax_disp`: 30 in the aligned UBO range clamp, 2 in the
+patched/TSR UBO upload clamp) 32, `alloc_set` 22, `dummy_buffer` 16, `make_request` 15, `held_or_pool` 13,
+`is_color_feedback` 10, `shadow_of` 8, `tsr_jitter` 7, `out_add` 6, `w_vkUpdateDescriptorSets` 6,
+`out_overlaps` 6, `tex_sampled_view` 5, and 13 more children 27 (including `SetCache::put` 3 in the miss
+branch and `MoveAbove15` 2 + `YmmLoop` 1 in the `rs_on` `l.assign` memcpy).
+
+Miss path: 39 samples (0.056 ms/frame, 6.9% of `build_set_impl` inclusive): `alloc_set` 22 inclusive (self 11,
+amdvlk64 driver 9 through `vkAllocateDescriptorSets`, 2 in `vk_gauge_descriptor_sets`),
+`w_vkUpdateDescriptorSets` 6 inclusive (self 5 at +0x115, +0x12c, +0x17c, +0x199 and the shared return
+epilogue +0x77; 1 in `q_begin`), `SetCache::put` 3 self, plus miss entry 1 and miss-core self 7 (mostly
+`RsScope` timer and branch; ~0.012 ms/frame). The 31 operation samples (0.044 ms/frame) match the direct
+`kRsAlloc` counter: median 0.06 us/draw × median 759 draws/frame = ~46 us/frame (0.046 ms/frame), ~0.15 us per
+miss (median per line). The `rs_on` stats block adds 13 samples (0.019 ms/frame; 10 self + 3 memcpy helpers)
+only when `replay_stats` is on. So the cache-miss branch is not where most of `build_set_impl` goes; 88.8% is
+shared write building.
+
+Calls in focus:
+
+- `resolve_read`: 126 inclusive under `build_set_impl` (22.4% of it; 0.180 ms/frame; 2.15% of one core), self
+  35, children 91. Children: `resolve_in_pool` 64 inclusive (itself `pool_lookup` 20, `pool_chunk` 18,
+  `pool_gen` 4, self 22), `hot_copy_on` 9, `mirror_chunk` 9, `mirror_for` 5, `range_valid` 4. Self hot spots:
+  single-page validity probe at +0x172..+0x1dc, 9 samples (`btq` page/mirror valid bits); success-path code
+  at +0x419..+0x4d7, 14 samples (`m->used` loop bookkeeping 1 at +0x419; `hot_copy_on`/`sig_pages` check and
+  mask setup 5 at +0x431 3, +0x456 1, +0x45d 1; per-page `m->sig[p]` byte loop 6 at +0x475 4, +0x4cb 1,
+  +0x4d7 1; post-loop counters 2 at +0x496, +0x49d); the other 12 are entry/setup (5), pre-checks and
+  `mirror_for`/`mirror_chunk` (6), success setup (1).
+- `note_gpu_write`: 52 inclusive (9.2% of `build_set_impl`; 0.074 ms/frame), self 51, children 1 (`any_valid`).
+  45 of 51 self samples are in the unrolled per-page loop setting `m.gpu_inv` bits (+0x186 5, +0x18a 25,
+  +0x1a3 13, +0x1a7 1, +0x1aa 1); 3 in the later word-mask `want`/`tv` loop (+0x1b1, +0x1c7, +0x212); 3 in
+  early checks (+0x56 2, +0x94 1). The page-by-page `gpu_inv` loop is the cost; the word-wise `want`/`tv`
+  loop is small.
+- `vkUpdateDescriptorSets`: render side `w_vkUpdateDescriptorSets` 6 inclusive (1.1% of `build_set_impl`;
+  0.009 ms/frame): self 5 (shared return epilogue 1 at +0x77, `writes_plain`/`writes_size` checks 2 at +0x115,
+  +0x12c, post-`q_begin` record setup 2 at +0x17c, +0x199) and 1 in `q_begin`. No driver samples appear on the
+  render thread in this capture (the log shows 0 direct calls; the wrapper falls back to
+  `real_vkUpdateDescriptorSets` there only for unplain writes). The cmdq worker runs the real call in
+  `x_Update`: 23 inclusive on `nvn-rec` (0.39% of one core; 0.033 ms/frame; 2 self, 21 in `amdvlk64.dll`).
+  Both sides are cheap in this scene.
+
+Small sample counts (1-7 samples) are approximate (±1.43 us/frame per sample); the large totals above
+(`resolve_read` 126, `note_gpu_write` 52, `std::min` 32, `alloc_set` 22) are the solid findings.
+
+### Targeted offset capture (`build_set_impl`, `mirror_begin_submit`)
+
+A 30 s capture used two `NXRT_PROF_SAMPLE_OFFSETS` entry forms: the plain name `build_set_impl`, and the full
+demangled `mirror_begin_submit` name with its comma escaped (`\,`). `work/bench/offsets-r4` (current binary
+SHA-256 `6e54554f...`, exit 0; 3511 frames, mean 118.69 fps; BENCH 36.863-66.869 s, 30.006 s) got 5914 samples
+per thread (≈5.07 ms/sample, so 1 sample ≈ 1.45 us/frame at 3511 frames); `nvn-render` had 3324 running /
+2590 waiting (56.2% running). Both entries resolved to `+0x` frames in every sample line: `build_set_impl`
+636 inclusive / 203 self across 122 offsets (10.75% of one core, 0.919 ms/frame; top offsets: +0x87c 12 and
++0x875 8 are the 64-byte `writes.push_back` copy, +0x3d8c 9 is the cache probe, +0x8c8 4 is the per-binding
+lookup `d.shader->refl.bindings[d.index]`; children `resolve_read` 112, `note_gpu_write` 50, `tex_bind_sampled`
+41). An earlier plain-name capture (`work/bench/offsets-r3`, binary `9f313bff...`) gave `mirror_begin_submit`
+201 inclusive / 153 self, so both entry forms work.
+
+`mirror_begin_submit` (base 0x147310fe0, disassembly in `work/bench/offsets-r4/`): 237 inclusive, 192 self,
+45 children; 4.01% of one core, 0.342 ms/frame inclusive (0.277 ms/frame self). Children:
+`mem::ww::take_written` 23, `arm_timed` 14, `std::sort` (`_Sort_unchecked`) 4, and four 1-sample calls
+(`pool_chunk`, `w_vkCmdPipelineBarrier2`, `w_vkCmdCopyBuffer`, `memory_barrier`). Self samples: 178 (92.7%) are
+in the hot-copy `m.sig_pages` scan/filter loop at +0xe10..+0xec2 (`for (uint32_t p : m.sig_pages) { if
+(!m.sig[p]) continue; ... }`): +0xe33 82 (jump when `!m.sig[p]`), +0xe40 19 (`keep++`), +0xe14 12 (loop
+compare), +0xe4f 11 (`test sb`), +0xe51 11 (skip when `!(m.sig[p] & sb)`), +0xe20 9 (load `m`), +0xe4a 7 (load
+`m.sig[p]`), +0xe2e 7 (first `m.sig[p]` zero check); the other 20 loop samples cover `sig_pages[keep++] = p`,
+`p` advance, pointer loads and the filter bit tests (`page_valid`, `new_get`, `hot_until`, `page_banned`). The
+remaining 14 self samples are spread: `take_written` call setup at +0xb3e 5, `tv_list` clear loop at +0xa63 2
+and +0xa73 1, and six 1-sample spots (+0x42, +0xb70, +0xd77, +0xf21, +0x156f, +0x2108; the resize/want-loop
+and other setup).
+
+### Hot-copy scan optimization in `mirror_begin_submit`
+
+The hot-copy scan walked `m.sig_pages`, which keeps every page ever read from host memory; over a session it grows
+far beyond the few hundred pages that are hot at one time. Only pages with `m.hot_until[p] > now` could pass
+the filter, so `Mirror` now also keeps `hot_pages`: `absorb_writes` prunes expired entries at each submission and
+pushes a page once when it becomes hot, and `mirror_begin_submit` scans only `hot_pages` with the same
+`sig & sb`, `page_valid`, `new_get`, `hot_until` and `page_banned` checks. `cand` is sorted and made unique
+before copy ranges are built; `sig_pages` stays for the `resolve_read` fast path.
+
+Two `scene_bench.py capture` runs used the same warm template and route (`profile.nxs`: 32 s pre-roll, 30 s
+BENCH) at `NXRT_PROF_SAMPLE_HZ=500` with `NXRT_PROF_SAMPLE_OFFSETS=mirror_begin_submit`, `--replay-stats 30`
+and `--gpu-stats 30`. Both exited 0:
+
+- Baseline `work/bench/mirror-base` (binary SHA-256 `6e54554f...`): 3522 frames, mean 118.871 fps; BENCH
+  38.775-68.774 s (29.998 s); 13740 samples per thread (≈2.183 ms/sample, 0.620 us/frame at 3522 frames);
+  `nvn-render` 7606 running / 6134 waiting (55.4% running). `mirror_begin_submit` had 621 inclusive / 495 self
+  samples, 126 children (4.52% of one core; 0.385 ms/frame inclusive, 0.307 ms/frame self); 460 self samples
+  were in the `sig_pages` loop (top: +0xe33 219, +0xe40 44, +0xe4f 40, +0xe14 29, +0xe2e 26, +0xe51 20, +0xe27 17,
+  +0xe20 16).
+- Optimized `work/bench/mirror-opt` (binary SHA-256 `89e5b29c...`): 3577 frames, mean 119.611 fps; BENCH
+  36.309-66.303 s (29.994 s); 13556 samples per thread (≈2.213 ms/sample, 0.619 us/frame at 3577 frames);
+  `nvn-render` 7061 running / 6495 waiting (52.1% running). `mirror_begin_submit` had 164 inclusive / 46 self
+  samples, 118 children (1.21% of one core; 0.101 ms/frame inclusive, 0.028 ms/frame self). This is -90.7% self
+  samples and -0.279 ms/frame self time; the `sig_pages` loop offsets are gone. The remaining self samples are
+  spread: +0xf4a 7 and +0xf4c 3 (the `sig & sb` test in the `hot_pages` loop), +0x178f 4, +0xf90 2
+  (`new_get` bit test), and small setup/clear-loop spots.
+
+`scene_bench.py compare --baseline work/bench/mirror-base/benchmark.json --candidate
+work/bench/mirror-opt/benchmark.json`: mean FPS 118.87 to 119.61 (+0.6%, unchanged within tolerance), P99 frame
+8.44 to 8.46 ms (unchanged), render-thread work P99 7.20 to 6.50 ms (-9.7%, unchanged within tolerance),
+renderer CPU per frame 1.19 ms (unchanged), nvn.rstats replay 3.10 to 3.13 ms (unchanged), GPU ms/frame 2.49 to
+2.55 (unchanged). The 1% low (60.44 to 87.59 fps) and 0.1% low (16.07 to 36.88 fps) improved beyond tolerance
+in this single pair; treat the low-percentile change as unconfirmed because the capture pair is one run each.
+Behavior check from the same logs at the last cumulative stats lines (~59k submissions): hot-copy pages
+1,381,235 vs 1,388,660 (+0.5%), hot-copy submissions 59,127 vs 59,005 (-0.2%), binds served from them
+10,628,709 vs 10,580,600 (-0.5%), over the budget 0 in both.
+
 ### What was not done, and why
 
-- **Code changes from the profile**: none. The worker-spin experiment above is the recommended next change and was
-  not applied in this round.
+- **Runtime changes from the profile**: the `mirror_begin_submit` hot-copy scan change above (a `hot_pages` list
+  instead of scanning `sig_pages`); the worker-spin experiment above was not applied and the spin budgets are
+  unchanged. The diagnostic changes are the profiling tool's `sample_offsets` matching
+  (`src/diag/sampler.cpp`, `runtime/docs/CONFIG.md`) and the `nvn.cmdq` spin counters.
 - **Linux**: not run, and not compiled here; the POSIX branch of `pack_remove_stale_temps` is untested on this
   machine.
 - **Long sessions**: no 30-60 minute soak after the change. The 3-run old/new noise-floor captures are
@@ -841,8 +1028,9 @@ Why not the others first:
    survived the noise floor; only the direct render-thread counters did.
 3. Profile the remaining `nvn-render` costs: `cmdq` (`do_sync`, `q_begin`), descriptor sets (`build_set_impl`,
    1.09 us/draw), `mirror_begin_submit`, `out_cache_snap_fill`. Check why `cmdq::worker_main` spins for 57% of
-   `nvn-rec` running samples. Done above: the worker spin is the first cost to change; `build_set_impl` is the next
-   render-thread candidate.
-4. Measure spin timeouts/episodes, then try a shorter active-scope spin budget and compare noise-floor captures
-   plus `nvn.cmdq` waited ms/s and worker busy before keeping the change.
+   `nvn-rec` running samples. Done above: the worker spin is the first cost to change; `build_set_impl` was then
+   profiled at instruction level (below): its cost is mostly the shared write-building path, not the cache-miss
+   branch.
+4. Measure spin timeouts/episodes (now counted in the `nvn.cmdq` stats line), then try a shorter active-scope spin
+   budget and compare noise-floor captures plus `nvn.cmdq` waited ms/s and worker busy before keeping the change.
 5. Repeat on Arch Linux and run a 30-minute soak with scene changes.

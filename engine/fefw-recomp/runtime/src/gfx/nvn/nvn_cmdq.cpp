@@ -66,6 +66,8 @@ struct Queue {
     // stats (producer side; the worker's busy time is its own)
     uint64_t records = 0, bytes = 0, syncs = 0, sync_ns = 0, fallbacks = 0, full_waits = 0;
     std::atomic<uint64_t> worker_ns{0};
+    // worker side: idle spin episodes and those whose budget ran out (total and while a Scope is open)
+    std::atomic<uint64_t> spin_episodes{0}, spin_episodes_active{0}, spin_timeouts{0}, spin_timeouts_active{0};
 };
 Queue* g_q = nullptr;
 bool g_running = false;                      // the worker runs (install .. shutdown)
@@ -159,19 +161,24 @@ void worker_main() {
         if (p == t) {
             if (q.stop.load()) break;
             // idle: spin a little (inside a Scope the next record is usually a microsecond away), then sleep until a record or a Scope comes
+            // One episode is one pass through this spin; a timeout means the budget ran out and the worker arms sleep.
+            const bool spin_active = q.active.load(std::memory_order_relaxed) != 0;
+            q.spin_episodes.fetch_add(1, std::memory_order_relaxed);
+            if (spin_active) q.spin_episodes_active.fetch_add(1, std::memory_order_relaxed);
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
             // ~100 us / ~10 us at ~4 GHz; the x86 tick instruction keeps the loop cheap and avoids a clock call per spin.
             const uint64_t t0 = nxrt::nvn::be::cpu::ticks();
-            const uint64_t spin = q.active.load(std::memory_order_relaxed) ? 400000ull : 40000ull;
+            const uint64_t spin = spin_active ? 400000ull : 40000ull;
             while ((p = q.pub.load(std::memory_order_acquire)) == t && nxrt::nvn::be::cpu::ticks() - t0 < spin)
                 nxrt::nvn::be::cpu::relax();
 #else
-            const auto spin_end = std::chrono::steady_clock::now() +
-                                  std::chrono::microseconds(q.active.load(std::memory_order_relaxed) ? 100 : 10);
+            const auto spin_end = std::chrono::steady_clock::now() + std::chrono::microseconds(spin_active ? 100 : 10);
             while ((p = q.pub.load(std::memory_order_acquire)) == t && std::chrono::steady_clock::now() < spin_end)
                 nxrt::nvn::be::cpu::relax();
 #endif
             if (p == t) {
+                q.spin_timeouts.fetch_add(1, std::memory_order_relaxed);
+                if (spin_active) q.spin_timeouts_active.fetch_add(1, std::memory_order_relaxed);
                 q.sleeping.store(1, std::memory_order_seq_cst);
 #ifdef _WIN32
                 if (q.pub.load(std::memory_order_seq_cst) == t && !q.stop.load()) WaitOnAddress(&q.pub, &t, sizeof t, 5);
@@ -682,7 +689,7 @@ void VKAPI_PTR w_vkCmdEndTransformFeedbackEXT(VkCommandBuffer cb, uint32_t first
 }
 
 // ---- stats ----------------------------------------------------------------------------------------------------------------------
-// One log line every 10 s while deferred recording runs: records, bytes, waits for the worker, worker busy time.
+// One log line every 10 s while deferred recording runs: records, bytes, waits for the worker, worker busy time, spin episodes/timeouts.
 std::chrono::steady_clock::time_point g_stat_t0{};
 uint64_t g_stat_scopes = 0;
 void maybe_log_stats() {
@@ -692,10 +699,17 @@ void maybe_log_stats() {
     if (g_stat_t0 == std::chrono::steady_clock::time_point{}) { g_stat_t0 = now; return; }
     const double secs = std::chrono::duration<double>(now - g_stat_t0).count();
     if (secs < 10.0) return;
+    const uint64_t spin_episodes = q.spin_episodes.exchange(0, std::memory_order_relaxed);
+    const uint64_t spin_episodes_active = q.spin_episodes_active.exchange(0, std::memory_order_relaxed);
+    const uint64_t spin_timeouts = q.spin_timeouts.exchange(0, std::memory_order_relaxed);
+    const uint64_t spin_timeouts_active = q.spin_timeouts_active.exchange(0, std::memory_order_relaxed);
     NXLOG_I(kTag, "deferred recording: %.1f s, %llu submissions: %.0f records/s (%.1f MB/s), %llu waits for the worker (%.2f ms/s waited), "
-            "worker busy %.1f ms/s, %llu ring-full waits, %llu calls run directly (unknown pNext)",
+            "worker busy %.1f ms/s, %llu ring-full waits, spin episodes %llu (active %llu), spin timeouts %llu (active %llu), "
+            "%llu calls run directly (unknown pNext)",
             secs, static_cast<unsigned long long>(g_stat_scopes), q.records / secs, q.bytes / secs / 1048576.0, static_cast<unsigned long long>(q.syncs),
             q.sync_ns / 1e6 / secs, q.worker_ns.exchange(0) / 1e6 / secs, static_cast<unsigned long long>(q.full_waits),
+            static_cast<unsigned long long>(spin_episodes), static_cast<unsigned long long>(spin_episodes_active),
+            static_cast<unsigned long long>(spin_timeouts), static_cast<unsigned long long>(spin_timeouts_active),
             static_cast<unsigned long long>(q.fallbacks));
     q.records = q.bytes = q.syncs = q.sync_ns = q.full_waits = q.fallbacks = 0;
     g_stat_scopes = 0;

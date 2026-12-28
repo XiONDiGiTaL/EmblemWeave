@@ -157,6 +157,28 @@ void loop() {
     }
 }
 
+// One entry matches a full demangled symbol name exactly, or a plain function name ("resolve_read" matches
+// "resolve_read", "...::resolve_read(...)" or " resolve_read(...)").
+bool offset_matches(const std::string& symbol, const std::string& entry) {
+    return symbol == entry || symbol.find("::" + entry + "(") != std::string::npos || symbol.find(" " + entry + "(") != std::string::npos;
+}
+
+// Comma-separated entries; a backslash before a comma or backslash keeps it inside the entry (e.g. a full signature).
+std::vector<std::string> split_offsets(const std::string& text) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\' && i + 1 < text.size() && (text[i + 1] == ',' || text[i + 1] == '\\')) cur += text[++i];
+        else if (c == ',') {
+            if (!cur.empty()) out.push_back(cur);
+            cur.clear();
+        } else cur += c;
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
 std::string frame_name(uint64_t addr, std::unordered_map<uint64_t, std::string>& cache, const std::vector<std::string>& offsets) {
     auto it = cache.find(addr);
     if (it != cache.end()) return it->second;
@@ -164,7 +186,10 @@ std::string frame_name(uint64_t addr, std::unordered_map<uint64_t, std::string>&
     std::string n;
     if (si.from_map && !si.symbol.empty()) {
         n = si.symbol;
-        if (std::find(offsets.begin(), offsets.end(), n) != offsets.end()) {
+        // an entry is a full demangled symbol name, or a plain function name ("resolve_read" matches
+        // "...::resolve_read(...)", " f(...)" or an exact "f")
+        const bool want = std::any_of(offsets.begin(), offsets.end(), [&](const std::string& o) { return offset_matches(n, o); });
+        if (want) {
             char b[24];
             std::snprintf(b, sizeof b, "+0x%llx", static_cast<unsigned long long>(si.sym_offset));
             n += b;
@@ -250,13 +275,8 @@ void prof_sampler_start() {
     s.out = config_get_str("prof", "sample_out", "prof_samples.folded");
     s.only.clear();
     s.offsets.clear();
-    const std::string offs = config_get_str("prof", "sample_offsets", "");   // comma-separated symbols, e.g. f_7101980580: instruction-level hot spots
-    for (size_t a = 0; a < offs.size();) {
-        size_t b = offs.find(',', a);
-        if (b == std::string::npos) b = offs.size();
-        if (b > a) s.offsets.push_back(offs.substr(a, b - a));
-        a = b + 1;
-    }
+    const std::string offs = config_get_str("prof", "sample_offsets", "");   // comma-separated; \, escapes a comma inside an entry
+    s.offsets = split_offsets(offs);
     const std::string only = config_get_str("prof", "sample_threads", "");     // comma-separated thread names, e.g. main,nvn-render
     for (size_t a = 0; a < only.size();) {
         size_t b = only.find(',', a);

@@ -17,7 +17,7 @@ FRAME_HEADER = [
     "present", "start_ms", "end_ms", "wait_ms", "game_fps", "present_call_ms", "reflex_sleep_ms",
 ]
 RENDERER_HEADER = [
-    "rt_frames", "rt_frame_cpu_ms", "rt_replay_ms", "rt_pipeline_ms", "rt_present_ms",
+    "frame", "timestamp_s", "rt_frames", "rt_frame_cpu_ms", "rt_replay_ms", "rt_pipeline_ms", "rt_present_ms",
     "rt_gpu_wait_ms", "rt_limiter_ms", "gpu_total_mb", "gpu_dev_local_mb", "gpu_host_vis_mb",
     "gpu_peak_mb", "gpu_allocs", "pipe_cache_hits", "pipe_cache_misses", "pipe_gfx_created",
     "pipe_gfx_failed", "pipe_linked_parts", "pipe_prewarm_taken", "pipe_prewarm_waited",
@@ -66,8 +66,9 @@ def write_fixture(root: Path, *, markers=True):
     with renderer.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(RENDERER_HEADER)
-        w.writerow([100, 0, 0, 0, 0, 0, 0, 200, 150, 50, 250, 10, 0, 0, 0, 0, 0, 0, 0])
-        w.writerow([200, 1000, 500, 100, 50, 20, 10, 300, 220, 80, 450, 20, 10, 2, 3, 0, 4, 5, 2])
+        # Row 0 is written at frame CSV time zero; the bench window is 1.0-2.5 s after that origin.
+        w.writerow([0, "1000.000", 100, 0, 0, 0, 0, 0, 0, 200, 150, 50, 250, 10, 0, 0, 0, 0, 0, 0, 0])
+        w.writerow([1, "1003.000", 200, 1000, 500, 100, 50, 20, 10, 300, 220, 80, 450, 20, 10, 2, 3, 0, 4, 5, 2])
     return log, frames, renderer
 
 
@@ -111,6 +112,70 @@ class SceneBenchTests(unittest.TestCase):
             self.assertEqual(report["pipeline_cache"]["status"], "loaded")
             self.assertGreater(report["pipeline_cache"]["file_bytes"], 0)
 
+    def test_renderer_window_selects_by_time_not_rt_frames(self):
+        rows = [
+            {"frame": "0", "timestamp_s": "1000.000", "rt_frames": "17", "rt_frame_cpu_ms": "10"},
+            {"frame": "1", "timestamp_s": "1001.000", "rt_frames": "240", "rt_frame_cpu_ms": "11"},
+            {"frame": "2", "timestamp_s": "1002.000", "rt_frames": "515", "rt_frame_cpu_ms": "12"},
+            {"frame": "3", "timestamp_s": "1003.000", "rt_frames": "770", "rt_frame_cpu_ms": "13"},
+            {"frame": "4", "timestamp_s": "1004.000", "rt_frames": "1010", "rt_frame_cpu_ms": "14"},
+            {"frame": "5", "timestamp_s": "1005.000", "rt_frames": "1280", "rt_frame_cpu_ms": "15"},
+        ]
+        # A 1.5-3.5 s bench window is bracketed by rows 1..4 (timestamps 1001..1004).
+        win = bench.renderer_window(rows, 1.5, 3.5)
+        self.assertEqual([r["frame"] for r in win], ["1", "2", "3", "4"])
+        self.assertEqual(bench.renderer_section(rows, 1.5, 3.5)["frames"], 1010 - 240)
+        # A window ending after the last row still includes that last row.
+        tail = bench.renderer_window(rows, 4.0, 9.0)
+        self.assertEqual([r["frame"] for r in tail], ["4", "5"])
+        # Changing rt_frames must not move the selection: it is not a presented frame number.
+        other = [dict(r, rt_frames=str(int(r["rt_frames"]) * 100)) for r in rows]
+        self.assertEqual([r["frame"] for r in bench.renderer_window(other, 1.5, 3.5)], ["1", "2", "3", "4"])
+
+    def test_report_renders_bench_window_with_nonzero_frame_csv_origin(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            log = root / "benchmark.log"
+            log.write_text(
+                "\n".join([
+                    "[ 10.000000 I t1 nvn] frame csv frames.csv: its time 0 is the time of this line",
+                    "[ 20.000000 I t1 test] BENCH start",
+                    "[ 22.500000 I t1 test] BENCH end",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            frames = root / "frames.csv"
+            with frames.open("w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(FRAME_HEADER)
+                for i in range(60):
+                    # Times are relative to the log origin at 10 s; 10.0-12.36 s maps to log 20.0-22.36 s.
+                    start = 10000.0 + i * 40.0
+                    w.writerow([i + 1, f"{start:.3f}", f"{start + 5:.3f}", "11.000", "60.00", "5.000", "0.000"])
+            renderer = root / "renderer.csv"
+            with renderer.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=RENDERER_HEADER)
+                w.writeheader()
+                for i in range(15):
+                    row = {name: 0 for name in RENDERER_HEADER}
+                    row.update({
+                        # Row 0 is at the 10 s log origin; the 20.0-22.5 s bench window is relative 10.0-12.5 s.
+                        "frame": i, "timestamp_s": f"{5000.0 + i:.3f}",
+                        "rt_frames": 100000 + i * 700, "rt_frame_cpu_ms": i * 100,
+                        "gpu_total_mb": 100 + i * 10, "gpu_dev_local_mb": 50 + i * 5,
+                        "gpu_host_vis_mb": 20 + i * 2, "gpu_peak_mb": 150 + i * 10, "gpu_allocs": 10 + i,
+                        "pipe_cache_hits": i * 10, "pipe_cache_misses": i, "pipe_gfx_created": i * 2,
+                    })
+                    w.writerow(row)
+            report = bench.build_report(root, log, frames, renderer, "fixture", "BENCH start", "BENCH end")
+            # Rows 10..13 bracket the 10.0-12.5 s window after the origin; rows 10..13 have rt_frames 107000..109100.
+            self.assertEqual(report["cpu"]["renderer"]["frames"], 2100)
+            self.assertAlmostEqual(report["cpu"]["renderer"]["render_cpu_ms_per_frame"], 300 / 2100, places=3)
+            self.assertAlmostEqual(report["vram"]["total_mb_peak"], 230.0)
+            self.assertEqual(report["pipeline_cache"]["hits"], 30)
+            self.assertEqual(report["pipeline_cache"]["misses"], 3)
+            self.assertEqual(report["pipeline_cache"]["created"], 6)
+
     def test_report_writes_json_and_markdown(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -124,6 +189,29 @@ class SceneBenchTests(unittest.TestCase):
             text = mp.read_text(encoding="utf-8")
             self.assertIn("1% low FPS", text)
             self.assertIn("Pipeline cache", text)
+
+    def test_report_preserves_capture_metadata_when_rerun(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            log, frames, renderer = write_fixture(root)
+            report = bench.build_report(root, log, frames, renderer, "fixture", "BENCH start", "BENCH end")
+            report["capture"].update({
+                "exe": "D:\\tmp\\fefw.exe",
+                "command": ["fefw.exe", "--max-seconds", "112"],
+                "max_seconds": 112,
+                "route_sha256": "abc123",
+                "start_marker_line": "stale marker line",
+            })
+            jp = root / "benchmark.json"
+            jp.write_text(json.dumps(report), encoding="utf-8")
+            code = bench.main(["report", "--run-dir", str(root)])
+            self.assertEqual(code, 0)
+            loaded = json.loads(jp.read_text(encoding="utf-8"))
+            self.assertEqual(loaded["capture"]["exe"], "D:\\tmp\\fefw.exe")
+            self.assertEqual(loaded["capture"]["command"], ["fefw.exe", "--max-seconds", "112"])
+            self.assertEqual(loaded["capture"]["route_sha256"], "abc123")
+            self.assertNotEqual(loaded["capture"]["start_marker_line"], "stale marker line")
+            self.assertIn("BENCH start", loaded["capture"]["start_marker_line"])
 
     def test_patch_controls_uses_the_current_file_on_a_second_run(self):
         with tempfile.TemporaryDirectory() as td:
