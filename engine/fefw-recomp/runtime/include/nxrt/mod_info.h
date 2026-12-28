@@ -13,8 +13,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
+
+#include "nxrt/mods.h"
 
 namespace nxrt::mod_info {
 
@@ -25,6 +28,53 @@ struct Page {
     std::string version;
     std::string description;     // plain text, line breaks kept
 };
+
+// The identity fields of an installed mod's own manifest (emblemweave.json, with plugin.json as a fallback).
+// This is a small, read-only view for the F1 menu and diagnostics; the launcher's full manifest reader remains
+// apps/emblemweave/src/modmanifest.rs. Invalid JSON is reported as invalid instead of being silently treated as absent.
+struct InstalledManifest {
+    bool present = false;        // at least one manifest file existed
+    bool invalid = false;        // a manifest file was not valid JSON of the expected object shape
+    std::string source;          // emblemweave.json or plugin.json, empty when none
+    std::string error;           // parse or read problem, empty when valid
+    std::string id;
+    std::string title;
+    std::string version;
+    std::string author;
+    std::vector<std::string> dependencies;
+    std::vector<std::string> conflicts;
+    std::vector<std::string> supported_api_versions;
+    std::vector<std::string> required_runtime;
+    std::vector<std::string> supported_game_version;
+    std::vector<std::string> required_capabilities;
+};
+
+// Findings that need only the manifest and host facts. `manifest_compat` checks supported_api_versions for the
+// `nxmod` and `nxp` namespaces, required_runtime against runtime_id(), and required_capabilities against the interfaces
+// this runtime always serves. It returns user-facing error strings; supported_game_version cannot be checked against a
+// game build id in the play runtime, so a stated requirement is returned as a warning instead of a false pass or fail.
+struct ManifestCompat {
+    std::vector<std::string> errors;
+    std::vector<std::string> warnings;
+};
+ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_version);
+
+// The full manifest findings for one installed mod folder, shared by the F1 Mods page and the runtime report so they
+// cannot disagree: invalid manifest, duplicate identifier among enabled mods, manifest_compat() errors and warnings,
+// missing dependencies and active conflicts. `self_folder` matches InstalledMod::folder; `manifest_for` returns the
+// cached manifest of any installed mod folder (including `self_folder`).
+struct ManifestEvaluation {
+    std::vector<std::string> errors;
+    std::vector<std::string> warnings;
+    std::vector<std::string> missing_dependencies;
+    std::vector<std::string> active_conflicts;
+};
+using ManifestLookupFn = std::function<const InstalledManifest&(const std::string&)>;
+ManifestEvaluation evaluate_manifest(const InstalledManifest& mf, const std::string& self_folder,
+                                     const std::vector<InstalledMod>& mods, const ManifestLookupFn& manifest_for,
+                                     unsigned nxmod_version);
+// Host runtime id for manifest required_runtime checks (NXRT_HOST_ID when built with one, else "emblemweave").
+const char* runtime_id();
 
 // The launcher's data folder: %APPDATA%\EmblemWeave on Windows, $XDG_CONFIG_HOME/EmblemWeave (else
 // ~/.config/EmblemWeave) elsewhere. Empty when the host names no such folder.
@@ -43,6 +93,15 @@ const Page* find(const std::vector<Page>& pages, unsigned long long id);
 // The GameBanana id an installed mod records in its own `emblemweave.json`, or 0 when it records none. `folder` is
 // that mod's folder on disk.
 unsigned long long installed_id(const std::string& folder);
+
+// Reads the manifest identity and requirement lists from `folder` (the mod folder on disk). Never throws; a missing
+// file gives present=false, malformed JSON gives invalid=true with `error` set.
+InstalledManifest installed_manifest(const std::string& folder);
+
+// True when the API tokens accept `version` for namespace `ns` (for example ns="nxmod", version=7). Token syntax is
+// `ns:min-max` or `ns:version`, as in emblemweave.json supported_api_versions. If no token names `ns`, `stated` is set
+// to false and the result is true (the manifest does not constrain that namespace). A malformed token for `ns` is false.
+bool api_versions_accept(const std::vector<std::string>& tokens, const char* ns, unsigned version, bool* stated = nullptr);
 
 // True only for an https address on a host the menu may open: GameBanana and GitHub. A mod's own metadata is data the
 // menu does not control, so the address it names is checked before the browser is asked for it and anything else is

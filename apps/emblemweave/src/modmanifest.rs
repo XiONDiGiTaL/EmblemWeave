@@ -90,6 +90,40 @@ pub struct Manifest {
     pub notes: Vec<String>,
 }
 
+/// The identities of the mods currently installed and enabled under `root`:
+/// each enabled top-level folder name plus the `id` and display name its
+/// manifest states. Disabled folders (`-` or `_` prefix) are left out. Used as
+/// `Host::active_mods` so dependency and conflict checks see the real set; the
+/// launcher's preview can then name missing dependencies instead of skipping
+/// the check.
+pub fn active_mod_identities(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.is_empty() || name.starts_with('-') || name.starts_with('_') || name.starts_with('.') {
+            continue;
+        }
+        out.push(name);
+        let m = read(&e.path());
+        if !m.id.trim().is_empty() {
+            out.push(m.id.trim().to_string());
+        }
+        if !m.name.trim().is_empty() {
+            out.push(m.name.trim().to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// What the host offers, for checking a manifest's requirements. Fields that
 /// are not known are left empty or `None`; the classifier then says that the
 /// check was skipped instead of guessing.
@@ -1423,5 +1457,30 @@ mod tests {
             .reasons
             .iter()
             .any(|r| r.contains("supports API nxmod:8")));
+    }
+
+    #[test]
+    fn active_mod_identities_include_enabled_folders_ids_and_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("Good Mod");
+        std::fs::create_dir_all(&good).unwrap();
+        std::fs::write(
+            good.join(MANIFEST_FILE),
+            r#"{"id":"org.example.good","title":"Good Title","version":"2.0"}"#,
+        )
+        .unwrap();
+        let off = dir.path().join("_Off Mod");
+        std::fs::create_dir_all(&off).unwrap();
+        std::fs::write(
+            off.join(MANIFEST_FILE),
+            r#"{"id":"org.example.off","title":"Off Title"}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("Bare Folder")).unwrap();
+        let ids = active_mod_identities(dir.path());
+        for want in ["Good Mod", "org.example.good", "Good Title", "Bare Folder"] {
+            assert!(ids.iter().any(|s| s == want), "missing {want:?}: {ids:?}");
+        }
+        assert!(!ids.iter().any(|s| s.contains("Off") || s.contains("org.example.off")), "{ids:?}");
     }
 }

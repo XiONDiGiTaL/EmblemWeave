@@ -1791,7 +1791,38 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                 if m.frames == 1 { "" } else { "s" }
             );
         }
+        if !m.id.is_empty() || !m.version.is_empty() {
+            detail += &format!(
+                " · {}{}",
+                m.id,
+                if m.version.is_empty() { String::new() } else { format!(" v{}", m.version) }
+            );
+        }
+        if m.order > 0 {
+            detail += &format!(" · load order {}", m.order);
+        }
         widgets::status_line(ui, p, tone, &m.folder, &detail);
+        if m.callback_errors > 0 {
+            widgets::status_line(
+                ui,
+                p,
+                Tone::Warn,
+                "Callback errors caught",
+                &format!(
+                    "{} callback exception(s) were caught for this mod and isolated; repeated failures disable the callback.",
+                    m.callback_errors
+                ),
+            );
+        }
+        if !m.manifest_error.is_empty() {
+            widgets::status_line(ui, p, Tone::Warn, "Manifest problem", &m.manifest_error);
+        }
+        for e in &m.compatibility_errors {
+            widgets::status_line(ui, p, Tone::Bad, "Compatibility", e);
+        }
+        for w in &m.compatibility_warnings {
+            widgets::status_line(ui, p, Tone::Warn, "Compatibility note", w);
+        }
         if m.missing_sites > 0 {
             widgets::status_line(
                 ui,

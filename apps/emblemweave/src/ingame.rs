@@ -309,7 +309,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::same(14))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if offline {
-                    ui.selectable_label(true, crate::i18n::text("Save states").font(theme::semibold(13.5)));
+                    let _ = ui.selectable_label(true, crate::i18n::text("Save states").font(theme::semibold(13.5)));
                 } else {
                     for (t, label) in [(Tab::Quick, "Quick cheats"), (Tab::Codes, "Codes & tables"), (Tab::Display, "Display"), (Tab::Controls, "Controls"), (Tab::States, "Save states")] {
                         if ui.selectable_label(app.ingame.tab == t, crate::i18n::text(label).font(theme::semibold(13.5))).clicked() {

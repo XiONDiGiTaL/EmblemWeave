@@ -293,7 +293,8 @@ void draw_mod_panels() {
             g_ui_disabled = g_ui_trees = 0;
             ImGui::Indent();
             ImGui::PushID("##contents");   // the header pushes no ID: a widget labelled like the panel's title must not clash with it
-            p.fn(&kModUi, p.user);
+            // C++ exceptions are isolated and counted by the loader; ImGui's tree/disabled stacks are always balanced below.
+            services::modapi::invoke_panel(p, &kModUi);
             while (g_ui_trees > 0) ui_tree_pop();
             while (g_ui_disabled > 0) ui_end_disabled();
             // a same_line() with no widget after it would put the next panel's header on this panel's last line

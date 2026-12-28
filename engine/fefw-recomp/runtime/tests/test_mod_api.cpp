@@ -16,6 +16,7 @@
 #include "nxrt/log.h"
 #include "nxrt/mod_api.h"
 #include "nxrt/mod_interfaces.h"
+#include "nxrt/mod_panels.h"
 #include "nxrt/platform.h"
 #include "nxrt/services_api.h"
 #include "test_framework.h"
@@ -109,6 +110,12 @@ struct TestTable {
 TestTable g_table_v1{sizeof(TestTable), 1, 0x1111};
 TestTable g_table_v2{sizeof(TestTable), 2, 0x2222};
 TestTable g_table_v3{sizeof(TestTable), 3, 0x3333};
+
+void dummy_inline(::Ctx*, uint64_t, void*) {}
+int dummy_site(::Ctx*, uint64_t, void*) { return 0; }
+void dummy_frame(::Ctx*, void*) {}
+void dummy_panel(const NxModUi*, void*) {}
+void dummy_edit(const NxModFile*, void*) {}
 
 }  // namespace
 
@@ -971,5 +978,270 @@ NXTEST(shutdown_skips_a_mod_that_never_initialized) {
     CHECK(!ran);
 #else
     nxtest::skip("native code-mod fixture paths are not defined");
+#endif
+}
+
+// The save-state gate's mod fingerprint: deterministic, independent of disabled mods and timestamps, and sensitive to
+// folder names, manifest/plugin contents, code files and RomFS paths/sizes/bytes.
+NXTEST(mod_fingerprint_tracks_enabled_mods_deterministically) {
+    using namespace nxrt;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() /
+                          ("nxrt-mod-fp-" + std::to_string(static_cast<unsigned long>(platform::process_id())));
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    fs::create_directories(mods, ec);
+    REQUIRE(!ec);
+    const std::string saved = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", mods.string().c_str());
+    const auto fingerprint = [] { return services::modapi::mod_fingerprint(); };
+    CHECK_EQ(fingerprint(), std::string("mods:none"));
+
+    const std::string manifest_a = R"({"id":"fixture.a","title":"A","version":"1.0"})";
+    fs::create_directories(mods / "A_Mod" / "romfs", ec);
+    REQUIRE(!ec);
+    {
+        std::ofstream(mods / "A_Mod" / "emblemweave.json", std::ios::binary) << manifest_a;
+        std::ofstream(mods / "A_Mod" / "romfs" / "data.bin", std::ios::binary) << "hello";
+    }
+    fs::create_directories(mods / "B_Mod" / "exefs", ec);
+    REQUIRE(!ec);
+    {
+        std::ofstream(mods / "B_Mod" / "plugin.json", std::ios::binary) << R"({"id":"org.fixture.b","version":"2"})";
+        std::ofstream(mods / "B_Mod" / "exefs" / "b.bin", std::ios::binary) << "code-v1";
+    }
+    const std::string f1 = fingerprint();
+    CHECK(f1.rfind("mods:", 0) == 0);
+    CHECK_EQ(f1.size(), size_t(21));
+    CHECK(f1 != "mods:none");
+    CHECK_EQ(fingerprint(), f1);
+
+    // A disabled mod does not contribute, and its folder name/prefix is not part of the enabled configuration.
+    fs::rename(mods / "B_Mod", mods / "_B_Mod", ec);
+    REQUIRE(!ec);
+    const std::string f2 = fingerprint();
+    CHECK(f2 != f1);
+    CHECK(f2 != "mods:none");
+    fs::rename(mods / "_B_Mod", mods / "B_Mod", ec);
+    REQUIRE(!ec);
+    CHECK_EQ(fingerprint(), f1);
+
+    // Manifest/plugin contents, code content and RomFS tree size each change the identity.
+    {
+        std::ofstream(mods / "A_Mod" / "emblemweave.json", std::ios::binary | std::ios::trunc) << manifest_a << ' ';
+    }
+    CHECK(fingerprint() != f1);
+    {
+        std::ofstream(mods / "A_Mod" / "emblemweave.json", std::ios::binary | std::ios::trunc) << manifest_a;
+    }
+    CHECK_EQ(fingerprint(), f1);
+    {
+        std::ofstream(mods / "A_Mod" / "romfs" / "data.bin", std::ios::binary | std::ios::app) << 'x';
+    }
+    CHECK(fingerprint() != f1);
+    {
+        std::ofstream(mods / "A_Mod" / "romfs" / "data.bin", std::ios::binary | std::ios::trunc) << "hello";
+    }
+    CHECK_EQ(fingerprint(), f1);
+    {
+        // Same size, different bytes: a replaced RomFS asset still changes the fingerprint.
+        std::ofstream(mods / "A_Mod" / "romfs" / "data.bin", std::ios::binary | std::ios::trunc) << "world";
+    }
+    CHECK(fingerprint() != f1);
+    {
+        std::ofstream(mods / "A_Mod" / "romfs" / "data.bin", std::ios::binary | std::ios::trunc) << "hello";
+    }
+    CHECK_EQ(fingerprint(), f1);
+    {
+        std::ofstream(mods / "B_Mod" / "exefs" / "b.bin", std::ios::binary | std::ios::trunc) << "code-v2";
+    }
+    CHECK(fingerprint() != f1);
+    fs::remove_all(root, ec);
+    config_set("fs", "mods", saved.c_str());
+    fs::remove_all(root, ec);
+}
+
+// Runtime callback exceptions: init/early/shutdown throws, repeated frame/panel/edit failures, partial initialization
+// cleanup, rejection after shutdown, and the diagnostics that record it all.
+NXTEST(runtime_callback_exceptions_are_isolated_counted_and_disabled) {
+#ifdef NXRT_TEST_EXCEPTION_MOD_PATH
+    using namespace nxrt;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() /
+                          ("nxrt-mod-exc-" + std::to_string(static_cast<unsigned long>(platform::process_id())));
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    fs::create_directories(mods, ec);
+    REQUIRE(!ec);
+#ifdef _WIN32
+    constexpr const char* kExt = "dll";
+#else
+    constexpr const char* kExt = "so";
+#endif
+    auto place = [&](const char* folder, const char* mode, const char* manifest) {
+        const fs::path dir = mods / folder;
+        fs::create_directories(dir / "exefs", ec);
+        REQUIRE(!ec);
+        fs::copy_file(std::string(NXRT_TEST_EXCEPTION_MOD_PATH), dir / "exefs" / (std::string("Mod.") + kExt),
+                      fs::copy_options::overwrite_existing, ec);
+        REQUIRE(!ec);
+        std::ofstream(dir / "mode.txt", std::ios::binary) << mode;
+        if (manifest) std::ofstream(dir / "emblemweave.json", std::ios::binary) << manifest;
+    };
+    place("A_InitThrow", "init_throw", nullptr);
+    place("B_FrameThrow", "frame_throw", R"({"id":"fixture.frame","version":"2.1"})");
+    place("C_PanelThrow", "panel_throw", nullptr);
+    place("D_ShutdownThrow", "shutdown_throw", nullptr);
+    place("E_EarlyThrow", "early_throw", nullptr);
+    place("F_EditThrow", "edit_throw", "{ not json");
+    place("G_HookThrow", "hook_throw", nullptr);
+
+    LogOptions lo;
+    const std::string log_text = (root / "fefw.log").string();
+    lo.path = log_text.c_str();
+    lo.to_stderr = false;
+    log_init(lo);
+    const std::string saved = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", mods.string().c_str());
+    hooks_clear();
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+
+    constexpr uint64_t kBase = 0x7100000000ull;
+    constexpr uint64_t kFrameUpdate = 0x200ull;
+    services::modapi::load_dll_mods(kBase, kFrameUpdate);
+    const fs::path report_path = root / "fefw.mods.json";
+    {
+        std::ifstream in(report_path, std::ios::binary);
+        const std::string loaded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        REQUIRE(!loaded.empty());
+        CHECK(loaded.find("\"id\":\"fixture.frame\"") != std::string::npos);
+        CHECK(loaded.find("\"version\":\"2.1\"") != std::string::npos);
+        CHECK(loaded.find("\"order\":2") != std::string::npos);
+        CHECK(loaded.find("\"manifest_error\"") != std::string::npos);
+        CHECK(loaded.find("\"compatibility_errors\":[\"invalid manifest: emblemweave.json:") != std::string::npos);
+    }
+    {
+        const auto rows = services::modapi::runtime_status("E_EarlyThrow");
+        REQUIRE(rows.size() == 1u);
+        CHECK_EQ(rows[0].status, std::string("declined-at-load"));
+        CHECK(rows[0].reason.find("nxmod_early threw: fixture nxmod_early failure") != std::string::npos);
+        CHECK_EQ(rows[0].callback_errors, 0);
+        CHECK_EQ(rows[0].panels, 0);
+        CHECK_EQ(rows[0].edits, 0);
+    }
+    for (const auto& p : services::modapi::panels()) {
+        CHECK(p.title != "Throwing init panel");
+        CHECK(p.title != "Early throwing panel");
+    }
+
+    // The first frame boundary starts the mods and then runs frame callbacks. The throwing frame callback fails 3 times
+    // and is disabled; later frame boundaries skip it.
+    ::Ctx ctx{};
+    for (int i = 0; i < 4; ++i) CHECK_EQ(nx_hook_entry(&ctx, kBase + kFrameUpdate), 0);
+    {
+        const auto rows = services::modapi::runtime_status("A_InitThrow");
+        REQUIRE(rows.size() == 1u);
+        CHECK_EQ(rows[0].status, std::string("declined"));
+        CHECK(rows[0].reason.find("nxmod_init threw: fixture nxmod_init failure") != std::string::npos);
+        CHECK_EQ(rows[0].panels, 0);
+        CHECK_EQ(rows[0].frames, 0);
+        CHECK_EQ(rows[0].callback_errors, 0);   // init failures are recorded in the reason; its partial frame callback never ran
+    }
+    {
+        const auto rows = services::modapi::runtime_status("B_FrameThrow");
+        REQUIRE(rows.size() == 1u);
+        CHECK_EQ(rows[0].status, std::string("started"));
+        CHECK_EQ(rows[0].state, std::string("initialized"));
+        CHECK_EQ(rows[0].frames, 0);
+        CHECK_EQ(rows[0].callback_errors, 3);
+    }
+
+    // A throwing inline hook is caught, attributed to its owner, and removed after 3 failures; the 4th site call skips it.
+    for (int i = 0; i < 4; ++i) nx_site_inline(&ctx, kBase + 0x80);
+    {
+        const auto rows = services::modapi::runtime_status("G_HookThrow");
+        REQUIRE(rows.size() == 1u);
+        CHECK_EQ(rows[0].status, std::string("started"));
+        CHECK_EQ(rows[0].inline_hooks, 0);
+        CHECK_EQ(rows[0].callback_errors, 3);
+        CHECK(rows[0].reason.find("hook_inline: fixture hook failure") != std::string::npos);
+    }
+
+    // A throwing panel is isolated; after 3 failures it is removed from the panel list.
+    for (int i = 0; i < 3; ++i) {
+        const auto list = services::modapi::panels();
+        const services::modapi::PanelInfo* target = nullptr;
+        for (const auto& p : list)
+            if (p.title == "Throwing panel") { target = &p; break; }
+        REQUIRE(target != nullptr);
+        CHECK(!services::modapi::invoke_panel(*target, nullptr));
+    }
+    CHECK(services::modapi::panels().empty());
+
+    // A throwing file edit's replacement is discarded, later editors still run, and it is disabled after 3 failures.
+    std::vector<uint8_t> data = {'a'};
+    CHECK(services::modapi::file_edit_wanted("/gamedata/x.bin"));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(!services::modapi::file_edit_run("/gamedata/x.bin", data));
+        CHECK_EQ(data.size(), size_t(1));
+        CHECK_EQ(data[0], static_cast<uint8_t>('a'));
+    }
+    CHECK(!services::modapi::file_edit_wanted("/gamedata/x.bin"));
+    CHECK(!services::modapi::file_edit_run("/gamedata/x.bin", data));
+    {
+        const auto c = services::modapi::runtime_status("C_PanelThrow");
+        REQUIRE(c.size() == 1u);
+        CHECK_EQ(c[0].panels, 0);
+        CHECK_EQ(c[0].callback_errors, 3);
+        const auto f = services::modapi::runtime_status("F_EditThrow");
+        REQUIRE(f.size() == 1u);
+        CHECK_EQ(f[0].edits, 0);
+        CHECK_EQ(f[0].callback_errors, 3);
+    }
+    {
+        std::ifstream in(report_path, std::ios::binary);
+        const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(report.find("\"callback_errors\":3") != std::string::npos);
+    }
+
+    // Shutdown catches a throwing nxmod_shutdown and still stops the other initialized mods. Declined mods do not run it.
+    services::modapi::shutdown_dll_mods();
+    CHECK(fs::exists(mods / "B_FrameThrow" / "shutdown.txt"));
+    CHECK(fs::exists(mods / "C_PanelThrow" / "shutdown.txt"));
+    CHECK(fs::exists(mods / "D_ShutdownThrow" / "shutdown.txt"));
+    CHECK(fs::exists(mods / "F_EditThrow" / "shutdown.txt"));
+    CHECK(!fs::exists(mods / "A_InitThrow" / "shutdown.txt"));
+    CHECK(!fs::exists(mods / "E_EarlyThrow" / "shutdown.txt"));
+    {
+        const auto d = services::modapi::runtime_status("D_ShutdownThrow");
+        REQUIRE(d.size() == 1u);
+        CHECK_EQ(d[0].callback_errors, 1);
+        CHECK(d[0].reason.find("nxmod_shutdown: fixture nxmod_shutdown failure") != std::string::npos);
+        std::ifstream in(report_path, std::ios::binary);
+        const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(report.find("\"phase\":\"started\"") != std::string::npos);
+    }
+
+    // Stale registrations after shutdown are refused, so late mod code cannot install callbacks into the stopped runtime.
+    NxModApi late{};
+    services::modapi::make_mod_api(&late, kBase);
+    CHECK_EQ(late.add_panel("Late panel", &dummy_panel, nullptr), 0);
+    CHECK_EQ(late.edit_file("/gamedata/late.bin", &dummy_edit, nullptr), 0);
+    CHECK_EQ(late.hook_inline(kBase + 0x40, &dummy_inline, nullptr), 0);
+    CHECK_EQ(late.hook_entry(kBase + 0x40, &dummy_site, nullptr), 0);
+    late.on_frame(&dummy_frame, nullptr);
+    CHECK(services::modapi::panels().empty());
+
+    config_set("fs", "mods", saved.c_str());
+    hooks_clear();
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    log_shutdown();
+    fs::remove_all(root, ec);
+#else
+    nxtest::skip("NXRT_TEST_EXCEPTION_MOD_PATH is not defined");
 #endif
 }

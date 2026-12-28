@@ -326,6 +326,25 @@ detected code platforms and per-choice manifests. Classification is
 package-level evidence, not a gameplay test: it does not establish that a mod
 runs, behaves correctly with other mods, or is stable in the game.
 
+Package preparation fills `Host::active_mods` from the enabled installed mods
+(`modmanifest::active_mod_identities(root)`) so declared dependencies and
+conflicts are checked against what will actually load at the next start.
+Disabled folders (leading `-` or `_`) are excluded. This is still an
+install-time check: a manifest can be incomplete or wrong about its own code,
+so the runtime's F1 Mods page and mods report also show live load state,
+manifest errors, API range mismatches and compatibility problems from the
+loaded runtime (see [MOD_INTERFACES.md](engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md)).
+
+Runtime compatibility failures are reported, not silently skipped: invalid
+manifests show `invalid manifest: <file>: <reason>`; API range mismatches show
+`requires NxModApi <tokens>; this runtime provides NxModApi 7` or the matching
+message for `nxp:`; a missing required runtime or capability, missing
+dependency, conflict, duplicate identifier and load error each appear with
+their own reason in F1 and in the mods report's `compatibility_errors` array.
+A manifest without an `nxmod:` token does not constrain the NxModApi version.
+A stated `supported_game_version` is shown as an unchecked warning because the
+play runtime has no game update/build id to compare.
+
 ## Status vocabulary
 
 | Status | Meaning here |

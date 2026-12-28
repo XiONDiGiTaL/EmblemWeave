@@ -22,10 +22,9 @@
 //! FNV-1 64 hash of their id string, such as `PID_カイ`. The strings come from
 //! the player's own game data, so nothing of the game is shipped here.
 //!
-//! When EmblemWeave writes a slot it stores the payload in raw (uncompressed)
-//! zstd blocks: a valid zstd frame that any decoder reads, so no compressor
-//! is needed. The first time a slot is written, the untouched original is kept
-//! beside it as `<slot>.orig`.
+//! When EmblemWeave writes a slot it compresses the payload with zstd level 3,
+//! the same frame shape the game writes. The first time a slot is written, the
+//! untouched original is kept beside it as `<slot>.orig`.
 
 pub mod gamedata;
 pub mod reference;
@@ -40,6 +39,7 @@ const MAGIC: u32 = 0xCDEF_BCDD;
 const HDR_FNV_START: usize = 0x1F;
 const HDR_FNV_LEN: usize = 0xE0;
 const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+const ZSTD_FRAME_TYPE: u32 = 3;
 /// The game's account save buffer is 64 MiB. A slot whose payload is larger
 /// than that could never load in the game, so the native check rejects it.
 const NATIVE_SAVE_CAPACITY: usize = 64 * 1024 * 1024;
@@ -92,6 +92,18 @@ pub fn support_pair_hash(a: &str, b: &str) -> u32 {
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     b.get(at..at + 4)
         .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+}
+
+/// Why header offset 0x110 names a frame type this build cannot decode, or
+/// `None` for type 3 (zstd). Only type 3 is known.
+fn frame_type_problem(raw: &[u8]) -> Option<String> {
+    match u32_at(raw, 0x110) {
+        Some(ZSTD_FRAME_TYPE) => None,
+        Some(other) => Some(format!(
+            "unsupported save frame type {other} (only type 3, zstd, is supported)"
+        )),
+        None => Some("the slot has no frame type".into()),
+    }
 }
 
 fn ptr(v: u32) -> usize {
@@ -281,11 +293,20 @@ impl Slot {
         // The container header is 0x124 bytes and the zstd frame follows it.
         // Search only after the header, as the engine's own save guard does, so
         // header bytes that match the zstd magic cannot hide the real frame.
+        // 0x110 names the frame type: only type 3 (zstd) is known. A zeroed
+        // header with no frame is an incomplete write, not a future format.
+        let frame_type = u32_at(&raw, 0x110).unwrap_or(0);
+        if frame_type != 0 && frame_type != ZSTD_FRAME_TYPE {
+            return Err(frame_type_problem(&raw).unwrap_or_else(|| "the slot has no frame type".into()));
+        }
         let zstd_at = SLOT_HEADER_LEN
             + raw[SLOT_HEADER_LEN..]
                 .windows(ZSTD_MAGIC.len())
                 .position(|w| w == ZSTD_MAGIC)
                 .ok_or("the slot holds no zstd frame")?;
+        if frame_type != ZSTD_FRAME_TYPE {
+            return Err(frame_type_problem(&raw).unwrap_or_else(|| "the slot has no frame type".into()));
+        }
         let payload = decode_payload(&raw[zstd_at..], NATIVE_SAVE_CAPACITY)?;
         Ok(Slot {
             path: path.to_path_buf(),
@@ -388,6 +409,9 @@ impl Slot {
         }
         if u32_at(&self.raw, 0x10C) != Some(fnv1_32(&self.payload)) {
             out.push("payload checksum mismatch".into());
+        }
+        if let Some(problem) = frame_type_problem(&self.raw) {
+            out.push(problem);
         }
         out
     }
@@ -3599,6 +3623,33 @@ mod tests {
             err.contains("larger than") && err.contains("slot container"),
             "{err}"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unknown_frame_type_is_rejected_as_unsupported() {
+        let (dir, file) = temp_slot("frame-type", b"payload");
+        let good = std::fs::read(&file).unwrap();
+        let mut raw = good.clone();
+        raw[0x110..0x114].copy_from_slice(&4u32.to_le_bytes());
+        let err = super::Slot::from_bytes(&file, raw).unwrap_err();
+        assert!(
+            err.contains("unsupported save frame type 4"),
+            "{err}"
+        );
+        // A decoded slot whose type field changes later must also fail verify().
+        let mut slot = super::Slot::open(&file).unwrap();
+        slot.raw[0x110..0x114].copy_from_slice(&4u32.to_le_bytes());
+        let problems = slot.verify();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("unsupported save frame type 4")),
+            "{problems:?}"
+        );
+        // The known zstd type stays valid.
+        let valid = super::Slot::open(&file).unwrap();
+        assert!(valid.verify().is_empty(), "{:?}", valid.verify());
         let _ = std::fs::remove_dir_all(dir);
     }
 

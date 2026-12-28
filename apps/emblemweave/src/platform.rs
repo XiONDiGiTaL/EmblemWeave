@@ -53,9 +53,11 @@ pub fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
     {
         // Explorer parses its own command line and splits a path at a comma
         // unless the whole path is quoted. `Command::arg` only quotes for a
-        // space, so pass one quoted argument directly.
+        // space, so pass one quoted argument directly. Explorer also treats
+        // forward slashes as switches, so convert to native backslashes first.
         use std::os::windows::process::CommandExt;
-        cmd.raw_arg(format!("\"{}\"", path.display()));
+        let native = path.display().to_string().replace('/', "\\");
+        cmd.raw_arg(format!("\"{native}\""));
     }
     #[cfg(not(windows))]
     cmd.arg(path);
@@ -75,8 +77,9 @@ pub fn reveal_file(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let native = path.display().to_string().replace('/', "\\");
         std::process::Command::new(file_manager())
-            .raw_arg(format!("\"/select,{}\"", path.display()))
+            .raw_arg(format!("\"/select,{native}\""))
             .spawn()
             .map(|_| ())
     }

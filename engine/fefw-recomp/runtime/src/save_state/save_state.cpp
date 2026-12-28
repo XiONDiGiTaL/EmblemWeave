@@ -17,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -636,7 +637,7 @@ bool handle_key_event(int scancode, uint8_t mods, bool down, bool repeat, bool o
 // ---- checksum and atomic writes ----
 uint64_t checksum_bytes(const void* data, size_t size) {
     const uint8_t* p = static_cast<const uint8_t*>(data);
-    uint64_t h = 1469598103934665603ull;
+    uint64_t h = 14695981039346656037ull;   // standard FNV-1a 64 offset basis (shared with the launcher verifier)
     for (size_t i = 0; i < size; ++i) {
         h ^= p[i];
         h *= 1099511628211ull;

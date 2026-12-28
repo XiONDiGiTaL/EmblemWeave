@@ -60,6 +60,21 @@ pub struct Discovered {
     pub has_romfs: bool,
     #[serde(default)]
     pub has_code: bool,
+    /// Manifest id when the runtime read one.
+    #[serde(default)]
+    pub id: String,
+    /// Manifest version when the runtime read one.
+    #[serde(default)]
+    pub version: String,
+    /// Manifest parse/type problem when the runtime found one.
+    #[serde(default)]
+    pub manifest_error: String,
+    /// Manifest/API/runtime/dependency/conflict findings for this mod folder.
+    #[serde(default)]
+    pub compatibility_errors: Vec<String>,
+    /// Unchecked requirements and manifest notes for this mod folder.
+    #[serde(default)]
+    pub compatibility_warnings: Vec<String>,
 }
 
 /// One code-mod library row: what the runtime saw of it in the last run.
@@ -107,6 +122,27 @@ pub struct ModRow {
     /// name the missing imported DLL or symbol here.
     #[serde(default)]
     pub error: String,
+    /// Declared mod id, or the manifest id when the mod declared none.
+    #[serde(default)]
+    pub id: String,
+    /// Declared version, or the manifest version when the mod declared none.
+    #[serde(default)]
+    pub version: String,
+    /// 1-based library load order; 0 for a load failure row or an older report.
+    #[serde(default)]
+    pub order: u32,
+    /// Runtime callback/event exceptions caught for this mod.
+    #[serde(default)]
+    pub callback_errors: u64,
+    /// Manifest parse/type problem when the runtime found one.
+    #[serde(default)]
+    pub manifest_error: String,
+    /// Manifest/API/runtime/dependency/conflict/load findings for this mod.
+    #[serde(default)]
+    pub compatibility_errors: Vec<String>,
+    /// Unchecked requirements, manifest notes and caught callback errors for this mod.
+    #[serde(default)]
+    pub compatibility_warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
@@ -483,6 +519,30 @@ mod tests {
         assert!(older.capabilities_line().contains("older runtime report"));
         assert_eq!(older.platform_mismatch(), None);
         assert!(older.discovered.is_empty());
+    }
+
+    #[test]
+    fn runtime_identity_load_order_and_callback_errors_are_optional_fields() {
+        let r: Report = serde_json::from_str(
+            r#"{"phase":"started","mods":[{"folder":"A","dll":"A/exefs/A.dll","status":"started","state":"operational","id":"org.example.a","version":"1.2","order":2,"callback_errors":3,"manifest_error":"manifest: dependencies has the wrong type","compatibility_errors":["missing dependency: core"],"compatibility_warnings":["game version requirement not checked by the runtime: 1.0.0"]}],"discovered":[{"folder":"A","enabled":true,"id":"org.example.a","version":"1.2","manifest_error":"x","compatibility_errors":["requires capability: nxp.future"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(r.mods[0].id, "org.example.a");
+        assert_eq!(r.mods[0].version, "1.2");
+        assert_eq!(r.mods[0].order, 2);
+        assert_eq!(r.mods[0].callback_errors, 3);
+        assert!(r.mods[0].manifest_error.contains("dependencies"));
+        assert_eq!(r.mods[0].compatibility_errors, ["missing dependency: core"]);
+        assert_eq!(r.mods[0].compatibility_warnings.len(), 1);
+        assert_eq!(r.discovered[0].id, "org.example.a");
+        assert_eq!(r.discovered[0].version, "1.2");
+        assert_eq!(r.discovered[0].compatibility_errors, ["requires capability: nxp.future"]);
+        let older = sample();
+        assert_eq!(older.mods[0].order, 0);
+        assert_eq!(older.mods[0].callback_errors, 0);
+        assert!(older.mods[0].id.is_empty());
+        assert!(older.mods[0].compatibility_errors.is_empty());
+        assert!(older.discovered[0].compatibility_warnings.is_empty());
     }
 
     #[test]

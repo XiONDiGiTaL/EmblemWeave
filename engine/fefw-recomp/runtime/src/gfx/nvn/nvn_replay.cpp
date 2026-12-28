@@ -2755,29 +2755,33 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
     static const bool int_nearest = nxrt::config_get_bool("nvn", "int_view_nearest", true);
     uint64_t key = 1469598103934665603ull + set;
     auto mix = [&](uint64_t v) { if (!is_push0) key = (key ^ v) * 1099511628211ull; };
+    auto min3 = [](VkDeviceSize a, VkDeviceSize b, VkDeviceSize c) { return std::min(a, std::min(b, c)); };
     if (!is_push0) mix(reinterpret_cast<uint64_t>(pl.layout));
     for (uint32_t bi_idx = b_beg; bi_idx < b_end; ++bi_idx) {
         const BindingDesc& d = pl.bindings[bi_idx];
         const DescriptorBinding& b = d.shader->refl.bindings[d.index];
-        VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        VkWriteDescriptorSet& w = writes.emplace_back();
+        w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w.dstBinding = d.binding;
         w.descriptorCount = 1;
         w.descriptorType = d.type;
         if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
-            VkDescriptorBufferInfo bi = {dummy_buffer(), 0, 65536};
+            VkDescriptorBufferInfo bi = {VK_NULL_HANDLE, 0, 65536};
+            bool bi_set = false;
+            auto set_bi = [&](VkDescriptorBufferInfo v) { bi = v; bi_set = true; };
             switch (b.nvn.source) {
                 case NvnSource::SupportBuffer:
-                    bi = g_draw_support ? VkDescriptorBufferInfo{g_draw_support.buffer, g_draw_support.offset, sizeof(SupportBuffer)}
-                                        : VkDescriptorBufferInfo{g_support.buffer, g_support.offset, sizeof(SupportBuffer)};
+                    set_bi(g_draw_support ? VkDescriptorBufferInfo{g_draw_support.buffer, g_draw_support.offset, sizeof(SupportBuffer)}
+                                          : VkDescriptorBufferInfo{g_support.buffer, g_support.offset, sizeof(SupportBuffer)});
                     break;
                 case NvnSource::DriverConstants: {
                     if (d.nvn_stage == kCompute && g_cs_c0) {        // NVN2 compute: this dispatch's own (do_dispatch)
-                        bi = {g_cs_c0.buffer, g_cs_c0.offset, g_cs_c0.size};
+                        set_bi({g_cs_c0.buffer, g_cs_c0.offset, g_cs_c0.size});
                         break;
                     }
                     VkDeviceSize range = 0;
                     VkBuffer buf = driver_constants_buffer(&range);
-                    if (buf) bi = {buf, 0, range};
+                    if (buf) set_bi({buf, 0, range});
                     break;
                 }
                 case NvnSource::PushConstants: {                     // graphics push constant slot n (Op::PushConstants)
@@ -2792,13 +2796,13 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                             record_upload_write(u, 256, qpc_now() - bar_t0);
                         }
                     }
-                    if (u) bi = {u.buffer, u.offset, 256};
+                    if (u) set_bi({u.buffer, u.offset, 256});
                     break;
                 }
                 case NvnSource::ConstantData: {
                     VkDeviceSize range = 0;
                     VkBuffer buf = constant_data_buffer(d.shader, &range);
-                    if (buf) bi = {buf, 0, range};
+                    if (buf) set_bi({buf, 0, range});
                     break;
                 }
                 case NvnSource::UniformBlock: {
@@ -2816,7 +2820,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                         const bool tsr = tsr_wanted && d.nvn_stage == kVertex && idx == 0 && bind.size >= 272;
                         bool bound_patched = false;
                         if (br.ok && (ufs != 1.0f || tsr)) {
-                            const VkDeviceSize n = std::min<VkDeviceSize>({bind.size ? bind.size : 65536, br.avail, 65536});
+                            const VkDeviceSize n = min3(bind.size ? bind.size : 65536, br.avail, 65536);
                             const uint8_t* src = static_cast<const uint8_t*>(host_ptr(bind.addr));
                             uint32_t in_head[68];
                             uint32_t head[68];
@@ -2852,7 +2856,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                                         const TsrUboCacheEntry& e = g_tsr_ubo_cache[ci];
                                         if (e.addr == bind.addr && e.n == n && e.tsr_frame == g_tsr_frame && e.w == de.width && e.h == de.height &&
                                             std::memcmp(e.in_head, in_head, hn) == 0) {
-                                            bi = {e.u.buffer, e.u.offset, n};
+                                            set_bi({e.u.buffer, e.u.offset, n});
                                             bound_patched = true;
                                             break;
                                         }
@@ -2866,7 +2870,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                                         std::memcpy(dst, head, hn);
                                         if (n > hn) std::memcpy(dst + hn, src + hn, static_cast<size_t>(n - hn));
                                         record_upload_write(u, n, qpc_now() - bar_t0);
-                                        bi = {u.buffer, u.offset, n};
+                                        set_bi({u.buffer, u.offset, n});
                                         bound_patched = true;
                                         if (can_cache) {
                                             const int slot = g_tsr_ubo_cache_n < kTsrUboCacheN ? g_tsr_ubo_cache_n++ : (g_tsr_ubo_cache_next++ & (kTsrUboCacheN - 1));
@@ -2885,7 +2889,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                             }
                         }
                         if (!bound_patched && br.ok && aligned) {
-                            bi = {br.buffer, br.offset, std::min<VkDeviceSize>({bind.size ? bind.size : 65536, br.avail, 65536})};
+                            set_bi({br.buffer, br.offset, min3(bind.size ? bind.size : 65536, br.avail, 65536)});
                         } else if (!bound_patched && br.ok) {
                             // unaligned binding: copy into the upload ring
                             const VkDeviceSize n = std::min<VkDeviceSize>(bind.size ? bind.size : 65536, 65536);
@@ -2894,7 +2898,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                                 const uint64_t bar_t0 = qpc_now();
                                 std::memcpy(u.ptr, host_ptr(bind.addr), n);
                                 record_upload_write(u, n, qpc_now() - bar_t0);
-                                bi = {u.buffer, u.offset, n};
+                                set_bi({u.buffer, u.offset, n});
                             }
                         }
                     }
@@ -2908,13 +2912,13 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                             (!out_lazy() || !out_overlaps(bind.addr, bind.size))) {
                             bool served = false;
                             const BufRef rr = resolve_read(bind.addr, bind.size, kReadStorage, &served);
-                            bi = {rr.buffer, rr.offset, std::min<VkDeviceSize>(bind.size, rr.avail)};
+                            set_bi({rr.buffer, rr.offset, std::min<VkDeviceSize>(bind.size, rr.avail)});
                             const bool read_only_gfx = ssbo_ro && !b.written;
                             if (rr.ok && !served && !read_only_gfx) gpu_wrote(bind.addr, bi.range, kWriteStorage);
                             break;
                         }
                         BufRef br = resolve_buffer(bind.addr, bind.size);
-                        bi = {br.buffer, br.offset, std::min<VkDeviceSize>(bind.size ? bind.size : br.avail, br.avail)};
+                        set_bi({br.buffer, br.offset, std::min<VkDeviceSize>(bind.size ? bind.size : br.avail, br.avail)});
                         if (!g_shadowing && br.ok && out_lazy() && out_overlaps(bind.addr, bi.range)) {   // a draw over a held compute result: the copy
                             const BufRef hb = held_or_pool(bind.addr, bi.range, kOutStorageXfb, false);
                             if (hb.buffer != br.buffer) {
@@ -2960,7 +2964,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                         const BufRef br0 = resolve_buffer(bind.addr, bind.size);
                         const VkDeviceSize range = std::min<VkDeviceSize>(bind.size ? bind.size : br0.avail, br0.avail);
                         const BufRef br = held_or_pool(bind.addr, range, kOutDispatch, true);
-                        bi = {br.buffer, br.offset, range};
+                        set_bi({br.buffer, br.offset, range});
                     }
                     break;
                 }
@@ -2968,6 +2972,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
                     note_unsupported("shader buffer binding of an unknown NVN source");
                     break;
             }
+            if (!bi_set) bi = {dummy_buffer(), 0, 65536};
             binfo.push_back(bi);
             w.pBufferInfo = &binfo.back();
             mix(reinterpret_cast<uint64_t>(bi.buffer)); mix(bi.offset); mix(bi.range);
@@ -3130,6 +3135,7 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
             }
             if (!v) {
                 note_unsupported("texel buffer descriptor without any view (the binding stays unwritten)");
+                writes.pop_back();
                 continue;
             }
             tinfo.push_back(v);
@@ -3137,9 +3143,9 @@ VkDescriptorSet build_set_impl(const ProgLayout& pl, uint32_t set) {
             mix(reinterpret_cast<uint64_t>(v));
         } else {
             note_unsupported("descriptor of an unhandled type (the binding stays unwritten)");
+            writes.pop_back();
             continue;
         }
-        writes.push_back(w);
     }
     ++g_rs.sets;
     if (is_push0) {   // pushed by bind_sets: writes and binfo were built directly in g_push0

@@ -53,9 +53,13 @@ milliseconds without reading the heap.
 - The launcher's `cheats::discover_units` walks those lists. A unit is returned only when its object header (first word
   in the main module range, second word its own address), stat block, list header and identity check pass and the
   object sits at a real slot address of the walked list. A unit with no list (a save copy, or a free slot) is skipped.
-  The status line names the count per side and the time, for example `Found 9 unit(s): 3 player, 3 enemy, ... walked
-  the game's unit lists in 0.3 ms, no heap scan`. When the manager is not loaded, the table is not ready, the lists are
-  empty or a read fails, the button shows that reason and keeps the earlier list.
+  Each unit object is read once into one reused 0x570-byte buffer (its next pointer is inside that block), so a unit
+  costs one read and no allocation. The status line names the count per side and the time, for example `Found 9
+  unit(s): 3 player, 3 enemy, ... walked the game's unit lists in 0.3 ms, no heap scan`. The same result is written to
+  `launcher.log` as `find units: pass=unit list walk; found=...; heap scanned=none; elapsed=... ms`. When the manager
+  is not loaded, the table is not ready, the lists are empty or a read fails, the button shows that reason and keeps
+  the earlier list. A test against the fake guest counts reads and bytes: 15 units read less than 32 KiB and at most
+  98 reads, while the mock heap is 2 MiB.
 - **Side classification**: the team marker (u32 at `object + 0x568`) is checked first. Marker 1 is Player and marker 4
   is Enemy, whatever list the unit is in, so a selected or temporary copy keeps its side. Any other marker falls back
   to the list index: 0 Player, 1 or 2 Enemy, 3 Ally (the green list), 4 and up Neutral (other NPCs). The launcher
@@ -69,7 +73,8 @@ milliseconds without reading the heap.
 
 The supervised heap scanner in `scan_helper.rs` (`scan_units_supervised` → `cheats::scan_units`) is no longer called
 by the Find units button; the playtest command still calls `cheats::scan_units` directly and the scanner's own tests
-still cover it. The scan starts in
+still cover it. On the engine side, the F1 Cheats tab asks `nxrt::units::shared_extra` every frame while it is open;
+that call now returns before reading the live unit roster when there are no launcher rows to filter (#76). The scan starts in
 `HEAP_RANGE` (the engine's 0x78 guest heap), uses one idle-priority worker and 4 MiB reads, and only scans the rest of
 the guest range when the heap has no valid records. Cancel and the 20-second deadline terminate the helper process,
 so a blocked Windows `ReadProcessMemory` call cannot hold the launcher. The supervised helper is Windows-specific;

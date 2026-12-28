@@ -116,7 +116,10 @@ struct Listener {
     void* user = nullptr;
     Owner* owner = nullptr;
     std::atomic<bool> alive{true};
+    int failures = 0;   // caught filter/handler exceptions; the listener is disabled at kMaxCallbackFailures
 };
+
+constexpr int kMaxCallbackFailures = 3;
 
 struct Service {
     std::string name;
@@ -148,6 +151,7 @@ struct Owner {
     std::vector<Dep> deps;
     bool identity_conflict = false;
     bool optional_missing = false;
+    int event_failures = 0;      // caught event filter/handler exceptions for this mod's listeners
 
     EmblemWeaveEvents events{};
     EmblemWeaveMods mods{};
@@ -266,20 +270,44 @@ int dispatch_event(Owner* caller, uint32_t type_id, const void* payload, uint32_
     for (const auto& l : snapshot) {
         if (!l->alive.load(std::memory_order_acquire)) continue;
         view.cancelled = 0;
+        // A throwing filter or handler is isolated: the event continues to other listeners and the game flow continues. Repeated
+        // failures disable only that listener (after 3), so a broken mod cannot throw on every event for the rest of the run.
+        const auto note_failure = [&](const char* what) {
+            int failures = 0;
+            {
+                std::lock_guard<std::mutex> lk(m.mu);
+                failures = ++l->failures;
+                if (failures >= kMaxCallbackFailures) l->alive.store(false, std::memory_order_release);
+                if (l->owner) ++l->owner->event_failures;
+            }
+            if (failures >= kMaxCallbackFailures)
+                NXLOG_W(kTag, "event %s for %s threw (%d failures); listener disabled (account %s)", what, type_name.c_str(), failures,
+                        l->owner ? l->owner->name.c_str() : "?");
+            else
+                NXLOG_W(kTag, "event %s for %s threw (%d/%d); failure isolated", what, type_name.c_str(), failures,
+                        kMaxCallbackFailures);
+        };
         if (l->filter) {
             int deliver = 1;
             try {
                 deliver = l->filter(&view, l->filter_user);
+            } catch (const std::exception& e) {
+                NXLOG_W(kTag, "event filter for %s threw: %s", type_name.c_str(), e.what());
+                note_failure("filter");
+                continue;
             } catch (...) {
-                NXLOG_W(kTag, "event filter for %s threw; listener skipped", type_name.c_str());
+                note_failure("filter");
                 continue;
             }
             if (!deliver) continue;
         }
         try {
             l->handler(&view, l->user);
+        } catch (const std::exception& e) {
+            NXLOG_W(kTag, "event handler for %s threw: %s", type_name.c_str(), e.what());
+            note_failure("handler");
         } catch (...) {
-            NXLOG_W(kTag, "event handler for %s threw; failure isolated", type_name.c_str());
+            note_failure("handler");
         }
         if ((type_flags & EMBLEMWEAVE_EVENT_FLAG_CANCELLABLE) && view.cancelled) {
             cancelled = true;
@@ -1391,6 +1419,20 @@ std::string identity_for(const NxModApi* api) {
     std::lock_guard<std::mutex> lk(m.mu);
     const auto it = m.by_api.find(api);
     return it != m.by_api.end() && it->second ? it->second->id : std::string();
+}
+
+uint32_t version_for(const NxModApi* api) {
+    Manager& m = mgr();
+    std::lock_guard<std::mutex> lk(m.mu);
+    const auto it = m.by_api.find(api);
+    return it != m.by_api.end() && it->second && it->second->declared ? it->second->version : 0;
+}
+
+int callback_errors_for(const NxModApi* api) {
+    Manager& m = mgr();
+    std::lock_guard<std::mutex> lk(m.mu);
+    const auto it = m.by_api.find(api);
+    return it != m.by_api.end() && it->second ? it->second->event_failures : 0;
 }
 
 std::string reason_for(const NxModApi* api) {

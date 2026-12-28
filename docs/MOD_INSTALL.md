@@ -123,11 +123,25 @@ the mod is meant to do:
   `declined` (the mod returned an error), `declined-at-load` (`nxmod_early` returned an error, so `nxmod_init` was not
   called) or `failed` (the library did not load, with `error` naming why);
 - a row also lists the `early` and `init` return codes, the `hooks` it registered by kind, the `panels` it added, and
-  `missing_sites`: sites the mod lists that this build has no site for, so they never run (`-1` when unknown).
+  `missing_sites`: sites the mod lists that this build has no site for, so they never run (`-1` when unknown);
+- optional `id`, `version` and `order` fields carry the mod's identity and 1-based load-order position, and
+  `callback_errors` counts caught C++ exceptions from its runtime callbacks/events/hooks. `manifest_error` names a
+  manifest parse/type problem; `compatibility_errors` and `compatibility_warnings` carry the same manifest, API,
+  runtime, dependency, conflict and load findings as the F1 Mods page. `discovered[]` entries carry the same fields
+  (`id`, `version`, `manifest_error` and the two compatibility arrays) when present.
+- A runtime callback or hook C++ exception is isolated and logged; a frame callback, file editor, mod function, panel
+  or hook stops after 3 caught exceptions, and an event listener stops after 3 failures without stopping other
+  listeners. This is not a sandbox: access violations, crashes, hangs or memory corruption in native mod code can
+  still stop the process.
 
 A row with `status: started`, no hooks and no panels is a mod that loaded and did nothing; `missing_sites` above zero
 means the game needs another build with that mod switched on. The Mods page reads the same file and shows the state on
 the mod's row, so neither needs the log.
+
+The F1 Mods tab also shows each installed mod's title, identifier, version, manifest compatibility status (invalid
+manifest, NxModApi range mismatch, missing dependency, active conflict, duplicate identifier) and live runtime state
+when a code mod ran in this session. Switching a mod on or off takes effect at the next launch; live unloading of a
+running mod is not supported.
 
 ## Security
 

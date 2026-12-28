@@ -74,6 +74,7 @@ bool auto_slot_readable(const char* label, const char* path, const unsigned char
     if (!label || !path || !data) return false;
     if (std::strncmp(label, "save:account/", 13) != 0 || std::strcmp(path, "/000/Auto") != 0) return true;
     if (size < kSlotHeader || slot_u32(data) != kSlotMagic || slot_u32(data + 0x104) != kSlotMagic) return false;
+    if (slot_u32(data + 0x110) != 3u) return false;   // only frame type 3 (zstd) is supported
     const uint32_t header_window = slot_u32(data + 4);
     if (!header_window || header_window > size - 0x1F ||
         fnv1a32(data + 0x1F, header_window) != slot_u32(data + 8)) return false;

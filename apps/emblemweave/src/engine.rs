@@ -11287,7 +11287,10 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     // slot when it is opened) and can make it copy the zstd error code as a
     // length (#77). The save preflight checks every slot, moves each damaged one
     // to backups unchanged, applies the stamped-slot guards and records the one
-    // bundle snapshot; the launch only has to show its answer.
+    // bundle snapshot; the launch only has to show its answer. Notices wait
+    // until every later stop check has passed and the game has started, so a
+    // "starting" message cannot contradict a stop or replace its error.
+    let mut pre_launch_notes: Vec<(String, bool)> = Vec::new();
     if let Some(save_dir) = Config::save_dir() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -11297,13 +11300,16 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         if let Some(note) = save.stop {
             return Err(note);
         }
+        if let Some(note) = crate::saves::quarantine_note_before_play(&save.quarantined) {
+            // The damaged slot is already in backups unchanged, so this launch
+            // starts without it and says where the file is. No second Play.
+            pre_launch_notes.push((note, false));
+        }
         if !save.repaired.is_empty() {
             // The copy is already where the game reads it, so this launch can go
             // ahead: say which save was recovered instead of asking for another
             // Play.
-            let note = crate::saves::repair_note_before_play(&save.repaired);
-            crate::crash::note(&note);
-            alert(note, true);
+            pre_launch_notes.push((crate::saves::repair_note_before_play(&save.repaired), true));
         }
     }
     // The account folder can be absent or empty while profiles/backups still
@@ -11496,6 +11502,10 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         cmd.spawn()
             .map_err(|e| format!("starting {}: {e}", exe.display()))?
     };
+    for (note, good) in pre_launch_notes {
+        crate::crash::note(&note);
+        alert(note, good);
+    }
     crate::crash::note(&format!(
         "launching {} (ReShade {}{})",
         exe.display(),

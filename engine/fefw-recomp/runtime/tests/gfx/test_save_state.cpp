@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Save-state groundwork: container format, checksums, metadata, five-slot storage, hotkey parsing/conflicts, and the manager UI
 // rendering honestly with capture/restore blockers.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -311,6 +313,8 @@ NXTEST(container_round_trips_empty_minimal_and_large_states) {
     CHECK(out[0].bytes.size() == large.size());
     CHECK(out[0].bytes == large);
     CHECK(ss::checksum_bytes(large.data(), large.size()) == ss::checksum_bytes(out[0].bytes.data(), out[0].bytes.size()));
+    // Standard FNV-1a 64 test vector: the launcher verifier computes the same value.
+    CHECK(ss::checksum_bytes("a", 1) == 0xaf63dc4c8601ec8cull);
 }
 
 NXTEST(container_rejects_corruption_truncation_magic_and_schema) {
@@ -604,8 +608,9 @@ NXTEST(manager_ui_renders_with_f1_theme_and_reports_capture_restore_blockers) {
     CHECK_MSG(log.find("not yet available in this runtime build") != std::string::npos, "capability banner missing:\n" + log);
     CHECK_MSG(log.find("host call stacks") != std::string::npos, "capture blocker missing:\n" + log);
     CHECK_MSG(log.find("Slot 1") != std::string::npos && log.find("Slot 5") != std::string::npos, "five slots missing:\n" + log);
-    CHECK_MSG(log.find("Hotkeys and storage") != std::string::npos, "hotkey section missing:\n" + log);
-    CHECK_MSG(log.find("Reset hotkeys") != std::string::npos, "hotkey reset control missing:\n" + log);
+    CHECK_MSG(log.find("Hotkeys and storage") != std::string::npos, "hotkey dialog control missing:\n" + log);
+    CHECK_MSG(log.find("Open folder") != std::string::npos, "storage folder control missing:\n" + log);
+    CHECK_MSG(log.find("Save states are not yet available in this runtime build") != std::string::npos, "capability title missing:\n" + log);
     // F6 closes it again.
     e.type = nxrt::input::EventType::KeyDown;
     e.flags = 0;
@@ -624,4 +629,583 @@ NXTEST(manager_ui_renders_with_f1_theme_and_reports_capture_restore_blockers) {
     CHECK(o.visible());
     CHECK(!o.secondary_active());
     clear_env("NXRT_SAVE_STATE_DIR");
+}
+
+namespace {
+
+ss::ReaderSupport reader_for_tests() {
+    ss::ReaderSupport r;
+    r.runtime_abi = ss::kSnapshotAbi;
+    r.runtime_version = "fefw-recomp+test";
+    r.game_id = "fefw";
+    r.game_build = "exefs:0123456789abcdef";
+    r.platform = "windows-x64";
+    r.mod_fingerprint = "mods:none";
+    r.features = {"memory.regions.v1", "contexts.v1"};
+    r.known_sections = {ss::kManifestTag, "guest.memory", "guest.context"};
+    r.required_sections = {"guest.memory", "guest.context"};
+    return r;
+}
+
+std::vector<uint8_t> manifest_bytes(const ss::Manifest& m) {
+    std::vector<uint8_t> b;
+    std::string err;
+    if (!ss::encode_manifest(m, &b, &err)) return {};
+    return b;
+}
+
+ss::Manifest manifest_for(const ss::ReaderSupport& r, const std::vector<ss::Section>& payload, bool complete = true,
+                          bool extra_optional = false) {
+    ss::Manifest m;
+    m.runtime_abi = r.runtime_abi;
+    m.runtime_version = r.runtime_version;
+    m.game_id = r.game_id;
+    m.game_build = r.game_build;
+    m.platform = r.platform;
+    m.mod_fingerprint = r.mod_fingerprint;
+    m.captured_frame = 4242;
+    m.captured_tick = 987654321;
+    m.capture_complete = complete;
+    m.required_features = r.features;
+    for (const ss::Section& s : payload) {
+        ss::ManifestSection d;
+        d.tag = s.tag;
+        d.required = !(extra_optional && s.tag == "vendor.future");
+        d.size = s.bytes.size();
+        d.checksum = ss::checksum_bytes(s.bytes.data(), s.bytes.size());
+        m.sections.push_back(d);
+    }
+    return m;
+}
+
+std::vector<ss::Section> payload_for_tests() {
+    return {{"guest.memory", {1, 2, 3, 4, 5}}, {"guest.context", std::vector<uint8_t>(64, 0xAB)}};
+}
+
+std::vector<ss::Section> sections_with_manifest(const ss::Manifest& m, const std::vector<ss::Section>& payload) {
+    std::vector<ss::Section> out;
+    const std::vector<uint8_t> b = manifest_bytes(m);
+    if (b.empty()) return out;
+    out.push_back({ss::kManifestTag, b});
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+}
+
+void expect_reject(const std::vector<ss::Section>& sections, const ss::ReaderSupport& r, ss::Reject want, const char* what) {
+    const ss::Validation v = ss::validate_snapshot(sections, r);
+    CHECK_MSG(v.code == want, std::string(what) + ": expected '" + ss::reject_text(want) + "', got '" + ss::reject_text(v.code) + "' (" + v.reason + ")");
+    CHECK_MSG(!v.reason.empty(), std::string(what) + ": a rejection needs a readable reason");
+}
+
+}  // namespace
+
+NXTEST(capability_matrix_lists_every_class_and_reports_nothing_restorable) {
+    const std::vector<ss::SubsystemState>& rows = ss::subsystem_matrix();
+    CHECK_MSG(rows.size() >= 15, "the matrix must cover memory, threads, graphics, audio, files, mods and host state");
+    bool seen[6] = {};
+    std::vector<std::string> ids;
+    for (const ss::SubsystemState& row : rows) {
+        CHECK(row.id && *row.id);
+        CHECK(row.name && *row.name);
+        CHECK(row.implementation && *row.implementation);
+        CHECK(row.note && *row.note);
+        const int cls = static_cast<int>(row.cls);
+        CHECK(cls >= 1 && cls <= 5);
+        if (cls >= 1 && cls <= 5) seen[cls] = true;
+        CHECK_MSG(!row.restorable_today, std::string("matrix marks ") + row.id + " restorable while capture and restore are unavailable");
+        CHECK_MSG(std::find(ids.begin(), ids.end(), row.id) == ids.end(), std::string("duplicate matrix id ") + row.id);
+        ids.emplace_back(row.id);
+    }
+    for (int c = 1; c <= 5; ++c) {
+        CHECK_MSG(seen[c], "classification " + std::to_string(c) + " has no matrix row");
+        CHECK(std::string(ss::state_class_text(static_cast<ss::StateClass>(c))).size() > 2);
+    }
+    const ss::Capabilities cap = ss::capabilities();
+    CHECK(!cap.capture && !cap.restore);
+    const ss::ReaderSupport cur = ss::current_support();
+    CHECK_EQ(cur.runtime_abi, ss::kSnapshotAbi);
+    CHECK_MSG(!cur.platform.empty() && cur.platform != "unknown", "platform must name this build's target");
+    CHECK(cur.game_build.empty());         // no executable identity is produced yet; see docs/SAVE_STATES.md
+    CHECK_MSG(cur.mod_fingerprint.rfind("mods:", 0) == 0 && cur.mod_fingerprint != "mods:unreadable",
+              "current_support must publish the enabled mod configuration fingerprint: " + cur.mod_fingerprint);
+    CHECK(cur.features.empty());            // no snapshot feature is implemented yet
+}
+
+NXTEST(manifest_round_trips_and_rejects_invalid_fields) {
+    const ss::ReaderSupport r = reader_for_tests();
+    const std::vector<ss::Section> payload = payload_for_tests();
+    ss::Manifest m = manifest_for(r, payload);
+    m.required_features.push_back("threads.checkpoint.v1");
+    m.captured_frame = 123456789;
+    m.captured_tick = 0x1122334455667788ull;
+    std::vector<uint8_t> bytes;
+    std::string err;
+    REQUIRE(ss::encode_manifest(m, &bytes, &err));
+    CHECK(bytes.size() > 29);
+    ss::Manifest back;
+    REQUIRE(ss::decode_manifest(bytes, &back, &err));
+    CHECK_EQ(back.format_version, ss::kManifestFormat);
+    CHECK_EQ(back.runtime_abi, m.runtime_abi);
+    CHECK(back.runtime_version == m.runtime_version);
+    CHECK(back.game_id == m.game_id);
+    CHECK(back.game_build == m.game_build);
+    CHECK(back.platform == m.platform);
+    CHECK(back.mod_fingerprint == m.mod_fingerprint);
+    CHECK_EQ(back.captured_frame, m.captured_frame);
+    CHECK_EQ(back.captured_tick, m.captured_tick);
+    CHECK(back.capture_complete);
+    CHECK(back.required_features == m.required_features);
+    REQUIRE(back.sections.size() == m.sections.size());
+    for (size_t i = 0; i < m.sections.size(); ++i) {
+        CHECK(back.sections[i].tag == m.sections[i].tag);
+        CHECK(back.sections[i].required == m.sections[i].required);
+        CHECK_EQ(back.sections[i].size, m.sections[i].size);
+        CHECK_EQ(back.sections[i].checksum, m.sections[i].checksum);
+    }
+
+    // Invalid manifests are refused before they can be written.
+    auto rejects = [&](const ss::Manifest& bad, const char* what) {
+        std::vector<uint8_t> out = {1, 2, 3};
+        std::string e;
+        CHECK_MSG(!ss::encode_manifest(bad, &out, &e), std::string(what) + " was encoded");
+        CHECK_MSG(out.empty() && !e.empty(), std::string(what) + " needs an error and an empty output");
+    };
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        b.game_build.clear();
+        rejects(b, "empty game_build");
+    }
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        b.runtime_version.clear();
+        rejects(b, "empty runtime_version");
+    }
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        b.sections.push_back(b.sections.back());
+        rejects(b, "duplicate section tag");
+    }
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        ss::ManifestSection self;
+        self.tag = ss::kManifestTag;
+        b.sections.push_back(self);
+        rejects(b, "manifest listing itself");
+    }
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        ss::ManifestSection long_tag;
+        long_tag.tag = std::string(40, 'x');
+        b.sections.push_back(long_tag);
+        rejects(b, "section tag over 32 bytes");
+    }
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        b.required_features.push_back(b.required_features.front());
+        rejects(b, "duplicate feature");
+    }
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        b.required_features.push_back("");
+        rejects(b, "empty feature");
+    }
+    {
+        ss::Manifest b = manifest_for(r, payload);
+        for (int i = 0; i < 70; ++i) {
+            ss::ManifestSection s;
+            s.tag = "extra" + std::to_string(i);
+            b.sections.push_back(s);
+        }
+        rejects(b, "more than 64 sections");
+    }
+
+    // Malformed bytes are refused on decode.
+    auto bad_decode = [&](const std::vector<uint8_t>& raw, const char* what) {
+        ss::Manifest out;
+        std::string e;
+        CHECK_MSG(!ss::decode_manifest(raw, &out, &e), std::string(what) + " was decoded");
+        CHECK_MSG(!e.empty(), std::string(what) + " needs an error text");
+    };
+    {
+        std::vector<uint8_t> b = bytes;
+        b[0] = 'X';
+        bad_decode(b, "bad magic");
+    }
+    {
+        std::vector<uint8_t> b = bytes;
+        b.resize(bytes.size() - 3);
+        bad_decode(b, "truncated manifest");
+    }
+    {
+        std::vector<uint8_t> b = bytes;
+        b.push_back(0);
+        bad_decode(b, "manifest with trailing byte");
+    }
+    {
+        std::vector<uint8_t> b;
+        ss::Manifest future = manifest_for(r, payload);
+        future.format_version = ss::kManifestFormat + 1;
+        REQUIRE(ss::encode_manifest(future, &b, &err));
+        ss::Manifest out;
+        CHECK(!ss::decode_manifest(b, &out, &err));
+        CHECK_MSG(err.find("not supported") != std::string::npos, "unsupported format message: " + err);
+    }
+    {
+        ss::Manifest incomplete = manifest_for(r, payload, false);
+        std::vector<uint8_t> b;
+        REQUIRE(ss::encode_manifest(incomplete, &b, &err));
+        ss::Manifest out;
+        REQUIRE(ss::decode_manifest(b, &out, &err));
+        CHECK(!out.capture_complete);
+    }
+}
+
+NXTEST(validation_accepts_matching_snapshot_and_handles_optional_sections) {
+    const ss::ReaderSupport r = reader_for_tests();
+    std::vector<ss::Section> payload = payload_for_tests();
+    payload.push_back({"vendor.future", {9, 9, 9}});
+    ss::Manifest m = manifest_for(r, payload, true, true);   // vendor.future is optional and unknown to the reader
+    m.sections.push_back({"vendor.missing", false, 0, 0});   // optional section that was left out
+    const std::vector<ss::Section> sections = sections_with_manifest(m, payload);
+    REQUIRE(!sections.empty());
+    ss::Validation v = ss::validate_snapshot(sections, r);
+    CHECK_MSG(v.ok(), "a matching state with unknown optional sections must validate: " + v.reason);
+    CHECK(v.reason.empty());
+    CHECK(std::string(ss::reject_text(ss::Reject::None)) == "compatible");
+
+    // The same unknown section marked required is refused.
+    ss::Manifest req = m;
+    for (ss::ManifestSection& d : req.sections)
+        if (d.tag == "vendor.future") d.required = true;
+    expect_reject(sections_with_manifest(req, payload), r, ss::Reject::UnsupportedRequiredSection, "unknown required section");
+
+    // A section the reader needs can be optional in the manifest, but it must still be present.
+    ss::Manifest opt = manifest_for(r, payload_for_tests());
+    for (ss::ManifestSection& d : opt.sections)
+        if (d.tag == "guest.context") d.required = false;
+    std::vector<ss::Section> only_mem = payload_for_tests();
+    only_mem.pop_back();
+    CHECK(ss::validate_snapshot(sections_with_manifest(opt, payload_for_tests()), r).ok());
+    expect_reject(sections_with_manifest(opt, only_mem), r, ss::Reject::MissingRequiredSection, "reader-required section absent");
+
+    // An unknown optional section that is present is still integrity-checked.
+    std::vector<ss::Section> bad_optional = payload;
+    bad_optional[2].bytes[0] ^= 0xFF;
+    expect_reject(sections_with_manifest(m, bad_optional), r, ss::Reject::SectionMismatch, "tampered optional section");
+}
+
+NXTEST(current_support_mod_fingerprint_feeds_the_snapshot_gate) {
+    const ss::ReaderSupport cur = ss::current_support();
+    CHECK(cur.mod_fingerprint.rfind("mods:", 0) == 0);
+    const std::vector<ss::Section> payload = payload_for_tests();
+    ss::ReaderSupport r = reader_for_tests();
+    r.mod_fingerprint = cur.mod_fingerprint;
+    const ss::Manifest m = manifest_for(r, payload);
+    const std::vector<ss::Section> sections = sections_with_manifest(m, payload);
+    REQUIRE(!sections.empty());
+    CHECK(ss::validate_snapshot(sections, r).ok());
+    ss::ReaderSupport other = r;
+    other.mod_fingerprint = "mods:0000000000000000";
+    expect_reject(sections, other, ss::Reject::ModMismatch, "different active mod fingerprint");
+}
+
+NXTEST(validation_rejects_incompatible_incomplete_and_corrupt_snapshots) {
+    const ss::ReaderSupport r = reader_for_tests();
+    const std::vector<ss::Section> payload = payload_for_tests();
+    const ss::Manifest m = manifest_for(r, payload);
+    const std::vector<ss::Section> good = sections_with_manifest(m, payload);
+    REQUIRE(!good.empty());
+    CHECK(ss::validate_snapshot(good, r).ok());
+
+    expect_reject({}, r, ss::Reject::MissingManifest, "empty section list");
+    expect_reject(payload, r, ss::Reject::MissingManifest, "state without manifest");
+
+    {
+        std::vector<ss::Section> s = good;
+        s[0].bytes = {'n', 'o', 't', ' ', 'm'};
+
+        expect_reject(s, r, ss::Reject::BadManifest, "manifest section that is not EWMF");
+    }
+    {
+        std::vector<ss::Section> s = good;
+        s[0].bytes.resize(s[0].bytes.size() - 1);
+        expect_reject(s, r, ss::Reject::BadManifest, "truncated manifest section");
+    }
+    {
+        std::vector<ss::Section> s = good;
+        s.push_back(s[0]);
+        expect_reject(s, r, ss::Reject::BadManifest, "two manifest sections");
+    }
+    {
+        ss::Manifest future = m;
+        future.format_version = ss::kManifestFormat + 1;
+        expect_reject(sections_with_manifest(future, payload), r, ss::Reject::UnsupportedManifest, "future manifest format");
+    }
+    {
+        expect_reject(sections_with_manifest(manifest_for(r, payload, false), payload), r, ss::Reject::IncompleteCapture, "incomplete capture");
+    }
+    {
+        ss::ReaderSupport other = r;
+        other.platform = "linux-x86_64";
+        expect_reject(good, other, ss::Reject::UnsupportedPlatform, "platform mismatch");
+    }
+    {
+        ss::ReaderSupport other = r;
+        other.runtime_abi = ss::kSnapshotAbi + 1;
+        expect_reject(good, other, ss::Reject::RuntimeAbiMismatch, "runtime ABI mismatch");
+    }
+    {
+        ss::ReaderSupport other = r;
+        other.runtime_version = "fefw-recomp+other";
+        expect_reject(good, other, ss::Reject::RuntimeVersionMismatch, "runtime build mismatch");
+    }
+    {
+        ss::ReaderSupport other = r;
+        other.game_build = "exefs:fedcba9876543210";
+        expect_reject(good, other, ss::Reject::GameMismatch, "game executable mismatch");
+    }
+    {
+        ss::ReaderSupport other = r;
+        other.game_id = "other";
+        expect_reject(good, other, ss::Reject::GameMismatch, "game id mismatch");
+    }
+    {
+        ss::ReaderSupport other = r;
+        other.mod_fingerprint = "mods:abc";
+        expect_reject(good, other, ss::Reject::ModMismatch, "mod set mismatch");
+    }
+    {
+        ss::Manifest need = m;
+        need.required_features.push_back("nvn.rebuild.v1");
+        expect_reject(sections_with_manifest(need, payload), r, ss::Reject::MissingRequiredFeature, "required feature not implemented");
+    }
+    {
+        std::vector<ss::Section> short_payload = payload;
+        short_payload.pop_back();
+        expect_reject(sections_with_manifest(m, short_payload), r, ss::Reject::MissingRequiredSection, "declared required section missing");
+    }
+    {
+        std::vector<ss::Section> extra = payload;
+        extra.push_back({"vendor.extra", {7}});
+        expect_reject(sections_with_manifest(m, extra), r, ss::Reject::UnlistedSection, "undeclared section present");
+    }
+    {
+        std::vector<ss::Section> tampered = payload;
+        tampered[0].bytes[0] ^= 0xFF;
+        expect_reject(sections_with_manifest(m, tampered), r, ss::Reject::SectionMismatch, "section checksum mismatch");
+    }
+    {
+        std::vector<ss::Section> grown = payload;
+        grown[1].bytes.push_back(0);
+        expect_reject(sections_with_manifest(m, grown), r, ss::Reject::SectionMismatch, "section size mismatch");
+    }
+    {
+        std::vector<ss::Section> dup = good;
+        dup.push_back(payload[0]);
+        expect_reject(dup, r, ss::Reject::BadManifest, "duplicate section in the container");
+    }
+    for (int i = 1; i <= 16; ++i) {
+        const ss::Reject code = static_cast<ss::Reject>(i);
+        CHECK(std::string(ss::reject_text(code)).size() > 2);
+    }
+}
+
+NXTEST(manifest_wire_layout_matches_golden_bytes) {
+    ss::Manifest m;
+    m.format_version = 1;
+    m.runtime_abi = 1;
+    m.runtime_version = "rt";
+    m.game_id = "gid";
+    m.game_build = "bld";
+    m.platform = "win";
+    m.mod_fingerprint = "none";
+    m.captured_frame = 0x0102030405060708ull;
+    m.captured_tick = 0x1112131415161718ull;
+    m.capture_complete = true;
+    m.required_features = {"feat"};
+    m.sections.push_back({"mem", true, 3, 0x0A0B0C0D0E0F1011ull});
+    std::vector<uint8_t> bytes;
+    std::string err;
+    REQUIRE(ss::encode_manifest(m, &bytes, &err));
+    // Hand-computed EWMF bytes in the order docs/SAVE_STATES.md documents (little-endian).
+    const std::vector<uint8_t> want = {
+        'E', 'W', 'M', 'F', 1, 0, 0, 0, 1, 0, 0, 0,
+        8, 7, 6, 5, 4, 3, 2, 1, 0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11, 1,
+        2, 0, 'r', 't', 3, 0, 'g', 'i', 'd', 3, 0, 'b', 'l', 'd', 3, 0, 'w', 'i', 'n', 4, 0, 'n', 'o', 'n', 'e',
+        1, 0, 4, 0, 'f', 'e', 'a', 't',
+        1, 0, 3, 0, 'm', 'e', 'm', 1, 3, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x10, 0x0F, 0x0E, 0x0D, 0x0C, 0x0B, 0x0A};
+    CHECK_MSG(bytes == want, "encoded manifest does not match the documented EWMF layout");
+    ss::Manifest back;
+    REQUIRE(ss::decode_manifest(want, &back, &err));
+    CHECK_EQ(back.format_version, 1u);
+    CHECK_EQ(back.runtime_abi, 1u);
+    CHECK(back.runtime_version == "rt");
+    CHECK(back.game_id == "gid");
+    CHECK(back.game_build == "bld");
+    CHECK(back.platform == "win");
+    CHECK(back.mod_fingerprint == "none");
+    CHECK_EQ(back.captured_frame, 0x0102030405060708ull);
+    CHECK_EQ(back.captured_tick, 0x1112131415161718ull);
+    CHECK(back.capture_complete);
+    CHECK(back.required_features.size() == 1 && back.required_features[0] == "feat");
+    REQUIRE(back.sections.size() == 1);
+    CHECK(back.sections[0].tag == "mem" && back.sections[0].required);
+    CHECK_EQ(back.sections[0].size, 3u);
+    CHECK_EQ(back.sections[0].checksum, 0x0A0B0C0D0E0F1011ull);
+}
+
+NXTEST(manifest_boundaries_accept_exact_limits_and_refuse_one_more) {
+    const ss::ReaderSupport r = reader_for_tests();
+    ss::Manifest base;
+    base.runtime_abi = ss::kSnapshotAbi;
+    base.runtime_version = r.runtime_version;
+    base.game_id = r.game_id;
+    base.game_build = r.game_build;
+    base.platform = r.platform;
+    base.mod_fingerprint = r.mod_fingerprint;
+    base.capture_complete = true;
+    auto accepts = [&](const ss::Manifest& m, const char* what) {
+        std::vector<uint8_t> b;
+        std::string e;
+        CHECK_MSG(ss::encode_manifest(m, &b, &e) && !b.empty(), std::string(what) + " was refused: " + e);
+        ss::Manifest back;
+        CHECK_MSG(ss::decode_manifest(b, &back, &e), std::string(what) + " did not decode: " + e);
+    };
+    auto refuses = [&](const ss::Manifest& m, const char* what) {
+        std::vector<uint8_t> b;
+        std::string e;
+        CHECK_MSG(!ss::encode_manifest(m, &b, &e), std::string(what) + " was accepted");
+    };
+    {
+        ss::Manifest m = base;
+        m.game_build = std::string(512, 'b');
+        accepts(m, "512-byte identity");
+        m.game_build.push_back('b');
+        refuses(m, "513-byte identity");
+    }
+    {
+        ss::Manifest m = base;
+        m.required_features = {std::string(96, 'f')};
+        accepts(m, "96-byte feature");
+        m.required_features = {std::string(97, 'f')};
+        refuses(m, "97-byte feature");
+    }
+    {
+        ss::Manifest m = base;
+        for (int i = 0; i < 64; ++i) m.required_features.push_back("feat" + std::to_string(i));
+        accepts(m, "64 features");
+        m.required_features.push_back("feat64");
+        refuses(m, "65 features");
+    }
+    {
+        ss::Manifest m = base;
+        const std::string long_tag(32, 't');
+        ss::ManifestSection one;
+        one.tag = long_tag;
+        m.sections.push_back(one);
+        accepts(m, "32-byte section tag");
+        ss::Manifest two = base;
+        ss::ManifestSection too_long;
+        too_long.tag = long_tag + "u";
+        two.sections.push_back(too_long);
+        refuses(two, "33-byte section tag");
+    }
+    {
+        ss::Manifest m = base;
+        for (int i = 0; i < 64; ++i) {
+            ss::ManifestSection s;
+            s.tag = "sec" + std::to_string(i);
+            m.sections.push_back(s);
+        }
+        accepts(m, "64 sections");
+        ss::ManifestSection extra;
+        extra.tag = "sec64";
+        m.sections.push_back(extra);
+        refuses(m, "65 sections");
+    }
+}
+
+NXTEST(validate_slot_state_checks_slots_and_refuses_incompatible_ones) {
+    TempDir tmp("slot_validate");
+    const ss::ReaderSupport r = reader_for_tests();
+    const std::vector<ss::Section> payload = payload_for_tests();
+    const ss::Manifest m = manifest_for(r, payload);
+    const std::vector<ss::Section> sections = sections_with_manifest(m, payload);
+    REQUIRE(!sections.empty());
+    const fs::path dir = tmp.path / "slot1";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::string err;
+    const fs::path state = dir / "state.ewstate";
+    REQUIRE(ss::write_container(u8(state), sections, &err));
+    std::vector<uint8_t> px(32 * 18 * 4, 0x80);
+    REQUIRE(nxrt::gfx::save_png_rgba(u8(dir / "screenshot.png"), px.data(), 32, 18));
+    ss::SlotInfo info = info_for(1, "Validated");
+    info.state_bytes = fs::file_size(state, ec);
+    write_file(dir / "metadata.json", ss::metadata_json(info));
+
+    ss::SlotValidation okv = ss::validate_slot_state(tmp.str(), 1, r);
+    CHECK_MSG(okv.ok(), "a matching slot must pass the slot gate: " + okv.state.reason);
+    CHECK(okv.slot.status == ss::Status::Ok);
+    const ss::SlotValidation empty = ss::validate_slot_state(tmp.str(), 2, r);
+    CHECK(empty.state.code == ss::Reject::EmptySlot);
+    CHECK(!empty.ok());
+    ss::ReaderSupport other = r;
+    other.mod_fingerprint = "mods:abc";
+    CHECK(ss::validate_slot_state(tmp.str(), 1, other).state.code == ss::Reject::ModMismatch);
+    // current_support() has no executable or mod identity yet, so it refuses the same readable slot.
+    CHECK(ss::validate_slot_state(tmp.str(), 1, ss::current_support()).state.code != ss::Reject::None);
+
+    // A changed container byte fails the container checksum before any manifest check.
+    std::string raw;
+    {
+        std::ifstream f(fs::u8path(u8(state)), std::ios::binary);
+        REQUIRE(static_cast<bool>(f));
+        raw.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    }
+    REQUIRE(!raw.empty());
+    raw.back() = static_cast<char>(raw.back() ^ 0x01);
+    {
+        std::ofstream f(fs::u8path(u8(state)), std::ios::binary | std::ios::trunc);
+        REQUIRE(static_cast<bool>(f));
+        f.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+    }
+    const ss::SlotValidation bad = ss::validate_slot_state(tmp.str(), 1, r);
+    CHECK(bad.state.code == ss::Reject::InvalidContainer);
+    CHECK(!bad.ok());
+}
+
+NXTEST(manifest_survives_container_round_trip_and_byte_tampering_is_caught) {
+    TempDir tmp("manifest_container");
+    const ss::ReaderSupport r = reader_for_tests();
+    const std::vector<ss::Section> payload = payload_for_tests();
+    const ss::Manifest m = manifest_for(r, payload);
+    const std::vector<ss::Section> sections = sections_with_manifest(m, payload);
+    REQUIRE(!sections.empty());
+    const std::string path = ss::slot_dir(tmp.str(), 1) + "/state.ewstate";
+    std::string err;
+    REQUIRE(ss::write_container(path, sections, &err));
+    std::vector<ss::Section> read;
+    REQUIRE(ss::read_container(path, &read, &err));
+    ss::Validation v = ss::validate_snapshot(read, r);
+    CHECK_MSG(v.ok(), "a stored manifest state must validate after a container round trip: " + v.reason);
+    CHECK_EQ(read.size(), sections.size());
+
+    // A changed byte anywhere in the container fails the container checksum before validation runs.
+    std::string bytes;
+    {
+        std::ifstream f(fs::u8path(path), std::ios::binary);
+        REQUIRE(static_cast<bool>(f));
+        bytes.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    }
+    REQUIRE(!bytes.empty());
+    bytes[bytes.size() - 1] = static_cast<char>(bytes[bytes.size() - 1] ^ 0x01);
+    {
+        std::ofstream f(fs::u8path(path), std::ios::binary | std::ios::trunc);
+        REQUIRE(static_cast<bool>(f));
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ss::ContainerError kind = ss::ContainerError::None;
+    CHECK(!ss::read_container(path, &read, &err, &kind));
+    CHECK(kind == ss::ContainerError::Corrupt);
 }

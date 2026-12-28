@@ -506,6 +506,9 @@ reported as `native-port-required` or `unsupported`.
   the release.
 - The launcher does not hot-reload a running game. The new platform runtime
   module is used on the next game start.
+- Enabling, disabling or updating a mod takes effect at the next launch; the
+  runtime has no live unload control. A snapshot's mod fingerprint records
+  the enabled configuration, so a changed mod set is rejected at restore.
 - A successful update is an installation result, not a claim that every code
   mod using Trinity is compatible with the new release. Mod compatibility is
   the mod author's and Trinity's compatibility documentation's subject.

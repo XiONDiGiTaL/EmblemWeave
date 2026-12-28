@@ -71,6 +71,7 @@
 #include "nxrt/units.h"
 #include "nxrt/mods.h"
 #include "nxrt/mod_api.h"   // NXMOD_API_VERSION: the panel's text must not name an old version
+#include "nxrt/mod_panels.h"   // runtime_status: in-memory registration status for the Mods tab
 #include "nxrt/perf.h"
 #include "nxrt/ui_theme.h"
 #include "nxrt/haptic.h"
@@ -2768,6 +2769,8 @@ void mods_page() {
     // The launcher's pages: read once, and again after Reload (the button in the pages section).
     static bool pages_loaded = false;
     static std::vector<nxrt::mod_info::Page> pages;
+    // Manifest reads are cached by folder path (the file is tiny, but this page draws every frame); Reload clears this.
+    static std::map<std::string, nxrt::mod_info::InstalledManifest> manifest_cache;
     if (!pages_loaded) {
         pages = nxrt::mod_info::launcher_pages();
         pages_loaded = true;
@@ -2775,6 +2778,136 @@ void mods_page() {
     const std::string root = nxrt::mods_root();
     // Read every frame: a switch renames the folder, and the list must show that at once.
     const std::vector<nxrt::InstalledMod> mods = nxrt::all_mods();
+    auto manifest_for = [&](const std::string& folder) -> const nxrt::mod_info::InstalledManifest& {
+        const auto it = manifest_cache.find(folder);
+        if (it != manifest_cache.end()) return it->second;
+        return manifest_cache.emplace(folder, nxrt::mod_info::installed_manifest(root + "/" + folder)).first->second;
+    };
+    auto join_names = [](const std::vector<std::string>& v) {
+        std::string out;
+        for (const std::string& s : v) {
+            if (!out.empty()) out += ", ";
+            out += s;
+        }
+        return out;
+    };
+    auto state_label = [](const std::string& state) -> const char* {
+        if (state == "operational") return tr("operational");
+        if (state == "initialized") return tr("initialized");
+        if (state == "waiting") return tr("waiting for the first frame");
+        if (state == "declined-at-load") return tr("declined at load");
+        if (state == "declined") return tr("declined at initialization");
+        if (state == "failed") return tr("failed to load");
+        if (state == "started") return tr("started");
+        return tr("unknown");
+    };
+    struct ModView {
+        std::string title;
+        std::string sub;
+        std::string compat;
+        ImVec4 tone = kMuted;
+        std::string runtime;
+        std::vector<std::string> details;
+    };
+    std::vector<ModView> views(mods.size());
+    for (size_t i = 0; i < mods.size(); ++i) {
+        const nxrt::InstalledMod& r = mods[i];
+        ModView& v = views[i];
+        const nxrt::mod_info::InstalledManifest& mf = manifest_for(r.folder);
+        std::string display = r.name;
+        const size_t slash = display.rfind('/');
+        const size_t leaf_at = slash == std::string::npos ? 0 : slash + 1;
+        if (!r.enabled && leaf_at < display.size() && (display[leaf_at] == '-' || display[leaf_at] == '_'))
+            display.erase(leaf_at, 1);
+        v.title = mf.title.empty() ? display : mf.title;
+        if (!mf.id.empty()) v.sub = mf.id;
+        if (!mf.version.empty()) {
+            if (!v.sub.empty()) v.sub += "  ";
+            v.sub += "v" + mf.version;
+        }
+        if (v.sub.empty()) v.sub = tr("folder name only");
+        const nxrt::mod_info::ManifestEvaluation eval =
+            nxrt::mod_info::evaluate_manifest(mf, r.folder, mods, manifest_for, NXMOD_API_VERSION);
+        std::vector<std::string> errors = eval.errors;
+        std::vector<std::string> warnings = eval.warnings;
+        const std::vector<std::string>& missing_deps = eval.missing_dependencies;
+        const std::vector<std::string>& active_conflicts = eval.active_conflicts;
+        bool api_stated = false;
+        const bool api_ok = nxrt::mod_info::api_versions_accept(mf.supported_api_versions, "nxmod", NXMOD_API_VERSION, &api_stated);
+        if (!mf.id.empty()) v.details.push_back(std::string(tr("Identifier: ")) + mf.id);
+        if (!mf.version.empty()) v.details.push_back(std::string(tr("Version: ")) + mf.version);
+        if (!mf.author.empty()) v.details.push_back(std::string(tr("Author: ")) + mf.author);
+        const std::string nxmod_text = "NxModApi " + std::to_string(NXMOD_API_VERSION);
+        v.details.push_back(std::string(tr("API requirement: ")) +
+                          (mf.supported_api_versions.empty() ? std::string(tr("not stated")) : join_names(mf.supported_api_versions)) +
+                          (api_stated ? (api_ok ? std::string(tr(" (accepted by ")) + nxmod_text + ")"
+                                                : std::string(tr(" (not accepted by ")) + nxmod_text + ")")
+                                      : (mf.supported_api_versions.empty() ? std::string()
+                                                                          : std::string(tr(" (no nxmod range; ")) + nxmod_text + tr(" is not constrained)"))));
+        if (!mf.required_runtime.empty())
+            v.details.push_back(std::string(tr("Required runtime: ")) + join_names(mf.required_runtime) + " (" + tr("this runtime is ") +
+                                nxrt::mod_info::runtime_id() + ")");
+        if (!mf.supported_game_version.empty())
+            v.details.push_back(std::string(tr("Game version requirement: ")) + join_names(mf.supported_game_version) + " (" +
+                                tr("not checked by the runtime") + ")");
+        if (!mf.required_capabilities.empty())
+            v.details.push_back(std::string(tr("Required capabilities: ")) + join_names(mf.required_capabilities));
+        if (!mf.dependencies.empty())
+            v.details.push_back(std::string(tr("Dependencies: ")) + join_names(mf.dependencies) +
+                                (missing_deps.empty() ? std::string(tr(" (all enabled)"))
+                                                      : std::string(tr(" (missing: ")) + join_names(missing_deps) + ")"));
+        if (!mf.conflicts.empty())
+            v.details.push_back(std::string(tr("Conflicts: ")) + join_names(mf.conflicts) +
+                                (active_conflicts.empty() ? std::string() : std::string(tr(" (enabled: ")) + join_names(active_conflicts) + ")"));
+        if (mf.invalid) v.details.push_back(std::string(tr("Invalid manifest: ")) + mf.error);
+        else if (!mf.error.empty()) v.details.push_back(std::string(tr("Manifest warning: ")) + mf.error);
+
+        const std::vector<nxrt::services::modapi::ModRuntimeInfo> rt = nxrt::services::modapi::runtime_status(r.folder);
+        std::string runtime_brief;
+        if (rt.empty()) {
+            if (!r.enabled) runtime_brief = tr("disabled for the next start");
+            else if (r.has_exefs || r.has_lib) runtime_brief = tr("no code-runtime status in this run");
+            else runtime_brief = tr("data-only; applies at start");
+        }
+        for (const nxrt::services::modapi::ModRuntimeInfo& row : rt) {
+            const size_t dslash = row.dll.rfind('/');
+            const std::string dll_leaf = dslash == std::string::npos ? row.dll : row.dll.substr(dslash + 1);
+            runtime_brief += (runtime_brief.empty() ? "" : "; ") + dll_leaf + " — " + state_label(row.state);
+            if (row.status == "failed" || row.status == "declined" || row.status == "declined-at-load")
+                errors.push_back(std::string(tr("load error: ")) + dll_leaf + ": " +
+                                 (row.reason.empty() ? std::string(state_label(row.status)) : row.reason));
+            if (row.callback_errors > 0)
+                warnings.push_back(dll_leaf + ": " + std::to_string(row.callback_errors) + tr(" callback error(s) caught"));
+            std::string det = std::string(tr("Runtime ")) + row.dll + ": " + state_label(row.state);
+            if (row.load_order > 0) det += " (" + std::string(tr("load order")) + " " + std::to_string(row.load_order) + ")";
+            det += " · " + std::string(tr("hooks")) + " " + std::to_string(row.inline_hooks) + "/" + std::to_string(row.mid_hooks) + "/" +
+                   std::to_string(row.entry_hooks);
+            if (row.hooks_missing > 0) det += " (" + std::to_string(row.hooks_missing) + " " + tr("missing sites") + ")";
+            det += " · " + std::string(tr("panels")) + " " + std::to_string(row.panels) + " · " + tr("edits") + " " + std::to_string(row.edits) +
+                   " · " + tr("frames") + " " + std::to_string(row.frames);
+            if (row.callback_errors > 0) det += " · " + std::string(tr("callback errors")) + " " + std::to_string(row.callback_errors);
+            if (!row.reason.empty()) det += " · " + std::string(tr("reason")) + ": " + row.reason;
+            v.details.push_back(det);
+        }
+        v.runtime = runtime_brief;
+        if (!errors.empty()) {
+            v.compat = errors.front();
+            if (errors.size() > 1) v.compat += " (+" + std::to_string(errors.size() - 1) + ")";
+            v.tone = kRed;
+            for (const std::string& e : errors) v.details.push_back(std::string(tr("Compatibility: ")) + e);
+        } else if (!warnings.empty()) {
+            v.compat = warnings.front();
+            if (warnings.size() > 1) v.compat += " (+" + std::to_string(warnings.size() - 1) + ")";
+            v.tone = kOrange;
+            for (const std::string& w : warnings) v.details.push_back(std::string(tr("Compatibility note: ")) + w);
+        } else if (mf.present && !mf.invalid) {
+            v.compat = tr("compatible");
+            v.tone = kGreen;
+        } else {
+            v.compat = tr("not checked: no manifest");
+            v.tone = kMuted;
+        }
+    }
 
     section("Installed mods");
     ImGui::TextDisabled(tr("%d mod(s) below %s. The launcher installs and removes them; a switch here needs a restart."),
@@ -2791,11 +2924,7 @@ void mods_page() {
         ImGui::TableHeadersRow();
         for (int i = 0; i < static_cast<int>(mods.size()); ++i) {
             const nxrt::InstalledMod& r = mods[i];
-            // A switched-off mod keeps the '-' or '_' the loader refuses; the list shows the name without it.
-            std::string display = r.name;
-            const size_t slash = display.rfind('/');
-            const size_t leaf = slash == std::string::npos ? 0 : slash + 1;
-            if (!r.enabled && leaf < display.size() && (display[leaf] == '-' || display[leaf] == '_')) display.erase(leaf, 1);
+            const ModView& view = views[static_cast<size_t>(i)];
             // The launcher's GameBanana page for this mod, when it installed it: its preview and its page link.
             const unsigned long long page_id = page_for(r);
             const nxrt::mod_info::Page* page = nxrt::mod_info::find(pages, page_id);
@@ -2807,13 +2936,16 @@ void mods_page() {
             ImGui::TableSetColumnIndex(0);
             if (tex) {
                 mod_picture(page_id, px(120));
-                if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str(), src);
+                if (ImGui::IsItemHovered()) page_card(page, page_id, tex, view.title.c_str(), src);
             } else {
                 ImGui::TextDisabled("%s", tr("no preview"));
             }
             ImGui::TableSetColumnIndex(1);
-            ImGui::TextUnformatted(display.c_str());
-            if (ImGui::IsItemHovered()) page_card(page, page_id, tex, display.c_str(), src);
+            ImGui::TextUnformatted(view.title.c_str());
+            if (ImGui::IsItemHovered()) page_card(page, page_id, tex, view.title.c_str(), src);
+            ImGui::TextDisabled("%s", view.sub.c_str());
+            ImGui::TextColored(view.tone, "%s", view.compat.c_str());
+            if (!view.runtime.empty()) ImGui::TextDisabled("%s", view.runtime.c_str());
             ImGui::TableSetColumnIndex(2);
             if (r.enabled)
                 ImGui::TextDisabled("%s%s%s", r.romfs.empty() ? "" : tr("RomFS"), r.romfs.empty() != r.has_exefs ? " + " : "",
@@ -2868,12 +3000,21 @@ void mods_page() {
     }
     if (detail >= 0 && detail < static_cast<int>(mods.size()) && ImGui::BeginPopupModal("##mod_details", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const nxrt::InstalledMod& r = mods[static_cast<size_t>(detail)];
-        ImGui::TextUnformatted(r.name.c_str());
+        const ModView& view = views[static_cast<size_t>(detail)];
+        ImGui::TextUnformatted(view.title.c_str());
+        ImGui::TextDisabled("%s", r.folder.c_str());
         ImGui::Separator();
         ImGui::TextDisabled("%s", (r.romfs.empty() ? r.exefs : r.romfs).c_str());
         if (!r.romfs.empty()) ImGui::BulletText(tr("RomFS overlay: %u file(s)"), files_in(r.romfs));
         if (r.has_exefs) ImGui::BulletText(tr("Code: %u file(s) (a DLL loads, an IPS patch is left out)"), files_in(r.exefs));
         ImGui::Spacing();
+        ImGui::TextColored(view.tone, "%s", view.compat.c_str());
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(520));
+        for (const std::string& line : view.details) ImGui::BulletText("%s", line.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", r.enabled ? tr("Enabled for the next start.") : tr("Disabled for the next start."));
         ImGui::TextDisabled("%s", tr("The switch in the list turns the mod on or off. The game must restart for the change to apply."));
         const std::string src = nxrt::mod_info::source_url(root + "/" + r.folder, page_for(r));
         if (!src.empty()) {
@@ -2894,7 +3035,10 @@ void mods_page() {
                            "a link opens the page in the browser."),
                         static_cast<int>(pages.size()));
     ImGui::SameLine();
-    if (ImGui::SmallButton(tr("Reload"))) pages_loaded = false;
+    if (ImGui::SmallButton(tr("Reload"))) {
+        pages_loaded = false;
+        manifest_cache.clear();
+    }
     ImGui::Spacing();
     if (pages.empty()) {
         ImGui::TextDisabled("%s", tr("The launcher has read no mod page yet. Open its Mods page once, then Reload."));

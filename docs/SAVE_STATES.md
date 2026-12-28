@@ -1,191 +1,519 @@
-# Save states
+# Save states: runtime architecture and feasibility audit
 
-EmblemWeave's save-state system is partly groundwork and not a completed true save-state feature. The runtime can
-refuse capture and restore honestly, store and validate versioned state containers, manage five persistent slots, and
-show them in the F1-themed Save State Manager and the launcher's Save states tab. It cannot yet resume a running
-Fortune's Weave execution point. This page records the feasibility audit, what exists now, and what is missing.
+EmblemWeave's save-state system is groundwork, not a completed save-state feature. The runtime refuses capture and
+restore, stores and validates a versioned container, manages five persistent slots, and shows them in the F1-themed
+Save State Manager and the launcher's Save states tab. It cannot yet resume a running Fire Emblem: Fortune's Weave
+execution point.
 
-Save states are separate from the game's normal save files and from the Save Editor. Nothing here writes to or replaces
-normal saves, the game dump, or the installation directory.
+Save states are separate from the game's normal save files and from the Save Editor. Nothing here writes to the
+game dump, the installation directory or normal saves.
 
-## Feasibility assessment
+This page records the 2026-12-27 audit: repository state, runtime architecture, the state inventory, the snapshot
+format and its compatibility gate (implemented and tested), the target architecture and lifecycle, the required
+runtime changes, what is unsupported, the phased plan, and the assessment.
 
-The integrated runtime is an AOT recompiler: AArch64 guest code is lifted to C++ functions (`nxrecomp::Ctx*`), and the
-game runs on native host threads with native call stacks. Guest memory is identity-mapped host memory (main module,
-12 GiB heap view with an alias, stack and kernel ranges). F1 and the overlays are ImGui on the Vulkan presentation path.
-The runtime has no stop-the-world quiesce and no way to save or re-enter a host call stack.
+## 1. Repository and architecture audit
 
-| Component | Classification | Why |
+### Repository state at the start of this round
+
+- Branch `main`, HEAD `31d77264` "Add save-state groundwork, F1-themed manager, and launcher slot tab."
+  Recent history: `48453e9a` (HDR/F1 work), `c1aaf28b` (save editor and save tools), `de813e8e` (performance
+  telemetry), `3c41c379` (Android port), `048d5ee3` (Android SAF), `2eb3a17d` (Android audit).
+- 15 tracked files were modified and no files were untracked. All were preserved; nothing was reset, stashed,
+  cleaned or overwritten:
+  - Save-state work already in progress (9): `apps/emblemweave/src/{ingame.rs, platform.rs, save_states.rs}`,
+    `runtime/apps/gfx_demo.cpp`, `runtime/include/nxrt/scene.h`, `runtime/src/gfx/play/play_save_state_ui.cpp`,
+    `runtime/src/gfx/scene_runner.cpp`, `runtime/src/save_state/save_state.cpp`,
+    `runtime/tests/gfx/test_save_state.cpp`. These contain the F1-themed manager, modifier-aware hotkey routing,
+    the demo flag, launcher slot heading fixes and the FNV-1a offset-basis fix (`14695981039346656037`).
+  - Performance round (6): `docs/PERFORMANCE.md` and the five NVN pipeline/shader files. Not part of save states.
+- This round adds the audit changes on top: `runtime/include/nxrt/save_state.h`, two new source units
+  `runtime/src/save_state/snapshot_format.cpp` (manifest, reader support, validation) and
+  `runtime/src/save_state/capability_matrix.cpp`, `runtime/tests/gfx/test_save_state.cpp` and this document.
+  Nothing was committed. `save_state.cpp` keeps the settings, slots and container codec it already owned; the new
+  files are picked up by the existing `GLOB_RECURSE CONFIGURE_DEPENDS` source list.
+
+### Existing Save States surfaces
+
+| Surface | Where | What it does today |
 | --- | --- | --- |
-| Guest memory regions (main, heap view + alias, stack, kernel) | Directly serializable once quiesced | Identity-mapped host pointers with known ranges; need a stop point and region descriptors. |
-| Per-thread guest register context (`Ctx`: x/v registers, NZCV, FP control, TLS, exclusives) | Directly serializable once quiesced | Plain data in `KThread::ctx`; only valid if the thread is frozen at a known function boundary. |
-| Loaded module list, executable identity/hash, game version | Directly serializable | Read from the loader's main/ExeFS records and NSO identities. |
-| Runtime configuration and mod load list/fingerprint | Directly serializable | Keys, resolved values and the loaded mod set can be recorded and compared on load. |
-| Game-level metadata (scene/chapter, playtime, frame number) | Directly serializable when exposed | Needs game hooks that publish a stable scene identifier and session playtime. |
-| Guest thread native stacks and continuation points | Must be quiesced, currently **unsupported** | Lifted C++ calls leave return addresses, locals and caller frames on host call stacks. Copying `Ctx` and memory cannot rebuild them. |
-| Guest thread scheduling, wait queues and wait state | Must be quiesced, currently **unsupported** | Host mutexes, condition variables and wait timeouts in `KThread`/sync objects are host state, not guest memory; raw copying is unsafe. |
-| Timer and clock state | Must be quiesced, reconstructible | Tick counters, frame limiter and pacing schedule can be rebased if every waiter is suspended. |
-| Input device state | Reconstructible | Pad/keyboard/mouse state is re-sampled from devices; transient presses can be dropped at the capture boundary. |
-| NVN resources, pipelines, descriptors, GPU pools | Must be reinitialized after restore | Guest-side NVN objects reference host Vulkan objects and caches; only guest-visible definitions can be serialized and replayed. |
-| Vulkan device, queues, swapchain, in-flight command buffers | Must be reinitialized after restore, **unsupported** | Handles, allocated images/buffers and submitted queues are device-lifetime objects. They cannot be copied; pending work must be drained and rebuilt. |
-| Audio device, sink, ring buffer and playback position | Reconstructible after reinitializing the sink | Device handles do not survive; the decoded stream/guest audio commands must be replayed and playback resumes approximately. |
-| Open files, save journal and asset/streaming requests | Reconstructible / must be drained | Pending I/O must complete or be cancelled; files can be reopened by path, with care for the save journal's atomicity. |
-| Shader-compile workers, PNG writer, HID/audio threads, frame limiter | Must be quiesced | Background host threads have their own queues and state that must be synchronized before capture. |
-| Host C++ runtime, allocator and static/global state, code-mod native objects | **Unsupported** | Static objects, plugin runtime state and thread-local host state are not part of guest memory and cannot be copied safely. |
-| Network services | Not used (offline by default) | `[net] offline = true`; no external service state is part of a state. |
+| Runtime core | `runtime/include/nxrt/save_state.h`, `runtime/src/save_state/{save_state.cpp, snapshot_format.cpp, capability_matrix.cpp}` | Honest capability gate, hotkeys and settings, five-slot storage, metadata JSON, versioned checksummed container, manifest and compatibility validator, subsystem capability matrix. |
+| Save State Manager | `runtime/src/gfx/play/play_save_state_ui.cpp`, opened with F6 (configurable) inside the F1 overlay | Shows capability blockers, five slots, metadata, preview, hotkey settings, rebind capture; Save/Load are refused with the precise blocker; Load stays disabled unless a slot is valid and restore is available. |
+| F1 overlay and theme | `runtime/src/gfx/overlay.cpp`, `ui_theme.cpp`, `menu_i18n.cpp`, `locales/zh.ini` | ImGui menu on the Vulkan presentation path; the manager is a secondary page in the same overlay and shares palette, fonts, scale and localization. |
+| Hotkey routing | `runtime/src/gfx/play/play.cpp` (`handle_event`, `update_hook`, `menu_key`), `overlay.cpp` secondary key | F6/Shift+1..5/Ctrl+1..5 defaults, rebind capture before game/ImGui input, refusal notices when save/load is unavailable. |
+| Launcher Save states tab | `apps/emblemweave/src/save_states.rs` (tab), `pages/saves.rs` (offline entry), `ingame.rs` (F10 in-game window) | Reads the slot folders directly, validates the container checksum/schema in Rust, shows thumbnails, metadata, path and status; rename/delete/open folder/copy info; Load is disabled with an explanation. |
+| Demo and docs | `runtime/apps/gfx_demo.cpp` (`--save-state-manager`), `docs/F1_MENU_GUIDE.md`, `docs/USAGE.md` | Headless/standalone overlay testing and user documentation. |
 
-**Conclusion:** exact mid-execution restoration is not achievable in the current AOT host-thread architecture without a
-major execution-model change (for example, guest-visible continuations or a cooperative dispatch-level checkpoint with
-dedicated guest stacks, plus full GPU/audio reconstruction). Copying process memory or raw handles would violate the
-runtime's safety rules and would not produce a resumable state. Capture and restore are therefore disabled and reported
-as unavailable; no incomplete state is presented as loadable.
+No surface writes a fake state, a raw process dump or a "Load" that claims success. The only slot data ever written
+today comes from tests or the user's own files.
 
-## What is implemented
+### Runtime execution model (traced in source)
 
-### Versioned container and storage
+- **Entry and shutdown.** `game-build/fefw/src/fefw_main.cpp::fefw_run` registers the game, calls `nxrt::init()`
+  (`src/core/runtime.cpp`), starts the NVN back end and `play::start`, maps and registers the NSO modules
+  (`module_load_nso_file`, `nxmodule_register`), links or protects them, adopts the calling host thread as the
+  guest main thread (`kernel::main_thread_adopt`), sets `x1` to its handle and calls `dispatch_call(ctx, entry)`.
+  When the entry returns, it runs `play::stop()`, `kernel::main_thread_release()` and `nxrt::shutdown()`. A killed
+  process or window close skips most of that path.
+- **Lifted code ABI.** `recomp/include/nxrecomp/ctx.h`: AArch64 code is compiled to C++ functions `void f(Ctx*)`.
+  `Ctx` holds `x[32]`, `v[32]`, `N/Z/C/V`, `fpcr/fpsr`, `tpidr/tpidrro`, the exclusive monitor and diagnostics.
+  Lifted functions call each other as native C++ calls; return addresses, locals and temporaries live on the host
+  stack. `dispatch_call` is used for entry and indirect dispatch, not for every call.
+- **Guest threads.** `include/nxrt/kernel.h` (`KThread`), `src/kernel/thread.cpp` (`thread_create`,
+  `host_thread_main`, `main_thread_adopt`), `src/kernel/svc_thread.cpp`: each guest thread is one host thread that
+  runs `dispatch_call(&t->ctx, t->entry)`. Host stack reservation defaults to 64 MiB per guest thread
+  (`[threads] host_stack_mb`); the main host stack is 128 MiB (`[threads] main_stack_mb`, `/STACK` on Windows).
+  The guest stack is separate: `main_thread_adopt` allocates it in the kernel region and sets `ctx.x[31]`, and
+  `nn::os` threads carry guest stack pointers, so guest stack bytes are in guest memory while host C++ frames are
+  not. A real 2026-12-27 capture on Windows showed the main thread plus guest worker threads sampled as guest-82,
+  guest-83, guest-84, guest-85, guest-106, guest-109, guest-110 and guest-111.
+- **Scheduling, waits and time.** Console cores and priorities map to host affinity and priority bands
+  (`src/kernel/sched.cpp`); wait primitives (`ArbitrateLock`, `WaitProcessWideKey`, `WaitForAddress`,
+  `WaitSynchronization`, sleeps) live in `src/kernel/kernel_sync.cpp` and combine guest memory words with per-thread
+  host mutex/condition-variable state in `KThread`. `system_tick()` (`src/kernel/time.cpp`) derives the guest tick
+  from the host performance counter. There is no stop-the-world quiesce; `kernel_reset()` exists for tests only.
+- **Memory.** `src/mem/memory.cpp` and `include/nxrt/memory.h`: fixed identity-mapped layout (main at
+  `0x7100000000`, remote region `0x7200000000`, heap section view at `0x7800000000` with 6 GiB default and 12 GiB
+  maximum, alias views at `0x6000000000`, guest stack region `0x7C00000000`, kernel region `0x7E00000000`).
+  Heap views are aliases of one pagefile-backed section; `svc_memory.cpp` maps shared and transfer memory; a
+  Horizon-style vm map and a write tracker sit beside the real mappings.
+- **Frame boundary and graphics.** `play::start` installs `update_hook` as an entry hook on the game's frame-update
+  function (`src/gfx/play/play.cpp`, `fefw_game` offset `gp->frame_update`). It runs on the guest main thread at a
+  frame boundary and pumps window events, input, settings and the overlay. NVN is an HLE front end: guest threads
+  record commands into submission slots and queue them to the render thread (`src/gfx/nvn/nvn_gpu.cpp`: one
+  `std::thread`, job queue, submission slots, swapchain, present). `nvn_cmdq.cpp` can add one recording worker
+  thread (default `replay_threads = 2`: one worker plus the render thread on CPUs with at least 8 logical
+  processors). Guest NVN handles refer to host objects (`nvn_objects.cpp`, `nvn_cmd_handles.cpp`) over Vulkan
+  resources (`vk_device.cpp`, `vk_renderer.cpp`). Shader translation/caches (`nvn_shaders.cpp`),
+  pipelines (`nvn_pipeline.cpp`), prewarm (`nvn_prewarm.cpp`) and texture preparation (`nvn_texprep.cpp`) have
+  their own workers and host caches.
+- **Services and background threads.** Audio: audren renderer state, DSP and host sink threads
+  (`src/services/audio.cpp`, `audren/`, `audio_xaudio2.cpp`, `audio_sdl.cpp`, `audio_paced.cpp`, `audio_wav.cpp`).
+  Input: `src/services/hid.cpp` (200 Hz sampling thread), `src/gfx/input.cpp`, `play.cpp` `PlaySource`.
+  Files: `src/services/fs.cpp` and `fs_volume.cpp` (commit + copy-on-write work folder + two-phase `.journal` /
+  `.commit` with roll-forward). Mods: `mods_dll.cpp` loads code-mod DLLs at play start and calls `nxmod_init` at
+  the first frame boundary; `src/core/hooks.cpp` holds inline/mid/entry hook chains; `mod_nxp_host.cpp` exposes
+  the NXP host to Trinity plugins; static mod libraries register through `mod_*` services. Diagnostics: watchdog,
+  memory guard, sampler, soak and hitch loggers run host threads.
+- **Screenshots.** `Renderer::capture_next_frame` (`vk_renderer.cpp`) copies the next presented frame through the
+  render thread, and `save_png_rgba` writes PNG. The overlay is drawn before the readback, so the current capture
+  includes F1/F6; an overlay-free capture needs explicit suppression or an earlier readback.
+- **Launcher boundary.** The launcher is a separate process. The F10 in-game window reads the runtime log, config
+  and slot files from disk; its only process control is `ingame.rs::session::set_paused` / `stop` (Windows
+  `SuspendThread`/`ResumeThread`/`TerminateProcess`) for pause and restart. There is no runtime RPC and no save/load
+  command channel. Suspending every host thread from outside pauses the process, but it is not a checkpoint: no
+  register, stack, GPU or service state is captured, and the launcher must never serialize game memory. A future
+  launcher request must go through a runtime-owned control interface (section 4).
 
-- Module: `engine/fefw-recomp/runtime/include/nxrt/save_state.h` and `src/save_state/save_state.cpp`.
-- Default storage: `SaveStates/` under EmblemWeave's launcher data folder:
-  - Windows: `%APPDATA%\EmblemWeave\SaveStates`
-  - Linux: `$XDG_CONFIG_HOME/EmblemWeave/SaveStates`, else `~/.config/EmblemWeave/SaveStates`
-- Override order: `NXRT_SAVE_STATE_DIR` environment variable, `storage_dir` in `save_states.ini`
-  (`NXRT_SAVE_STATE_SETTINGS` overrides the file path), `[save_state] storage_dir` in `fefw.ini`, then the default folder.
-  The launcher resolves the same order.
-- Layout per slot (`slot1` .. `slot5`): `state.ewstate`, `screenshot.png`, `thumbnail.jpg`, `metadata.json`.
-- Container format (`state.ewstate`): `EWSTATE1` magic, little-endian schema version (`1`), section count (max 64),
-  per-section tag (max 32 bytes) and length, FNV-1a 64 checksum over concatenated payloads, then payload bytes. The
-  reader validates magic, schema, table bounds, exact length and checksum, and reports `BadMagic`, `UnsupportedSchema`,
-  `Truncated`, `Corrupt`, `TooLarge` or `Io` separately.
-- Writes use a temporary file in the same folder and an atomic replace (`MoveFileExW` with replace on Windows, `rename`
-  on POSIX), so a failed write never destroys an existing valid slot.
-- Metadata JSON records schema, slot, custom name, timestamps, playtime, scene, game build, runtime version, mod
-  fingerprint, captured frame, sizes, screenshot dimensions, checksum, capture-complete flag, blocker text and a
-  `compatible` flag. Because no semantic compatibility validation exists yet, `compatible` is always written as `false`;
-  a valid container is not proof that a state matches this game build or runtime.
-- Slot scanning distinguishes Empty, Valid container (`Ok`, shown as "Valid container" in the UI), Missing metadata,
-  Missing screenshot, Corrupted, Incompatible and Incomplete. Checksums and schema checks guard integrity and container
-  readability only; they never establish semantic compatibility. Five slots are shown by default, while the scanner
-  takes a slot count so the storage is extensible.
-- Rename rewrites metadata atomically and refuses metadata whose schema is newer/unsupported (it does not silently
-  upgrade it to schema 1). Delete removes only the target slot folder. `thumbnail.jpg` is part of the documented slot
-  layout, but no runtime code generates it yet: the manager downsamples `screenshot.png` in software for list rows.
+### State ownership summary
 
-### Capture/restore capabilities
+| State | Owner and implementation | Lifetime |
+| --- | --- | --- |
+| Guest registers, TLS, exclusive monitor | `KThread::ctx`, `KThread::tls/tp_block` (`kernel.h`, `thread.cpp`) | Per guest thread, host heap |
+| Guest stacks and heap | `mem::alloc_kernel`, NSO heap (`memory.cpp`, `svc_memory.cpp`) | Guest memory, identity mapped |
+| Module images and identities | `game-build/fefw/src/fefw_main.cpp`, `loader/module.cpp` | Process lifetime; no content hash stored yet |
+| Kernel handles, events, waits | `src/kernel/handles.cpp`, `kernel_sync.cpp`, `KEvent` | Process lifetime; waits also in host mutex/cond |
+| NVN objects and GPU device | `src/gfx/nvn/nvn_objects.cpp`, `nvn_gpu.cpp`, `vk_device.cpp`, `vk_renderer.cpp` | Device/process lifetime |
+| Audio, input, files, mods | `src/services/audio*`, `hid.cpp`, `fs*.cpp`, `mods_dll.cpp`, `mod_nxp_host.cpp` | Process lifetime; guest buffers in guest memory |
+| Overlay, manager, hotkeys | `src/gfx/overlay.cpp`, `play_save_state_ui.cpp`, `save_state.cpp` | Host only; recreated on demand |
 
-`nxrt::save_state::capabilities()` reports `capture = false`, `restore = false` and the blocking reasons. The Save State
-Manager, hotkeys (when a Load is attempted) call this API. Save and Load are refused with the precise blocker; a state is
-never written from partial data. `Renderer::capture_next_frame` can read back a presented frame, but it does **not**
-exclude ImGui overlays as written: the overlay hook runs before the screenshot readback. Excluding F1 and the manager
-would need capture-time overlay suppression, which is not implemented. Capture is unavailable because there is no
-synchronized state to attach a frame to.
+## 2. What must be captured: subsystem capability matrix
 
-### Save State Manager (runtime overlay)
+Classes: **1** directly serializable once quiesced; **2** reconstructible from other captured data or live
+devices; **3** requires subsystem quiescence or synchronization; **4** requires explicit reinitialization after
+load; **5** unsupported or unsafe to restore with the current architecture.
 
-- Dedicated page in the existing ImGui overlay, opened with **F6** by default (configurable). It shares the overlay's
-  input capture, controller navigation (d-pad/stick, A, B, L/R) and mounts inside the same frame, so the game gets no
-  input while it is open.
-- Reuses the F1 theme through the shared `ui_theme::MenuStyleScope` and `ui_theme` tokens (palette, accent hue, light/dark
-  scheme, fonts, UI scale, radii, spacing, hover/selection colours). Theme changes saved from F1 apply automatically.
-  Static labels use the F1 localization system (`nxrt::gfx::tr` / `locales/zh.ini`) with English fallback.
-- Five-slot scrollable list with status, name, timestamp, playtime, small row thumbnails (downsampled from
-  `screenshot.png`), a larger preview, detailed metadata, checksum, sizes, game/runtime/mod identifiers and storage path.
-  Missing or unreadable screenshots show an explicit warning and an empty frame, never a fake preview.
-- Actions: Save State, Load State, Overwrite, Delete, Rename, Copy info, Refresh, Open folder, Reset hotkeys and confirm
-  load toggle. Overwrite and Delete require confirmation. Load is disabled unless the slot is a valid container *and*
-  restore is available, with a hover explanation instead of a dead-end confirmation. There is no capture/restore progress
-  indicator because no long capture or restore operation exists yet; errors appear in the status area and notices. The
-  capability banner lists the blockers.
-- The slot list is scanned only when the manager opens, when Refresh is pressed, or after a manager action; it is not
-  re-checksummed every second. The header and footer show the current configured manager key, not a hardcoded F6.
-- Hotkeys are configured in `<launcher data>/save_states.ini` (override path with `NXRT_SAVE_STATE_SETTINGS`):
-  `menu_key`, `confirm_load`, `storage_dir`, `save_1..save_5`, `load_1..load_5`. Defaults: **F6** manager,
-  **Shift+1..5** save, **Ctrl+1..5** load. Settings values are validated through the same hotkey parser on load.
-- Rebind capture intercepts the next physical key edge before the game, ImGui and mod input snapshots, keeps modifier
-  state, rejects modifier-only presses, accepts function keys, numpad and number-row keys, uses SDL scancodes, ignores
-  key repeat, and cancels on Escape. Conflict detection rejects bindings owned by another save-state action. F3/F4
-  (ReShade), F10 (launcher menu), F11 (full-screen convention) and F12 (Windows debugger) are reserved with any
-  modifiers; F1 (overlay), F2 (FPS counter) and F9 (trace) are reserved bare only. Shift+F2 and Ctrl+F1 are distinct
-  allowed combinations. Conflict rules are checked against the game's controls too.
-- Modifier-aware routing matches those rules: the F1 overlay toggle, its trace key and the F2 FPS counter act only with
-  no Shift/Ctrl/Alt held, and the overlay's secondary manager page opens only on the exact configured scancode+modifier
-  combination. Conflicting chords therefore do not get swallowed by global handlers.
-- Hotkey dispatch runs on key-down edges, consumes matching releases and repeats without firing, is suppressed while the
-  overlay/menu, on-screen keyboard or a control rebinding owns input, and currently refuses save/load with a notice
-  naming the blocker. The manager itself does not consume inputs while closed.
+The same rows are returned by `nxrt::save_state::subsystem_matrix()` (`src/save_state/capability_matrix.cpp`); every
+row has `restorable_today = false` and `capabilities()` returns `capture = false`, `restore = false`, because no
+working capture/restore path exists.
 
-### Launcher integration
+| Subsystem | Class | Implementation path (owner) | Why / what restore needs |
+| --- | --- | --- | --- |
+| `guest.memory` — guest memory regions and mappings | 1 | `src/mem/memory.cpp`; `src/kernel/svc_memory.cpp` | Identity-mapped regions with known bases; needs every writer stopped, committed-page/protection descriptors and alias pages recorded once. |
+| `guest.context` — per-thread guest registers (`Ctx`) | 1 | `include/nxrt/kernel.h`; `src/kernel/thread.cpp` (`host_thread_main`) | Plain data in `KThread::ctx`; only valid when the thread is frozen at a known point. |
+| `guest.threads` — thread objects, TLS, stacks, priorities | 1 | `src/kernel/thread.cpp` (`thread_create`); `src/kernel/svc_thread.cpp` | Names, priorities, core masks, entry arguments, TLS blocks and guest stack ranges live in `KThread` and guest memory. |
+| `guest.modules` — module list and executable identity | 1 | `game-build/fefw/src/fefw_main.cpp`; `src/loader/module.cpp` | Bases and `NxModule` ABI are known; no ExeFS content identity is computed or stored yet. |
+| `runtime.config` — configuration and mod list | 1 | `src/diag/config.cpp`; `src/services/mods_dll.cpp`; `mod_info.cpp` | Resolved values are readable; `modapi::mod_fingerprint()` publishes a deterministic identity of the enabled mods in loader order for the snapshot gate. |
+| `game.metadata` — scene, chapter, map, playtime, frame | 1 | `games/fefw/*.cpp` (no publication path yet) | Needs a game hook that publishes a stable scene id and session playtime; slot metadata fields are never filled today. |
+| `thread.host_stacks` — native stacks and lifted continuations | 5 | `src/kernel/thread.cpp` (`host_thread_main`); `src/platform/win32/platform_win32.cpp` and `src/platform/posix/platform_posix.cpp` (`thread_start`) | Lifted C++ calls nest on 64 MiB host stacks (128 MiB main) with return addresses and locals; copying `Ctx` and memory cannot rebuild them. |
+| `thread.sync` — wait state, events, mutex words, handle table | 3 | `src/kernel/kernel_sync.cpp`; `handles.cpp`; `kernel.h` | Waiters sit on host condition variables and mutexes with guest-memory words; a stop-the-world barrier must park every waiter and rebuild host waits. |
+| `time.clocks` — tick, timers, sleeps, frame limiter | 3 | `src/kernel/time.cpp` (`system_tick`); `kernel_sync.cpp` (`block_on_wake`); `src/gfx/frame_limiter.cpp` | The host monotonic clock feeds the guest tick; pending sleeps and pacing must be rebased from the captured tick. |
+| `input.state` — devices, held buttons, pending events | 2 | `src/services/hid.cpp`; `src/gfx/input.cpp`; `play.cpp` (`PlaySource`) | Sampled from live devices at 200 Hz; transient edges are dropped at the capture boundary and held state is re-read. |
+| `gpu.device` — Vulkan device, queues, swapchain, in-flight work | 4 | `src/gfx/vk_device.cpp`; `vk_renderer.cpp`; `nvn_gpu.cpp` | Device-lifetime handles and submitted work cannot be copied; capture must drain them, restore creates a new device, queues and swapchain. |
+| `gpu.nvn_objects` — NVN objects, textures, buffers, pipelines | 4 | `src/gfx/nvn/nvn_objects.cpp`; `nvn_cmd_handles.cpp`; `nvn_gpu_texture.cpp`; `nvn_pipeline.cpp`; `nvn_shaders.cpp` | Guest-visible definitions reference host pools and caches; definitions and pool bytes must be replayed; shader/pipeline/prewarm caches are rebuildable. |
+| `gpu.submission` — command queue, replay worker, render thread | 3 | `src/gfx/nvn/nvn_cmdq.cpp` (`worker_main`); `nvn_gpu.cpp` render thread; `nvn_replay.cpp` | Queues are host memory; worker and render thread must drain before capture. |
+| `audio.state` — renderers, voices, wave buffers, position | 4 | `src/services/audio.cpp`; `audren/`; `audio_sink.cpp`; `audio_xaudio2.cpp`; `audio_sdl.cpp` | Wave buffers are in guest memory, but renderer objects, DSP threads and the host device do not survive; playback resumes approximately after rebuild. |
+| `fs.handles` — open files, save volume, save journal | 3 | `src/services/fs.cpp`; `src/services/fs_volume.cpp` | Handles are service state; pending I/O must finish, files reopen by path, and the copy-on-write save journal must be consistent on disk. |
+| `io.streaming` — texture prep, shader compile, preload pack, prewarm | 3 | `src/gfx/nvn/nvn_texprep.cpp`; `nvn_prewarm.cpp`; `nvn_shaders.cpp` (`pack_build`) | Background queues and caches must drain; pending work is dropped or re-queued after restore, never serialized. |
+| `mods.hooks` — code mods (DLL), hook chains, NXP/Trinity plugins | 5 | `src/services/mods_dll.cpp`; `mod_nxp_host.cpp`; `src/core/hooks.cpp` | Hook registrations follow deterministic load order; the snapshot mod fingerprint covers each enabled mod's folder, manifests, code bytes and RomFS file bytes, but native plugin objects, heaps and captured interfaces are host memory and cannot be copied. |
+| `runtime.globals` — host statics, allocator, C++ runtime, TLS | 5 | `src/**` (host static and thread-local storage) | Process-lifetime C++ objects and allocator/TLS state are not guest memory; only a fresh process with rebuilt subsystems is safe. |
+| `presentation.overlay` — F1 overlay, manager, ImGui state | 4 | `src/gfx/overlay.cpp`; `play_save_state_ui.cpp`; `ui_theme.cpp` | Host-only UI state, recreated after restore; capture screenshots need an overlay-free frame. |
 
-The existing **Save states** tab in the launcher's F10 in-game menu reads the runtime's five-slot storage directly:
-it shows storage location, slot thumbnails/previews, timestamps, playtime, scene, sizes, hashes, build/runtime/mod
-metadata and status ("Valid container" for a structurally valid file; integrity only, not semantic compatibility). It
-supports Refresh, Open storage folder, Open slot folder, Copy path, Copy info, Rename (inline edit) and Delete
-(confirmed), and it validates the container checksum/schema in Rust so corrupt or incompatible slots are flagged.
+The launcher window and its F10 in-game menu are outside the runtime and never part of a state. Network services are
+offline by default (`[net] offline = true`) and carry no state.
 
-To open the same tab when no game is running, use the **Save states...** button on the launcher's **Saves** page. It opens
-the existing in-game window straight on the Save states tab in offline mode: only the Save states view is shown and no
-game-memory or session controls are used. The launcher never reconstructs or restores a state: **Load State** is disabled
-with an explanation that loading requires a compatible running game session with runtime restore, and the launcher never
-reads another process's memory.
+## 3. Snapshot format and compatibility gate
 
-## Key audit
+### Slot storage
 
-| Key | Use |
-| --- | --- |
-| F1 | Runtime settings overlay (configurable `[gfx] overlay_key`). |
-| F2 | Frame-rate counter toggle (configurable `[fps] key`). |
-| F3 / F4 | ReShade next/previous preset when ReShade is installed. |
-| F9 | Optional frame trace key (`[gfx] trace_key`, off by default). |
-| F10 | EmblemWeave in-game menu (Back + RB on a controller). |
-| F5, F6, F7, F8 | Not bound. **F6** was selected for the Save State Manager. |
-| F11, F12 | Not bound by EmblemWeave; treated as reserved conventions in conflict checks. |
+- Default folder: `SaveStates/` under the launcher data folder (`%APPDATA%\EmblemWeave\SaveStates` on Windows,
+  `$XDG_CONFIG_HOME/EmblemWeave/SaveStates` or `~/.config/EmblemWeave/SaveStates` on Linux). Override order:
+  `NXRT_SAVE_STATE_DIR` environment variable, `storage_dir` in `save_states.ini` (`NXRT_SAVE_STATE_SETTINGS`
+  overrides that file), `[save_state] storage_dir` in `fefw.ini`, then the default. The launcher resolves the same
+  order.
+- Slot folders `slot1`..`slot5` (the scanner takes a count, so storage is extensible): `state.ewstate`,
+  `screenshot.png`, `thumbnail.jpg` (documented layout; the manager downsamples `screenshot.png` in software and
+  no code writes `thumbnail.jpg` yet), `metadata.json`.
+- Metadata JSON: schema, slot, name, `saved_at`, `last_loaded`, scene, game build, runtime version, mod
+  fingerprint, playtime, captured frame, sizes, screenshot dimensions, checksum, `capture_complete`, `blocker`,
+  `compatible` (always `false`: a valid container is not semantic compatibility), format `ewstate`.
+- Slot statuses: Empty, Ok ("Valid container", structural only), Missing metadata, Missing screenshot, Corrupted,
+  Incompatible, Incomplete. Scan validates the container checksum/schema, the capture-complete flag and that the
+  PNG header is readable.
 
-F6 is also checked against the game's controls and the same conflict rules apply when the manager key is rebound.
+### Container `state.ewstate` (schema 1)
 
-## Tests
+```
+"EWSTATE1" | u32 schema | u32 section_count | section_count x (u8 tag_len | tag | u64 data_len)
+| u64 checksum | concatenated payload bytes
+```
 
-- C++ (`tests/gfx/test_save_state.cpp`, group `save_state`, run with `nxrt_gfx_tests`): capabilities, default hotkeys,
-  parser (function keys, numpad, modifiers), conflict detection and reserved keys, settings file round-trip and bad-value
-  fallback, metadata JSON round-trip/escapes/schema, container round-trip (empty, minimal, 8 MiB), corruption/truncation/
-  trailing bytes/bad magic/unsupported schema, atomic replace with no temp leftovers, five independent slots and
-  extensible scan, all slot statuses, rename/delete isolation, hotkey dispatch (modifiers, repeat, overlay block, rebind
-  capture and conflict rejection), and headless Save State Manager rendering through the real overlay (title, capability
-  banner and blockers, five slots, hotkey section, F6 open/close with modifier-aware matching, F1/F6 switching).
-- Rust (`apps/emblemweave/src/save_states.rs` tests): five-slot scan and status classification, container checksum/
-  schema/truncation/magic/trailing-byte validation, corrupt metadata and unsupported schema, offline rename/delete
-  isolation, storage resolution order including `save_states.ini`/`fefw.ini` parsing, copyable info text.
-- Not tested: actual capture/restore against the game (not implemented), gameplay validation, native Linux build/run.
+Little-endian. Limits: 64 sections, tag 1..32 bytes, 16 GiB total. Checksum is FNV-1a 64 over all payload bytes.
+Writes go to a temporary file in the same folder and replace the target atomically (`MoveFileExW` with replace on
+Windows, `rename` on POSIX), so a failed write leaves the old slot intact. `read_container` verifies magic,
+schema, table bounds, exact size and checksum and reports `BadMagic`, `UnsupportedSchema`, `Truncated`, `Corrupt`,
+`TooLarge`, `TooManySections` or `Io`.
 
-## Performance and storage
+### Required manifest section (`manifest`, bytes `EWMF`)
 
-Capture and restore performance cannot be measured because capture and restore are not implemented; there is no state
-file produced from a running game. The container and slot storage were exercised with a synthetic 8 MiB guest-memory
-section in the native C++ test and a 4 KiB section in the Rust test, which verifies streaming checksum and exact-size
-handling. No compression is attempted yet; the format has independent sections so a future serializer can compress or
-stream individual regions without making one slot depend on another.
+Every loadable state must carry exactly one section tagged `manifest`. The codec and the gate live in
+`src/save_state/snapshot_format.cpp`. Layout (little-endian):
 
-## Windows / Linux compatibility
+```
+"EWMF" | u32 format_version (=1) | u32 runtime_abi | u64 captured_frame | u64 captured_tick | u8 capture_complete (0/1)
+u16 len + runtime_version | u16 len + game_id | u16 len + game_build | u16 len + platform | u16 len + mod_fingerprint
+u16 feature_count | feature_count x (u16 len + feature)
+u16 section_count | section_count x (u16 tag_len + tag | u8 required | u64 size | u64 checksum)
+```
 
-- Storage paths use the runtime's existing launcher data folder convention (`%APPDATA%\EmblemWeave` on Windows,
-  `$XDG_CONFIG_HOME`/`~/.config/EmblemWeave` on Linux) and `std::filesystem`; atomic replace is implemented for both
-  `MoveFileExW` (Windows) and `rename` (POSIX).
-- The runtime's Open folder button uses `SDL_OpenURL` with a `file://` URL; the launcher uses `std::fs`, `image`, and the
-  existing platform file-manager helpers (`explorer`, `xdg-open`).
-- All code is in portable C++20/Rust; the new CMake sources are picked up by the existing globs. Only Windows was built
-  and tested in this environment; native Linux compilation, display/HDR behaviour and file-manager integration are not
-  verified here.
-- AMD/Vulkan hardware behaviour is not exercised by capture/restore tests because no capture/restore path exists.
+Rules enforced by `encode_manifest` / `decode_manifest`: identity strings are non-empty and at most 512 bytes;
+features are 1..96 bytes, unique, at most 64; sections are at most 64, tags 1..32 bytes, unique, never `manifest`;
+the whole manifest is at most 64 KiB; no trailing or missing bytes. Each section entry carries its size and
+FNV-1a 64 checksum, so an optional section can be skipped without reading it and a present one is checked on its
+own. FNV checks detect corruption and mismatch, not deliberate tampering; a cryptographic hash and signature are
+out of scope for this round.
 
-## Remaining limitations and next steps
+| Manifest field | Source today | Compatibility rule |
+| --- | --- | --- |
+| `format_version` | `kManifestFormat = 1` | Must equal 1; any other value is `UnsupportedManifest`. |
+| `runtime_abi` | `kSnapshotAbi = 1` | Must equal the reader's snapshot ABI. |
+| `runtime_version` | `current_support()`: host id + build commit (`NXRT_HOST_ID`, `NXRT_BUILD_COMMIT`; `+unknown` when unset) | Exact match. |
+| `game_id` | `nxrt::game::info().id` (`fefw`) | Exact match. |
+| `game_build` | Not produced yet. Must become a digest of the ExeFS module set / executable identity. | Exact match; `current_support()` leaves it empty, so every real state is refused today. |
+| `platform` | Compile target (`windows-x64`, `linux-x86_64`, ...) | Exact match. |
+| `mod_fingerprint` | `modapi::mod_fingerprint()`: FNV-1a 64 over the enabled mods in `installed_mods()` load order, each folder name, `emblemweave.json`/`plugin.json` contents, code tree (relative path, size and file bytes) and RomFS tree (relative path, size and file bytes). Format `mods:<16 lowercase hex digits>`; `mods:none` when no mod is enabled; `mods:unreadable` when the walk fails. Disabled folders (leading `-` or `_`) are excluded. | Exact match: enabling, disabling, reordering, updating, adding a mod, or changing a mod's code or RomFS file bytes by even one byte with the same size changes the fingerprint and rejects the snapshot with `ModMismatch`. |
+| `captured_frame`, `captured_tick` | Capture layer (not implemented) | Recorded for restore rebase and diagnostics; not compatibility keys. |
+| `capture_complete` | Capture layer | Must be true; false is `IncompleteCapture`. |
+| `required_features` | Capture layer (`memory.regions.v1`, `contexts.v1`, ...) | Every listed feature must be implemented by the reader; none are implemented today. |
+| `sections` | Capture layer | Each non-manifest section listed with `required`, size and checksum. |
 
-1. Implement a real execution checkpoint mechanism: quiesce every guest/runtime thread at a consistent dispatch or
-   frame boundary with guest-visible continuation state and dedicated guest stacks, or redesign lifted calls so return
-   chains and locals live in serializable guest state.
-2. Serialize guest memory regions with descriptors (base/size/permissions/alias deduplication) and validate the loaded
-   memory layout and executable identity.
-3. Reconstruct host-side subsystems after restore: Vulkan device/queue/swapchain and NVN objects from definitions,
-   audio sink/playback, input, timers, file handles and shader workers.
-4. Build transactional restore: validate everything, capture a rollback point or restart cleanly on failure, verify the
-   runtime stays operational, and report partially restored components.
-5. Enable capture/restore in `capabilities()` only after these exist; then synchronize a capture-time overlay-free frame
-   grab with the captured point, generate `thumbnail.jpg`, add the missing progress UI and compression/streaming, and run
-   the full gameplay, corruption, Windows and native Linux test matrix. Until then, Save/Load remain refused by design.
+### Validation and rejection
+
+`validate_snapshot(sections, reader)` is the single gate a loader must call after `read_container` and before any
+runtime mutation. `current_support()` builds the reader side. Checks run in this order and return the first
+failure with a readable reason:
+
+| Order | Reject code | Condition |
+| --- | --- | --- |
+| 1 | `MissingManifest` | No section tagged `manifest`. |
+| 2 | `BadManifest` | Two manifest sections; manifest bytes are not `EWMF`; truncated, trailing or malformed manifest; empty identity field. |
+| 3 | `UnsupportedManifest` | Manifest format is not 1. |
+| 4 | `BadManifest` | Two non-manifest sections share one tag. |
+| 5 | `UnlistedSection` | The container has a section the manifest does not declare. |
+| 6 | `IncompleteCapture` | `capture_complete` is false. |
+| 7 | `UnsupportedPlatform` | Platform string differs. |
+| 8 | `RuntimeAbiMismatch` | Snapshot ABI differs. |
+| 9 | `RuntimeVersionMismatch` | Runtime build string differs. |
+| 10 | `GameMismatch` | Game id or executable identity differs. |
+| 11 | `ModMismatch` | Mod fingerprint differs. |
+| 12 | `MissingRequiredFeature` | The manifest needs a semantic feature the reader does not implement. |
+| 13 | `UnsupportedRequiredSection` | The manifest marks a section required that the reader does not know. |
+| 14 | `MissingRequiredSection` | A section marked required is absent. |
+| 15 | `SectionMismatch` | A present section's size or checksum differs from its manifest entry. |
+| 16 | `MissingRequiredSection` | A section the reader itself needs is absent, whichever way the manifest marked it. |
+
+Unknown **optional** sections are allowed: if omitted they are skipped; if present their size/checksum is still
+checked and their bytes are never interpreted. Unknown **required** features or sections are refused, so a newer
+writer cannot be read as if it were older. `Reject::None` is returned only when every check passes.
+
+`validate_slot_state(storage_dir, slot, reader)` is the slot-level wrapper: it scans the slot, reads
+`state.ewstate` and runs `validate_snapshot`. An empty slot returns `EmptySlot`; a missing, truncated, bad-magic,
+wrong-schema or bad-checksum container returns `InvalidContainer` before the manifest checks run. It never modifies
+the slot. It is the function a loader or the F6 manager will call; the UI does not call it yet because restore
+does not exist.
+
+`current_support()` reports `runtime_abi = 1`, the platform, the runtime build string, the registered game id and
+the mod fingerprint (`mods:none` with no enabled mods, otherwise `mods:<16 hex>` from `modapi::mod_fingerprint()`).
+It still leaves `game_build` empty and the features and section lists empty, because the runtime has no
+implementation for them yet. Therefore validation refuses every snapshot this build could produce; that is
+deliberate and matches `capabilities()`. The validator, manifest codec, mod-fingerprint gate and matrix are real,
+tested groundwork for the future capture/restore serializer, not a loadable feature. Snapshot validation tests
+cover both an unchanged mod configuration and a changed one (`ModMismatch`).
+
+## 4. Architecture: ownership and modules
+
+```
++------------------------------- Runtime process (fefw.exe) ---------------------------------+
+|  guest threads: lifted C++ on host stacks      render thread (nvn_gpu)   cmdq worker       |
+|        |  frame boundary: update_hook (play.cpp)       ^  NVN submissions                   |
+|        |                                               |                                    |
+|        v                                               |                                    |
+|  +------------------------------- nxrt::save_state (runtime owns all state I/O) ---------+  |
+|  | existing: container codec, manifest, validate_snapshot, slots, metadata, hotkeys    |  |
+|  | existing: F6 Save State Manager, F1 overlay theme/localization, capability gate     |  |
+|  | TO BUILD: capture coordinator (quiesce -> serialize -> staging -> atomic replace)   |  |
+|  | TO BUILD: restore path (fresh process, validate -> rebuild subsystems -> resume)    |  |
+|  | TO BUILD: runtime control interface (local request/result; session-scoped)          |  |
+|  +----------------------------------------------------------------------------------------+  |
++----------------------^-----------------------------------------------------------------------+
+                       |  requests (save/load/status); results; never process memory
++----------------------+------------------- Launcher process (emblemweave) ------------------+
+|  Save states tab (save_states.rs): list slots, thumbnails, metadata, rename, delete,        |
+|  open folder; reads files only; Load disabled until runtime reports restore available        |
+|  F10 in-game window (ingame.rs): display; pause = SuspendThread/ResumeThread (not a state)   |
++----------------------------------------------------------------------------------------------+
+```
+
+Ownership boundaries:
+
+- **Runtime snapshot serialization** (runtime, `src/save_state/` plus a capture coordinator): reads guest memory,
+  `KThread::ctx`, module list and runtime config after the stop-the-world barrier. It is the only code allowed to
+  write `state.ewstate` and `metadata.json`. Not implemented today.
+- **Runtime snapshot restoration** (runtime, new-process boot path): validates with `validate_slot_state` (slot scan + container
+  checksum + `validate_snapshot`), recreates host subsystems in dependency order, and reports success or failure.
+  The launcher never restores state. Not implemented today.
+- **Launcher save-state management** (`apps/emblemweave/src/save_states.rs`, `pages/saves.rs`, `ingame.rs`):
+  browsing, renaming, deleting, opening folders, copying info, showing status and thumbnails. It validates the
+  container structure/checksum in Rust to flag corrupt slots, and requests save/load only through the future
+  runtime control interface.
+- **Slot metadata and screenshots**: `metadata.json` and `screenshot.png` are written by the runtime at capture;
+  the launcher reads them. `thumbnail.jpg` is a planned slot file, generated at capture (or lazily by the runtime
+  and launcher cache); the manager currently downsamples `screenshot.png` at display time.
+- **Persistent storage** (`save_state.cpp`): per-slot folders under the launcher data folder, atomic temp+replace
+  writes, no writes outside the storage folder. Each slot is independent; delete removes only that slot folder;
+  rename rewrites only that slot's metadata atomically and refuses unsupported metadata schemas.
+- **Hotkeys and input** (`save_state.cpp`, `play.cpp`, `overlay.cpp`, `play_save_state_ui.cpp`): SDL scancodes
+  plus Shift/Ctrl/Alt bits, persisted in `save_states.ini`, rebind capture consumes key edges before the game,
+  conflict rules include reserved keys (F1/F2/F9 bare, F3/F4/F10/F11/F12), repeat and release handling, and
+  suppression while the overlay or a text field owns input.
+- **Compatibility and integrity** (`save_state.cpp`, `snapshot_format.cpp`): container checksum (structural
+  integrity), manifest (semantic compatibility), `validate_snapshot` and the slot-level `validate_slot_state`.
+  The F6 manager and the launcher keep saying "Valid container" for a structurally valid slot and never present
+  it as loadable.
+
+## 5. Lifecycle and failure behaviour (target design)
+
+### Save
+
+1. A request comes from the in-process F6 manager/hotkey, or later from the launcher through the runtime control
+   interface. The runtime owns the operation and reports progress and the final result.
+2. The runtime waits for a safe point: the game's frame boundary (`update_hook` on the guest main thread), with no
+   modal input/on-screen keyboard open. The screenshot is requested for the first frame after the capture point
+   with overlays suppressed (or read back before the overlay is drawn); today `capture_next_frame` includes the
+   overlay, so this is not ready.
+3. Quiesce in a fixed order: stop admitting new guest work at the checkpoint; drain the NVN recording worker and
+   render thread to an idle presented frame; drain pending file I/O and quiesce the save volume (commit or
+   roll-forward the journal); park audio renderers; drain texture-prep, prewarm, shader-pack and pipeline workers;
+   park every guest thread at a defined checkpoint. None of these barriers exists yet (Phase 2-4).
+4. Serialize into a staging folder `slotN.tmp-<pid>-<token>/` beside the slot: compute each section checksum,
+   write `state.ewstate`, `screenshot.png` and `metadata.json` with `capture_complete = false`, flush every file,
+   rewrite metadata with `capture_complete = true`, flush again. Commit under a per-slot lock with two same-volume
+   directory renames: rename `slotN` to `slotN.old-<token>` if it exists, rename the staging folder to `slotN`,
+   then remove the old folder. Files are never replaced one by one inside a live slot, so a failed or cancelled
+   save leaves the previous slot intact. Recovery at next start or scan: if `slotN` is missing and exactly one
+   `slotN.old-*` exists, rename it back to `slotN`; delete `slotN.tmp-<deadpid>-*` leftovers (the staging name
+   carries the PID, the same rule as the shader-pack temp cleanup).
+5. Resume: release the barriers, resume audio/render and guest threads. Any failure or timeout deletes the staging
+   folder and leaves the old slot intact. A slot-level lock plus a runtime-wide "operation in progress" flag makes
+   a second save or load return busy instead of overlapping.
+
+### Load
+
+1. Validate first: read the container, run `validate_snapshot`, check that every required subsystem reports
+   restore support. Refuse with the exact reason before touching the running game.
+2. **Do not restore in place.** Pause the running process for the whole attempt (no guest execution, no file
+   writes, so the save volume lock and save files cannot change) and start a fresh runtime process
+   (`fefw.exe --load-state <slot>`, new flag) that boots from the snapshot and must present a restored frame before
+   reporting ready. The paused old process stays alive until the new process reports ready; it then stops cleanly.
+   If validation or any restore step fails, the new process exits, the old process resumes unchanged, and the
+   failure is reported. Keeping the old process paused is required: a running process could change save data or
+   hold the per-folder save lock (`fs_volume.h` `save_folder_lock_name`). This is the only design that guarantees
+   "a failed load never leaves a partially restored runtime" with the current host-thread architecture; an
+   in-place restore would have to undo arbitrary host state on failure and is rejected.
+3. Restore order in the new process, by dependency: configuration/log/diagnostics; fixed guest address space
+   reservations; graphics device, queues and swapchain; module images (identity verified against the manifest);
+   guest memory regions and aliases; guest threads/TLS/guest stacks and captured contexts at the checkpoint;
+   kernel handles, events, mutex words and waits; clocks and timers rebased from `captured_tick`; NVN objects and
+   GPU pool data replayed over new Vulkan objects; audio renderers and sinks; input state; file handles reopened
+   by path; mods/hooks and game hooks registered in deterministic order; overlay and window created; first frame
+   presented; guest execution released.
+4. A failure at any step aborts the new process and reports which step failed. The snapshot file is read-only and
+   never modified by a load. A crash during load affects only the new process.
+
+## 6. Required runtime changes
+
+Ordered by dependency; the execution checkpoint is the hard blocker.
+
+1. **Execution checkpoint model (R1).** Lifted code must stop leaving guest-live state on host call stacks:
+   either lifted functions run with guest-visible stacks (locals, return chains and callee-saved state in guest
+   memory, host stack used only as scratch), or execution moves to a resumable dispatcher whose continuation is a
+   guest `(function, pc, ctx)` tuple. Add a checkpoint hook at a defined function entry so a guest thread can park
+   with a restorable continuation. Files: `recomp/include/nxrecomp/ctx.h`, the lifter in `recomp/`,
+   `src/core/dispatch.cpp`, `src/kernel/thread.cpp`. Until R1 exists, `thread.host_stacks` stays class 5 and
+   restore is impossible.
+2. **Stop-the-world coordinator (R2).** A runtime-owned barrier that parks all guest threads at checkpoints and
+   drains/parks every host worker: NVN recording worker (`nvn_cmdq.cpp`), render thread (`nvn_gpu.cpp`), audio
+   sinks/DSP, filesystem, texture prep (`nvn_texprep.cpp`), prewarm (`nvn_prewarm.cpp`), shader-pack write
+   (`nvn_shaders.cpp`), pipeline compile workers, diagnostics. Verify quiescence (counts, queues empty, no thread
+   inside lifted code or a hook) before capture and after restore. Files: `kernel_sync.cpp`, `thread.cpp`,
+   `nvn_cmdq.cpp`, `nvn_gpu.cpp`, audio/fs/nvn worker files. OS-level thread suspension is not acceptable: a
+   thread may hold runtime locks or sit inside a C++ call.
+3. **Memory serialization (R3).** Region descriptors from `mem/memory.cpp`: committed pages, protections, vm-map
+   states, kernel region (TLS blocks, main stack), heap alias views and shared memory deduplicated to one copy;
+   streaming reader/writer with bounds checks and layout validation on load (`svc_memory.cpp`).
+4. **Executable and mod identity (R4).** Hash the ExeFS module set (at least `main`; names, sizes and SHA-256 of
+   modules) and publish it as `game_build`;    the lifted `NXRECOMP_ABI`. Publish a deterministic
+   `mod_fingerprint` from the mod load order, code-mod DLL hashes and NXP plugin identities. `current_support()`
+   already copies the deterministic mod fingerprint published by `modapi::mod_fingerprint()` (enabled folder names,
+   manifests, code bytes and RomFS path/size/content); `game_build` and separate NXP plugin identities are still
+   empty, so every real state is still refused. The target `publish_identity(game_build, mod_fingerprint)` entry in
+   `nxrt/save_state.h` is still future work. Files: `fefw_main.cpp`, `loader/module.cpp`, `mods_dll.cpp`,
+   `mod_nxp_host.cpp`, `hooks.cpp`.
+5. **Game metadata and host-side game state (R5).** A game hook that publishes scene/chapter/map id, playtime and
+   frame at the frame boundary, and a reset path for game-module statics after restore (for example the input
+   caches in `fefw_game.cpp`, `fefw_filecache.cpp`, prompt/menu state). Files: `games/fefw/*.cpp`.
+6. **NVN/Vulkan rebuild (R6).** Enumerate live NVN objects and guest-visible definitions (`nvn_objects.cpp`,
+   `nvn_cmd_handles.cpp`, `nvn_gpu_texture.cpp`, `nvn_pipeline.cpp`), capture guest pool backing bytes, and recreate
+   Vulkan pools, images, buffers, descriptors and pipelines after restore (`nvn_gpu.cpp`, `vk_device.cpp`,
+   `vk_renderer.cpp`). Shader/pipeline/prewarm caches are keyed host caches and may be reused by content hash;
+   they are never serialized as device objects. Recreate swapchain and presentation state.
+7. **Audio, input, files, timers (R7).** Rebuild audren renderers and host sinks, re-queue wave buffers from
+   guest memory, resample input, drain and reopen files, and rebase the guest tick/deadlines from `captured_tick`.
+   Files: `services/audio*.cpp`, `audren/`, `hid.cpp`, `fs.cpp`, `fs_volume.cpp`, `kernel/time.cpp`,
+   `kernel_sync.cpp`.
+8. **Mods and Trinity policy (R8).** Re-run deterministic mod loading and hook registration after restore. Because
+   native code-mod and NXP plugin state is host memory (class 5), a load must be refused when a stateful code mod
+   or plugin is active unless that mod declares itself stateless; the manifest mod fingerprint already forces the
+   same mod set. Files: `mods_dll.cpp`, `mod_nxp_host.cpp`, `hooks.cpp`.
+9. **Runtime control interface and supervisor flow (R9).** A runtime-owned local endpoint or request file
+   (session id, command, slot, result, error) that the launcher can call for save/load/status. It must be
+   authenticated to the running session and must never accept memory addresses or raw bytes from the launcher.
+   Interface shape: a local endpoint (named pipe on Windows, Unix domain socket on Linux) named by the session id,
+   with a random per-launch token given only to the launcher that started the process. One JSON line per request
+   `{id, cmd: "save"|"load"|"status", slot}` and one response `{id, ok, code, message}`; the payload is limited to
+   the command and slot number. The runtime main thread owns the operation: a request while another save or load
+   runs returns `busy`; save is refused with the `capabilities()` blocker; load is refused unless
+   `validate_slot_state` returns `None`. The launch path gains `--load-state` and the "start new process, stop old
+   only on ready" supervisor. Files: new `src/save_state/control.cpp`, `fefw_main.cpp`, the launcher's runtime
+   launcher and `ingame.rs`.
+10. **Overlay-free screenshot and slot extras (R10).** Suppress the overlay for the capture frame or read the
+    frame back before the overlay draw; generate `thumbnail.jpg`; fill scene/playtime/build/mods metadata; add
+    progress/cancel UI only after capture works. Files: `vk_renderer.cpp`, `play.cpp`, `play_save_state_ui.cpp`.
+
+## 7. Unsupported or unresolved subsystems
+
+- **Host call stacks and continuations** (class 5): the main blocker. Raw stack copies would contain host code
+  addresses, C++ objects and pointers into host heaps and Vulkan handles; they cannot be relocated or re-entered.
+- **Native host wait state** in `KThread` (`cv`, wait flags), C++ exception/unwind state, thread-local host
+  storage and statics, allocator state (class 5).
+- **Code mods, NXP/Trinity plugin state** (class 5): hooks are reproducible, plugin native state is not.
+- **Vulkan device, queues, swapchain and in-flight work** (class 4): rebuilt from definitions, never copied.
+- **Audio device/sink and DSP state** (class 4): rebuilt; playback position is approximate.
+- **In-place restore**: rejected; restore must run in a fresh process.
+- **Timer exactness**: waits rebase to the captured tick; gameplay should stay frame-driven, and timer-sensitive
+  behavior needs testing.
+- **Linux**: the new POSIX code paths (`pack_remove_stale_temps`, atomic replace, platform strings) are not built
+  or run in this Windows-only environment. Game capture/restore does not exist on either platform.
+- **Launcher pause** (`ingame.rs::session::set_paused`): an external pause only, Windows-only, not a checkpoint
+  and not usable for save states.
+
+## 8. Phased implementation plan
+
+| Phase | Goal | Exit criterion |
+| --- | --- | --- |
+| 0. Groundwork (done) | Audit, container, manifest and validator, capability matrix, slots, hotkeys, manager, honest gate, tests. | Tests pass; `validate_snapshot` classifies every incompatible/incomplete case; capture/restore still refused. |
+| 1. Identity and metadata | ExeFS module hash, mod fingerprint, game metadata hook, reset of game statics, overlay-free screenshot, `thumbnail.jpg`. | `current_support()` reports real build/mod identities; manifest fields filled in a dry-run (capture still disabled); no game behavior change. |
+| 2. Execution checkpoint | R1 and R2: guest-stack or resumable lifted ABI, checkpoint hook, stop-the-world barrier covering all guest threads and host workers. | A headless scripted route can stop at a checkpoint, capture guest memory/contexts, and restore into a fresh process to the same guest state; no host-stack dependency remains. |
+| 3. Kernel and host state | Memory descriptors, threads, kernel objects, sync, timers, files/save volume, input, mods re-registration (R3, R5, R7, R8). | Save, quit, load in a fresh process and continue the same route on Windows; corruption and failure tests show old state untouched. |
+| 4. GPU and audio | NVN/Vulkan rebuild and audio rebuild (R6, R7); rendered frame comparison. | Restored frame matches the reference within a pixel tolerance; VRAM and GPU time within budget; gameplay continues past the load point. |
+| 5. Productization | Launcher control interface and supervisor flow (R9), progress/cancel (R10), compression/streaming, Linux, long-session and cross-build tests. | Launcher Save/Load works only through the runtime interface; F6 Save/Load unlock automatically when `capabilities()` reports both; Linux and soak results recorded. |
+
+No phase enables the Load UI or `capabilities()` before the runtime path exists and is tested. Phase 1 can start
+without the execution model change because it is independently useful and testable.
+
+## 9. Tests for the groundwork
+
+C++ (`runtime/tests/gfx/test_save_state.cpp`, group `save_state`, `nxrt_gfx_tests`):
+
+- Existing: capabilities, hotkeys and conflicts, settings round trip, metadata JSON, container round trip and
+  corruption, atomic writes, five-slot status classification, rename/delete isolation, hotkey dispatch, headless
+  manager UI with blockers.
+- Added in this round:
+  - `capability_matrix_lists_every_class_and_reports_nothing_restorable`: unique ids, all five classes present,
+    no row claims restorability, `current_support()` reports ABI/platform and no invented build/mod identity.
+  - `manifest_round_trips_and_rejects_invalid_fields`: encode/decode round trip; rejects empty identity fields,
+    duplicate/self/oversize section tags, duplicate/empty/too many features, more than 64 sections; decode rejects
+    bad magic, truncation, trailing bytes and unsupported format; incomplete flag round-trips.
+  - `validation_accepts_matching_snapshot_and_handles_optional_sections`: matching snapshot passes; unknown
+    optional section absent or present is accepted; unknown required section is refused; reader-required section
+    marked optional still must be present.
+  - `validation_rejects_incompatible_incomplete_and_corrupt_snapshots`: every reject code is produced by its
+    condition (missing/bad/duplicate/unsupported manifest, incomplete capture, platform, ABI, runtime build,
+    game id/build, mods, missing feature, unknown required section, missing required section, unlisted section,
+    size/checksum mismatch, duplicate container section).
+  - `manifest_survives_container_round_trip_and_byte_tampering_is_caught`: manifest state written and read through
+    the container validates; a flipped container byte fails the container checksum as `Corrupt`.
+  - `manifest_wire_layout_matches_golden_bytes`: a hand-computed EWMF byte vector checks field order, little-endian
+    encoding and lengths against the documented layout, and decodes back to the same fields.
+  - `manifest_boundaries_accept_exact_limits_and_refuse_one_more`: 512-byte identity, 96-byte feature, 64 features,
+    32-byte section tag and 64 sections are accepted; one byte or one item more is refused.
+  - `validate_slot_state_checks_slots_and_refuses_incompatible_ones`: a real slot folder passes; an empty slot gives
+    `EmptySlot`; a mod mismatch gives `ModMismatch`; `current_support()` refuses the readable slot because it has no
+    identity yet; a flipped state byte gives `InvalidContainer`.
+- Rust launcher tests (`apps/emblemweave/src/save_states.rs`) are unchanged and still cover slot scanning,
+  container verification, rename/delete and storage resolution. The launcher does not parse the manifest yet.
+- Not tested: actual capture/restore (not implemented), the Windows/Linux supervisor flow, native Linux build.
+
+Build and run result (Windows, Release, 2026-12-27): `nxrt_gfx_tests save_state` reported **22 passed, 0 failed,
+0 skipped** (14 existing + 8 new tests). The native Linux build and its tests were not run. See
+`docs/PERFORMANCE.md` for the unrelated performance measurements of the same day.
+
+## 10. Assessment
+
+Exact save-state restoration is **not achievable with the current runtime architecture**. The game executes as
+native C++ on one host thread per guest thread; guest-live return chains, locals and callee-saved values sit on
+host call stacks, and host waits, GPU objects, audio devices, file handles, host statics and plugin state are not
+guest memory. Copying guest memory and `Ctx` would not produce a resumable state, and suspending threads from the
+launcher captures nothing.
+
+It becomes achievable only with the Phase 2 execution-model change (guest-visible stacks or resumable lifted
+continuations plus a real stop-the-world barrier), followed by subsystem rebuild work in Phases 3-4. That is a
+major, multi-phase engineering effort with real risk; it should be attempted only if a checkpoint-capable
+execution model is acceptable for the runtime's performance and debugging model. Until then, the honest state is
+what this build delivers: a tested versioned format, manifest and compatibility gate, storage, hotkeys, manager
+and launcher view that refuse save and load with the exact reason.
+
+## 11. Windows / Linux compatibility and earlier notes
+
+- Storage paths use the runtime's launcher data folder convention (`%APPDATA%\EmblemWeave` on Windows,
+  `$XDG_CONFIG_HOME`/`~/.config/EmblemWeave` on Linux) and `std::filesystem`; atomic replace exists for both
+  `MoveFileExW` (Windows) and `rename` (POSIX). `current_support()` emits `windows-x64`/`windows-arm64` or
+  `linux-x86_64`/`linux-aarch64`.
+- All new code is portable C++20; the new tests ran on Windows only. Native Linux compilation, display behavior
+  and file-manager integration were not verified in this environment.
+- Hotkeys: F6 manager (default), Shift+1..5 save, Ctrl+1..5 load; F1 overlay, F2 FPS counter and F9 trace are
+  reserved bare; F3/F4 (ReShade), F10 (launcher menu), F11 and F12 are reserved with any modifiers. See
+  `docs/F1_MENU_GUIDE.md` and `runtime/docs/CONFIG.md`.
+- Performance and storage: capture/restore timing cannot be measured because capture and restore are not
+  implemented. The container was exercised with an 8 MiB synthetic section in tests; the format is sectioned so a
+  future serializer can compress or stream each region independently. No compression is implemented.

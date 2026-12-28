@@ -1967,6 +1967,9 @@ bool shared_switch(uint64_t record, Switch which) {
 size_t shared_extra(SharedRow* out, size_t cap) {
     if (!out || !cap) return 0;
     std::lock_guard<std::mutex> lk(st().mu);
+    // The F1 Cheats tab asks every frame while it is open. With no launcher rows
+    // there is nothing to filter, so skip the live roster walk (#76).
+    if (st().nx == 0) return 0;
     const LiveRoster roster = read_live_roster();
     size_t n = 0;
     for (size_t i = 0; i < st().nx && n < cap; ++i) {

@@ -592,6 +592,10 @@ NXTEST(save_guard_slot_validator_accepts_only_a_decodable_slot) {
     std::vector<uint8_t> bad_header = good;
     bad_header[8] ^= 0xFF;
     CHECK(!cb("save:account/11110000000000002222000000000000", "/000/Auto", bad_header.data(), bad_header.size()));
+    // A known container with an unsupported frame type (not 3, zstd) is refused before the decoder runs.
+    std::vector<uint8_t> unknown_type = good;
+    put_u32(unknown_type, 0x110, 4);
+    CHECK(!cb("save:account/11110000000000002222000000000000", "/000/Auto", unknown_type.data(), unknown_type.size()));
 }
 
 NXTEST(save_guard_rejects_a_damaged_autosave_but_not_other_save_files) {

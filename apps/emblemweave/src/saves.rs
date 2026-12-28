@@ -3859,8 +3859,11 @@ pub fn repair_note_before_play(repaired: &[RepairedSlot]) -> String {
     }
 }
 
-/// The stop message when the guard moved one or more damaged slots.
-fn quarantine_stop_note(slots: &[SlotVerdict]) -> Option<String> {
+/// What the launcher says when the guard moved one or more damaged slots to
+/// backups. The move is already done, so the launch continues: the note names
+/// each slot, its reason and where its unchanged bytes are kept, and says that
+/// nothing was deleted.
+pub fn quarantine_note_before_play(slots: &[SlotVerdict]) -> Option<String> {
     let list = slots
         .iter()
         .filter_map(|v| {
@@ -3872,29 +3875,39 @@ fn quarantine_stop_note(slots: &[SlotVerdict]) -> Option<String> {
         .join("; ");
     (!list.is_empty()).then(|| {
         format!(
-            "The game was not started because a save slot could not be read: {list}. The file(s) were moved to the backups folder unchanged; nothing was deleted. Press Play again to start without them, and restore a backup on Saves if you want one back."
+            "A save slot could not be read before Play and was moved to backups unchanged: {list}. Nothing was deleted. The game is starting without it; restore a backup on Saves if you want one back."
         )
     })
 }
 
-/// What the save folder needs before Play: why the launch must stop, and the
-/// stamped slots it repaired. Always records exactly one verdict snapshot for
-/// the report bundle, whichever branch stops or continues the launch.
+/// What the save folder needs before Play: why the launch must stop, the
+/// damaged slots already moved to backups, and the stamped slots it repaired.
+/// A successful move is not a stop: the game can start without that slot and
+/// the notice tells the player where the unchanged file is. Always records
+/// exactly one verdict snapshot for the report bundle, whichever branch stops
+/// or continues the launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavePreflight {
     pub stop: Option<String>,
+    pub quarantined: Vec<SlotVerdict>,
     pub repaired: Vec<RepairedSlot>,
 }
 
 /// Check and quarantine the save folder, apply the stamped-slot guard and
 /// repair, and store the one snapshot the report bundle uses.
 pub fn preflight_saves(save_dir: &Path, stamp: &str) -> SavePreflight {
-    let (slots, repaired, scan_error, stop) = match quarantine_slots(save_dir, stamp) {
+    let (slots, repaired, quarantined, scan_error, stop) = match quarantine_slots(save_dir, stamp) {
         (slots, None) => {
+            // A moved damaged slot is safely in backups, so the game can start
+            // without it. Only an unmovable slot, a newer backup or a failed
+            // stamped-slot repair stops this Play.
+            let quarantined: Vec<SlotVerdict> = slots
+                .iter()
+                .filter(|v| v.kept.is_some())
+                .cloned()
+                .collect();
             let mut repaired = Vec::new();
-            let stop = if let Some(note) = quarantine_stop_note(&slots) {
-                Some(note)
-            } else if let Some(note) = backup_named_blocker(save_dir, &recoverable_saves(save_dir))
+            let stop = if let Some(note) = backup_named_blocker(save_dir, &recoverable_saves(save_dir))
             {
                 Some(note)
             } else {
@@ -3908,7 +3921,7 @@ pub fn preflight_saves(save_dir: &Path, stamp: &str) -> SavePreflight {
                     )),
                 }
             };
-            (slots, repaired, None, stop)
+            (slots, repaired, quarantined, None, stop)
         }
         // The guard may have judged or moved some files before it failed. Keep
         // those verdicts and add the files still in the folder, so the bundle
@@ -3924,11 +3937,15 @@ pub fn preflight_saves(save_dir: &Path, stamp: &str) -> SavePreflight {
             let stop = Some(format!(
                 "A save slot could not be checked or moved to backups: {e}. The game was not started; nothing was deleted."
             ));
-            (slots, Vec::new(), Some(e), stop)
+            (slots, Vec::new(), Vec::new(), Some(e), stop)
         }
     };
     remember_save_check(slots, &repaired, scan_error);
-    SavePreflight { stop, repaired }
+    SavePreflight {
+        stop,
+        quarantined,
+        repaired,
+    }
 }
 
 /// A slot in the current save, with the size the page shows beside it.
@@ -6307,8 +6324,24 @@ mod tests {
         let before = std::fs::read(dir.join("Auto")).unwrap();
 
         let result = preflight_saves(&save, "777");
-        assert!(result.stop.is_some(), "damaged Auto stops Play");
+        assert!(
+            result.stop.is_none(),
+            "a damaged Auto that moved to backups does not stop Play: {:?}",
+            result.stop
+        );
+        assert_eq!(result.quarantined.len(), 1, "{:?}", result.quarantined);
+        assert_eq!(result.quarantined[0].file, "Auto");
         assert!(result.repaired.is_empty());
+        let note = quarantine_note_before_play(&result.quarantined).expect("a notice is shown");
+        assert!(note.contains("Auto"), "{note}");
+        assert!(note.contains("moved to backups unchanged"), "{note}");
+        assert!(note.contains("The game is starting without it"), "{note}");
+        assert!(!note.to_lowercase().contains("press play"), "{note}");
+        assert!(!note.contains(&root.to_string_lossy().to_string()), "{note}");
+        assert!(
+            quarantine_note_before_play(&[]).is_none(),
+            "no notice when nothing moved"
+        );
         let check = last_save_check().expect("the one snapshot is recorded");
         assert_eq!(
             check.slots.len(),
@@ -6356,6 +6389,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Moving the only slot to backups can leave the account empty beside a
+    /// recoverable whole-save backup. The engine's empty-save guard still stops
+    /// that launch, and because the notice is shown only after every check,
+    /// the stop message wins.
+    #[test]
+    fn a_quarantined_only_autosave_still_hits_the_empty_save_blocker_beside_a_backup() {
+        let _lock = reset_save_check();
+        let root = temp("quarantine-only-auto-backup");
+        let save = root.join("save");
+        let dir = account_dir(&save).join("000");
+        let mut damaged = valid_slot(b"autosave");
+        damaged.truncate(damaged.len() - 2);
+        write_bytes(&dir.join("Auto"), &damaged);
+        let backup = save.join("backups").join("2999999999");
+        write_bytes(&backup.join("000").join("Auto"), &valid_slot(b"four hours"));
+        write_bytes(&backup.join("000").join("Global"), b"global data");
+
+        let result = preflight_saves(&save, "970");
+        assert!(result.stop.is_none(), "{:?}", result.stop);
+        assert_eq!(result.quarantined.len(), 1, "{:?}", result.quarantined);
+        assert!(!dir.join("Auto").exists(), "Auto moved to backups");
+        let stop = empty_namespace_blocker(&save)
+            .expect("the empty account beside a backup stops Play before a new game");
+        assert!(stop.contains("current save is empty"), "{stop}");
+        assert!(stop.contains("2999999999"), "{stop}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// A healthy account records one snapshot and does not stop Play.
     #[test]
     fn the_pre_play_check_records_a_healthy_scan_without_stopping() {
@@ -6368,6 +6429,7 @@ mod tests {
 
         let result = preflight_saves(&save, "10");
         assert!(result.stop.is_none());
+        assert!(result.quarantined.is_empty());
         assert!(result.repaired.is_empty());
         let check = last_save_check().expect("the one snapshot is recorded");
         assert_eq!(
@@ -6496,6 +6558,8 @@ mod tests {
         bad_magic[..4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
         let mut no_frame = vec![0u8; 0x124];
         no_frame[..4].copy_from_slice(&0xCDEF_BCDDu32.to_le_bytes());
+        let mut future_type = valid_slot(b"future compression format");
+        future_type[0x110..0x114].copy_from_slice(&4u32.to_le_bytes());
         let cases: Vec<(&str, Vec<u8>, &str)> = vec![
             ("Auto", Vec::new(), "the save file is empty"),
             (
@@ -6509,6 +6573,11 @@ mod tests {
                 "not a Fortune's Weave save slot (header magic 0x12345678)",
             ),
             ("Save_NoFrame", no_frame, "the slot holds no zstd frame"),
+            (
+                "Chapter_Future",
+                future_type,
+                "unsupported save frame type 4",
+            ),
         ];
         write_bytes(&dir.join("Global"), b"global data, different format");
         write_bytes(&dir.join("notes"), b"not a save slot");
@@ -6738,7 +6807,8 @@ mod tests {
         let first_bytes = std::fs::read(&auto).unwrap();
 
         let one = preflight_saves(&save, "777");
-        assert!(one.stop.is_some());
+        assert!(one.stop.is_none(), "{:?}", one.stop);
+        assert_eq!(one.quarantined.len(), 1, "{:?}", one.quarantined);
         let check = last_save_check().unwrap();
         let kept_one = check
             .slots
@@ -6758,7 +6828,8 @@ mod tests {
         let second_bytes = std::fs::read(&auto).unwrap();
         assert_ne!(first_bytes, second_bytes);
         let two = preflight_saves(&save, "777");
-        assert!(two.stop.is_some());
+        assert!(two.stop.is_none(), "{:?}", two.stop);
+        assert_eq!(two.quarantined.len(), 1, "{:?}", two.quarantined);
         let check = last_save_check().unwrap();
         let kept_two = check
             .slots
@@ -6781,6 +6852,7 @@ mod tests {
         // quarantined bytes stay as they were.
         let three = preflight_saves(&save, "778");
         assert!(three.stop.is_none(), "{:?}", three.stop);
+        assert!(three.quarantined.is_empty());
         assert!(three.repaired.is_empty());
         assert_eq!(std::fs::read(save.join(&kept_one)).unwrap(), first_bytes);
         assert_eq!(std::fs::read(save.join(&kept_two)).unwrap(), second_bytes);
@@ -6926,17 +6998,20 @@ mod tests {
         write_bytes(&dir.join("Chapter_1_1"), &chapter);
 
         let result = preflight_saves(&save, "955");
-        let stop = result
-            .stop
-            .as_deref()
-            .expect("an oversized slot stops Play");
         assert!(
-            stop.contains("larger than") && stop.contains("slot container"),
-            "{stop}"
+            result.stop.is_none(),
+            "an oversized slot that moved to backups does not stop Play: {:?}",
+            result.stop
+        );
+        assert_eq!(result.quarantined.len(), 1, "{:?}", result.quarantined);
+        let note = quarantine_note_before_play(&result.quarantined).expect("a notice is shown");
+        assert!(
+            note.contains("larger than") && note.contains("slot container"),
+            "{note}"
         );
         assert!(
-            stop.contains("kept at backups/955-damaged-autosave-Auto"),
-            "{stop}"
+            note.contains("kept at backups/955-damaged-autosave-Auto"),
+            "{note}"
         );
         assert!(!big.exists(), "the oversized slot left the account folder");
         let check = last_save_check().expect("snapshot recorded");
@@ -6958,6 +7033,7 @@ mod tests {
             "the next Play starts on the valid chapter: {:?}",
             again.stop
         );
+        assert!(again.quarantined.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -6974,6 +7050,7 @@ mod tests {
 
         let result = preflight_saves(&save, "960");
         let stop = result.stop.as_deref().expect("a failed move stops Play");
+        assert!(result.quarantined.is_empty());
         assert!(
             stop.contains("could not be checked or moved to backups"),
             "{stop}"

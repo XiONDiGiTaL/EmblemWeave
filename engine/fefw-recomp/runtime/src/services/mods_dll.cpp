@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <atomic>
+#include <exception>
 #include <mutex>
 #include <set>
 #include <string>
@@ -30,6 +31,7 @@
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/mod_api.h"
+#include "nxrt/mod_info.h"
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/mod_notice.h"
 #include "nxrt/mod_panels.h"
@@ -74,11 +76,23 @@ struct Mod {
     int hooks_mid = 0;
     int hooks_entry = 0;
     int hooks_missing = 0;       // registrations this build has no site for: they never run
+    int callback_errors = 0;     // caught C++ exceptions from this mod's runtime callbacks/events
+    std::string callback_error;  // the last caught exception text, for status and diagnostics
 };
+constexpr int kMaxCallbackFailures = 3;
+
+std::string exception_text(const std::exception& e) {
+    const char* w = e.what();
+    return w && *w ? std::string(w) : std::string("std::exception");
+}
+
+void write_mods_report(const char* phase);   // defined below with the other report code
+
 struct FrameFn {
     NxModFrameFn fn;
     void* user;
     const Mod* owner;            // the mod whose nxmod_init registered it (removed if that mod declines), or null
+    int failures = 0;            // caught exceptions; the callback is disabled at kMaxCallbackFailures
 };
 
 // A function a mod gave the game (make_function): the thunk "mod.fn.<n>" runs mod_function, which finds this by the thunk's name.
@@ -86,6 +100,7 @@ struct ModFn {
     NxModFunctionFn fn;
     void* user;
     const Mod* owner;            // the mod whose nxmod_init made it (switched off if that mod declines), or null
+    int failures = 0;            // caught exceptions; the thunk answers 0 when disabled
 };
 
 // A file edit a mod registered (edit_file)
@@ -97,6 +112,7 @@ struct Editor {
     const Mod* owner;            // the mod whose nxmod_early / nxmod_init registered it, or null
     bool (*match)(const std::string& key) = nullptr;   // a runtime edit (add_runtime_edit): matches by pattern instead of key
     std::string owner_name;      // a runtime edit's owner, for the log
+    int failures = 0;            // caught exceptions; the editor is disabled at kMaxCallbackFailures
 };
 
 // A panel a mod added to the Mods tab (add_panel, version 4)
@@ -106,6 +122,7 @@ struct Panel {
     void* user;
     const Mod* owner;            // the mod whose nxmod_init added it (removed if that mod declines), or null
     bool live;                   // shown: added outside nxmod_init, or that nxmod_init has succeeded
+    int failures = 0;            // caught exceptions; the panel is disabled at kMaxCallbackFailures
 };
 
 struct State {
@@ -129,10 +146,75 @@ struct State {
     bool loaded = false;
     bool started = false;        // nxmod_init has run (first frame boundary)
     bool shut_down = false;      // shutdown_dll_mods has run
+    std::string report_phase;    // last phase written to the mods report ("loaded" / "started"); kept through shutdown
 };
 State& st() {
     static State s;
     return s;
+}
+
+// Counts a caught callback failure for its mod owner (when there is one) and logs it. Does not hold st().mu while logging.
+void note_callback_failure(const char* owner_name, Mod* owner, const char* what, const std::string& detail) {
+    int count = 0;
+    std::string name = owner_name ? owner_name : "runtime";
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (!owner && owner_name && *owner_name) {
+            for (Mod* m : st().mods)
+                if (m && m->name == owner_name) { owner = m; break; }
+        }
+        if (owner) {
+            count = ++owner->callback_errors;
+            owner->callback_error = std::string(what) + ": " + detail;
+            name = owner->name;
+        }
+    }
+    NXLOG_W(kTag, "%s: %s callback threw: %s (caught, failure %d; the game continues)", name.c_str(), what, detail.c_str(), count);
+    diag_note_event("mods", (name + ": " + what + " callback exception").c_str());
+    std::string phase;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        phase = st().report_phase;
+    }
+    if (phase.empty()) phase = st().started ? "started" : "loaded";
+    write_mods_report(phase.c_str());
+}
+
+// A hook callback threw a C++ exception. hooks.cpp already caught it and skips the hook; this attributes it to the mod
+// that owns it, counts it, and drops the live hook count when hooks.cpp removed the hook after the third failure.
+void note_hook_failure(const char* owner_name, const char* kind, uint64_t addr, const char* detail, int failures, bool removed) {
+    const std::string k = kind ? kind : "?";
+    const std::string d = detail ? detail : "exception";
+    std::string name = owner_name && *owner_name ? owner_name : "runtime";
+    int count = 0;
+    std::string phase;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        Mod* owner = nullptr;
+        if (owner_name && *owner_name)
+            for (Mod* m : st().mods)
+                if (m && m->name == owner_name) { owner = m; break; }
+        if (owner) {
+            count = ++owner->callback_errors;
+            owner->callback_error = "hook_" + k + ": " + d;
+            if (removed) {
+                if (k == "inline" && owner->hooks_inline > 0) --owner->hooks_inline;
+                else if (k == "midhook" && owner->hooks_mid > 0) --owner->hooks_mid;
+                else if (k == "entryhook" && owner->hooks_entry > 0) --owner->hooks_entry;
+            }
+            name = owner->name;
+        }
+        phase = st().report_phase;
+    }
+    NXLOG_W(kTag, "%s: %s hook at 0x%016llx threw: %s (caught, failure %d; %s)", name.c_str(), k.c_str(),
+            static_cast<unsigned long long>(addr), d.c_str(), failures, removed ? "hook removed" : "the game continues");
+    diag_note_event("mods", (name + ": hook " + k + " exception").c_str());
+    write_mods_report(phase.empty() ? "started" : phase.c_str());
+}
+
+bool mods_shut_down() {
+    std::lock_guard<std::mutex> lk(st().mu);
+    return st().shut_down;
 }
 
 std::string mod_name(const NxModApi* api) {
@@ -291,25 +373,73 @@ std::string report_target() {
     return u8(file);
 }
 
+std::string row_status_text(const ModReportRow& r) {
+    if (!r.error.empty()) return "failed";
+    if (r.declined_at_load) return "declined-at-load";
+    if (r.declined || r.init_rc > 0) return "declined";
+    if (r.init_rc < 0) return "waiting";
+    if (r.init_rc != 0) return "declined";
+    return "started";
+}
+
+std::string row_state_text(const ModReportRow& r) {
+    const std::string s = row_status_text(r);
+    if (s != "started") return s;
+    const int live = std::max(0, r.inline_hooks + r.mid_hooks + r.entry_hooks - r.hooks_missing);
+    return live > 0 || r.panels > 0 || r.edits > 0 || r.frames > 0 ? "operational" : "initialized";
+}
+
+void fill_manifest_fields(ModReportRow& row, const std::string& mod_dir) {
+    const mod_info::InstalledManifest mf = mod_info::installed_manifest(mod_dir);
+    if (!mf.id.empty()) row.id = mf.id;
+    if (!mf.version.empty()) row.version = mf.version;
+    if (!mf.error.empty()) row.manifest_error = mf.error;
+}
+
 void write_mods_report(const char* phase) {
     const std::string path = report_target();
     if (path.empty()) return;
     std::vector<Mod*> mods;
-    std::unordered_map<const Mod*, int> panels, edits, frames;
+    std::unordered_map<const Mod*, int> panels, edits, frames, cb_errors;
     {
         std::lock_guard<std::mutex> lk(st().mu);
+        st().report_phase = phase ? phase : "";
         mods = st().mods;
-        for (const Panel& p : st().panels) ++panels[p.owner];
+        for (const Panel& p : st().panels)
+            if (p.live && p.fn) ++panels[p.owner];
         for (const Editor& e : st().editors)
-            if (e.owner) ++edits[e.owner];
+            if (e.owner && e.fn) ++edits[e.owner];
         for (const FrameFn& f : st().frame)
-            if (f.owner) ++frames[f.owner];
+            if (f.owner && f.fn) ++frames[f.owner];
+        for (const Mod* m : mods) cb_errors[m] = m->callback_errors;
     }
     std::vector<std::pair<std::string, std::string>> failures;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         failures = st().failures;
     }
+    // Manifest compatibility findings come from mod_info::evaluate_manifest(), the same evaluator the F1 Mods page uses,
+    // and are attached to both discovered[] and the code-mod rows (plus load errors and caught callback errors here).
+    const std::vector<InstalledMod> all = all_mods();
+    const std::filesystem::path root = std::filesystem::u8path(mods_dir());
+    std::unordered_map<std::string, mod_info::InstalledManifest> manifests;
+    auto manifest_of = [&](const std::string& folder) -> const mod_info::InstalledManifest& {
+        const auto it = manifests.find(folder);
+        if (it != manifests.end()) return it->second;
+        return manifests.emplace(folder, mod_info::installed_manifest(u8(root / std::filesystem::u8path(folder)))).first->second;
+    };
+    const mod_info::ManifestLookupFn manifest_lookup = [&](const std::string& folder) -> const mod_info::InstalledManifest& {
+        return manifest_of(folder);
+    };
+    std::unordered_map<std::string, mod_info::ManifestEvaluation> compat_cache;
+    auto compat_for = [&](const std::string& folder) -> mod_info::ManifestEvaluation {
+        const auto cached = compat_cache.find(folder);
+        if (cached != compat_cache.end()) return cached->second;
+        mod_info::ManifestEvaluation cf =
+            mod_info::evaluate_manifest(manifest_of(folder), folder, all, manifest_lookup, NXMOD_API_VERSION);
+        compat_cache[folder] = cf;
+        return cf;
+    };
     std::vector<ModReportRow> rows;
     rows.reserve(mods.size() + failures.size());
     // name is "<mod folder>/<file>": cut at the last '/', so a mod nested below the mods folder ("contents/Extra/Name") keeps
@@ -319,12 +449,21 @@ void write_mods_report(const char* phase) {
         row.folder = name.substr(0, name.rfind('/'));
         row.dll = name;
         row.error = error;
+        fill_manifest_fields(row, u8(root / std::filesystem::u8path(row.folder)));
+        mod_info::ManifestEvaluation cf = compat_for(row.folder);
+        const size_t dslash = row.dll.rfind('/');
+        const std::string leaf = dslash == std::string::npos ? row.dll : row.dll.substr(dslash + 1);
+        if (!error.empty()) cf.errors.push_back("load error: " + leaf + ": " + error);
+        row.compatibility_errors = std::move(cf.errors);
+        row.compatibility_warnings = std::move(cf.warnings);
         rows.push_back(std::move(row));
     }
+    int load_order = 0;
     for (const Mod* m : mods) {
         ModReportRow row;
         row.folder = m->name.substr(0, m->name.rfind('/'));
         row.dll = m->name;
+        row.load_order = ++load_order;
         row.early_rc = m->early_rc;
         row.init_rc = m->init_rc;
         row.declined = m->declined;
@@ -341,6 +480,30 @@ void write_mods_report(const char* phase) {
         row.edits = eit == edits.end() ? 0 : eit->second;
         const auto fit = frames.find(m);
         row.frames = fit == frames.end() ? 0 : fit->second;
+        fill_manifest_fields(row, m->dir);
+        const std::string declared_id = ::nxrt::services::modext::identity_for(&m->api);
+        const uint32_t declared_version = ::nxrt::services::modext::version_for(&m->api);
+        if (declared_version != 0) {
+            row.id = declared_id;
+            row.version = std::to_string(declared_version);
+        } else if (row.id.empty()) {
+            row.id = declared_id;
+        }
+        const auto cit = cb_errors.find(m);
+        row.callback_errors = (cit == cb_errors.end() ? 0 : cit->second) + ::nxrt::services::modext::callback_errors_for(&m->api);
+        {
+            mod_info::ManifestEvaluation cf = compat_for(row.folder);
+            const size_t dslash = row.dll.rfind('/');
+            const std::string leaf = dslash == std::string::npos ? row.dll : row.dll.substr(dslash + 1);
+            if (m->declined || m->declined_before_start) {
+                const std::string why = !m->decline_reason.empty() ? m->decline_reason : "declined";
+                cf.errors.push_back("load error: " + leaf + ": " + why);
+            }
+            if (row.callback_errors > 0)
+                cf.warnings.push_back(leaf + ": " + std::to_string(row.callback_errors) + " callback error(s) caught");
+            row.compatibility_errors = std::move(cf.errors);
+            row.compatibility_warnings = std::move(cf.warnings);
+        }
         rows.push_back(std::move(row));
     }
     ModReportMeta meta;
@@ -371,6 +534,13 @@ void write_mods_report(const char* phase) {
             ec.clear();
             d.has_code = std::filesystem::is_directory(dir / "lib", ec);
         }
+        const mod_info::InstalledManifest mf = mod_info::installed_manifest(u8(dir));
+        d.id = mf.id;
+        d.version = mf.version;
+        d.manifest_error = mf.error;
+        const mod_info::ManifestEvaluation cf = compat_for(d.folder);
+        d.compatibility_errors = cf.errors;
+        d.compatibility_warnings = cf.warnings;
         meta.discovered.push_back(std::move(d));
     }
     if (mods_report_file(path, meta, rows)) NXLOG_I(kTag, "mods report: %s", path.c_str());
@@ -419,6 +589,7 @@ void note_hook_clash(uint32_t id, uint64_t addr, const char* kind_name, const ch
 // The site is described before the hook goes in (so the chain names the other mods and not this one twice) and reported only
 // after the registration succeeded: a hook that failed to register (a null function) never runs, so it is not a clash.
 uint32_t api_hook_inline(uint64_t addr, NxModInlineFn fn, void* user) {
+    if (!fn || mods_shut_down()) return 0;   // no invalid callback, and nothing new after shutdown
     const bool site_present = check_hook("hook_inline", "inline", addr);
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Inline, owners, sizeof owners);
@@ -433,6 +604,7 @@ uint32_t api_hook_inline(uint64_t addr, NxModInlineFn fn, void* user) {
     return id;
 }
 uint32_t api_hook_mid(uint64_t addr, NxModSiteFn fn, void* user) {
+    if (!fn || mods_shut_down()) return 0;
     const bool site_present = check_hook("hook_mid", "midhook", addr);
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Mid, owners, sizeof owners);
@@ -447,6 +619,7 @@ uint32_t api_hook_mid(uint64_t addr, NxModSiteFn fn, void* user) {
     return id;
 }
 uint32_t api_hook_entry(uint64_t addr, NxModSiteFn fn, void* user) {
+    if (!fn || mods_shut_down()) return 0;
     const bool site_present = check_hook("hook_entry", "entryhook", addr);
     char owners[4 * ::nxrt::kHookOwnerMax] = {};
     ::nxrt::hook_owners_at(addr, ::nxrt::HookKind::Entry, owners, sizeof owners);
@@ -484,29 +657,65 @@ int api_is_mapped(uint64_t addr, uint64_t size) { return addr && mem::is_mapped(
 
 void api_on_frame(NxModFrameFn fn, void* user) {
     if (!fn) return;
-    std::lock_guard<std::mutex> lk(st().mu);
-    st().frame.push_back({fn, user, st().in_init});
+    bool rejected = false;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (st().shut_down) rejected = true;
+        else st().frame.push_back({fn, user, st().in_init, 0});
+    }
+    if (rejected) NXLOG_W(kTag, "on_frame: ignored, mods have shut down");
 }
 
 // The handler of every make_function thunk: the runtime names the thunk it is running (hle_current_name), the name finds the mod's
-// function. A function of a mod that declined, or an unknown name, answers 0.
+// function. A function of a mod that declined, or an unknown name, answers 0. A throwing function is isolated and disabled after 3.
 void mod_function(::Ctx* c) {
     ModFn f{};
+    std::string thunk;
     if (const char* name = hle_current_name()) {
+        thunk = name;
         std::lock_guard<std::mutex> lk(st().mu);
         if (auto it = st().fns.find(name); it != st().fns.end()) f = it->second;
     }
-    if (f.fn) f.fn(c, f.user);
-    else c->x[0] = 0;
+    if (!f.fn) {
+        c->x[0] = 0;
+        return;
+    }
+    std::string thrown;
+    try {
+        f.fn(c, f.user);
+    } catch (const std::exception& e) {
+        thrown = exception_text(e);
+    } catch (...) {
+        thrown = "unknown C++ exception";
+    }
+    if (thrown.empty()) return;
+    int failures = 0;
+    bool disabled = false;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (!thunk.empty()) {
+            const auto it = st().fns.find(thunk);
+            if (it != st().fns.end() && it->second.fn == f.fn && it->second.user == f.user) {
+                failures = ++it->second.failures;
+                if (failures >= kMaxCallbackFailures) {
+                    it->second.fn = nullptr;
+                    disabled = true;
+                }
+            }
+        }
+    }
+    note_callback_failure(f.owner ? f.owner->name.c_str() : "runtime", const_cast<Mod*>(f.owner), "mod function", thrown);
+    if (disabled) NXLOG_W(kTag, "%s: mod function %s disabled after %d exceptions", f.owner ? f.owner->name.c_str() : "runtime", thunk.c_str(), failures);
+    c->x[0] = 0;   // a throwing guest helper returns 0 instead of a half-written result
 }
 
 uint64_t api_make_function(NxModFunctionFn fn, void* user) {
-    if (!fn) return 0;
+    if (!fn || mods_shut_down()) return 0;
     std::string name;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         name = "mod.fn." + std::to_string(st().fns.size());
-        st().fns.emplace(name, ModFn{fn, user, st().in_init});
+        st().fns.emplace(name, ModFn{fn, user, st().in_init, 0});
     }
     const uint64_t addr = hle_register(name.c_str(), &mod_function);
     if (!addr) {   // out of thunks (logged by the runtime)
@@ -537,6 +746,10 @@ int api_edit_file(const char* path, NxModFileFn fn, void* user) {
     const std::string key = edit_key(path);
     if (key.empty() || !fn) return 0;
     std::lock_guard<std::mutex> lk(st().mu);
+    if (st().shut_down) {
+        NXLOG_W(kTag, "edit_file(%s): refused, mods have shut down", path);
+        return 0;
+    }
     if (st().edits_closed) {
         NXLOG_W(kTag, "edit_file(%s): too late, the game's file system is already set up (register it from nxmod_early)", path);
         return 0;
@@ -630,10 +843,18 @@ int api_add_panel(const char* title, NxModPanelFn fn, void* user) {
     // or declined
     const Mod* owner = t_starting;
     bool started = false;
+    bool rejected = false;
     {
         std::lock_guard<std::mutex> lk(st().mu);
-        st().panels.push_back({title, fn, user, owner, owner == nullptr});
-        started = st().started;
+        if (st().shut_down) rejected = true;
+        else {
+            st().panels.push_back({title, fn, user, owner, owner == nullptr, 0});
+            started = st().started;
+        }
+    }
+    if (rejected) {
+        NXLOG_W(kTag, "add_panel(%s): refused, mods have shut down", title);
+        return 0;
     }
     if (started) write_mods_report("started");   // a panel added after the start belongs in the report too
     return 1;
@@ -694,11 +915,28 @@ void start_all() {
         }
         st().in_init = m;
         t_starting = m;
-        const int rc = m->init(&m->api, m->dir.c_str());
+        int rc = -2;
+        std::string thrown;
+        try {
+            rc = m->init(&m->api, m->dir.c_str());
+        } catch (const std::exception& e) {
+            thrown = exception_text(e);
+        } catch (...) {
+            thrown = "unknown C++ exception";
+        }
         m->init_rc = rc;
         t_starting = nullptr;
         st().in_init = nullptr;
         ::nxrt::services::modext::mark_started(&m->api, rc);
+        if (!thrown.empty()) {
+            m->declined = true;
+            m->decline_reason = "nxmod_init threw: " + thrown;
+            ::nxrt::services::modext::mark_declined(&m->api, m->decline_reason);
+            withdraw(m);   // remove partial hooks, panels, edits and callbacks
+            NXLOG_E(kTag, "%s: nxmod_init threw (%s); its registrations are removed", m->name.c_str(), thrown.c_str());
+            diag_note_event("mods", (m->name + ": nxmod_init threw: " + thrown).c_str());
+            continue;
+        }
         if (rc != 0) {
             m->declined = true;
             m->decline_reason = "nxmod_init returned " + std::to_string(rc);
@@ -735,7 +973,35 @@ int frame_hook(::Ctx* c, uint64_t, void*) {
         std::lock_guard<std::mutex> lk(st().mu);
         fns = st().frame;
     }
-    for (const FrameFn& f : fns) f.fn(c, f.user);
+    for (const FrameFn& f : fns) {
+        if (!f.fn) continue;
+        std::string thrown;
+        try {
+            f.fn(c, f.user);
+        } catch (const std::exception& e) {
+            thrown = exception_text(e);
+        } catch (...) {
+            thrown = "unknown C++ exception";
+        }
+        if (thrown.empty()) continue;
+        int failures = 0;
+        bool disabled = false;
+        {
+            std::lock_guard<std::mutex> lk(st().mu);
+            for (FrameFn& live : st().frame) {
+                if (live.fn == f.fn && live.user == f.user && live.owner == f.owner) {
+                    failures = ++live.failures;
+                    if (failures >= kMaxCallbackFailures) {
+                        live.fn = nullptr;
+                        disabled = true;
+                    }
+                    break;
+                }
+            }
+        }
+        note_callback_failure(f.owner ? f.owner->name.c_str() : "runtime", const_cast<Mod*>(f.owner), "on_frame", thrown);
+        if (disabled) NXLOG_W(kTag, "%s: frame callback disabled after %d exceptions", f.owner ? f.owner->name.c_str() : "runtime", failures);
+    }
     return 0;
 }
 
@@ -1044,7 +1310,15 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
     if (const auto early = reinterpret_cast<NxModEarlyFn>(platform::library_symbol(dll, "nxmod_early"))) {
         st().in_init = m;
         t_starting = m;
-        const int rc = early(&m->api, m->dir.c_str());
+        int rc = -2;
+        std::string thrown;
+        try {
+            rc = early(&m->api, m->dir.c_str());
+        } catch (const std::exception& e) {
+            thrown = exception_text(e);
+        } catch (...) {
+            thrown = "unknown C++ exception";
+        }
         m->early_rc = rc;
         t_starting = nullptr;
         st().in_init = nullptr;
@@ -1052,10 +1326,17 @@ void load_one(const std::string& mod, const std::filesystem::path& mod_dir, cons
         if (rc != 0) {
             m->declined = true;
             m->declined_before_start = true;
-            m->decline_reason = "nxmod_early returned " + std::to_string(rc);
-            withdraw(m);
-            NXLOG_W(kTag, "%s: declined at load (nxmod_early returned %d): not started", name.c_str(), rc);
-            diag_note_event("mods", (name + ": declined at nxmod_early").c_str());
+            m->decline_reason = thrown.empty() ? "nxmod_early returned " + std::to_string(rc)
+                                                : "nxmod_early threw: " + thrown;
+            if (!thrown.empty()) ::nxrt::services::modext::mark_declined(&m->api, m->decline_reason);
+            withdraw(m);   // remove edits/hooks/panels registered before the exception
+            if (!thrown.empty()) {
+                NXLOG_E(kTag, "%s: nxmod_early threw (%s): not started", name.c_str(), thrown.c_str());
+                diag_note_event("mods", (name + ": nxmod_early threw: " + thrown).c_str());
+            } else {
+                NXLOG_W(kTag, "%s: declined at load (nxmod_early returned %d): not started", name.c_str(), rc);
+                diag_note_event("mods", (name + ": declined at nxmod_early").c_str());
+            }
         }
     }
 }
@@ -1213,7 +1494,7 @@ bool file_edit_wanted(const std::string& image_path) {
     const std::string key = edit_key(image_path.c_str());
     std::lock_guard<std::mutex> lk(st().mu);
     st().edits_closed = true;
-    return std::any_of(st().editors.begin(), st().editors.end(), [&](const Editor& e) { return editor_matches(e, key); });
+    return std::any_of(st().editors.begin(), st().editors.end(), [&](const Editor& e) { return e.fn && editor_matches(e, key); });
 }
 
 bool add_runtime_edit(const char* owner, bool (*match)(const std::string& key), void (*fn)(const NxModFile* file, void* user), void* user) {
@@ -1242,20 +1523,46 @@ bool file_edit_run(const std::string& image_path, std::vector<uint8_t>& data) {
         std::lock_guard<std::mutex> lk(st().mu);
         st().edits_closed = true;
         for (const Editor& e : st().editors)
-            if (editor_matches(e, key)) run.push_back(e);
+            if (e.fn && editor_matches(e, key)) run.push_back(e);
     }
     bool changed = false;
     for (const Editor& e : run) {   // each editor sees what the one before it left
+        const std::string owner_name = e.owner ? e.owner->name : (!e.owner_name.empty() ? e.owner_name : std::string("?"));
         FileCall call;
         call.pub.path = e.match ? image_path.c_str() : e.path.c_str();
         call.pub.data = data.data();
         call.pub.size = data.size();
         call.pub.replace = &file_replace;
-        e.fn(&call.pub, e.user);
+        std::string thrown;
+        try {
+            e.fn(&call.pub, e.user);
+        } catch (const std::exception& ex) {
+            thrown = exception_text(ex);
+        } catch (...) {
+            thrown = "unknown C++ exception";
+        }
+        if (!thrown.empty()) {
+            int failures = 0;
+            bool disabled = false;
+            {
+                std::lock_guard<std::mutex> lk(st().mu);
+                for (Editor& live : st().editors) {
+                    if (live.fn == e.fn && live.user == e.user && live.owner == e.owner && live.path == e.path && live.match == e.match) {
+                        failures = ++live.failures;
+                        if (failures >= kMaxCallbackFailures) {
+                            live.fn = nullptr;
+                            disabled = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            note_callback_failure(owner_name.c_str(), const_cast<Mod*>(e.owner), "edit_file", thrown);
+            if (disabled) NXLOG_W(kTag, "%s: file edit callback disabled after %d exceptions", owner_name.c_str(), failures);
+            continue;   // this editor changed nothing; later editors still run on the unchanged bytes
+        }
         if (!call.replaced) continue;
-        NXLOG_I(kTag, "%s: %s edited (%zu -> %zu bytes)", e.owner ? e.owner->name.c_str() : !e.owner_name.empty() ? e.owner_name.c_str() : "?",
-                image_path.c_str(), data.size(),
-                call.next.size());
+        NXLOG_I(kTag, "%s: %s edited (%zu -> %zu bytes)", owner_name.c_str(), image_path.c_str(), data.size(), call.next.size());
         data = std::move(call.next);
         changed = true;
     }
@@ -1264,6 +1571,7 @@ bool file_edit_run(const std::string& image_path, std::vector<uint8_t>& data) {
 
 void load_dll_mods(uint64_t base, uint64_t frame_update) {
     if (st().loaded) return;
+    hook_set_failure_handler(&note_hook_failure);
     st().loaded = true;
     st().shut_down = false;
     st().main_base = base;
@@ -1402,9 +1710,22 @@ void shutdown_dll_mods() {
         if (m->shutdown && !m->shutdown_called) {
             m->shutdown_called = true;
             NXLOG_I(kTag, "%s: nxmod_shutdown", m->name.c_str());
-            m->shutdown();
-            NXLOG_I(kTag, "%s: stopped", m->name.c_str());
-            diag_note_event("mods", (m->name + ": shut down").c_str());
+            std::string thrown;
+            try {
+                m->shutdown();
+            } catch (const std::exception& e) {
+                thrown = exception_text(e);
+            } catch (...) {
+                thrown = "unknown C++ exception";
+            }
+            if (!thrown.empty()) {
+                note_callback_failure(m->name.c_str(), m, "nxmod_shutdown", thrown);
+                NXLOG_W(kTag, "%s: nxmod_shutdown threw; cleanup continues", m->name.c_str());
+                diag_note_event("mods", (m->name + ": nxmod_shutdown threw: " + thrown).c_str());
+            } else {
+                NXLOG_I(kTag, "%s: stopped", m->name.c_str());
+                diag_note_event("mods", (m->name + ": shut down").c_str());
+            }
         } else {
             m->shutdown_called = true;
         }
@@ -1418,29 +1739,130 @@ std::vector<PanelInfo> panels() {
     std::vector<PanelInfo> out;
     out.reserve(st().panels.size());
     for (const Panel& p : st().panels)
-        if (p.live) out.push_back({p.title, p.owner ? p.owner->name : std::string(), p.fn, p.user});
+        if (p.live && p.fn) out.push_back({p.title, p.owner ? p.owner->name : std::string(), p.fn, p.user});
+    return out;
+}
+
+bool invoke_panel(const PanelInfo& panel, const NxModUi* ui) {
+    if (!panel.fn) return false;
+    std::string thrown;
+    try {
+        panel.fn(ui, panel.user);
+        return true;
+    } catch (const std::exception& e) {
+        thrown = exception_text(e);
+    } catch (...) {
+        thrown = "unknown C++ exception";
+    }
+    int failures = 0;
+    bool disabled = false;
+    Mod* owner = nullptr;
+    std::string name = panel.mod.empty() ? "runtime" : panel.mod;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        for (Panel& p : st().panels) {
+            if (p.fn == panel.fn && p.user == panel.user && p.title == panel.title &&
+                (p.owner ? p.owner->name : std::string()) == panel.mod) {
+                failures = ++p.failures;
+                if (failures >= kMaxCallbackFailures) {
+                    p.fn = nullptr;
+                    p.live = false;
+                    disabled = true;
+                }
+                owner = const_cast<Mod*>(p.owner);
+                if (p.owner) name = p.owner->name;
+                break;
+            }
+        }
+    }
+    note_callback_failure(name.c_str(), owner, "panel", thrown);
+    if (disabled) NXLOG_W(kTag, "%s: panel '%s' disabled after %d exceptions", name.c_str(), panel.title.c_str(), failures);
+    return false;
+}
+
+std::vector<ModRuntimeInfo> runtime_status(const std::string& folder) {
+    struct Counts {
+        int panels = 0;
+        int edits = 0;
+        int frames = 0;
+    };
+    std::vector<Mod*> mods;
+    std::vector<std::pair<std::string, std::string>> failures;
+    std::unordered_map<const Mod*, Counts> counts;
+    std::unordered_map<const Mod*, int> cb_errors;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        mods = st().mods;
+        failures = st().failures;
+        for (const Panel& p : st().panels)
+            if (p.owner && p.live && p.fn) ++counts[p.owner].panels;
+        for (const Editor& e : st().editors)
+            if (e.owner && e.fn) ++counts[e.owner].edits;
+        for (const FrameFn& f : st().frame)
+            if (f.owner && f.fn) ++counts[f.owner].frames;
+        for (const Mod* m : mods) cb_errors[m] = m->callback_errors;
+    }
+    std::vector<ModRuntimeInfo> out;
+    for (const auto& [name, error] : failures) {
+        const std::string f = name.substr(0, name.rfind('/'));
+        if (f != folder) continue;
+        ModRuntimeInfo i;
+        i.folder = f;
+        i.dll = name;
+        i.status = "failed";
+        i.state = "failed";
+        i.reason = error;
+        out.push_back(std::move(i));
+    }
+    int order = 0;
+    for (const Mod* m : mods) {
+        ++order;
+        const std::string f = m->name.substr(0, m->name.rfind('/'));
+        if (f != folder) continue;
+        ModReportRow row;
+        row.folder = f;
+        row.dll = m->name;
+        row.early_rc = m->early_rc;
+        row.init_rc = m->init_rc;
+        row.declined = m->declined;
+        row.declined_at_load = m->declined_before_start;
+        row.inline_hooks = m->hooks_inline;
+        row.mid_hooks = m->hooks_mid;
+        row.entry_hooks = m->hooks_entry;
+        row.hooks_missing = m->hooks_missing;
+        const auto cit = counts.find(m);
+        if (cit != counts.end()) {
+            row.panels = cit->second.panels;
+            row.edits = cit->second.edits;
+            row.frames = cit->second.frames;
+        }
+        const auto bit = cb_errors.find(m);
+        row.callback_errors = (bit == cb_errors.end() ? 0 : bit->second) + ::nxrt::services::modext::callback_errors_for(&m->api);
+        ModRuntimeInfo i;
+        i.folder = f;
+        i.dll = m->name;
+        i.status = row_status_text(row);
+        i.state = row_state_text(row);
+        i.reason = !m->decline_reason.empty() ? m->decline_reason : m->callback_error;
+        i.load_order = order;
+        i.early_rc = row.early_rc;
+        i.init_rc = row.init_rc;
+        i.inline_hooks = row.inline_hooks;
+        i.mid_hooks = row.mid_hooks;
+        i.entry_hooks = row.entry_hooks;
+        i.hooks_missing = row.hooks_missing;
+        i.panels = row.panels;
+        i.edits = row.edits;
+        i.frames = row.frames;
+        i.callback_errors = row.callback_errors;
+        out.push_back(std::move(i));
+    }
     return out;
 }
 
 void set_panel_visible(bool visible) { g_panel_visible.store(visible, std::memory_order_relaxed); }
 
 std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModReportRow>& rows) {
-    const auto status = [](const ModReportRow& r) {
-        if (!r.error.empty()) return "failed";
-        if (r.declined_at_load) return "declined-at-load";
-        if (r.declined || r.init_rc > 0) return "declined";
-        if (r.init_rc < 0) return "waiting";
-        if (r.init_rc != 0) return "declined";
-        return "started";
-    };
-    // The activation stage: a started mod is operational only when the runtime saw a live effect it can check (a runnable hook, a
-    // panel, a file edit or a frame callback); otherwise it is initialized. All other stages are the status itself.
-    const auto state = [&](const ModReportRow& r) -> std::string {
-        const std::string s = status(r);
-        if (s != "started") return s;
-        const int live = std::max(0, r.inline_hooks + r.mid_hooks + r.entry_hooks - r.hooks_missing);
-        return live > 0 || r.panels > 0 || r.edits > 0 || r.frames > 0 ? "operational" : "initialized";
-    };
     std::string out = "{\"phase\":" + json_text(meta.phase) + ",\"game\":" + json_text(meta.game) +
                       ",\"dll_mods\":" + (meta.dll_mods ? "true" : "false") +
                       ",\"sites_known\":" + (meta.sites_known ? "true" : "false") +
@@ -1448,18 +1870,33 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
                       ",\"api_version\":" + std::to_string(meta.api_version) +
                       ",\"platform\":" + json_text(meta.platform) +
                       ",\"notices\":" + (meta.notices ? "true" : "false") + ",\"mods\":[";
+    auto json_strings = [](const std::vector<std::string>& v) {
+        std::string s = "[";
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i) s += ',';
+            s += json_text(v[i]);
+        }
+        return s + "]";
+    };
     for (size_t i = 0; i < rows.size(); ++i) {
         const ModReportRow& r = rows[i];
         if (i) out += ',';
-        out += "{\"folder\":" + json_text(r.folder) + ",\"dll\":" + json_text(r.dll) + ",\"status\":\"" + status(r) +
+        out += "{\"folder\":" + json_text(r.folder) + ",\"dll\":" + json_text(r.dll) + ",\"status\":\"" + row_status_text(r) +
                "\",\"early\":" + (r.early_rc < 0 ? "null" : std::to_string(r.early_rc)) +
                ",\"init\":" + (r.init_rc < 0 ? "null" : std::to_string(r.init_rc)) +
-               ",\"state\":\"" + state(r) +
+               ",\"state\":\"" + row_state_text(r) +
                "\",\"hooks\":{\"inline\":" + std::to_string(r.inline_hooks) + ",\"midhook\":" + std::to_string(r.mid_hooks) +
                ",\"entryhook\":" + std::to_string(r.entry_hooks) + "},\"hooks_missing\":" + std::to_string(r.hooks_missing) +
                ",\"panels\":" + std::to_string(r.panels) + ",\"edits\":" + std::to_string(r.edits) +
                ",\"frames\":" + std::to_string(r.frames) +
                ",\"missing_sites\":" + std::to_string(r.missing_sites) +
+               ",\"callback_errors\":" + std::to_string(r.callback_errors) +
+               (r.load_order > 0 ? ",\"order\":" + std::to_string(r.load_order) : "") +
+               (r.id.empty() ? "" : ",\"id\":" + json_text(r.id)) +
+               (r.version.empty() ? "" : ",\"version\":" + json_text(r.version)) +
+               (r.manifest_error.empty() ? "" : ",\"manifest_error\":" + json_text(r.manifest_error)) +
+               (r.compatibility_errors.empty() ? "" : ",\"compatibility_errors\":" + json_strings(r.compatibility_errors)) +
+               (r.compatibility_warnings.empty() ? "" : ",\"compatibility_warnings\":" + json_strings(r.compatibility_warnings)) +
                (r.decline_reason.empty() ? "" : ",\"declined_reason\":" + json_text(r.decline_reason)) +
                (r.error.empty() ? "" : ",\"error\":" + json_text(r.error)) + "}";
     }
@@ -1469,7 +1906,12 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
         const ModDiscovered& d = meta.discovered[i];
         if (i) out += ',';
         out += "{\"folder\":" + json_text(d.folder) + ",\"enabled\":" + (d.enabled ? "true" : "false") +
-               ",\"has_romfs\":" + (d.has_romfs ? "true" : "false") + ",\"has_code\":" + (d.has_code ? "true" : "false") + "}";
+               ",\"has_romfs\":" + (d.has_romfs ? "true" : "false") + ",\"has_code\":" + (d.has_code ? "true" : "false") +
+               (d.id.empty() ? "" : ",\"id\":" + json_text(d.id)) +
+               (d.version.empty() ? "" : ",\"version\":" + json_text(d.version)) +
+               (d.manifest_error.empty() ? "" : ",\"manifest_error\":" + json_text(d.manifest_error)) +
+               (d.compatibility_errors.empty() ? "" : ",\"compatibility_errors\":" + json_strings(d.compatibility_errors)) +
+               (d.compatibility_warnings.empty() ? "" : ",\"compatibility_warnings\":" + json_strings(d.compatibility_warnings)) + "}";
     }
     return out + "]}";
 }
@@ -1497,6 +1939,126 @@ std::string windows_load_failure_text_for_tests(const std::string& dll_path, uns
 ModHookClash mod_hook_clash_text(uint32_t id, uint64_t addr, const char* kind, const std::string& mod_name,
                                  const std::string& owners) {
     return hook_clash_text_impl(id, addr, kind, mod_name, owners);
+}
+
+std::string mod_fingerprint() {
+    // Deterministic identity of the enabled mod configuration in loader order. FNV-1a 64 is enough for a compatibility tag:
+    // it is not a security signature, and a snapshot gate also compares game/runtime identity.
+    struct Hasher {
+        uint64_t h = 14695981039346656037ull;
+        void bytes(const void* p, size_t n) {
+            const unsigned char* b = static_cast<const unsigned char*>(p);
+            for (size_t i = 0; i < n; ++i) {
+                h ^= b[i];
+                h *= 1099511628211ull;
+            }
+        }
+        void u64(uint64_t v) {
+            unsigned char b[8];
+            for (int i = 0; i < 8; ++i) b[i] = static_cast<unsigned char>((v >> (8 * i)) & 0xFF);
+            bytes(b, sizeof b);
+        }
+        void str(const std::string& s) {
+            u64(s.size());
+            bytes(s.data(), s.size());
+        }
+    };
+    const auto file_bytes = [](Hasher& h, const std::filesystem::path& p, const char* label) {
+        h.str(label);
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(p, ec)) {
+            h.str("<absent>");
+            return;
+        }
+        std::ifstream f(p, std::ios::binary);
+        if (!f) {
+            h.str("<unreadable>");
+            return;
+        }
+        const uint64_t size = std::filesystem::file_size(p, ec);
+        h.str("<file>");
+        h.u64(ec ? UINT64_MAX : size);
+        char buf[16384];
+        while (f) {
+            f.read(buf, sizeof buf);
+            const std::streamsize n = f.gcount();
+            if (n > 0) h.bytes(buf, static_cast<size_t>(n));
+        }
+        if (f.bad()) h.str("<read-error>");
+    };
+    const auto tree = [&](Hasher& h, const std::filesystem::path& dir, const char* label, bool content) {
+        h.str(label);
+        std::error_code ec;
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec)) {
+            h.str("<absent>");
+            return;
+        }
+        struct Entry {
+            std::string rel;
+            bool dir = false;
+            uint64_t size = 0;
+        };
+        std::vector<Entry> entries;
+        try {
+            std::filesystem::recursive_directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec);
+            const std::filesystem::recursive_directory_iterator end;
+            for (; it != end; it.increment(ec)) {
+                if (ec) break;
+                const std::filesystem::directory_entry& de = *it;
+                std::error_code e2;
+                const std::filesystem::path relp = de.path().lexically_relative(dir);
+                const std::u8string relu = relp.generic_u8string();
+                Entry e;
+                e.rel.assign(reinterpret_cast<const char*>(relu.data()), relu.size());
+                if (de.is_directory(e2)) {
+                    e.dir = true;
+                } else if (de.is_regular_file(e2)) {
+                    const uint64_t sz = de.file_size(e2);
+                    e.size = e2 ? 0 : sz;
+                } else {
+                    continue;   // symlinks and special files do not have a stable readable content identity here
+                }
+                entries.push_back(std::move(e));
+            }
+        } catch (const std::exception&) {
+            h.str("<walk-error>");
+        }
+        std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.rel < b.rel; });
+        h.u64(entries.size());
+        for (const Entry& e : entries) {
+            h.str(e.rel);
+            h.u64(e.dir ? 1 : 2);
+            if (e.dir) continue;
+            h.u64(e.size);
+            if (content) file_bytes(h, dir / std::filesystem::u8path(e.rel), "content");
+        }
+    };
+    try {
+        const std::vector<RomfsMod> mods = installed_mods();
+        if (mods.empty()) return "mods:none";
+        Hasher h;
+        h.str("emblemweave-mods-v1");
+        const std::filesystem::path root = std::filesystem::u8path(mods_dir());
+        for (const RomfsMod& m : mods) {
+            h.str("mod");
+            h.str(m.name);
+            const std::filesystem::path dir = root / std::filesystem::u8path(m.name);
+            file_bytes(h, dir / "emblemweave.json", "manifest");
+            file_bytes(h, dir / "plugin.json", "plugin");
+            if (!m.exefs.empty()) tree(h, std::filesystem::u8path(m.exefs), "exefs", true);
+            else h.str("exefs:<absent>");
+            if (!m.lib.empty()) tree(h, std::filesystem::u8path(m.lib), "lib", true);
+            else h.str("lib:<absent>");
+            if (!m.romfs.empty()) tree(h, std::filesystem::u8path(m.romfs), "romfs", true);
+            else h.str("romfs:<absent>");
+        }
+        char out[32];
+        std::snprintf(out, sizeof out, "mods:%016llx", static_cast<unsigned long long>(h.h));
+        return out;
+    } catch (const std::exception& e) {
+        NXLOG_W(kTag, "mod fingerprint could not be computed: %s", e.what());
+        return "mods:unreadable";
+    }
 }
 
 }  // namespace nxrt::services::modapi

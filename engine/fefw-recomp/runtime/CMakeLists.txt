@@ -398,7 +398,7 @@ if(NXRT_BUILD_TESTS AND NOT ANDROID)
         target_include_directories(nxrt_test_mod PRIVATE "${NXRT_RECOMP_INCLUDE}")
     endif()
     add_dependencies(nxrt_tests nxrt_test_mod)
-    foreach(_fixture test_early_mod test_no_entry_mod test_decline_mod test_notice_mod test_emblemweave_mod)
+    foreach(_fixture test_early_mod test_no_entry_mod test_decline_mod test_notice_mod test_emblemweave_mod test_exception_mod)
         add_library(nxrt_${_fixture} SHARED tests/mods/${_fixture}.cpp)
         target_include_directories(nxrt_${_fixture} PRIVATE include)
         if(EXISTS "${NXRT_RECOMP_INCLUDE}")
@@ -415,7 +415,8 @@ if(NXRT_BUILD_TESTS AND NOT ANDROID)
         NXRT_TEST_NO_ENTRY_MOD_PATH="$<TARGET_FILE:nxrt_test_no_entry_mod>"
         NXRT_TEST_DECLINE_MOD_PATH="$<TARGET_FILE:nxrt_test_decline_mod>"
         NXRT_TEST_NOTICE_MOD_PATH="$<TARGET_FILE:nxrt_test_notice_mod>"
-        NXRT_TEST_EMBLEMWEAVE_MOD_PATH="$<TARGET_FILE:nxrt_test_emblemweave_mod>")
+        NXRT_TEST_EMBLEMWEAVE_MOD_PATH="$<TARGET_FILE:nxrt_test_emblemweave_mod>"
+        NXRT_TEST_EXCEPTION_MOD_PATH="$<TARGET_FILE:nxrt_test_exception_mod>")
     target_compile_definitions(nxrt_tests PRIVATE NXRT_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     # test_movie_vdec.cpp runs wherever dav1d is part of the build: the vendored dav1d on Windows, the system libdav1d
     # on POSIX (NXRT_DAV1D=ON, the game build's configuration). A build without dav1d compiles one skipped case instead.

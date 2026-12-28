@@ -1711,12 +1711,16 @@ bool note_gpu_write(uint64_t gpu_address, uint64_t size, int use) {
     // word by word (page by page this was ~3.5 % of the render thread: draws note their storage buffers, MiBs each; notes/rt.md)
     const bool stale = mem::ww::any_valid(m.ww, first, last - first + 1);
     mem::ww::invalidate(m.ww, first, last - first + 1);
-    for (uint64_t p = first; p <= last; ++p) bit_put(m.gpu_inv, p, true);
+    uint64_t* const gpu_inv = m.gpu_inv.data();
+    uint64_t* const want = m.want.data();
+    uint64_t* const tv = m.tv.data();
     for (uint64_t p = first; p <= last;) {
         const uint64_t lo = p & 63, hi = std::min<uint64_t>(64, lo + (last + 1 - p));
         const uint64_t mask = (hi - lo == 64) ? ~uint64_t{0} : (((uint64_t{1} << (hi - lo)) - 1) << lo);
-        m.want[static_cast<size_t>(p >> 6)] &= ~mask;
-        m.tv[static_cast<size_t>(p >> 6)] &= ~mask;
+        const size_t word = static_cast<size_t>(p >> 6);
+        gpu_inv[word] |= mask;
+        want[word] &= ~mask;
+        tv[word] &= ~mask;
         p += hi - lo;
     }
     return stale;

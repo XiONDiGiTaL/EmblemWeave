@@ -198,6 +198,56 @@ but is not parsed by this reader; use `emblemweave.json` for unified fields.
 A malformed manifest or a field of the wrong type is ignored with a note, not
 an install error. Package detection still decides what can be installed.
 
+### Runtime-side validation and compatibility errors
+
+The play runtime reads installed manifests for the F1 Mods page and the mods
+report through `nxrt::mod_info::installed_manifest()` (`mod_info.cpp`). It reads
+`id`, `title`, `version`, `author`, `dependencies`, `conflicts`,
+`supported_api_versions`, `required_runtime` (`required_runtimes`),
+`supported_game_version` (`supported_game_versions`) and
+`required_capabilities` (`requires_capabilities`) from `emblemweave.json`, with
+`plugin.json` as the fallback when no unified manifest exists. Fields missing
+from a valid `emblemweave.json` are filled from a valid `plugin.json`.
+
+The whole top-level manifest must be valid JSON. Malformed JSON, an
+unterminated object or trailing data sets `invalid` and reports
+`invalid manifest: emblemweave.json: <reason>` (or `plugin.json: <reason>`), also
+stored as `manifest_error` in the report; readable fallback fields are still
+shown, but the manifest never appears clean. A known field with the wrong type
+is skipped with a warning (`manifest warning: ...`); it is not used as a value,
+and F1 shows the warning line instead of green `compatible`.
+
+`manifest_compat()` checks the declared requirements that the runtime can know:
+
+- `supported_api_versions` tokens `nxmod:N` / `nxmod:min-max` against NxModApi
+  version 7, and `nxp:N` / `nxp:min-max` against NXP version 1. A namespace that
+  is stated but not accepted produces `requires NxModApi <tokens>; this runtime
+  provides NxModApi 7` or `requires NXP <tokens>; this runtime provides NXP 1`.
+  A malformed token for that namespace (including a bare `nxmod`) fails the
+  check; a namespace with no token is unconstrained.
+- `required_runtime` alternatives against the host runtime id (`emblemweave` in
+  this build; `*` and `any` accept every runtime), producing `requires runtime
+  <values>; this runtime is <id>` when none matches.
+- `required_capabilities` against the interfaces the runtime always serves
+  (`nxp.nxmod`, `nxp.host`, `nxp.input`, `nxp.render`, `nxp.notice`,
+  `nxp.graphics`), producing `requires capability: <name>` for a missing one.
+- `supported_game_version` is not checked against a game build id: the play
+  runtime has no update/build id to compare. A stated non-wildcard requirement
+  produces the warning `game version requirement not checked by the runtime:
+  <values>` (and is shown in details as not checked), never a false compatible
+  or incompatible result. The launcher's install-time classifier checks it when
+  it has the build/update facts.
+
+The F1 page and the report also check missing dependencies and active conflicts
+against enabled mods, duplicate mod identifiers, invalid manifests and the live
+runtime load state. The report carries these findings in optional
+`compatibility_errors` and `compatibility_warnings` arrays on code-mod rows and
+`discovered[]` entries. A code library with a malformed manifest is still
+subject to normal loader and `emblemweave.mods` checks; the manifest problem is
+reported and shown, never treated as a clean compatible state. The launcher's
+package classifier (`--preview`, `prepare`) uses the same field names but is a
+separate install-time policy.
+
 The launcher also classifies the package from the manifest and the detected
 parts. `--preview PATH` prints the manifest source, the class and the reasons
 for each choice. The seven classes and the checks are described in
@@ -206,6 +256,12 @@ Classification does not change install decisions.
 
 ## Limitations
 
+- A malformed manifest is diagnosed, not repaired. Fix the manifest file or
+  ask the mod author; the runtime does not guess missing identity fields.
+- The runtime's API range check understands numeric `nxmod:` and `nxp:`
+  versions and ranges only; other namespaces are left to their owning layer.
+- `supported_game_version` is not verified by the play runtime because it has
+  no game update/build id; it is shown as an unchecked warning instead.
 - An archive must be one the launcher can read: ZIP, 7z, RAR, TAR, TAR.GZ. On
   Windows the system `tar.exe` (bsdtar) reads ZIP, 7z and TAR. A RAR is read by
   the `rar-reader` crate on every system. On Linux the launcher reads ZIP and 7z with

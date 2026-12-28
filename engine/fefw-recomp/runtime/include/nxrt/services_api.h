@@ -149,6 +149,11 @@ struct ModDiscovered {
     bool enabled = true; // false: the folder name starts with '-' or '_' and the loader skipped it
     bool has_romfs = false;
     bool has_code = false; // exefs/ or a lib/ folder with a code library
+    std::string id;      // manifest id when a manifest gives one
+    std::string version; // manifest version when a manifest gives one
+    std::string manifest_error; // manifest parse/type problem when one was found
+    std::vector<std::string> compatibility_errors;   // manifest/API/runtime/dependency/conflict findings
+    std::vector<std::string> compatibility_warnings; // unchecked requirements and manifest notes
 };
 struct ModReportMeta {
     std::string phase;   // "loaded" or "started"
@@ -178,6 +183,13 @@ struct ModReportRow {
     bool declined_at_load = false; // stopped before any nxmod_init call, during load (nxmod_early or dependency resolution)
     std::string decline_reason; // why a requirement, cycle, early or init check stopped it (optional)
     std::string error;   // why the DLL could not be loaded at all (empty: it was); names the missing DLL or symbol when known
+    std::string id;      // declared mod id, or the manifest id when the mod declared none
+    std::string version; // declared mod version (as text), or the manifest version
+    int load_order = 0;  // 1-based library load order; 0 for a load failure
+    int callback_errors = 0; // runtime callback/event exceptions caught for this mod
+    std::string manifest_error; // manifest parse/type problem when one was found
+    std::vector<std::string> compatibility_errors;   // manifest/API/runtime/dependency/conflict/load findings
+    std::vector<std::string> compatibility_warnings; // unchecked requirements, manifest notes and caught callback errors
 };
 // The report's JSON text (promised fields above; strings escaped).
 std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModReportRow>& rows);
@@ -190,6 +202,11 @@ std::string mods_report_path();
 std::string windows_load_failure_text_for_tests(const std::string& dll_path, unsigned long error);
 // What the overlay shows on screen at start about code mods (installed mods whose sites are missing): lines, "" for nothing.
 std::string notice();
+// Deterministic identity of the enabled mod configuration in load order: "mods:none" when no mods are enabled, otherwise
+// "mods:" and 16 hex digits of a hash over each enabled folder (load order), its manifest/plugin files, its code libraries and its
+// RomFS path/size/content tree. Disabled mods and file modification times do not affect it. Used by the save-state gate; safe on any
+// thread.
+std::string mod_fingerprint();
 bool file_edit_run(const std::string& image_path, std::vector<uint8_t>& data);
 // A file edit of the runtime or the game module itself (not a mod), with the same NxModFile interface: match gets the image path in lower
 // case ("/graphics/settings/x.set") and says whether fn edits it. Runs before the code mods' edits of the same file. Register before the

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // nxrt_gfx_demo: runs the graphics shell's test scene (clear colour + tiled-texture quads), windowed or headless.
 //   nxrt_gfx_demo [--headless] [--frames N] [--fps X|vrr] [--present-mode fifo|fifo_relaxed|mailbox|immediate] [--size WxH]
-//                 [--screenshot file.png] [--shot-frame N] [--overlay] [--gpu discrete|integrated|N|name] [--validation 0|1]
-// Windowed with --overlay: F1 shows the settings menu. Prints a one-line result.
+//                 [--screenshot file.png] [--shot-frame N] [--overlay] [--save-state-manager] [--gpu discrete|integrated|N|name] [--validation 0|1]
+// Windowed with --overlay: F1 shows the settings menu. --save-state-manager also registers the Save State Manager on its key
+// (F6 by default) so the runtime overlay page can be inspected without a game. Prints a one-line result.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
+#include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/nvn.h"
 #include "nxrt/platform.h"
@@ -29,6 +31,7 @@ int main(int argc, char** argv) {
         else if (arg("--screenshot")) d.screenshot_path = argv[++i];
         else if (arg("--shot-frame")) d.screenshot_frame = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--overlay")) d.overlay = true;
+        else if (!std::strcmp(argv[i], "--save-state-manager")) { d.overlay = true; d.save_state_manager = true; }
         else if (arg("--overlay-from")) { d.overlay = true; d.overlay_visible_from_frame = std::atoi(argv[++i]); }
         else if (arg("--gpu")) d.gpu = argv[++i];
         else if (arg("--validation")) d.validation = std::atoi(argv[++i]);
@@ -39,6 +42,7 @@ int main(int argc, char** argv) {
     nxrt::LogOptions lo;
     lo.path = "nxrt_gfx_demo.log";
     nxrt::log_init(lo);
+    if (const char* ini = std::getenv("NXRT_INI"); ini && *ini) nxrt::config_load_file(ini);   // same ini the game runtime loads
     if (want_vrr_cap) {
         // the refresh rate of the primary display, read through the platform layer
         nxrt::platform::init();

@@ -632,6 +632,19 @@ fn draw_slot_thumb(ui: &mut egui::Ui, p: &Palette, info: &SlotInfo, w: f32, h: f
     );
 }
 
+/// Heading for one slot; an unnamed slot keeps its placeholder name out of the heading instead of reading "Slot 3 - Slot 3".
+fn slot_title(info: &SlotInfo, dash: bool) -> String {
+    let plain = format!("Slot {}", info.slot);
+    let name = info.name.trim();
+    if name.is_empty() || name == plain {
+        plain
+    } else if dash {
+        format!("Slot {}  -  {name}", info.slot)
+    } else {
+        format!("Slot {}  {name}", info.slot)
+    }
+}
+
 /// The launcher's Save states tab (inside the existing F10 in-game menu window). Displays the five runtime slots from disk at
 /// any time the menu is visible, with screenshots, metadata, storage path, offline rename/delete, and an explicitly disabled
 /// Load action that explains a compatible running session is required.
@@ -698,11 +711,13 @@ pub fn tab(app: &mut App, ui: &mut egui::Ui, p: &Palette) {
                 .corner_radius(theme::CARD)
                 .inner_margin(egui::Margin::same(9));
             frame.show(ui, |ui| {
+                // Keep empty slots the same full width as populated ones instead of shrinking to their short text.
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     draw_slot_thumb(ui, p, info, 112.0, 63.0);
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
-                        let title = format!("Slot {}  -  {}", info.slot, info.name);
+                        let title = slot_title(info, true);
                         if ui
                             .selectable_label(selected, crate::i18n::text(title).font(theme::semibold(13.0)).color(p.ink))
                             .clicked()
@@ -749,7 +764,7 @@ pub fn tab(app: &mut App, ui: &mut egui::Ui, p: &Palette) {
     let mut reload_after_action = false;
     widgets::section(ui, p, "Selected slot", |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(crate::i18n::text(format!("Slot {}  -  {}", info.slot, info.name)).font(theme::semibold(13.5)).color(p.ink));
+            ui.label(crate::i18n::text(slot_title(&info, true)).font(theme::semibold(13.5)).color(p.ink));
             widgets::pill(ui, p, &crate::i18n::tr(info.status.label()), info.status.tone());
         });
         if info.status == Status::Empty {

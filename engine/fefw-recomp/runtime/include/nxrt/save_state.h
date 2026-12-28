@@ -18,6 +18,9 @@ namespace nxrt::save_state {
 constexpr int kSlotCount = 5;
 constexpr uint32_t kSchemaVersion = 1;
 constexpr size_t kMaxContainerBytes = 16ull * 1024 * 1024 * 1024;   // 16 GiB guard for read/write
+constexpr const char* kManifestTag = "manifest";                 // the one section every state must have
+constexpr uint32_t kManifestFormat = 1;                           // manifest layout (EWMF) version
+constexpr uint32_t kSnapshotAbi = 1;                              // snapshot semantics this runtime implements
 
 // What this build can actually do. Capture and restore are separate: the UI never implies one while it is unavailable.
 struct Capabilities {
@@ -27,6 +30,27 @@ struct Capabilities {
     std::string restore_blocker;
 };
 Capabilities capabilities();
+
+// ---- subsystem capability matrix --------------------------------------------------------------------------------------------
+// The classification the audit uses for every piece of runtime state (docs/SAVE_STATES.md). It is the machine-readable source
+// for the documented matrix; restorable_today is true only for a subsystem that a working capture/restore path handles now.
+enum class StateClass : uint8_t {
+    DirectlySerializable = 1,    // plain data, once every writer is stopped
+    Reconstructible = 2,         // rebuilt from other captured data or the live device
+    QuiesceRequired = 3,         // needs the owning subsystem drained and synchronized
+    ReinitRequired = 4,          // device/process-lifetime objects, rebuilt after restore
+    Unsupported = 5,             // unsafe or impossible to restore with the current architecture
+};
+struct SubsystemState {
+    const char* id;
+    const char* name;
+    StateClass cls;
+    bool restorable_today;
+    const char* implementation;  // where the state lives: files and functions, or "none"
+    const char* note;
+};
+const char* state_class_text(StateClass c);               // "1 direct", "2 reconstructible", ...
+const std::vector<SubsystemState>& subsystem_matrix();
 
 // ---- hotkeys ----------------------------------------------------------------------------------------------------------------
 // Modifier bits (independent of SDL so the format and core stay portable); scancode is an SDL scancode, 0 = unbound.
@@ -147,5 +171,88 @@ bool write_container(const std::string& path, const std::vector<Section>& sectio
 bool read_container(const std::string& path, std::vector<Section>* sections, std::string* err = nullptr, ContainerError* kind = nullptr);
 bool write_atomic(const std::string& path, const void* data, size_t size, std::string* err = nullptr);
 std::string iso8601_now();
+
+// ---- snapshot manifest and compatibility validation -------------------------------------------------------------------------
+// The manifest is a required container section (tag "manifest", bytes starting with "EWMF"). It names the runtime, game
+// executable identity, platform, mod set and semantic features a state needs, and declares every other section as required or
+// optional with its size and checksum. Integrity (checksums) and compatibility (this section) are checked separately: a valid
+// container is not a loadable state. Layout: docs/SAVE_STATES.md, "Snapshot format".
+struct ManifestSection {
+    std::string tag;
+    bool required = true;     // unknown required section: refuse; unknown optional section: ignore
+    uint64_t size = 0;
+    uint64_t checksum = 0;    // FNV-1a 64 of the section bytes
+};
+struct Manifest {
+    uint32_t format_version = kManifestFormat;
+    uint32_t runtime_abi = kSnapshotAbi;
+    std::string runtime_version;   // host id + build commit (non-empty)
+    std::string game_id;           // nxrt::game::Info::id, e.g. "fefw" (non-empty)
+    std::string game_build;        // executable/build identity of the game data (non-empty when a real identity exists)
+    std::string platform;          // "windows-x64", "linux-x86_64", ...
+    std::string mod_fingerprint;   // loaded mods, in load order ("mods:none" when none)
+    uint64_t captured_frame = 0;
+    uint64_t captured_tick = 0;    // runtime tick at the capture point
+    bool capture_complete = false; // false: a partial capture; never loadable
+    std::vector<std::string> required_features;   // semantic features a reader must implement
+    std::vector<ManifestSection> sections;        // every non-manifest section, with integrity data
+};
+bool encode_manifest(const Manifest& m, std::vector<uint8_t>* out, std::string* err = nullptr);
+bool decode_manifest(const std::vector<uint8_t>& bytes, Manifest* out, std::string* err = nullptr);
+
+// What a reader can load. current_support() fills mod_fingerprint from the mod registry ("mods:none" or a mod hash) and
+// leaves game_build empty until module identity is published, so no real snapshot is accepted yet.
+struct ReaderSupport {
+    uint32_t runtime_abi = kSnapshotAbi;
+    std::string runtime_version;
+    std::string game_id;
+    std::string game_build;
+    std::string platform;
+    std::string mod_fingerprint;
+    std::vector<std::string> features;           // features this reader implements
+    std::vector<std::string> known_sections;     // section tags this reader can decode
+    std::vector<std::string> required_sections;  // section tags a load needs from the container
+};
+ReaderSupport current_support();
+
+enum class Reject {
+    None,
+    EmptySlot,                  // validate_slot_state: no slot folder or files
+    InvalidContainer,           // validate_slot_state: state file unreadable, truncated, wrong schema or bad checksum
+    MissingManifest,            // no "manifest" section
+    BadManifest,                // two manifests, not EWMF, malformed, missing identity text, or duplicate section tags
+    UnsupportedManifest,        // manifest format newer or unknown
+    UnlistedSection,            // container has a section the manifest does not declare
+    IncompleteCapture,          // capture_complete is false
+    UnsupportedPlatform,
+    RuntimeAbiMismatch,
+    RuntimeVersionMismatch,
+    GameMismatch,               // game id or executable identity differs
+    ModMismatch,
+    MissingRequiredFeature,     // manifest needs a semantic feature the reader does not implement
+    UnsupportedRequiredSection, // manifest marks a section required that the reader does not know
+    MissingRequiredSection,     // a section required by the manifest, or needed by the reader, is absent
+    SectionMismatch,            // declared section size or checksum differs from the bytes
+};
+struct Validation {
+    Reject code = Reject::None;
+    std::string reason;         // one readable sentence
+    bool ok() const { return code == Reject::None; }
+};
+const char* reject_text(Reject r);
+// Checks, in this order: manifest section (present once, EWMF, format, decodable), section table (duplicate tags, sections not
+// declared by the manifest), capture_complete, platform, runtime ABI and version, game id and build, mods, required features,
+// section contract (unknown required, required present, size/checksum), reader-required sections. Unknown optional sections are
+// allowed when omitted and are integrity-checked but never interpreted when present.
+Validation validate_snapshot(const std::vector<Section>& sections, const ReaderSupport& reader);
+
+// Slot-level gate for a future loader: scans the slot, reads state.ewstate and runs validate_snapshot. It never changes the
+// slot and says nothing about screenshots or metadata; a non-Ok result must refuse the load. capture/restore stay disabled.
+struct SlotValidation {
+    SlotInfo slot;
+    Validation state;
+    bool ok() const { return state.ok(); }
+};
+SlotValidation validate_slot_state(const std::string& storage_dir, int slot, const ReaderSupport& reader);
 
 }  // namespace nxrt::save_state

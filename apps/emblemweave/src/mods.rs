@@ -3890,6 +3890,9 @@ fn prepare_dir(dir: &Path, stage: Option<PathBuf>, info: Info) -> Result<Prepare
     let mut host = crate::modmanifest::Host::current();
     host.game_build = crate::engine::root()
         .and_then(|root| crate::patches::main_build_id(&crate::engine::lifted_main(&root)));
+    if let Some(mods_dir) = crate::mods::dir() {
+        host.active_mods = Some(crate::modmanifest::active_mod_identities(&mods_dir));
+    }
     let mut manifests = Vec::with_capacity(choices.len());
     let mut compatibility = Vec::with_capacity(choices.len());
     for choice in &choices {

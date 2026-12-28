@@ -1070,6 +1070,14 @@ impl ScanProgress {
     }
 }
 
+/// One line for the launcher log when the direct unit list walk answered Find units. The notification is transient;
+/// this line stays in `launcher.log` for a reporter's log excerpt and records that the heap was not scanned (#76).
+pub fn find_units_walk_log_line(found: usize, elapsed_ms: f64) -> String {
+    format!(
+        "find units: pass=unit list walk; found={found} kept={found}; heap scanned=none; elapsed={elapsed_ms:.2} ms"
+    )
+}
+
 /// One line for the launcher log: which pass finished and which record check rejected candidates. The notification is
 /// transient; this line stays in `launcher.log` for a reporter's log excerpt. `found` counts the addresses the scan
 /// returned and `kept` what survived `scan_outcome` (a canceled, timed-out or disconnected scan keeps none).
@@ -3561,6 +3569,10 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
     let pool_end = pool + SLOT_COUNT * SLOT_STRIDE;
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    // One buffer for the whole walk: a unit object fits in 0x570 bytes and
+    // holds its next pointer too, so each unit costs a single read and no
+    // allocation (#76).
+    let mut b = [0u8; 0x570];
     for gi in 0..9usize {
         let e = gi * GROUP_STRIDE as usize;
         let head = u64::from_le_bytes(table[e..e + 8].try_into().unwrap());
@@ -3574,8 +3586,10 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
             if object < pool || object >= pool_end || (object - pool) % SLOT_STRIDE != 0 {
                 break;
             }
-            if seen.insert(object) {
-                let mut b = vec![0u8; 0x570];
+            if !seen.insert(object) {
+                break;
+            }
+            {
                 if !mem.read(object, &mut b) {
                     break;
                 }
@@ -3657,7 +3671,8 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
                     });
                 }
             }
-            let next = u64::from_le_bytes(b_next(mem, object));
+            let next_at = NEXT_IN_OBJECT as usize;
+            let next = u64::from_le_bytes(b[next_at..next_at + 8].try_into().unwrap());
             if next == 0 || next == head {
                 break;
             }
@@ -3671,14 +3686,6 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
         );
     }
     Ok(out)
-}
-
-fn b_next(mem: &dyn Memory, object: u64) -> [u8; 8] {
-    let mut b = [0u8; 8];
-    if !mem.read(object + NEXT_IN_OBJECT, &mut b) {
-        b = [0u8; 8];
-    }
-    b
 }
 
 /// The unit cheats state both the launcher's Cheats page and the engine's F1 Cheats tab share.
@@ -4827,6 +4834,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_direct_walk_log_line_records_that_the_heap_was_not_scanned() {
+        let line = find_units_walk_log_line(9, 0.234);
+        assert!(line.contains("pass=unit list walk"), "{line}");
+        assert!(line.contains("found=9 kept=9"), "{line}");
+        assert!(line.contains("heap scanned=none"), "{line}");
+        assert!(line.contains("elapsed=0.23 ms"), "{line}");
+    }
+
     /// The fallback must not spend its cap on ground the heap and guest passes already read. Without the skip, the
     /// heap region below fills the cap on its own and the record outside the guest range is never reached.
     #[test]
@@ -5950,6 +5966,8 @@ unregistersymbol(diet)
     struct GuestMem {
         heap: Vec<u8>,
         main: Vec<u8>,
+        reads: usize,
+        read_bytes: usize,
     }
 
     const GUEST_POOL_OFF: u64 = 0x1_0000;
@@ -5984,7 +6002,9 @@ unregistersymbol(diet)
 
     impl Memory for Guest {
         fn read(&self, a: u64, b: &mut [u8]) -> bool {
-            let m = self.0.lock().unwrap();
+            let mut m = self.0.lock().unwrap();
+            m.reads += 1;
+            m.read_bytes += b.len();
             match guest_offset(&m, a, b.len()) {
                 Some((true, o)) => {
                     b.copy_from_slice(&m.main[o..o + b.len()]);
@@ -6022,6 +6042,8 @@ unregistersymbol(diet)
             let g = Guest(Mutex::new(GuestMem {
                 heap: vec![0; 0x20_0000],
                 main: vec![0; 0x1000],
+                reads: 0,
+                read_bytes: 0,
             }));
             g.put_u64(MANAGER_GLOBAL, HEAP_BASE + GUEST_MANAGER_OFF);
             g.put_u64(
@@ -6029,6 +6051,12 @@ unregistersymbol(diet)
                 HEAP_BASE + GUEST_POOL_OFF,
             );
             g
+        }
+
+        /// Bytes and read calls made through the `Memory` interface so far.
+        fn read_stats(&self) -> (usize, usize) {
+            let m = self.0.lock().unwrap();
+            (m.reads, m.read_bytes)
         }
 
         fn put(&self, addr: u64, bytes: &[u8]) {
@@ -6323,6 +6351,40 @@ unregistersymbol(diet)
             (other.hp, other.max_hp, other.level, other.exp),
             (12, 12, 2, 110)
         );
+    }
+
+    /// The walk's cost comes from the lists and unit slots alone. A full heap scan reads the whole guest (more than
+    /// 11 GB in the real game); this asserts the byte and read volume against the mock memory instead of a wall clock.
+    #[test]
+    fn discover_units_reads_only_the_list_table_and_unit_slots() {
+        let g = Guest::new();
+        let mut members = Vec::new();
+        for slot in 1..=15u64 {
+            members.push(g.object(
+                slot,
+                &GuestUnit {
+                    pid: 0x100 + slot as u32,
+                    person: slot as u16,
+                    name: "unit",
+                    hp: 30,
+                    level: 6,
+                    exp_into: 10,
+                    base_hp: 30,
+                    gained: 0,
+                    marker: 1,
+                },
+            ));
+        }
+        g.list(0, &members);
+        let (reads_before, bytes_before) = g.read_stats();
+        let found = discover_units(&g).expect("the list is walked");
+        let (reads_after, bytes_after) = g.read_stats();
+        assert_eq!(found.len(), 15);
+        let reads = reads_after - reads_before;
+        let bytes = bytes_after - bytes_before;
+        // The mock heap is 2 MiB; the walk reads the table, the headers and each unit's identity, tag and base HP.
+        assert!(bytes < 32 * 1024, "15 units read {bytes} bytes; the heap is {} bytes", 0x20_0000);
+        assert!(reads <= 6 * 15 + 8, "15 units took {reads} reads");
     }
 
     #[test]

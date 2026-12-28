@@ -1377,6 +1377,9 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui) {
                         match cheats::discover_units(g.as_ref()) {
                             Ok(found) => {
                                 let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                                crate::jobs::launcher_log(
+                                    cheats::find_units_walk_log_line(found.len(), elapsed_ms),
+                                );
                                 let mut addrs: Vec<u64> = found.iter().map(|u| u.record).collect();
                                 addrs.sort_unstable();
                                 addrs.dedup();

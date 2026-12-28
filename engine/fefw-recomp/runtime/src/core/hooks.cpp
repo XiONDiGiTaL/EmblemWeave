@@ -9,7 +9,9 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <memory>
+#include <string>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -48,6 +50,7 @@ struct Hook {
     void* user = nullptr;
     // Diagnostic attribution only (hooks.h): never read by the call path or the snapshot tables.
     char owner[kHookOwnerMax] = {};
+    std::atomic<int> failures{0};   // caught C++ exceptions; the hook is removed at 3
     CallShard shards[kCallShards];
 
     void inc(size_t shard) { shards[shard].count.fetch_add(1, std::memory_order_relaxed); }
@@ -98,6 +101,7 @@ struct Snapshot {
 
 std::mutex g_write;
 std::atomic<const Snapshot*> g_snap{nullptr};
+std::atomic<HookFailureFn> g_failure{nullptr};
 std::vector<std::unique_ptr<const Snapshot>> g_retired;          // owns every published snapshot (the current one is the last)
 std::vector<std::shared_ptr<Hook>> g_all;                        // by registration order, for hook_calls / counting
 uint32_t g_next_id = 1;
@@ -192,6 +196,48 @@ size_t chain_text_locked(uint64_t addr, HookKind kind, char* out, size_t cap) {
 }
 
 }  // namespace
+
+void report_hook_failure(Hook* h, const std::string& detail) {
+    const int failures = h->failures.fetch_add(1, std::memory_order_relaxed) + 1;
+    const bool removed = failures >= 3 && hook_remove(h->id);
+    const HookFailureFn fn = g_failure.load(std::memory_order_acquire);
+    if (fn) {
+        fn(h->owner, kind_name(h->kind), h->addr, detail.c_str(), failures, removed);
+        return;
+    }
+    NXLOG_W("hooks", "%s %s hook at 0x%016llx threw: %s (caught, failure %d; %s)", owner_or_unknown(*h), kind_name(h->kind),
+            static_cast<unsigned long long>(h->addr), detail.c_str(), failures, removed ? "hook removed" : "the game continues");
+}
+
+// Runs one hook callback with C++ exception isolation. Repeated failures remove the hook through the normal registry path.
+bool invoke_inline_hook(Hook* h, Ctx* c, uint64_t addr) {
+    if (h->failures.load(std::memory_order_relaxed) >= 3) return false;
+    try {
+        h->inl(c, addr, h->user);
+        return true;
+    } catch (const std::exception& e) {
+        const char* w = e.what();
+        report_hook_failure(h, w && *w ? std::string(w) : std::string("std::exception"));
+    } catch (...) {
+        report_hook_failure(h, "unknown C++ exception");
+    }
+    return false;
+}
+
+int invoke_site_hook(Hook* h, Ctx* c, uint64_t addr) {
+    if (h->failures.load(std::memory_order_relaxed) >= 3) return 0;
+    try {
+        return h->site(c, addr, h->user);
+    } catch (const std::exception& e) {
+        const char* w = e.what();
+        report_hook_failure(h, w && *w ? std::string(w) : std::string("std::exception"));
+    } catch (...) {
+        report_hook_failure(h, "unknown C++ exception");
+    }
+    return 0;
+}
+
+void hook_set_failure_handler(HookFailureFn fn) { g_failure.store(fn, std::memory_order_release); }
 
 uint32_t hook_add_inline(uint64_t addr, InlineHookFn fn, void* user) { return add(HookKind::Inline, addr, fn, nullptr, user); }
 uint32_t hook_add_mid(uint64_t addr, SiteHookFn fn, void* user) { return add(HookKind::Mid, addr, nullptr, fn, user); }
@@ -372,11 +418,11 @@ void nx_site_inline(Ctx* c, uint64_t addr) {
     if (!sl) return;
     nxrt::Hook* h = sl->first;
     h->inc(shard);
-    h->inl(c, addr, h->user);
+    nxrt::invoke_inline_hook(h, c, addr);
     for (uint32_t i = 0; i < sl->more_count; ++i) {
         nxrt::Hook* m = s->overflow[sl->more_off + i];
         m->inc(shard);
-        m->inl(c, addr, m->user);
+        nxrt::invoke_inline_hook(m, c, addr);
     }
 }
 
@@ -390,11 +436,11 @@ static int run_chain(Ctx* c, uint64_t addr, nxrt::HookKind kind) {
     if (!sl) return 0;
     nxrt::Hook* h = sl->first;
     h->inc(shard);
-    if (h->site(c, addr, h->user)) return 1;
+    if (nxrt::invoke_site_hook(h, c, addr)) return 1;
     for (uint32_t i = 0; i < sl->more_count; ++i) {
         nxrt::Hook* m = s->overflow[sl->more_off + i];
         m->inc(shard);
-        if (m->site(c, addr, m->user)) return 1;
+        if (nxrt::invoke_site_hook(m, c, addr)) return 1;
     }
     return 0;
 }

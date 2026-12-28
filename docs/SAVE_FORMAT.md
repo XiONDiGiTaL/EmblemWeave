@@ -43,7 +43,7 @@ and a round-trip with a real save copy) are not in-game validation.
 
 | Part | Location | Notes |
 | --- | --- | --- |
-| Header | file `0x000..0x124` | `u32` magic `0xCDEFBCDD` at 0, FNV-1a header checksum over `0x1F..0xFF`, `u32` frame length at `0x108`, `u32` payload FNV-1 at `0x10C`, frame type at `0x110`. |
+| Header | file `0x000..0x124` | `u32` magic `0xCDEFBCDD` at 0, FNV-1a header checksum over `0x1F..0xFF`, `u32` frame length at `0x108`, `u32` payload FNV-1 at `0x10C`, frame type at `0x110` (`3`, zstd, in the real saves; only this type is supported). |
 | zstd frame | file `0x124..` | Level-3 frame written by `Slot::save`. The game's native decoder rejects raw frames (the game returned to the title screen with one). |
 | Payload | unpacked | Holds the block table and blocks; capped at the game's 64 MiB save buffer. |
 

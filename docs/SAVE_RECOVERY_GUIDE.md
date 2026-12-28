@@ -78,19 +78,26 @@ file date but not the date in its name, so an old autosave cannot look newer tha
 Only `Auto` counts as the current autosave here: `Route_…` and chapter files beside it do not make
 a stale `Auto` current.
 
-## A damaged save stops Play once
+## A damaged save is moved to backups before Play
 
 Before every Play, the launcher checks the slot files the game opens in `account\0100…\000`:
-`Auto`, the chapter saves, `Manual_`/`Save_` files and `Route_*`. It checks both container
-checksums, the declared frame length, the frame's declared decompressed size and the same zstd
-decoder the engine uses. `Global` (a different format) and unrelated files are not checked.
+`Auto`, the chapter saves, `Manual_`/`Save_` files and `Route_*`. It checks the container
+markers, the frame type (type 3, zstd, is the only supported type), both container checksums,
+the declared frame length, the frame's declared decompressed size and the same zstd decoder
+the engine uses. `Global` (a different format) and unrelated files are not checked. Empty or
+truncated files, damaged compressed data and an unsupported frame type each get their own
+reason text.
 
-If a slot cannot be read, the game is not started on it. The damaged file is moved unchanged to
-`save\backups\` with a name like `<stamp>-damaged-autosave-Auto` or
-`<stamp>-damaged-slot-<name>`, and a `.why.txt` file beside it gives the reason. Nothing is
-deleted, and an existing backup is never overwritten: another move in the same second gets `-2`
-or the next free timestamp. Press Play again to start without that slot. To try the old save
-later, restore it from **Saves** or copy it back from `backups\`.
+If a slot cannot be read, the damaged file is moved unchanged to `save\backups\` with a name like
+`<stamp>-damaged-autosave-Auto` or `<stamp>-damaged-slot-<name>`, and a `.why.txt` file beside it
+gives the reason. Nothing is deleted, and an existing backup is never overwritten: another move
+in the same second gets `-2` or the next free timestamp. The game then starts without that slot
+in the same Play, and a notice names the slot, the reason and the backup path. That notice is
+shown only after every Play check has passed. Play stops when a damaged slot cannot be moved, a
+newer whole-save backup must be restored first, a stamped slot cannot be recovered, or moving
+the only slot leaves the account empty beside a profile or backup that can be loaded (load that
+save or confirm a new game). To try the old save later, restore it from **Saves** or copy it back
+from `backups\`.
 
 ## If you move files yourself
 

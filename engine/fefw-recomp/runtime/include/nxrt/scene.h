@@ -49,7 +49,8 @@ struct SceneRunDesc {
     int screenshot_frame = -1;             // frame number to capture, -1 none
     std::string screenshot_path;           // PNG written for it
     bool overlay = false;                  // create the ImGui overlay (toggle key F1)
-    int overlay_visible_from_frame = -1;   // show the overlay from this frame on (synthetic toggle), -1: leave it hidden
+    bool save_state_manager = false;       // overlay UI check without a game: register the Save State Manager on its own key (F6)
+    int overlay_visible_from_frame = -1;   // show the overlay from this frame on (synthetic toggle, or the manager key), -1: leave it hidden
     bool window_hidden = false;            // create the window hidden
     bool boost_priority = false;           // run the loop at high priority (timing tests)
     uint32_t warmup_frames = 0;            // frames before the pacing statistics start (pipeline and driver warm-up)

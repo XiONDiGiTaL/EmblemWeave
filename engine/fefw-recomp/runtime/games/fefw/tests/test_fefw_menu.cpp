@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The F1 menu on a gamepad: R and L walk through every tab and back. A tab's first control takes the cursor without being activated:
 // an activated slider is a text box, and while a control is active L / R do not switch tabs.
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 
@@ -9,6 +12,7 @@
 #include "gfx/gfx_test_util.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "nxrt/config.h"
 #include "nxrt/input_source.h"
 #include "nxrt/overlay.h"
 #include "play/play_audio_ui.h"
@@ -306,4 +310,117 @@ NXTEST(header_draws_the_logo_image) {
         REQUIRE(w != nullptr);
         CHECK_MSG(image_clip.y <= w->Pos.y + 110.0f, "the logo image was drawn outside the header band");
     }
+}
+
+// The F1 Mods tab shows each installed mod's manifest identity and version, a compatibility status, and useful
+// failure details (missing dependency, API range mismatch, invalid manifest, data-only runtime state).
+NXTEST(mods_page_shows_identity_version_compatibility_and_runtime_notes) {
+    namespace fs = std::filesystem;
+    const auto tag = std::to_string(static_cast<unsigned long long>(
+        std::chrono::steady_clock::now().time_since_epoch().count() % 1000000ull));
+    const fs::path root = fs::temp_directory_path() / ("nxrt-fefw-mods-tab-" + tag);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    auto write_manifest = [&](const std::string& folder, const std::string& json) {
+        const fs::path dir = mods / folder;
+        fs::create_directories(dir / "romfs", ec);
+        std::ofstream(dir / "emblemweave.json", std::ios::binary) << json;
+        std::ofstream(dir / "romfs" / "data.bin", std::ios::binary) << "data";
+    };
+    const std::string tracked = "Tracked " + tag;
+    const std::string compatible = "Compatible " + tag;
+    const std::string bad_api = "Bad API " + tag;
+    const std::string broken = "Broken Manifest " + tag;
+    write_manifest(tracked, R"({"id":"fixture.tracked","title":")" + tracked +
+                                R"(","version":"1.2.3","author":"Tester","dependencies":["fixture.missing.dep"],"supported_api_versions":["nxmod:1-7"]})");
+    write_manifest(compatible, R"({"id":"fixture.compatible","title":")" + compatible +
+                                   R"(","version":"2.0","supported_api_versions":["nxmod:7"]})");
+    write_manifest(bad_api, R"({"id":"fixture.badapi","title":")" + bad_api +
+                                R"(","version":"0.1","supported_api_versions":["nxmod:1-3"]})");
+    write_manifest(broken, "{ not json");
+
+    const std::string saved = nxrt::config_get_str("fs", "mods", "mods");
+    nxrt::config_set("fs", "mods", mods.string().c_str());
+
+    DeviceDesc dd;
+    dd.validation = 1;
+    dd.headless = 1;
+    const auto dev = Device::create(dd);
+    REQUIRE(dev != nullptr);
+    RendererDesc rd;
+    rd.headless_width = 1280;
+    rd.headless_height = 720;
+    const auto rend = Renderer::create(*dev, rd);
+    REQUIRE(rend != nullptr);
+    Overlay::Context oc;
+    oc.device = dev.get();
+    oc.renderer = rend.get();
+    const auto overlay = Overlay::create(oc);
+    REQUIRE(overlay != nullptr);
+    overlay->install_on_renderer();
+
+    FakeHost host;
+    Overlay& o = *overlay;
+    std::string tab;
+    std::string log;
+    bool capture = false;
+    bool captured = false;
+    o.set_menu([&] {
+        const bool logging = capture && !captured;
+        if (logging) {
+            ImGui::Begin("##mods_tab_log", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+        }
+        nxrt::games::fefw::settings_menu(host, o);
+        tab.clear();
+        if (ImGuiWindow* w = ImGui::FindWindowByName("##fefw_menu"))
+            if (ImGuiTabBar* bar = ImGui::TabBarFindByID(w->GetID("##tabs")))
+                for (int i = 0; i < bar->Tabs.Size; ++i)
+                    if (bar->Tabs[i].ID == bar->SelectedTabId) tab = ImGui::TabBarGetTabName(bar, &bar->Tabs[i]);
+        if (logging) {
+            const ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (ctx->LogBuffer.c_str()) log.assign(ctx->LogBuffer.c_str(), ctx->LogBuffer.size());
+            ImGui::LogFinish();
+            ImGui::End();
+            captured = true;
+        }
+    });
+    const auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            FrameInfo fi;
+            if (rend->begin_frame(&fi)) rend->end_frame();
+        }
+    };
+    const auto press = [&](hid::NpadButtonBit b) {
+        o.set_menu_pad(hid::btn(b), 0, 0);
+        frames(2);
+        o.set_menu_pad(0, 0, 0);
+        frames(6);
+    };
+    o.set_visible(true);
+    o.set_menu_pad(0, 0, 0);
+    frames(6);
+    REQUIRE(!tab.empty());
+    for (int step = 0; step < 20 && tab.find("Mods") == std::string::npos; ++step) press(hid::kBtnR);
+    REQUIRE(tab.find("Mods") != std::string::npos);
+    capture = true;
+    frames(2);
+    CHECK_MSG(captured, "the menu never drew the Mods page while the log was on");
+    CHECK_MSG(log.find(tracked) != std::string::npos, "tracked mod title missing; log was:\n" + log);
+    CHECK_MSG(log.find("fixture.tracked") != std::string::npos, "tracked mod identifier missing; log was:\n" + log);
+    CHECK_MSG(log.find("v1.2.3") != std::string::npos, "tracked mod version missing; log was:\n" + log);
+    CHECK_MSG(log.find("missing dependency: fixture.missing.dep") != std::string::npos,
+              "missing dependency reason missing; log was:\n" + log);
+    CHECK_MSG(log.find("data-only; applies at start") != std::string::npos,
+              "data-only runtime status missing; log was:\n" + log);
+    CHECK_MSG(log.find("fixture.compatible") != std::string::npos && log.find(compatible) != std::string::npos,
+              "compatible mod row missing; log was:\n" + log);
+    CHECK_MSG(log.find("requires NxModApi nxmod:1-3") != std::string::npos,
+              "API range mismatch reason missing; log was:\n" + log);
+    CHECK_MSG(log.find(broken) != std::string::npos && log.find("invalid manifest: emblemweave.json") != std::string::npos,
+              "invalid manifest reason missing; log was:\n" + log);
+
+    nxrt::config_set("fs", "mods", saved.c_str());
+    fs::remove_all(root, ec);
 }

@@ -35,6 +35,8 @@ void withdraw(const NxModApi* api);
 void emit_game_ready(uint32_t mod_count);
 void emit_game_shutdown(uint32_t mod_count);
 std::string identity_for(const NxModApi* api);
+uint32_t version_for(const NxModApi* api); // declared version, or 0 when the mod declared none
+int callback_errors_for(const NxModApi* api); // caught event filter/handler exceptions for this mod
 std::string reason_for(const NxModApi* api);
 
 // Test seam: creates a bound owner with its own NxModApi table (get_interface wired to the real registry) and no mod

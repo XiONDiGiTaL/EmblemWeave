@@ -7,15 +7,30 @@
 
 #include <algorithm>
 
+#include <SDL3/SDL_keycode.h>
+
 #include "nxrt/config.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/input.h"
 #include "nxrt/log.h"
 #include "nxrt/overlay.h"
 #include "nxrt/platform.h"
+#include "nxrt/save_state.h"
 #include "nxrt/scene.h"
+#include "play/play_save_state_ui.h"
 
 namespace nxrt::gfx {
+namespace {
+
+uint8_t manager_key_mods(uint16_t mods) {
+    uint8_t m = 0;
+    if (mods & (SDL_KMOD_LSHIFT | SDL_KMOD_RSHIFT)) m |= nxrt::save_state::kModShift;
+    if (mods & (SDL_KMOD_LCTRL | SDL_KMOD_RCTRL)) m |= nxrt::save_state::kModCtrl;
+    if (mods & (SDL_KMOD_LALT | SDL_KMOD_RALT)) m |= nxrt::save_state::kModAlt;
+    return m;
+}
+
+}  // namespace
 
 void wait_screenshot_writes();   // vk_renderer.cpp: screenshots are written to disk on a worker thread
 
@@ -92,6 +107,11 @@ SceneRunResult run_scene(const SceneRunDesc& desc) {
             oc.has_window = window;
             overlay = Overlay::create(oc, &err);
             if (!overlay) return fail("overlay: " + err);
+            if (d.save_state_manager) {
+                auto* ov = overlay.get();
+                const nxrt::save_state::Settings ss = nxrt::save_state::active_settings();
+                overlay->set_secondary_menu(ss.menu_key.scancode, ss.menu_key.mods, [ov] { nxrt::play::draw_save_state_menu(*ov); });
+            }
             overlay->install_on_renderer();
         }
 
@@ -112,6 +132,7 @@ SceneRunResult run_scene(const SceneRunDesc& desc) {
         uint64_t rendered = 0, attempts = 0, lat_n = 0;
         double lat_sum = 0, lat_max = 0;
         bool overlay_shown = false;
+        uint64_t manager_gen = d.save_state_manager ? nxrt::save_state::settings_generation() : 0;
         while (d.frames == 0 || rendered < d.frames) {
             if (window && !platform::app_active()) {
                 // Android background: release the swapchain/VkSurfaceKHR before surfaceDestroyed, then wait for events (the
@@ -133,13 +154,31 @@ SceneRunResult run_scene(const SceneRunDesc& desc) {
             if (overlay && d.overlay_visible_from_frame >= 0 && !overlay_shown && static_cast<int64_t>(rendered) >= d.overlay_visible_from_frame) {
                 input::Event ev;                        // the real path: a key event through the queue
                 ev.type = input::EventType::KeyDown;
-                ev.u.key.scancode = overlay->toggle_scancode();
+                ev.u.key.scancode = d.save_state_manager ? overlay->secondary_scancode() : overlay->toggle_scancode();
                 input::queue_push(ev);
                 overlay_shown = true;
             }
             input::Event ev;
             while (input::queue_pop(&ev)) {
-                if (overlay) overlay->handle_event(ev);
+                if (!overlay) continue;
+                // The manager's rebind capture owns the next key edge, as in play.cpp.
+                if (d.save_state_manager && nxrt::save_state::rebind_active()) {
+                    if ((ev.type == input::EventType::KeyDown || ev.type == input::EventType::KeyUp) && ev.u.key.scancode >= 0) {
+                        if (ev.type == input::EventType::KeyDown && !(ev.flags & input::kFlagRepeat))
+                            nxrt::save_state::capture_rebind_key(ev.u.key.scancode, manager_key_mods(ev.mods));
+                        continue;
+                    }
+                    if (ev.type == input::EventType::Text) continue;
+                }
+                overlay->handle_event(ev);
+            }
+            if (overlay && d.save_state_manager) {
+                const uint64_t gen = nxrt::save_state::settings_generation();
+                if (gen != manager_gen) {
+                    manager_gen = gen;
+                    const nxrt::save_state::Settings ss = nxrt::save_state::active_settings();
+                    overlay->set_secondary_binding(ss.menu_key.scancode, ss.menu_key.mods);
+                }
             }
             if (platform::initialised() && platform::quit_requested()) break;
             if (d.per_frame) d.per_frame(rendered, *rend);

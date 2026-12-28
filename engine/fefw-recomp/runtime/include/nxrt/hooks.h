@@ -38,6 +38,14 @@ uint64_t hook_calls(uint32_t id);                    // times the hook was calle
 uint64_t hook_site_calls(HookKind kind);             // calls into nx_site_inline / nx_site_midhook / nx_hook_entry, hooked or not
 void hooks_clear();                                  // tests: remove every hook and zero the counters (no guest thread may be inside a hook)
 
+// C++ exception isolation for hook callbacks. A hook callback that throws is caught instead of unwinding through the site
+// callout; the hook is skipped (inline) or treated as not handled (midhook/entryhook) and removed after 3 caught failures.
+// `HookFailureFn` is told about each caught exception (owner label, kind, address, detail, failure count, whether the hook
+// was removed), without the registry lock held. The runtime installs a handler that attributes the failure to its mod;
+// without a handler the catch is logged only. Thread-safe; nullptr clears.
+using HookFailureFn = void (*)(const char* owner, const char* kind, uint64_t addr, const char* detail, int failures, bool removed);
+void hook_set_failure_handler(HookFailureFn fn);
+
 // ---------------------------------------------------------------------------------------------------------------
 // Ownership and conflict diagnostics.
 //

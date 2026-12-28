@@ -226,12 +226,75 @@ launcher's `mods::list()` uses the same order for its shared-file conflict list 
 `nxmod_shutdown` is an optional EmblemWeave host extension exported by a mod, not an `NxModApi` member; the table stays
 at version 7. Its signature is `void nxmod_shutdown(void)`. When play mode stops (play stop, window close or F1 quit),
 the runtime calls it once, on the main thread, for every loaded mod whose `nxmod_early` or `nxmod_init` returned 0, in
-reverse load order. A mod joins worker threads there; logging and notices remain safe while it runs. Afterwards the
-runtime withdraws the mod's hooks, frame callbacks and panels. Libraries are not unloaded, mods without the export are
-unaffected, and a mod that declined or never initialized is skipped.
+reverse initialization order (dependents stop before providers). A mod joins worker threads there; logging and notices
+remain safe while it runs. A C++ exception from `nxmod_shutdown` is caught, logged and counted, and cleanup of the
+remaining mods continues. Afterwards the runtime withdraws the mod's hooks, frame callbacks, file editors, functions,
+panels and event/service registrations. Libraries are not unloaded, mods without the export are unaffected, and a mod
+that declined or never initialized is skipped. This is a process-stop cleanup, not live unloading: there is no F1
+control to unload a running mod, and a mod's switch in the launcher or F1 takes effect at the next launch.
+
+After shutdown starts, new `on_frame`, `add_panel`, `edit_file`, `hook_inline`, `hook_mid`, `hook_entry` and
+`make_function` registrations from stale mod code are refused (they return 0 or are ignored) and logged, so late
+callbacks cannot enter a runtime that is stopping or stopped.
 Tests: `tests/test_mod_api.cpp` (`shutdown_runs_optional_export_once_in_reverse_load_order_and_skips_declined_mods`,
-`shutdown_skips_a_mod_that_never_initialized`), using the real fixtures in `tests/mods/test_early_mod.cpp`,
-`tests/mods/test_decline_mod.cpp` and `tests/mods/test_mod.cpp`.
+`shutdown_skips_a_mod_that_never_initialized`, `runtime_callback_exceptions_are_isolated_counted_and_disabled`), using
+the real fixtures in `tests/mods/test_early_mod.cpp`, `tests/mods/test_decline_mod.cpp`, `tests/mods/test_mod.cpp` and
+`tests/mods/test_exception_mod.cpp`.
+
+## Runtime reporting and fault isolation
+
+`mods` has two related readers: `mods_report_json()` / `runtime_status(folder)` in `include/nxrt/services_api.h` and
+`mod_panels.h` read the live runtime state, while `installed_manifest()` in `include/nxrt/mod_info.h` reads installed
+manifest identity fields for F1 without loading code.
+
+- **Report fields.** Each code-mod row keeps its existing fields and can add `id`, `version`, `order` (1-based
+  position among loaded libraries in loader order; absent for libraries that failed before loading),
+  `callback_errors` (always present, an integer), `manifest_error`, `compatibility_errors` and
+  `compatibility_warnings`. Each `discovered[]` entry can add `id`, `version`, `manifest_error`,
+  `compatibility_errors` and `compatibility_warnings`. `id`, `version` and `title` come from `emblemweave.json`, then a
+  valid `plugin.json` fallback; empty arrays/fields stay omitted for old readers. Compatibility arrays carry the same
+  findings as F1: invalid manifest, API/runtime/capability requirements, missing dependencies, active conflicts,
+  duplicate identifiers, load errors, unchecked game-version requirements and caught callback errors. Both the report and
+  the F1 Mods page get the manifest checks from `mod_info::evaluate_manifest()`, so dependency, conflict and
+  duplicate-identifier findings cannot disagree.
+- **Manifest validation.** `installed_manifest(folder)` parses `emblemweave.json` (or `plugin.json` when no unified
+  manifest exists) with a strict top-level JSON reader. Malformed JSON, an unterminated object or trailing data sets
+  `invalid` and an error such as `emblemweave.json: expected a string at byte 12`; readable fallback fields in
+  `plugin.json` are still returned, but `invalid` stays true. A known field with the wrong type is skipped with a
+  warning (`manifest warning: ...`), not treated as a valid value; F1 shows that warning line (orange) instead of
+  green `compatible`. `api_versions_accept(tokens, ns, version, &stated)` accepts `ns:N` and `ns:min-max` for a
+  namespace; a malformed token for that namespace (including a bare `nxmod`) is false, and a namespace named by no
+  token leaves `stated` false and is not constrained. `manifest_compat(mf, 7)` checks `supported_api_versions` for
+  `nxmod` (against the runtime's NxModApi version 7) and `nxp` (against NXP 1), `required_runtime` against the host
+  runtime id, and `required_capabilities` against the interfaces this runtime always serves
+  (`nxp.nxmod`, `nxp.host`, `nxp.input`, `nxp.render`, `nxp.notice`, `nxp.graphics`). `supported_game_version` is
+  reported as `game version requirement not checked by the runtime: ...` rather than a false pass or fail, because a
+  runtime run has no game update/build id.
+- **F1 Mods page.** The page shows title, identifier, version and a compatibility line. With no problem it shows
+  `compatible`; with no manifest at all it shows `not checked: no manifest`; warnings (including a caught callback
+  error or an unchecked game version) show orange with the first warning. The first problem becomes the compatibility
+  line, followed by `(+N)` when there are more, and each problem has a reason in the row details: invalid manifest
+  (`invalid manifest: <file>: <reason>`), API range the runtime does not satisfy
+  (`requires NxModApi nxmod:1-3; this runtime provides NxModApi 7`), NXP range, required runtime or missing capability,
+  missing dependency, conflict with an enabled mod, duplicate identifier, no runnable content, or a load error from
+  the runtime report. For code mods it shows the live runtime state from `runtime_status()`: started/declined/failed
+  state and reason, load order, hook/panel/edit/frame counts and caught callback errors. Data-only mods say
+  `data-only; applies at start`; disabled mods say `disabled for the next start`. The page caches manifests until
+  `Reload` is pressed; `runtime_status()` reflects the last report the runtime wrote.
+- **Exception isolation.** C++ exceptions are caught and counted around `nxmod_early`, `nxmod_init`, `nxmod_shutdown`,
+  inline/midhook/entry hook callbacks, frame callbacks, file-edit callbacks, mod functions, panel draw callbacks and
+  `emblemweave.events` handler/filter calls. A throwing `nxmod_early` or `nxmod_init` path withdraws that mod's
+  partial hooks, panels, edits, callbacks and functions before the next mod starts; a throwing `nxmod_init` is a
+  failed mod, not a partially active one. Each caught callback, hook or event failure increments the mod's
+  `callback_errors` and writes a diagnostic event. A frame callback, file editor, mod function, panel, event
+  listener or hook is disabled/removed after 3 caught exceptions; other listeners, hooks at the same site and mods
+  keep running. A midhook or entryhook that throws is treated as not handled so the next hook or lifted function
+  continues. The report's `hooks`, `panels`, `edits` and `frames` count only live registrations, and a removed hook is
+  subtracted from its mod's live count.
+- **Isolation boundary.** This is C++ exception isolation inside one process, not a sandbox: a mod runs with the
+  game's rights. Access violations, stack overflows, `std::terminate`, direct memory corruption, a hang or corrupting
+  guest state are not recoverable here; those can still crash or destabilize the whole process. Hook and callback
+  wrappers catch C++ exceptions but cannot catch hardware faults or signals.
 
 ## EmblemWeave extension interfaces (NxModApi 7)
 
@@ -381,6 +444,14 @@ named interface such as `obeliskchamber.list`.
   id/name matching the build's own `NXRT_HOST_ID` / `NXRT_HOST_NAME`, the build identity, the API and ABI versions, the
   capability bits it sets (including `NXP_CAP_NOTICE`) and the ones it clears, and that a newer version request is refused while 0 answers the same table;
 - `tests/mods/test_mod.cpp`, a fixture DLL compiled as a version-3, version-4 and version-6 mod, loaded by
-  `LoadLibraryExW` and called with the table `make_mod_api()` builds for `load_dll_mods`.
+  `LoadLibraryExW` and called with the table `make_mod_api()` builds for `load_dll_mods`;
+- the manifest reader, API-range helper and `manifest_compat` runtime/API/capability/game-version checks
+  (`tests/test_svc_mod_info.cpp`, group `svc_mod_info`), and deterministic mod fingerprinting (including a same-size
+  RomFS byte change) plus exception isolation with a real throwing fixture for init, early, frame, panel, edit,
+  inline-hook and shutdown callbacks (`tests/test_mod_api.cpp`, group `mod_api`:
+  `mod_fingerprint_tracks_enabled_mods_deterministically`,
+  `runtime_callback_exceptions_are_isolated_counted_and_disabled`);
+- repeated event-listener exceptions disabled after 3 failures without stopping other listeners
+  (`tests/test_mod_emblemweave.cpp`).
 
 Run it with `build\release\Release\nxrt_tests.exe mod_api` (or `nxrt_tests mod_api` in a single-config build).

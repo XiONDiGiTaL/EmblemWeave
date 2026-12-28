@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -195,6 +196,18 @@ void victim_handler(EmblemWeaveEventView*, void* user) {
 void atomic_handler(EmblemWeaveEventView*, void* user) {
     static_cast<std::atomic<uint64_t>*>(user)->fetch_add(1, std::memory_order_relaxed);
 }
+int g_throw_filter_calls = 0;
+int g_throw_handler_calls = 0;
+int g_after_throw_calls = 0;
+int throwing_filter(const EmblemWeaveEventView*, void*) {
+    ++g_throw_filter_calls;
+    throw std::runtime_error("fixture filter failure");
+}
+void throwing_handler(EmblemWeaveEventView*, void*) {
+    ++g_throw_handler_calls;
+    throw std::runtime_error("fixture handler failure");
+}
+void after_throw_handler(EmblemWeaveEventView*, void*) { ++g_after_throw_calls; }
 
 struct HostProbe {
     uint32_t ready_count = 0;
@@ -1089,6 +1102,35 @@ NXTEST(real_loader_dependency_order_events_and_cleanup) {
 #else
     nxtest::skip("NXRT_TEST_EMBLEMWEAVE_MOD_PATH is not defined");
 #endif
+}
+
+NXTEST(repeated_event_listener_exceptions_are_disabled_and_isolated) {
+    using namespace nxrt::services::modext;
+    reset_for_tests();
+    const NxModApi* a = add_test_owner("A/A.so", "/tmp/nxrt-event-throw-a");
+    const NxModApi* b = add_test_owner("B/B.so", "/tmp/nxrt-event-throw-b");
+    const auto* ev = events_of(a);
+    const auto* eb = events_of(b);
+    REQUIRE(ev && eb);
+    const uint32_t type = ev->register_type(ev, "test.throwing", 0);
+    REQUIRE(type != 0);
+    g_throw_filter_calls = g_throw_handler_calls = g_after_throw_calls = 0;
+    const uint32_t filter_sub = eb->subscribe(eb, type, 0, &throwing_filter, nullptr, &after_throw_handler, nullptr);
+    const uint32_t handler_sub = eb->subscribe(eb, type, 1, nullptr, nullptr, &throwing_handler, nullptr);
+    const uint32_t after_sub = eb->subscribe(eb, type, 0, nullptr, nullptr, &after_throw_handler, nullptr);
+    REQUIRE(filter_sub && handler_sub && after_sub);
+    for (int i = 0; i < 5; ++i) CHECK_EQ(ev->emit(ev, type, nullptr, 0), 1);
+    CHECK_EQ(g_throw_filter_calls, 3);      // disabled after 3 failures
+    CHECK_EQ(g_throw_handler_calls, 3);
+    CHECK_EQ(g_after_throw_calls, 5);       // the other listener still received every event
+    CHECK_EQ(callback_errors_for(b), 6);
+    CHECK_EQ(ev->emit(ev, type, nullptr, 0), 1);
+    CHECK_EQ(g_throw_filter_calls, 3);
+    CHECK_EQ(g_throw_handler_calls, 3);
+    CHECK_EQ(g_after_throw_calls, 6);
+    withdraw(a);
+    withdraw(b);
+    reset_for_tests();
 }
 
 NXTEST(event_dispatch_is_measured) {
