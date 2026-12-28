@@ -550,11 +550,11 @@ inspection justified. All runs are from one Windows machine; no Linux run exists
   windows (`gpu.*`). The scene inside the fixed route is not identical across runs: draws per frame in the 60 s
   window ranged 478-764 with the same save. Treat frame-rate deltas as indicative; sampler counts and
   `nvn.rstats` per-draw costs are the direct evidence for the code change. Report fields computed from
-  `renderer.csv` (`cpu.renderer.*`, `vram.*`, `pipeline_cache.hits/misses/created`) in this earlier round did
-  not cover the bench window because of a selector defect described in the noise-floor section; values quoted
-  from them are historical only and are not used as evidence. The `base-current` and `opt-r2` reports were not
-  re-run; only the archived noise-floor captures were re-reported after the selector fix (see the noise-floor
-  section).
+  `renderer.csv` (`cpu.renderer.*`, `vram.*`, `pipeline_cache.hits/misses/created`) in the original reports did
+  not cover the bench window because of a selector defect described in the noise-floor section. The
+  `base-current` and `opt-r2` reports were re-reported with the fixed selector; corrected values are used below
+  and the comparison is recorded after the `opt-r2` table. The `ab-nogpl` and `ab-gpl` reports were not
+  re-reported, and any old-selector renderer fields for them are not used.
 
 ### Baseline: `base-current` (old binary, partial 17 MB cache, 60 s window 37.45-97.45 s)
 
@@ -563,7 +563,7 @@ inspection justified. All runs are from one Windows machine; no Linux run exists
 | Mean / 1% low / 0.1% low | 119.117 fps / 67.53 / 16.426 |
 | Frame p50 / p95 / p99 / p99.9 / max | 8.333 / 8.334 / 8.452 / 13.226 / 191.962 ms |
 | GPU avg / p99 / max, draws/frame | 2.829 / 3.41 / 9.91 ms, 761.5 |
-| VRAM last (host-visible), allocations | 3828.9 MB (1698.1 MB), 53 (`renderer.csv`, not used) |
+| VRAM last (host-visible), allocations | 4757.6 MB (2006.7 MB), 81 |
 | Pipeline cache | loaded 17,073,745 B in 40.8 ms (log) |
 | Prewarm | 1763 keys built in about 90 s, 0 draws waited; 386 keys used by draws |
 | GPL | 2284 parts built in 68,758 ms on workers; 1 pipeline linked |
@@ -628,7 +628,7 @@ rebuild.
 | GPU avg / p99 / max ms | 2.829 / 3.41 / 9.91 | 2.944 / 3.44 / 16.31 | 2.728 / 3.16 / 14.30 |
 | Draws/frame | 761.5 | 760.0 | 758.0 |
 | Pipeline cache load ms (log) | 40.8 | 82.8 | 84.9 |
-| VRAM last (host), allocations (`renderer.csv`, not used) | 3828.9 (1698.1), 53 | 3940.5 (1809.7), 56 | 3925.5 (1794.7), 64 |
+| VRAM last (host), allocations (`renderer.csv`; `base-current` and `opt-r2` re-reported) | 4757.6 (2006.7), 81 | not re-reported (old selector, not used) | 4822.1 (2005.3), 94 |
 | Process CPU % (10 s windows) | 238-357 | 234-256 | 210-271 |
 | `nvn-render` key-path samples | 1380 of 18823 (7.3%) | not sampled | 298 of 18548 (1.6%) |
 | `digest_of` / `rec_of` samples | 269 / 95 | not sampled | 9 / 5 |
@@ -648,8 +648,27 @@ cost went from 0.55 to 0.26 us per draw in `nvn.rstats`, which matches the estim
 render-thread work (about 450-525 pipeline-hitting draws per frame). The three-run old/new test below repeats
 the direct CPU reduction (`nvn.rstats` replay 2.54 -> 2.36 ms/frame) but does not repeat a mean, 1% low or
 0.1% low FPS gain. The frame percentiles in the table above are one-run observations only; no frame-rate gain
-is kept from `opt-r2`. VRAM and allocation-count differences are run variance (peak was 4209 MB in
-`ab-nogpl`, 3925 MB in `opt-r2`).
+is kept from `opt-r2`. VRAM and allocation-count differences are run variance (corrected peak 4757.6 MB in
+`base-current`, 4838.9 MB in `opt-r2`; allocations 81 vs 94).
+
+Re-reporting `base-current` and `opt-r2` with the fixed selector changes no earlier conclusion:
+
+- Full-window render frames are 50,635 and 50,803 (old reports selected 7,357 and 8,435).
+- Render CPU is 1.189 and 1.183 ms/frame (-0.5%, unchanged; tolerance ±0.37 ms). Renderer replay is 0.448
+  and 0.377 ms/frame (-15.8%, unchanged; tolerance ±0.29 ms). Replay stays lower for `opt-r2`, in the same
+  direction as the old-selector values (0.333 and 0.217), but the gap is smaller. Renderer pipeline phase is
+  0.045 and 0.014 ms/frame (not a compare metric), also lower with `opt-r2`; both support the key-path drop,
+  but neither is a frame-rate measurement.
+- VRAM last/peak is 4757.6/4757.6 MB (host-visible 2006.7 MB), 81 allocations for `base-current` and
+  4822.1/4838.9 MB (host-visible 2005.3 MB), 94 allocations for `opt-r2` (+1.7% peak; unchanged, tolerance
+  ±491.8 MB). The small VRAM and allocation-count differences remain run variance.
+- Pipeline cache hit rate is 1.000 both (143 vs 141 misses; `base-current` created 535 pipelines, `opt-r2`
+  created 0; prewarm taken 139 vs 137; waited 0 both). The old reports showed 0 misses, 0 prewarm taken and
+  293 creations for `base-current` because they sampled the wrong rows. The corrected rows confirm the warm
+  full-cache state of `opt-r2` and do not change the cache conclusion.
+
+With the corrected values, `scene_bench.py compare` flags only 1%/0.1% low as improvements (the single-run
+observations already discounted above); all renderer-derived compare metrics are unchanged within tolerance.
 
 An earlier capture (`opt-r1`) was discarded: the sampler path was relative and wrote no samples, and the run had
 repeated 260-792 ms present stalls with the render thread idle. It is not used as evidence.
@@ -820,28 +839,55 @@ The offset frames show where the spin time is:
   comma (`build_set_impl`, `mirror_begin_submit`) did not get `+0x` frames in this capture. Fixed afterwards;
   see the `build_set_impl` offset profile below.
 
-Decision: the `cmdq` worker spin is the one worth changing first. Its 20.3% of one core is larger than the
-worker's useful replay work (14.8%) and larger than any render-thread item above. `active` stays set for the
-whole `Scope`, so the worker polls up to 400000 ticks (~100 us) in a tight `rdtsc` loop at every gap before it
-sleeps. A shorter active-scope budget (for example 50000-100000 ticks, ~12-25 us) could cut this CPU, but it may
-add wake latency at sync points. Before keeping a change, measure spin timeouts/episodes (the `nvn.cmdq` stats
-line prints spin episodes and timeouts, total and while a Scope is open), `nvn.cmdq` waited ms/s and worker busy,
-and compare noise-floor captures. The render thread is running only 50.1% of wall in this scene (the 120 fps
-limiter is the largest wait), so render-thread CPU savings may not show as mean fps.
+The `cmdq` worker spin was the first candidate: its 20.3% of one core is larger than the worker's useful replay
+work (14.8%) and larger than any render-thread item above. `active` stays set for the whole `Scope`, so the
+worker polls up to 400000 ticks (~100 us) in a tight `rdtsc` loop at every gap before it sleeps. The first
+capture with the spin counters (`work/bench/spin-stats`, 3550 frames, mean 119.89 fps; rebuilt binary SHA-256
+`9f313bff...`) has three 10 s stats lines in the BENCH window: 428k-489k spin episodes (420k-482k active) and
+8.0k-8.3k spin timeouts (258-293 active). Active spins reach the 400000-tick budget only ~0.06% of the time;
+inactive episodes (~7.7k-8.0k) almost all reach the 40000-tick budget before sleep. The same lines show
+`nvn.cmdq` waited 11.2-12.8 ms/s and worker busy 133-152 ms/s.
 
-The first capture with the spin counters (`work/bench/spin-stats`, 3550 frames, mean 119.89 fps; rebuilt binary
-SHA-256 `9f313bff...`) has three 10 s stats lines in the BENCH window: 428k-489k spin episodes (420k-482k
-active) and 8.0k-8.3k spin timeouts (258-293 active). Active spins reach the 400000-tick budget only ~0.06% of
-the time; inactive episodes (~7.7k-8.0k) almost all reach the 40000-tick budget before sleep. The same lines
-show `nvn.cmdq` waited 11.2-12.8 ms/s and worker busy 133-152 ms/s.
+### Active-scope spin-budget experiment
+
+`work/bench/spin-tune` ran fresh copies of the `spin-stats` template with the same warm cache and route
+(`profile.nxs`: 32 s pre-roll, 30 s BENCH). `prepare.py` builds the run folders and `analyze.py` parses the
+table. The active budget was read through a temporary `NXRT_NVN_ACTIVE_SPIN_TICKS` override (removed after the
+experiment; runtime source is unchanged at 400000/40000 ticks). Three runs were made at each of 400000
+(current), 200000, 100000, 50000 and 25000 ticks; all captures exited 0. The table uses the three 10 s
+`nvn.cmdq: deferred recording` lines whose timestamps fall inside BENCH (the first covers up to about 2 s of
+pre-roll because the stats cadence starts at startup), the two full 10 s `hitch: budget` CPU lines inside BENCH,
+and the report frame metrics:
+
+| Active budget | Runs | Active episodes /10s | Active timeouts /10s (share) | `nvn.cmdq` waited ms/s | Worker busy ms/s | `nvn-rec` CPU (% one core) | Spin CPU (CPU - busy/10) | Mean fps | P99 frame ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 400000 (current) | 3 | 438k | 265 (0.060%) | 14.74 | 167.1 | 37.3 | 20.6% | 119.30 | 8.416 |
+| 200000 | 3 | 443k | 598 (0.135%) | 14.69 | 169.3 | 36.8 | 19.9% | 119.89 | 8.392 |
+| 100000 | 3 | 441k | 2,021 (0.459%) | 14.65 | 167.8 | 36.3 | 19.6% | 119.59 | 8.425 |
+| 50000 | 3 | 439k | 14,176 (3.23%) | 16.36 | 172.6 | 36.3 | 19.1% | 119.69 | 8.431 |
+| 25000 | 3 | 424k | 36,670 (8.65%) | 17.72 | 174.4 | 34.7 | 17.2% | 119.60 | 8.433 |
+
+Spin CPU is derived as `nvn-rec` CPU minus useful worker busy (ms/s / 10), from different 10 s log windows;
+compare budgets, not absolute values.
+
+Decision: keep the 400000-tick active-scope budget. A change is kept only if it cuts `nvn-rec` CPU by at least
+2 points of one core (about 10% of the worker's 20.6-point spin cost) with no increase in `nvn.cmdq` waited
+time beyond the run-to-run spread (about ±0.6 ms/s at 400000 ticks) and active timeouts below 1%. No tested
+budget meets that bar: 200000 and 100000 ticks keep waited time at baseline (14.69 and 14.65 ms/s; active
+timeouts 0.135% and 0.459%) but save only 0.5 and 1.0 point of worker CPU (spin CPU -0.7 and -1.0 point).
+50000 and 25000 ticks reach 1.0 and 2.6 points of worker CPU saving (spin CPU -1.5 and -3.4 points) but raise
+active timeouts to 3.23% and 8.65% and waited time to 16.36 and 17.72 ms/s (+11% and +20%). Mean fps and P99
+overlap across all budgets (118.88-119.93 fps, P99 8.385-8.472 ms); frame lows vary too widely within budgets
+(for example 1% low 61-110 fps) to resolve a difference with three short runs, and no frame-time gain is shown
+to offset extra sleep/wake risk. No spin-budget change was kept.
 
 Why not the others first:
 
-- `build_set_impl` is the largest render-thread cost (0.81 ms/frame; instruction-level profile below). Most of
-  it is the write-building loop that runs for every built set; the cache-miss branch is ~6.9% (0.056 ms/frame).
-  The "27% cached" counter is hits over all built sets, including set-0 push-descriptor sets that skip the cache
-  (split below). Changes touch descriptor correctness; it is the next candidate only if more render-thread
-  headroom is needed.
+- `build_set_impl` is the largest render-thread cost (0.88 ms/frame in the current capture; 0.81 ms/frame in
+  the earlier one; instruction-level profile below). Most of it is the write-building loop that runs for every
+  built set; the cache-miss core is ~5-7% (0.045-0.056 ms/frame). The "27% cached" counter is hits over all built
+  sets, including set-0 push-descriptor sets that skip the cache (split below). Changes touch descriptor
+  correctness; it is the next candidate only if more render-thread headroom is needed.
 - `mirror_begin_submit` loops all 145 mirrors on every submission. An active-mirror list could skip idle mirrors,
   but it touches write-watch and mirror validity rules and is capped at under 3.5% of one core.
 - `do_sync` is mostly waiting for the worker to drain the queue, about 8 waits/frame. Faster replay or fewer sync
@@ -854,88 +900,211 @@ Why not the others first:
 also accepts a plain function name: an entry `o` matches symbols equal to `o`, or containing `"::" + o + "("`
 or `" " + o + "("` (the same rule as `ObeliskChamber-src/runtime/src/diag/sampler.cpp`);
 `runtime/docs/CONFIG.md` documents it. The incremental build compiled only `sampler.cpp` and relinked
-`fefw.exe` (SHA-256 `4278b99b...`); the replay code is unchanged. All five target names (`build_set_impl`,
+`fefw.exe` (SHA-256 `4278b99b...`); that sampler-fix build did not change replay code. All five target names (`build_set_impl`,
 `mirror_begin_submit`, `resolve_read`, `note_gpu_write`, `w_vkUpdateDescriptorSets`) got `+0x` frames.
 
-Capture: `work/bench/profile-r2` (warm `profile-r` template, same 32 s pre-roll + 30 s BENCH route; offsets
+Capture: `work/bench/profile-r3` (current binary SHA-256 `4d4a1519...`; fresh warm `spin-stats` template
+made by `work/bench/profile-r3-prepare.py`; same 32 s pre-roll + 30 s BENCH route; offsets
 `build_set_impl,mirror_begin_submit,resolve_read,note_gpu_write,w_vkUpdateDescriptorSets`; `--replay-stats 30
---gpu-stats 30`; `NXRT_PROF_SAMPLE_HZ=200`). Exit 0; 3572 frames, mean 119.76 fps; BENCH window 37.205-67.199 s
-(29.994 s); 5865 samples per thread (≈5.11 ms/sample, so 1 sample ≈ 1.43 us/frame). `nvn-render` 3042 running /
-2823 waiting (51.9% running); `nvn-rec` 2228 running / 3637 waiting. Map addresses (Rva+Base column):
+--gpu-stats 30`; `NXRT_PROF_SAMPLE_HZ=200`). Exit 0; 3580 frames, mean 119.50 fps; BENCH window
+36.371-66.371 s (30.0 s); 5437 samples per thread (≈5.52 ms/sample, so 1 sample ≈ 1.54 us/frame). `nvn-render`
+2747 running / 2690 waiting (50.5% running); `nvn-rec` 2105 running / 3332 waiting. Map addresses (Rva+Base):
 `build_set_impl` 0x1472f06f0, `resolve_read` 0x14730f840, `note_gpu_write` 0x147310db0,
-`w_vkUpdateDescriptorSets` 0x147327750.
+`w_vkUpdateDescriptorSets` 0x147327860. Analysis scripts and disassembly are in `work/bench/profile-r3/`
+(`analyze.py`, `classify.py`, `parse_rstats.py`, and the four `*_asm.txt` files); the folder setup script is
+`work/bench/profile-r3-prepare.py`. The earlier `profile-r2` capture (binary `4278b99b...`, 5865 samples per
+thread) has the same shape: `build_set_impl` 562 inclusive / 175 self (9.58% core, 0.805 ms/frame) = 499 shared
++ 39 miss (38 miss core + 1 miss record/guard) + 13 `rs_on` + 8 cache lookup/hit + 3 epilogue; its call counts
+are also close (`resolve_read` 126 / 35 self, `note_gpu_write` 52 / 51, `w_vkUpdateDescriptorSets` 6 / 5,
+worker `x_Update` 23, `alloc_set` 22).
 
-Counters (120 `nvn.rstats` lines in the window; means so the parts add up): 1488.7 sets/frame, 5202.7
-writes/frame, 849.7 draws/frame, sets 1.03 us/draw (median 1.02; `alloc+update` 0.06 us/draw). The `cached`
-field (27.2% mean, 27.05% median) divides hits by **all** built sets; set-0 push-descriptor sets (`is_push0`)
+Counters (119 `nvn.rstats` lines in the window; means so the parts add up): 1487.4 sets/frame, 5197.3
+writes/frame, 849.6 draws/frame, sets 1.14 us/draw (median 1.12; `alloc+update` 0.07 us/draw). The `cached`
+field (27.27% mean, 26.90% median) divides hits by **all** built sets; set-0 push-descriptor sets (`is_push0`)
 return before the cache check and still increment `g_rs.sets`. The split is 405.3 cache hits (27.2% of sets),
-335.5 cache misses (22.5%) and 747.9 push0 sets (50.2%) that skip the cache. Misses are 45.3% of the 740.8
-cache-checked sets (54.7% hits). Miss reasons per frame (means): new layout or submission 42.3, textures
-182.1, other 111.1, uniform offsets/buffers 0; these sum to the 335.5 misses. The median line has 1348
-sets/frame and the same ratios (44.8% of cache-checked sets miss, 22.3% of all sets miss, push0 49.8%). The
-earlier "73% cache-miss path" wording counted push0 sets as misses and is wrong; the earlier capture
-(`profile-r`, 120 lines) has the same split: 1491.3 sets/frame = 405.9 hits + 336.0 misses + 749.5 push0, with
-45.3% of cache-checked sets missing.
+334.8 cache misses (22.5%) and 747.3 push0 sets (50.2%) that skip the cache. Misses are 45.1% of the 740.1
+cache-checked sets (54.9% hits). Miss reasons per frame (means): new layout or submission 42.3, textures
+182.1, other 110.8, uniform offsets/buffers 0; these sum to 334.8 misses. The median line has 1344
+sets/frame and the same ratios (44.9% of cache-checked sets miss, 22.1% of all sets miss, push0 49.8%). The
+earlier "73% cache-miss path" wording counted push0 sets as misses and is wrong: `1 - 27% cached` is the
+share that did not return a hit, but half of all sets never enter the cache lookup. The earlier `profile-r2`
+capture gives the same split: 1488.7 sets/frame = 405.3 hits + 335.5 misses + 747.9 push0, with 45.2% of
+cache-checked sets missing.
 
 | Item | Samples | Share of one core | ms/frame |
 | --- | ---: | ---: | ---: |
-| `build_set_impl` inclusive | 563 | 9.60% | 0.806 |
-| self | 175 | 2.98% | 0.250 |
-| shared write-building path (setup, loop, copy, case bodies, non-miss children) | 500 | 8.53% | 0.716 |
-| cache-miss branch only (excluding `rs_on` stats block) | 39 | 0.66% | 0.056 |
-| `rs_on` miss-reason stats block (10 self + 3 `l.assign` memcpy helpers) | 13 | 0.22% | 0.019 |
-| cache find (7) + hit return (1) + epilogue (3) | 11 | 0.19% | 0.016 |
+| `build_set_impl` inclusive | 570 | 10.48% | 0.879 |
+| self | 184 | 3.38% | 0.284 |
+| shared write-building path (setup, loop, copy, case bodies, non-miss children) | 512 | 9.42% | 0.789 |
+| cache-miss core only (excluding `rs_on` stats block) | 29 | 0.53% | 0.045 |
+| `rs_on` miss-reason stats block (self; no helper samples this run) | 14 | 0.26% | 0.022 |
+| cache lookup/probe (14; no hit-return samples) + epilogue (1) | 15 | 0.28% | 0.023 |
 
-The shared write-building path is 500 of 563 samples (88.8%, 0.716 ms/frame): the per-binding loop and `writes`
-case bodies run for every built set, before the cache check. Self samples (175): `writes.push_back` 64-byte copy
-41 (0.059 ms/frame; 23% of self; +0x875 20, +0x87c 16 in the +0x860..+0x890 bucket); case bodies 64
-(0.092 ms/frame); loop head/switch dispatch 25 (+0x8c8 6, +0x999 6, +0x9af 3); entry/setup 16 (prologue 3,
-setup 13); cache probe `SetCache::find` 7 (all +0x3d8c after `mix`); hit return 1 (+0x3dd8); miss entry 1
-(+0x3e0f); `rs_on()` stats block self 10 (+0x3f14..+0x4a93; its `l.assign` memcpy adds 3 child samples at
-+0x4ada); miss core self 7 (+0x4b32..+0x4c1c, mostly the `RsScope` `rdtsc` start/stop); epilogue 3.
+The shared write-building path is 512 of 570 samples (89.8%, 0.789 ms/frame): the per-binding loop and `writes`
+case bodies run for every built set, before the cache check, including push0 sets. Shared self samples (151):
+`writes.push_back` 64-byte copy 32 at +0x875..+0x888 (+0x87c 17, +0x875 9, +0x880 3, +0x884 2, +0x888 1;
+0.049 ms/frame, 17% of self); case bodies 63 (0.097 ms/frame); loop head/switch dispatch 26 (+0x8d5 6,
++0x999 6, +0x8c8 3, +0x935 3, +0x906 2; 0.040 ms/frame); setup/prologue 28 (prologue 3, setup 25; 0.043
+ms/frame); cache/push0 boundary +0x3ccc 2. Cache lookup/probe self 14: +0x3d8c 12 (probe compare branch), +0x3d7d 1
+(final hash mix), +0x3d1e 1 (cache slot load); no hit-return sample this run. `rs_on()` stats block self 14 (only
+when `replay_stats` is on): +0x41c9 4, +0x41dd 2, +0x41b9 1 in the `last[]` unordered_map lookup/hash and
++0x4884 5, +0x48c3 1, +0x48ea 1 in the write-list comparison loop; no `l.assign` memcpy helper sample this run.
+Miss core self 4: +0x4b44 2 (`RsScope` `rdtsc` start), +0x4bd2 1, +0x4c0d 1; epilogue +0x4c37 1.
 
-Direct children (inclusive, 388 samples): `resolve_read` 126, `note_gpu_write` 52, `tex_bind_sampled` 37,
-`std::min` initializer-list helper (`__std_minmax_disp`: 30 in the aligned UBO range clamp, 2 in the
-patched/TSR UBO upload clamp) 32, `alloc_set` 22, `dummy_buffer` 16, `make_request` 15, `held_or_pool` 13,
-`is_color_feedback` 10, `shadow_of` 8, `tsr_jitter` 7, `out_add` 6, `w_vkUpdateDescriptorSets` 6,
-`out_overlaps` 6, `tex_sampled_view` 5, and 13 more children 27 (including `SetCache::put` 3 in the miss
-branch and `MoveAbove15` 2 + `YmmLoop` 1 in the `rs_on` `l.assign` memcpy).
+Direct children (inclusive, 386 samples): `resolve_read` 110, `note_gpu_write` 58, `tex_bind_sampled` 39,
+`make_request` 28, `__std_minmax_disp` initializer-list helper 21 + `__std_min_8u` 1, `held_or_pool` 18,
+`dummy_buffer` 17, `w_vkUpdateDescriptorSets` 13, `tsr_jitter` 10, `shadow_of` 10, `resolve_texture_ref` 9,
+`alloc_set` 7, `tex_sampled_view` 7, `is_color_feedback` 6, `out_add` 5, `SetCache::put` 5, and 9 more children
+22 (`out_lazy` 4, `out_overlaps` 4, `resolve_buffer` 3, `constant_data_buffer` 3, `upscale_temporal` 3,
+`out_draw_read` 2, and 1 each `sampler_for`, `MoveWithYMM`, `device`).
 
-Miss path: 39 samples (0.056 ms/frame, 6.9% of `build_set_impl` inclusive): `alloc_set` 22 inclusive (self 11,
-amdvlk64 driver 9 through `vkAllocateDescriptorSets`, 2 in `vk_gauge_descriptor_sets`),
-`w_vkUpdateDescriptorSets` 6 inclusive (self 5 at +0x115, +0x12c, +0x17c, +0x199 and the shared return
-epilogue +0x77; 1 in `q_begin`), `SetCache::put` 3 self, plus miss entry 1 and miss-core self 7 (mostly
-`RsScope` timer and branch; ~0.012 ms/frame). The 31 operation samples (0.044 ms/frame) match the direct
-`kRsAlloc` counter: median 0.06 us/draw × median 759 draws/frame = ~46 us/frame (0.046 ms/frame), ~0.15 us per
-miss (median per line). The `rs_on` stats block adds 13 samples (0.019 ms/frame; 10 self + 3 memcpy helpers)
-only when `replay_stats` is on. So the cache-miss branch is not where most of `build_set_impl` goes; 88.8% is
-shared write building.
+Miss path: 29 samples (0.045 ms/frame, 0.53% of one core, 5.1% of `build_set_impl` inclusive): `alloc_set` 7
+inclusive (self 1, amdvlk64 driver 6), `w_vkUpdateDescriptorSets` 13 inclusive (render-side wrapper, below),
+`SetCache::put` 5 self, plus miss-core self 4 (+0x4b44 2 `RsScope` timer, +0x4bd2 1, +0x4c0d 1). The 25
+operation samples (0.039 ms/frame) are in the same range as the direct `kRsAlloc` counter: median 0.07 us/draw
+× median 765 draws/frame = 54 us/frame (0.054 ms/frame), ~0.18 us per miss (median per line). The `rs_on` stats
+block adds 14 samples (0.022 ms/frame; all self here) only when `replay_stats` is on. The whole miss branch is
+43 samples (7.5% of inclusive) including stats and 29 samples (5.1%) without. So the cache-miss branch is not
+where most of `build_set_impl` goes; 89.8% is shared write building.
 
 Calls in focus:
 
-- `resolve_read`: 126 inclusive under `build_set_impl` (22.4% of it; 0.180 ms/frame; 2.15% of one core), self
-  35, children 91. Children: `resolve_in_pool` 64 inclusive (itself `pool_lookup` 20, `pool_chunk` 18,
-  `pool_gen` 4, self 22), `hot_copy_on` 9, `mirror_chunk` 9, `mirror_for` 5, `range_valid` 4. Self hot spots:
-  single-page validity probe at +0x172..+0x1dc, 9 samples (`btq` page/mirror valid bits); success-path code
-  at +0x419..+0x4d7, 14 samples (`m->used` loop bookkeeping 1 at +0x419; `hot_copy_on`/`sig_pages` check and
-  mask setup 5 at +0x431 3, +0x456 1, +0x45d 1; per-page `m->sig[p]` byte loop 6 at +0x475 4, +0x4cb 1,
-  +0x4d7 1; post-loop counters 2 at +0x496, +0x49d); the other 12 are entry/setup (5), pre-checks and
-  `mirror_for`/`mirror_chunk` (6), success setup (1).
-- `note_gpu_write`: 52 inclusive (9.2% of `build_set_impl`; 0.074 ms/frame), self 51, children 1 (`any_valid`).
-  45 of 51 self samples are in the unrolled per-page loop setting `m.gpu_inv` bits (+0x186 5, +0x18a 25,
-  +0x1a3 13, +0x1a7 1, +0x1aa 1); 3 in the later word-mask `want`/`tv` loop (+0x1b1, +0x1c7, +0x212); 3 in
-  early checks (+0x56 2, +0x94 1). The page-by-page `gpu_inv` loop is the cost; the word-wise `want`/`tv`
-  loop is small.
-- `vkUpdateDescriptorSets`: render side `w_vkUpdateDescriptorSets` 6 inclusive (1.1% of `build_set_impl`;
-  0.009 ms/frame): self 5 (shared return epilogue 1 at +0x77, `writes_plain`/`writes_size` checks 2 at +0x115,
-  +0x12c, post-`q_begin` record setup 2 at +0x17c, +0x199) and 1 in `q_begin`. No driver samples appear on the
+- `resolve_read`: 110 inclusive under `build_set_impl` (19.3% of it; 0.170 ms/frame; 2.02% of one core; 245
+  inclusive across all callers, 135 of them outside `build_set_impl`), self 32, children 78. Children:
+  `resolve_in_pool` 59 inclusive (self 28, `pool_chunk` 20, `pool_lookup` 8, `pool_gen` 3), `mirror_chunk` 10,
+  `range_valid` 4, `mirror_for` 3, `hot_copy_on` 2. Both call sites are in the shared write loop (+0x2b79 104,
+  +0x3279 6). Self hot spots: success path 13 samples at +0x229..+0x4f0 (out fields +0x27c 2, +0x29a 1;
+  single-page used-bit or `bit_put` +0x2b1 1, +0x2c4 2; `hot_copy` `sig_pages` per-page byte loop +0x4c2 1,
+  +0x4d7 2, +0x4df 1, +0x4f0 1; +0x4ab 1); single-page validity/prechecks 10 at +0x119 3, +0x12b 1, +0x13c 1,
+  +0x163 1, +0x172 2, +0x17c 1, +0x183 1; entry/setup 8 (+0x42, +0x59, +0x5e, +0x78, +0x7f, +0x8e, +0x90 2);
+  return-path check +0x1cf 1.
+- `note_gpu_write`: 58 inclusive under `build_set_impl` (10.2% of it; 0.089 ms/frame; 1.07% of one core), self
+  56, children 2 (`any_valid`); called from the shared write loop at +0x38ce 54 and +0x3300 4. 52 of 56 self
+  samples (92.9%) are in the unrolled per-page loop setting `m.gpu_inv` bits at +0x17a..+0x1aa (+0x18a 29,
+  +0x1a3 11, +0x186 4, +0x1aa 3, +0x192 2, +0x17a 1, +0x17f 1, +0x198 1); 4 are in the later word-mask
+  `want`/`tv` loop (+0x1cd, +0x1d4, +0x1f0, +0x20a). The page-by-page `gpu_inv` loop is the cost; the
+  word-wise `want`/`tv` loop is small.
+- `vkUpdateDescriptorSets`: render side `w_vkUpdateDescriptorSets` 13 inclusive under `build_set_impl` (2.3% of
+  it; 0.020 ms/frame; 0.24% of one core): self 7 (`writes_plain` check +0xc6 1, `writes_size` +0x12c 1,
+  `q_begin` setup +0x15f 1, `writes_copy` loop +0x311/+0x318/+0x31f 3, `q_commit` batch counter check +0x35a 1) and
+  children 6 (`MoveAbove15` 2, `q_begin` 2, `MoveAbove32` 1, memcpy helper 1). No driver samples appear on the
   render thread in this capture (the log shows 0 direct calls; the wrapper falls back to
   `real_vkUpdateDescriptorSets` there only for unplain writes). The cmdq worker runs the real call in
-  `x_Update`: 23 inclusive on `nvn-rec` (0.39% of one core; 0.033 ms/frame; 2 self, 21 in `amdvlk64.dll`).
+  `x_Update`: 33 inclusive on `nvn-rec` (0.61% of one core; 0.051 ms/frame; 1 self, 32 in `amdvlk64.dll`).
   Both sides are cheap in this scene.
 
-Small sample counts (1-7 samples) are approximate (±1.43 us/frame per sample); the large totals above
-(`resolve_read` 126, `note_gpu_write` 52, `std::min` 32, `alloc_set` 22) are the solid findings.
+Small sample counts (1-7 samples) are approximate (±1.54 us/frame per sample); the large totals above
+(`resolve_read` 110 under `build_set_impl` / 245 overall, `note_gpu_write` 58, `tex_bind_sampled` 39,
+`make_request` 28, `std::min` helpers 22) are the solid findings. `alloc_set` and `w_vkUpdateDescriptorSets`
+counts vary between captures (`alloc_set` 22 in `profile-r2`, 7 here) but stay small in both.
+
+### Shared write-building reduction (profile-driven, scene_bench A/B)
+
+The profile above named three removable costs in the shared write-building path (512 of 570 samples):
+
+- `writes.push_back(w)` copied the 64-byte `VkWriteDescriptorSet` from the stack into the scratch vector on
+  every binding: 32 self samples at +0x875..+0x888 (0.049 ms/frame).
+- `VkDescriptorBufferInfo bi = {dummy_buffer(), 0, 65536}` called `dummy_buffer()` (a `std::call_once`
+  guard) at the start of every buffer binding before the switch overwrote it: 17 child samples (0.026 ms/frame).
+- Two `std::min<VkDeviceSize>({...})` initializer-list calls in the uniform-block range clamps went through
+  the `__std_minmax_disp` helper: 21 + 1 child samples (0.034 ms/frame).
+
+`nvn_replay.cpp` now fills the write in place (`writes.emplace_back()`, with `writes.pop_back()` on the two
+`continue` paths that leave the binding unwritten), calls `dummy_buffer()` only when no buffer source assigned
+a buffer (`bi_set`), and uses a two-argument `min3` lambda for the two range clamps. Descriptor fields, ordering
+and fallback values are unchanged. Build exit 0 (only the three existing warnings in `nvn_replay.cpp`); optimized
+binary SHA-256 `6ea912d5...`.
+
+Measurement: `work/bench/buildset-ab`, three fresh warm copies of the `spin-stats` template per binary,
+alternating baseline (`4d4a1519...`, saved before the change) and optimized, same `profile.nxs` 32 s pre-roll +
+30 s BENCH route. Both binaries ran from identical clean folders containing only `fefw.exe`, the same
+`fefw.sites` (SHA-256 `42d57e96...`) and the same `fonts/` files (the first attempt ran the baseline from a
+folder without `fefw.sites` or `fonts/`, which changed the hook/site checks; those captures were discarded).
+`scene_bench.py capture --max-seconds 100 --timeout-pad 20 --link rtld --replay-stats 30 --gpu-stats 30`;
+order base-1, opt-1, base-2, opt-2, base-3, opt-3; all six exited 0 (67.0-69.0 s). Both sides loaded the same
+124 hook sites and 62 hooks (63 sites checked); all six logs contain the same three pre-existing `E` lines (the
+shared `fefw.sites` lacks the unit record copy and one midhook site, also seen in the `profile-r3` and `opt-r2`
+logs) and no unit hook. Values are means over 120 `nvn.rstats` main lines per run in the BENCH window ± SD of
+the three run means:
+
+| Metric | Baseline | Optimized | Delta |
+| --- | ---: | ---: | ---: |
+| `sets` us/draw (mean) | 1.0784 ± 0.0188 | 0.9968 ± 0.0036 | −0.0816 (−7.6%) |
+| `sets` ms/frame (mean) | 0.8989 ± 0.0219 | 0.8269 ± 0.0033 | −0.0719 (−8.0%) |
+| draw setup ms/frame (mean) | 2.037 ± 0.057 | 1.956 ± 0.021 | −0.081 (−4.0%) |
+| `nvn.rstats` replay ms/frame (mean) | 2.950 ± 0.081 | 2.854 ± 0.028 | −0.097 (−3.3%) |
+| `nvn.rstats` replay ms/frame (run median) | 2.823 ± 0.063 | 2.695 ± 0.030 | −0.128 (−4.5%) |
+| renderer `replay_ms_per_frame` | 0.422 ± 0.011 | 0.408 ± 0.004 | −0.014 (−3.2%) |
+| render-thread work p50 ms | 3.633 ± 0.153 | 3.567 ± 0.058 | −0.067 (−1.8%) |
+| mean fps | 119.84 ± 0.08 | 119.86 ± 0.05 | +0.01% |
+| frame p99 ms | 8.412 ± 0.018 | 8.406 ± 0.012 | −0.08% |
+
+Per-pair `sets` ms/frame deltas are −0.0974, −0.0706 and −0.0478 ms/frame; `nvn.rstats` replay mean deltas are
+−0.193, −0.105 and +0.008 ms/frame (pair 3 flat; run-median deltas −0.215, −0.070 and −0.100).
+`scene_bench.py compare` gives unchanged (pair 1), improvement (pair 2: 1% and 0.1% low FPS), and regression
+(pair 3: 0.1% low FPS only); the low-FPS metrics are skewed by a few slow frames in the 30 s window (baseline
+0.1% low 44-70 fps, optimized 48-67 fps) and do not track the CPU change. Counters match within sampling drift
+(draws/frame 850.3 vs 848.5, sets/frame 1485.9 vs 1483.9, writes/frame 5190.5 vs 5184.4, cached 27.29% both).
+All six runs had pipeline cache hit rate 1.00, 0 failed builds, 0 created pipelines and 92-97 misses; all exited
+0. Runtime descriptor checking was off (`rt_check 0 checked` in all six). Keep: all three pairs reduce `sets`
+us/draw and `sets` ms/frame, and the run-median replay falls in all three pairs, while mean FPS stays at the
+120 fps limiter. Artifacts: `work/bench/buildset-ab/analysis.txt`, `summarize.py`, `analyze_ab.py`,
+`compare/pair-{1,2,3}.md`.
+
+### Word-wise `gpu_inv` update in `note_gpu_write`
+
+The `profile-r3` capture put 58 of `note_gpu_write`'s inclusive samples inside `build_set_impl` (0.089 ms/frame;
+1.07% of one core): 56 self, with 52 in the compiler's 2× unrolled per-page `bit_put(m.gpu_inv, p, true)` loop
+(+0x17a..+0x1aa; +0x18a 29, +0x1a3 11, +0x186 4, +0x1aa 3, +0x192 2, +0x17a 1, +0x17f 1, +0x198 1) and 4 in
+the following word-mask loop that cleared `want` and `tv`.
+
+`nvn_gpu_pool.cpp` now uses one word loop for all three bitmaps: it builds the same mask per 64-page word, sets
+`gpu_inv |= mask`, and clears `want &= ~mask` and `tv &= ~mask`; local data pointers hoist the three vector bases
+out of the loop. `mem::ww::any_valid` and `mem::ww::invalidate` (the read-validity tracking) are unchanged. The
+new disassembly (`work/bench/gpuinv-ab/note_gpu_write_new_asm.txt`) loads the three bitmap pointers once before
+the loop and has one mask per word; the per-page branch and unrolled bit shifts are gone.
+
+Checks: `mask_check.py` compares the word mask with page-wise `gpu_inv` set and `want`/`tv` clear for 1,550
+boundary ranges over 1..1025 pages and 1,400 random ranges over 1..1000 pages; all results are equal (a property
+check of the loop formula, not a C++ unit test). Build exit 0 (one existing warning in `nvn_gpu_pool.cpp`);
+optimized binary SHA-256 `79734201...`.
+
+Measurement: `work/bench/gpuinv-ab`, three fresh warm `spin-stats` copies per binary, alternating baseline
+(`6ea912d5...`, previous `build_set_impl` reduction) and optimized; same `profile.nxs` 32 s pre-roll + 30 s BENCH
+route. Both ran from identical clean folders with `fefw.exe`, the same `fefw.sites` and fonts; both loaded 124
+hook sites and 62 hooks (63 sites checked), all six logs have the same three pre-existing `E` lines and no unit
+hook. `scene_bench.py capture --max-seconds 100 --timeout-pad 20 --link rtld --replay-stats 30 --gpu-stats 30`;
+order base-1, opt-1, base-2, opt-2, base-3, opt-3; all six exited 0 (67.1-68.7 s). Values are means over
+119-120 `nvn.rstats` main lines per run in the BENCH window ± SD of the three run means:
+
+| Metric | Baseline | Optimized | Delta |
+| --- | ---: | ---: | ---: |
+| `sets` us/draw (mean) | 0.9814 ± 0.0127 | 0.8889 ± 0.0062 | −0.0925 (−9.4%) |
+| `sets` ms/frame (mean) | 0.8147 ± 0.0073 | 0.7350 ± 0.0067 | −0.0797 (−9.8%) |
+| draw setup ms/frame (mean) | 1.915 ± 0.016 | 1.845 ± 0.010 | −0.070 (−3.6%) |
+| `nvn.rstats` replay ms/frame (mean) | 2.798 ± 0.021 | 2.733 ± 0.015 | −0.065 (−2.3%) |
+| `nvn.rstats` replay ms/frame (run median) | 2.693 ± 0.080 | 2.607 ± 0.006 | −0.087 (−3.2%) |
+| renderer `replay_ms_per_frame` | 0.400 ± 0.004 | 0.390 ± 0.001 | −0.009 (−2.3%) |
+| render-thread work p50 ms | 3.533 ± 0.058 | 3.533 ± 0.058 | 0.00% |
+| mean fps | 119.76 ± 0.17 | 119.87 ± 0.03 | +0.09% |
+| frame p99 ms | 8.399 ± 0.013 | 8.388 ± 0.011 | −0.13% |
+
+Per-pair `sets` ms/frame deltas are −0.0715, −0.0736 and −0.0939 ms/frame; `nvn.rstats` replay mean deltas are
+−0.039, −0.059 and −0.095 ms/frame (run-median deltas −0.025, −0.060 and −0.175). `scene_bench.py compare` gives
+improvement (pair 1 and pair 2: both low-FPS metrics) and regression (pair 3: 0.1% low FPS only); the low-FPS
+metrics are skewed by slow-frame outliers (baseline 0.1% low 30.5-72.0 fps, optimized 56.6-70.7 fps) and do not
+track the CPU change. Counters match within sampling drift (draws/frame 849.2 vs 847.4, sets/frame 1484.6 vs
+1482.4, writes/frame 5186.5 vs 5181.4, cached 27.29% vs 27.25%). All six runs had pipeline cache hit rate 1.00,
+0 failed builds, 0 created pipelines and 92-97 misses; runtime descriptor checking was off (`rt_check 0 checked`
+in all six).
+
+Offset profile `work/bench/profile-r4` (optimized binary, `NXRT_PROF_SAMPLE_OFFSETS=note_gpu_write`, 200 Hz; 3570
+frames, 5473 samples per thread, 1 sample ≈ 1.535 us/frame) confirms the loop cost fell: `note_gpu_write` is 10
+inclusive / 6 self overall (9 inclusive / 5 self under `build_set_impl`), versus 58 / 56 under `build_set_impl`
+in `profile-r3`. The new disassembly has no per-page loop; `profile-r4` has only two loop self samples, at +0x177
+(`tv` clear in the word loop). The drop of about 50 self samples (≈0.077 ms/frame) agrees with the A/B `sets`
+saving (0.080 ms/frame). Keep: all three pairs reduce `sets` time and total replay. Artifacts:
+`work/bench/gpuinv-ab/analysis.txt`, `mask_check.py`, `compare/pair-{1,2,3}.md`, `profile-r4/analysis.txt`.
 
 ### Targeted offset capture (`build_set_impl`, `mirror_begin_submit`)
 
@@ -1003,9 +1172,9 @@ Behavior check from the same logs at the last cumulative stats lines (~59k submi
 ### What was not done, and why
 
 - **Runtime changes from the profile**: the `mirror_begin_submit` hot-copy scan change above (a `hot_pages` list
-  instead of scanning `sig_pages`); the worker-spin experiment above was not applied and the spin budgets are
-  unchanged. The diagnostic changes are the profiling tool's `sample_offsets` matching
-  (`src/diag/sampler.cpp`, `runtime/docs/CONFIG.md`) and the `nvn.cmdq` spin counters.
+  instead of scanning `sig_pages`). The cmdq worker-spin budget experiment above found no supported change:
+  the active budget stays at 400000 ticks. The diagnostic changes are the profiling tool's `sample_offsets`
+  matching (`src/diag/sampler.cpp`, `runtime/docs/CONFIG.md`) and the `nvn.cmdq` spin counters.
 - **Linux**: not run, and not compiled here; the POSIX branch of `pack_remove_stale_temps` is untested on this
   machine.
 - **Long sessions**: no 30-60 minute soak after the change. The 3-run old/new noise-floor captures are
@@ -1033,4 +1202,5 @@ Behavior check from the same logs at the last cumulative stats lines (~59k submi
    branch.
 4. Measure spin timeouts/episodes (now counted in the `nvn.cmdq` stats line), then try a shorter active-scope spin
    budget and compare noise-floor captures plus `nvn.cmdq` waited ms/s and worker busy before keeping the change.
+   Done above: the active-scope spin budget stays at 400000 ticks; see the experiment table.
 5. Repeat on Arch Linux and run a 30-minute soak with scene changes.
