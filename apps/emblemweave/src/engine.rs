@@ -4493,27 +4493,16 @@ impl ShaderReport {
 /// logs show 151 cache records and 598 programs with no translated shader. The
 /// archives that carry shaders are copied out of the `.nup` instead, once per game
 /// version, and the extractor gets a folder.
-/// The RomFS the game can actually read. A `.nup` of stored files is served from the package itself; one packed with zstd cannot be,
-/// because a zstd entry is a single frame with no random access into it, so its RomFS is written out into `work/romfs` once and the game
-/// reads that folder. Without this a packed package built, then died two seconds into play on `main.npdm is compressed in the .nup`
-/// (issue #24); the work is done here, where there is a job to report it, instead of being left to the player.
+/// The RomFS the game reads during Play. The runtime streams stored and zstd-packed entries straight from a `.nup` package, so a
+/// package is used in place and no folder is prepared. Engines built before streaming support keep their old overlay through
+/// `packed_package_without_overlay` and `repair`.
 pub(crate) fn romfs_folder_for_play(
-    root: &Path,
+    _root: &Path,
     romfs: &Path,
-    ctx: &Ctx,
+    _ctx: &Ctx,
 ) -> Result<Option<PathBuf>, String> {
-    if romfs.is_dir() {
-        return Ok(None);
-    }
-    if crate::gamedata::packed_romfs(romfs).is_none() {
-        return Ok(None);
-    }
-    let dest = output_root(root).join("work").join("romfs-overlay");
-    // The identity of the package decides reuse, resume or a clean rebuild, and orphan paths from an older package are cleared with it.
-    crate::gamedata::write_romfs_overlay(romfs, &dest, &mut |m| {
-        ctx.log(format!("game files: {m}"))
-    })?;
-    Ok(Some(dest))
+    let _ = romfs;
+    Ok(None)
 }
 
 /// The content changing can leave a file's path, length and modification time
@@ -5054,19 +5043,11 @@ pub struct RunConfig {
     /// resolved against whatever working directory the game was started from; a shortcut or a direct `fefw.exe` start
     /// made the same mods invisible (#39). Play still starts in the run folder, so this only removes the ambiguity.
     pub mods: PathBuf,
-    /// Files the package cannot serve in place (its zstd entries), written out by the build; the engine lays this folder over the package.
-    pub romfs_overlay: Option<PathBuf>,
 }
 
 /// The engine's configuration for the launcher's run folder.
 pub fn ini_text(root: &Path, run: &RunConfig) -> String {
     let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
-    // Only written when the package has files the engine cannot read in place: the folder the build wrote them into.
-    let overlay = run
-        .romfs_overlay
-        .as_ref()
-        .map(|p| format!("romfs_overlay = {}\n", fwd(p)))
-        .unwrap_or_default();
     // An empty dir is what the engine reads as "no add-on content"; it never falls back to scanning the working folder.
     let dlc = run.dlc.as_ref().map(|p| fwd(p)).unwrap_or_default();
     let dlc_exclude = run.dlc_exclude.join(",");
@@ -5088,7 +5069,7 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
     format!(
         "; Written by EmblemWeave. Every key is described in engine/fefw-recomp/runtime/docs/CONFIG.md.\n\
          [log]\npath = fefw.log\n\
-         [fs]\nexefs = {}\nromfs = {}\n{}\nsave_dir = {}\nmods = {}\n\
+         [fs]\nexefs = {}\nromfs = {}\nsave_dir = {}\nmods = {}\n\
          [aoc]\ndir = {}\nexclude = {}\n\
          [nvn]\nshader_cache = {}\nbc7_cache = {}\n\
          [upscale]\nmode = off\n\
@@ -5096,10 +5077,9 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
          [diag]\nwatchdog_seconds = 30\n\
          {fatal_report}\
          [fefw]\nfps60 = 1\n\
-         [engine]\nbuilt_by = {}\npacked_nup = 1\n",
+         [engine]\nbuilt_by = {}\npacked_nup = 1\npacked_stream = 1\n",
         fwd(&run.exefs),
         fwd(&run.romfs),
-        overlay.trim_end(),
         fwd(&run.save_dir),
         fwd(&run.mods),
         dlc,
@@ -5108,6 +5088,17 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
         fwd(&bc7_cache),
         env!("CARGO_PKG_VERSION"),
     )
+}
+
+/// Whether a parsed `fefw.ini` names a build whose engine streams packed entries from the package.
+pub(crate) fn ini_streams_packed(ini: &std::collections::HashMap<String, String>) -> bool {
+    ini.get("engine.packed_stream")
+        .is_some_and(|v| v.trim() == "1")
+}
+
+/// Whether run configuration text names a streaming engine. A missing marker is an older engine that needs the overlay fallback.
+pub(crate) fn text_streams_packed(text: &str) -> bool {
+    ini_streams_packed(&ini_parse(text))
 }
 
 /// The launcher version the game folder was built with, from the `[engine] built_by` this launcher writes into `fefw.ini`. A build from an
@@ -5380,11 +5371,12 @@ fn play_blocker_in(dir: &Path) -> Option<String> {
     let marker = ini
         .get("engine.packed_nup")
         .is_some_and(|v| v.trim() == "1");
+    let streaming = ini_streams_packed(&ini);
     let overlay_ready = ini
         .get("fs.romfs_overlay")
         .map(|p| ini_host_path(p))
         .is_some_and(|p| p.is_dir());
-    if !build_is_older_than(dir, 0, 1, 20) && (marker || overlay_ready) {
+    if !build_is_older_than(dir, 0, 1, 20) && (marker || streaming || overlay_ready) {
         return None;
     }
     let by = ini
@@ -5406,13 +5398,48 @@ fn play_blocker_in(dir: &Path) -> Option<String> {
     ))
 }
 
-/// The package the built game points at, when that package packs files with zstd and the game folder's overlay is missing or was written
-/// for a different package: Play writes those files first and then starts the game. True for a game folder built before 0.1.20, for one
-/// whose write never ran, and for one whose package was replaced after the build (even by a package with the same packed count and bytes).
+/// The package the built game points at, when that package packs files with zstd and the game folder's engine needs the extracted
+/// overlay but the overlay is missing or was written for a different package: Play writes those files first and then starts the game.
+/// True for an older game folder without streaming support, for one whose write never ran, and for one whose package was replaced
+/// after the build (even by a package with the same packed count and bytes). A build whose engine streams packed entries needs no overlay.
 pub fn packed_package_without_overlay() -> Option<PathBuf> {
-    let dir = run_dir()?;
-    let written = ini_map(&dir.join("fefw.ini"));
-    let path = ini_host_path(written.get("fs.romfs")?);
+    packed_package_without_overlay_in(&run_dir()?)
+}
+
+/// Like [`packed_package_without_overlay`], but takes the launcher's saved configuration so Play can notice a packed
+/// package before a fresh run configuration exists. `root` lets that check see a managed overlay already written for it.
+pub(crate) fn packed_package_without_overlay_for(
+    config: &Config,
+    root: Option<&Path>,
+) -> Option<PathBuf> {
+    packed_package_without_overlay_with(&run_dir()?, Some(config), root)
+}
+
+fn packed_package_without_overlay_in(dir: &Path) -> Option<PathBuf> {
+    packed_package_without_overlay_with(dir, None, None)
+}
+
+fn packed_package_without_overlay_with(
+    dir: &Path,
+    config: Option<&Config>,
+    root: Option<&Path>,
+) -> Option<PathBuf> {
+    let ini = dir.join("fefw.ini");
+    let written = ini_map(&ini);
+    if ini_streams_packed(&written) {
+        return None;
+    }
+    let path = match written.get("fs.romfs") {
+        Some(raw) => ini_host_path(raw),
+        None if !ini.is_file() => {
+            let raw = config?.paths.romfs.trim();
+            if raw.is_empty() {
+                return None;
+            }
+            ini_host_path(raw)
+        }
+        None => return None,
+    };
     if !path.is_file() || crate::gamedata::packed_romfs(&path).is_none() {
         return None;
     }
@@ -5421,6 +5448,14 @@ pub fn packed_package_without_overlay() -> Option<PathBuf> {
     if let Some(overlay) = written.get("fs.romfs_overlay").map(|p| ini_host_path(p)) {
         if overlay.is_dir() && crate::gamedata::overlay_is_current(&path, &overlay) {
             return None;
+        }
+    }
+    if !ini.is_file() {
+        if let Some(root) = root {
+            let managed = output_root(root).join("work/romfs-overlay");
+            if managed.is_dir() && crate::gamedata::overlay_is_current(&path, &managed) {
+                return None;
+            }
         }
     }
     Some(path)
@@ -5581,7 +5616,17 @@ fn reconcile_run_paths(
     }
 
     let overlay = output_root(root).join("work").join("romfs-overlay");
-    if overlay.is_dir() {
+    let streaming_engine = ini_streams_packed(&current);
+    if streaming_engine {
+        // The runtime reads packed entries directly. Drop a key that names the launcher's old extracted overlay (or a path that no
+        // longer exists); a custom overlay that still exists is kept.
+        let managed = style(&overlay);
+        if current.get("fs.romfs_overlay").is_some_and(|v| {
+            same_path_text(v, &managed) || !run_path_exists(run, v)
+        }) {
+            changed |= remove(&mut updated, "fs", "romfs_overlay");
+        }
+    } else if overlay.is_dir() {
         changed |= update_path(&mut updated, "fs", "romfs_overlay", &style(&overlay), false);
     } else if current
         .get("fs.romfs_overlay")
@@ -5692,9 +5737,9 @@ fn reconcile_run_paths(
     Ok(true)
 }
 
-/// Game Setup's "Check my game folder": what the build does for a package it cannot read in place, done on its own so a game folder that
-/// was built by an older release can be fixed without compiling anything. It reads the package, writes the files that are packed with
-/// zstd into `work/romfs-overlay`, and points the existing `fefw.ini` at that folder.
+/// Game Setup's "Check my game folder": fixes a game folder that was built by an older release without compiling anything. For an older
+/// engine it reads the package, writes the zstd-packed files into `work/romfs-overlay`, and points the existing `fefw.ini` at that folder.
+/// A streaming build needs no overlay, so it removes a leftover managed overlay and clears its key from `fefw.ini`.
 pub const REPAIR_STAGES: &[&'static str] = &[
     "Read the package",
     "Write the files it cannot serve",
@@ -5703,6 +5748,17 @@ pub const REPAIR_STAGES: &[&'static str] = &[
 
 pub fn repair(ctx: &Ctx, romfs: PathBuf) -> Result<JobResult, String> {
     let root = root().ok_or("the engine folder engine/fefw-recomp is missing beside the launcher; unpack the repository whole, or set EW_ENGINE to its path")?;
+    repair_in(ctx, &root, run_dir().as_deref(), romfs)
+}
+
+fn repair_in(
+    ctx: &Ctx,
+    root: &Path,
+    dir: Option<&Path>,
+    romfs: PathBuf,
+) -> Result<JobResult, String> {
+    let root = root.to_path_buf();
+    let dir = dir.map(Path::to_path_buf);
     ctx.start(0);
     let Some((count, bytes)) = crate::gamedata::packed_romfs(&romfs) else {
         let said = if romfs.is_dir() {
@@ -5724,8 +5780,68 @@ pub fn repair(ctx: &Ctx, romfs: PathBuf) -> Result<JobResult, String> {
         ),
     );
 
-    ctx.start(1);
+    let streaming = match dir.as_ref().map(|d| d.join("fefw.ini")) {
+        Some(ini) if ini.is_file() => std::fs::read_to_string(&ini)
+            .map(|text| text_streams_packed(&text))
+            .unwrap_or(false),
+        // No configuration names a streaming engine: write the overlay so an old engine with a missing config keeps
+        // the fallback. A build of this release streams and retires the managed overlay once it runs.
+        _ => false,
+    };
     let dest = output_root(&root).join("work").join("romfs-overlay");
+    let overlay_value = path_style_for(&game_exe(&root))(&dest);
+    if streaming {
+        ctx.start(1);
+        match crate::gamedata::remove_managed_overlay(&dest) {
+            Ok(true) => ctx.end(
+                1,
+                StageStatus::Done,
+                format!(
+                    "read directly from the package; removed the old overlay in {}",
+                    dest.display()
+                ),
+            ),
+            Ok(false) => ctx.end(
+                1,
+                StageStatus::Skipped,
+                "the engine reads packed files directly; nothing to write",
+            ),
+            Err(e) => {
+                ctx.log(format!(
+                    "the old packed RomFS overlay could not be removed: {e}"
+                ));
+                ctx.end(
+                    1,
+                    StageStatus::Skipped,
+                    "the engine reads packed files directly",
+                );
+            }
+        }
+        ctx.start(2);
+        let Some(dir) = &dir else {
+            ctx.end(2, StageStatus::Skipped, "no run folder yet");
+            return Ok(JobResult::Repaired(None));
+        };
+        let ini_path = dir.join("fefw.ini");
+        if !ini_path.is_file() {
+            ctx.end(
+                2,
+                StageStatus::Skipped,
+                "the game has not been built yet: the next build writes it",
+            );
+            return Ok(JobResult::Repaired(None));
+        }
+        let text = std::fs::read_to_string(&ini_path)
+            .map_err(|e| format!("reading {}: {e}", ini_path.display()))?;
+        let updated = clear_managed_overlay(text.clone(), &overlay_value);
+        if updated != text {
+            replace_text_file(&ini_path, &updated)?;
+        }
+        ctx.end(2, StageStatus::Done, ini_path.display().to_string());
+        return Ok(JobResult::Repaired(None));
+    }
+
+    ctx.start(1);
     let write = crate::gamedata::write_romfs_overlay(&romfs, &dest, &mut |m| {
         ctx.log(format!("game files: {m}"))
     })?;
@@ -5749,7 +5865,7 @@ pub fn repair(ctx: &Ctx, romfs: PathBuf) -> Result<JobResult, String> {
     }
 
     ctx.start(2);
-    let Some(dir) = run_dir() else {
+    let Some(dir) = dir.as_ref() else {
         ctx.end(2, StageStatus::Skipped, "no run folder yet");
         return Ok(JobResult::Repaired(Some(dest)));
     };
@@ -5764,12 +5880,7 @@ pub fn repair(ctx: &Ctx, romfs: PathBuf) -> Result<JobResult, String> {
     }
     let text = std::fs::read_to_string(&ini_path)
         .map_err(|e| format!("reading {}: {e}", ini_path.display()))?;
-    let updated = set_ini_value(
-        &text,
-        "fs",
-        "romfs_overlay",
-        &dest.display().to_string().replace('\\', "/"),
-    );
+    let updated = set_ini_value(&text, "fs", "romfs_overlay", &overlay_value);
     if updated != text {
         std::fs::write(&ini_path, updated)
             .map_err(|e| format!("writing {}: {e}", ini_path.display()))?;
@@ -7342,7 +7453,9 @@ fn build_steps(
         .ok();
     ctx.start(6);
     let (corpus, spirv) = shader_paths(&root);
-    let overlay = romfs_folder_for_play(&root, &romfs, ctx)?;
+    // The streaming engine reads packed entries from the package; the old extraction hook stays here as a no-op so an accidental
+    // return to pre-extracting has one place to change.
+    let _ = romfs_folder_for_play(&root, &romfs, ctx)?;
     let (romfs_dir, copied) = shader_romfs(&root, &romfs)?;
     if let Some((files, bytes)) = copied {
         ctx.log(format!(
@@ -7512,7 +7625,6 @@ fn build_steps(
             dlc_exclude,
             save_dir,
             mods: dir.join("mods"),
-            romfs_overlay: overlay,
         },
     );
     std::fs::write(dir.join("fefw.ini"), ini).map_err(|e| format!("writing fefw.ini: {e}"))?;
@@ -7529,16 +7641,18 @@ fn build_steps(
             "the patch state could not be recorded: {e}; Play will ask for a rebuild"
         ));
     }
-    // The packed-ROMFS overlay can cost gigabytes and is rebuilt from the package when it is missing. Report what it currently
-    // costs, with the folder to delete, so reclaiming that space is a deliberate choice rather than an invisible one.
+    // An overlay written by an older release is no longer used: this build's engine streams packed entries from the package itself.
     let overlay_dir = output_root(&root).join("work").join("romfs-overlay");
-    let (overlay_files, overlay_bytes) = crate::gamedata::folder_disk_use(&overlay_dir);
-    if overlay_files > 0 {
-        ctx.log(format!(
-            "packed RomFS overlay: {overlay_files} files, {:.1} GB in {}; delete that folder to reclaim the space (the next build or Play writes it again)",
-            overlay_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+    match crate::gamedata::remove_managed_overlay(&overlay_dir) {
+        Ok(true) => ctx.log(format!(
+            "removed the old packed RomFS overlay in {}; packed files are read directly from the package",
             overlay_dir.display()
-        ));
+        )),
+        Ok(false) => {}
+        Err(e) => ctx.log(format!(
+            "the old packed RomFS overlay in {} could not be removed: {e}",
+            overlay_dir.display()
+        )),
     }
 
     finish_build(&root, &mut completion)?;
@@ -9719,7 +9833,10 @@ fn write_settings_files(
 
 fn replace_text_file(path: &Path, text: &str) -> Result<(), String> {
     let tmp = path.with_extension("ini.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    if let Err(e) = crate::config::write_file_synced(&tmp, text.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("writing {}: {e}", tmp.display()));
+    }
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("replacing {}: {e}", path.display()));
@@ -9775,6 +9892,17 @@ fn apply_desired(
     touched
 }
 
+/// Whether two path strings name the same path after slash normalization (and, on Windows, letter case).
+fn same_path_text(a: &str, b: &str) -> bool {
+    let a = a.trim().replace('\\', "/");
+    let b = b.trim().replace('\\', "/");
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        a == b
+    }
+}
+
 /// Launcher-managed graphics keys the current settings may no longer name.
 /// A fixed resolution writes `display.width`/`render_width`; Native display at
 /// 1.00x writes neither. Removing the old keys is what makes a reset actually
@@ -9791,11 +9919,10 @@ const OPTIONAL_GRAPHICS_KEYS: [(&str, &str); 9] = [
     ("media", "ffmpeg_dir"),
 ];
 
-#[cfg(target_os = "linux")]
 pub(crate) fn clear_managed_overlay(text: String, overlay: &str) -> String {
     if ini_parse(&text)
         .get("fs.romfs_overlay")
-        .is_some_and(|v| v == overlay)
+        .is_some_and(|v| same_path_text(v, overlay))
     {
         remove_ini_key(&text, "fs", "romfs_overlay")
     } else {
@@ -11184,7 +11311,10 @@ fn sync_dlc_ini(dir: &Path, config: &crate::config::Config) -> Result<(), String
     text = set_ini_key(&text, "aoc", "dir", &path);
     text = set_ini_key(&text, "aoc", "exclude", &exclude);
     let tmp = dir.join("fefw.ini.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    if let Err(e) = crate::config::write_file_synced(&tmp, text.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("writing {}: {e}", tmp.display()));
+    }
     std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))
 }
 
@@ -11223,6 +11353,90 @@ fn same_contents(x: &Path, y: &Path) -> bool {
     }
 }
 
+/// Create or refresh the run configuration up to path reconciliation, without starting a game.
+/// This is the first configuration step of normal Play.
+fn prepare_run_configuration(root: &Path, dir: &Path, exe: &Path, config: &Config) -> Result<(), String> {
+    // Linux has two launch paths. A native `fefw` reads real Linux paths; a
+    // shipped or rebuilt `fefw.exe` runs under Proton and needs `Z:` paths. The
+    // executable header decides which configuration and which launch command
+    // this call uses.
+    #[cfg(target_os = "linux")]
+    if crate::linux::is_native_exe(exe) {
+        crate::linux::ensure_run_config_native(root, dir, config)?;
+    } else {
+        crate::linux::ensure_run_config(root, dir, config)?;
+    }
+    if !dir.join("fefw.ini").is_file() {
+        return Err("the game is not built yet: run Build the game on Game Setup".into());
+    }
+    // Reconcile [fs] save_dir with launcher config before launch (issue #79).
+    // A mismatch here causes the runtime to mount the wrong save folder, so
+    // saves appear empty or missing even though they exist on disk. Refuse to launch when a save exists but
+    // could not be put where the game reads it: starting anyway opens an empty game and looks like data loss.
+    sync_save_dir(dir)?;
+    #[cfg(target_os = "linux")]
+    if crate::linux::is_native_exe(exe) {
+        crate::linux::rewrite_ini_paths_native(root, dir, config)?;
+    } else {
+        crate::linux::rewrite_ini_paths(root, dir, config)?;
+    }
+    // Repair paths left by a build or update that came from another folder or
+    // drive. Without this, a moved install keeps `[fs] exefs` on the old drive
+    // and the engine exits before drawing anything.
+    reconcile_run_paths(root, dir, config, path_style_for(exe))?;
+    Ok(())
+}
+
+/// Write the settings and DLC keys normal Play applies before launch.
+fn apply_play_settings(
+    dir: &Path,
+    exe: &Path,
+    config: &Config,
+    graphics: &crate::config::Graphics,
+    audio: &crate::config::Audio,
+    performance: &crate::config::Performance,
+) -> Result<(), String> {
+    // A native executable reads the flag; the Windows engine under Proton keeps its section heap.
+    #[cfg(not(target_os = "linux"))]
+    let _ = exe;
+    #[cfg(target_os = "linux")]
+    let proton = !crate::linux::is_native_exe(exe);
+    #[cfg(not(target_os = "linux"))]
+    let proton = false;
+    let mut applied = applied_values();
+    if let Err(e) = write_settings(
+        dir,
+        graphics,
+        audio,
+        performance,
+        &config.system.language,
+        proton,
+        &mut applied,
+    ) {
+        return Err(format!(
+            "The graphics settings could not be written, so the game was not started: {e}. This avoids applying the previous, possibly unsafe configuration. Check that the run folder is writable and press Play again."
+        ));
+    }
+    #[cfg(not(target_os = "linux"))]
+    sync_dlc_ini(dir, config)?;
+    save_applied(&applied);
+    Ok(())
+}
+
+/// Write the configuration files normal Play uses without starting the game.
+/// The steps are the same ones Play runs: run path setup and reconciliation, save path sync, settings and add-on content keys.
+pub(crate) fn prepare_play_config(
+    root: &Path,
+    dir: &Path,
+    exe: &Path,
+    config: &Config,
+) -> Result<(), String> {
+    prepare_run_configuration(root, dir, exe, config)?;
+    let mut graphics = config.graphics.clone();
+    graphics.normalize();
+    apply_play_settings(dir, exe, config, &graphics, &config.audio, &config.performance)
+}
+
 /// Start the game from the run folder. It runs on its own; the launcher
 /// stays open.
 pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), String> {
@@ -11253,36 +11467,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     if let Some(problem) = launch_problem(&exe) {
         return Err(problem);
     }
-    // Linux has two launch paths. A native `fefw` reads real Linux paths; a
-    // shipped or rebuilt `fefw.exe` runs under Proton and needs `Z:` paths. The
-    // executable header decides which configuration and which launch command
-    // this call uses.
-    #[cfg(target_os = "linux")]
-    let native_exe = crate::linux::is_native_exe(&exe);
-    #[cfg(target_os = "linux")]
-    if native_exe {
-        crate::linux::ensure_run_config_native(&root, &dir, config)?;
-    } else {
-        crate::linux::ensure_run_config(&root, &dir, config)?;
-    }
-    if !dir.join("fefw.ini").is_file() {
-        return Err("the game is not built yet: run Build the game on Game Setup".into());
-    }
-    // Reconcile [fs] save_dir with launcher config before launch (issue #79).
-    // A mismatch here causes the runtime to mount the wrong save folder, so
-    // saves appear empty or missing even though they exist on disk. Refuse to launch when a save exists but
-    // could not be put where the game reads it: starting anyway opens an empty game and looks like data loss.
-    sync_save_dir(&dir)?;
-    #[cfg(target_os = "linux")]
-    if native_exe {
-        crate::linux::rewrite_ini_paths_native(&root, &dir, config)?;
-    } else {
-        crate::linux::rewrite_ini_paths(&root, &dir, config)?;
-    }
-    // Repair paths left by a build or update that came from another folder or
-    // drive. Without this, a moved install keeps `[fs] exefs` on the old drive
-    // and the engine exits before drawing anything.
-    reconcile_run_paths(&root, &dir, config, path_style_for(&exe))?;
+    prepare_run_configuration(&root, &dir, &exe, config)?;
     // A damaged slot is opened by the game (Auto at boot, a chapter or Route_*
     // slot when it is opened) and can make it copy the zstd error code as a
     // length (#77). The save preflight checks every slot, moves each damaged one
@@ -11323,9 +11508,8 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             }
         }
     }
-    // A build from an earlier release can point the game at a packed .nup, which the engine cannot read in place. The launcher writes those
-    // files before play, so reaching this means that write has not happened yet; say so instead of letting the game die on `main.npdm is
-    // compressed in the .nup` (issue #24).
+    // A game folder built by an older release can need an overlay for a packed .nup. The launcher writes it before play, so reaching this
+    // means that write has not happened yet; say so instead of letting the game die on `main.npdm is compressed in the .nup` (issue #24).
     // A game folder built by a release before 0.1.20 carries an engine that cannot read a package which keeps some files packed, and a
     // launcher-side overlay does not help it: the reader that decompresses those files arrived with 0.1.20. Mixed folders are the usual
     // cause (a new EmblemWeave.exe dropped into an old extracted folder), and its log says "main.npdm is compressed in the .nup" (#34).
@@ -11333,7 +11517,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         return Err(note);
     }
     if packed_package_without_overlay().is_some() {
-        return Err("this package keeps some of its files packed: press Play again and the launcher writes them into your work folder first".into());
+        return Err("this game folder's engine needs an extracted overlay for the packed files in this package: press Play again (or Check my game folder) and the launcher writes it first".into());
     }
     // ExeFS patches are compiled into the built executable. If the active set
     // has changed since the last successful build, Play must not start a game
@@ -11388,28 +11572,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             gfx_errors.join("\n")
         ));
     }
-    // A native executable reads the flag; the Windows engine under Proton keeps its section heap.
-    #[cfg(target_os = "linux")]
-    let proton = !native_exe;
-    #[cfg(not(target_os = "linux"))]
-    let proton = false;
-    let mut applied = applied_values();
-    if let Err(e) = write_settings(
-        &dir,
-        &graphics,
-        audio,
-        performance,
-        &config.system.language,
-        proton,
-        &mut applied,
-    ) {
-        return Err(format!(
-            "The graphics settings could not be written, so the game was not started: {e}. This avoids applying the previous, possibly unsafe configuration. Check that the run folder is writable and press Play again."
-        ));
-    }
-    #[cfg(not(target_os = "linux"))]
-    sync_dlc_ini(&dir, config)?;
-    save_applied(&applied);
+    apply_play_settings(&dir, &exe, config, &graphics, audio, performance)?;
     // ReShade is a third-party overlay; this writes only its documented custom
     // style keys and never patches a binary. A missing ReShade.ini is not a
     // reason to refuse to start the game.
@@ -12897,13 +13060,18 @@ mod tests {
         assert!(plain.contains("[fs]\nromfs_overlay = C:/w\n"), "{plain}");
     }
 
-    /// A minimal .nup with one base package whose RomFS holds one zstd-marked file, enough for `gamedata::packed_romfs`.
+    /// A minimal .nup with one base package whose RomFS holds one valid zstd-packed file, enough for `gamedata::packed_romfs` and the
+    /// overlay fallback writer.
     fn write_packed_nup(path: &Path) {
         use sha2::{Digest, Sha256};
         let names: Vec<u8> = b"romfsdata.bin".to_vec(); // romfs at 0..5, data.bin at 5..13
         let toc_size = 0x30 + 0x40 + 2 * 0x18 + 0x50 + 2 * 4 + names.len();
         let data_off = 0x80 + toc_size;
-        let payload: Vec<u8> = vec![0x28, 0xb5, 0x2f, 0xfd]; // zstd magic; the guard never decompresses it
+        let data = b"VOICE\n";
+        let mut payload = vec![0x28, 0xb5, 0x2f, 0xfd, 0x20, data.len() as u8];
+        let block = ((data.len() as u32) << 3) | 1; // last block, raw, this size
+        payload.extend_from_slice(&block.to_le_bytes()[..3]);
+        payload.extend_from_slice(data);
         let mut toc = vec![0u8; toc_size];
         toc[0..4].copy_from_slice(b"TOC\x01");
         toc[4..8].copy_from_slice(&1u32.to_le_bytes());
@@ -12924,10 +13092,10 @@ mod tests {
         let file_at = dir_at + 2 * 0x18;
         toc[file_at..file_at + 4].copy_from_slice(&5u32.to_le_bytes());
         toc[file_at + 4..file_at + 8].copy_from_slice(&8u32.to_le_bytes());
-        toc[file_at + 8..file_at + 16].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+        toc[file_at + 8..file_at + 16].copy_from_slice(&(data.len() as u64).to_le_bytes());
         toc[file_at + 16..file_at + 24].copy_from_slice(&(data_off as u64).to_le_bytes());
         toc[file_at + 24..file_at + 32].copy_from_slice(&(payload.len() as u64).to_le_bytes());
-        toc[file_at + 32..file_at + 64].copy_from_slice(&Sha256::digest(&payload));
+        toc[file_at + 32..file_at + 64].copy_from_slice(&Sha256::digest(data));
         toc[file_at + 64] = 1; // one zstd frame
         let child_at = file_at + 0x50;
         toc[child_at..child_at + 4].copy_from_slice(&1u32.to_le_bytes()); // root -> romfs
@@ -14188,10 +14356,11 @@ add_dependencies(lift probe)
                 dlc_exclude: Vec::new(),
                 save_dir: PathBuf::from(r"C:\s"),
                 mods: PathBuf::from(r"C:\play\mods"),
-                romfs_overlay: None,
             },
         );
         assert!(ini.contains("romfs = E:/g.nup"));
+        assert!(ini.contains("packed_stream = 1"));
+        assert!(!ini.contains("romfs_overlay"));
         assert!(ini.contains("save_dir = C:/s"));
         assert!(ini.contains("shader_cache = C:/x/engine/fefw-recomp/work/shaders/spirv"));
         assert!(ini.contains("mods = C:/play/mods"));
@@ -14221,7 +14390,6 @@ add_dependencies(lift probe)
                 dlc_exclude: vec!["04007EF01F8AF001".into()],
                 save_dir: PathBuf::from(r"C:\s"),
                 mods: PathBuf::from(r"C:\play\mods"),
-                romfs_overlay: None,
             },
         );
         assert!(ini.contains("[aoc]\ndir = C:/dump/dlc\nexclude = 04007EF01F8AF001"));
@@ -14273,7 +14441,6 @@ add_dependencies(lift probe)
                 dlc_exclude: Vec::new(),
                 save_dir: PathBuf::from(r"C:\s"),
                 mods: PathBuf::from(r"C:\play\mods"),
-                romfs_overlay: None,
             },
         );
         let patched = set_ini_key(&ini, "upscale", "mode", "fsr3");
@@ -17775,6 +17942,259 @@ exit /b 0
             !text.contains(&stale.display().to_string().replace('\\', "/")),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_streaming_build_uses_the_package_without_an_overlay() {
+        let d = tempfile::tempdir().unwrap();
+        let nup = d.path().join("game.nup");
+        write_packed_nup(&nup);
+        let dir = d.path().join("play");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("work/romfs-overlay")).unwrap();
+        let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+        // A streaming build never asks Play to write or check an overlay, even when one is left over from an older build.
+        std::fs::write(
+            dir.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
+                fwd(&nup),
+                fwd(&dir.join("work/romfs-overlay")),
+            ),
+        )
+        .unwrap();
+        assert_eq!(packed_package_without_overlay_in(&dir), None);
+        // An engine build without the marker still needs the extracted overlay for a packed package.
+        std::fs::write(
+            dir.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nromfs = {}\n",
+                fwd(&nup),
+            ),
+        )
+        .unwrap();
+        assert_eq!(packed_package_without_overlay_in(&dir), Some(nup.clone()));
+        // Once Play has written a current overlay for that old build, nothing is left to do.
+        let overlay = d.path().join("old-overlay");
+        std::fs::create_dir_all(&overlay).unwrap();
+        let id = crate::gamedata::overlay_identity(&nup).unwrap();
+        std::fs::write(overlay.join(".written"), id.key).unwrap();
+        std::fs::write(
+            dir.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
+                fwd(&nup),
+                fwd(&overlay),
+            ),
+        )
+        .unwrap();
+        assert_eq!(packed_package_without_overlay_in(&dir), None);
+    }
+
+    /// A fresh Linux or Proton configuration gives no proof that the engine streams. An old engine with a missing config
+    /// must keep the overlay fallback instead of being opted into streaming by the launcher.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fresh_linux_and_proton_configs_leave_an_old_engine_on_the_overlay_fallback() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("engine/fefw-recomp");
+        let exefs = d.path().join("dump/exefs");
+        let nup = d.path().join("game.nup");
+        std::fs::create_dir_all(&exefs).unwrap();
+        write_packed_nup(&nup);
+        let mut config = crate::config::Config::default();
+        config.paths.exefs = exefs.display().to_string();
+        config.paths.romfs = nup.display().to_string();
+
+        // Before any configuration exists, Play still finds the packed package from the saved configuration.
+        let native = d.path().join("native");
+        assert_eq!(
+            packed_package_without_overlay_with(&native, Some(&config), Some(&root)),
+            Some(nup.clone())
+        );
+        crate::linux::ensure_run_config_native(&root, &native, &config).unwrap();
+        let text = std::fs::read_to_string(native.join("fefw.ini")).unwrap();
+        assert!(
+            !text.contains("packed_stream"),
+            "a fresh native config must not opt an old engine into streaming: {text}"
+        );
+        assert_eq!(packed_package_without_overlay_in(&native), Some(nup.clone()));
+
+        let proton = d.path().join("proton");
+        crate::linux::ensure_run_config(&root, &proton, &config).unwrap();
+        let text = std::fs::read_to_string(proton.join("fefw.ini")).unwrap();
+        assert!(
+            !text.contains("packed_stream"),
+            "a fresh Proton config must not opt an old engine into streaming: {text}"
+        );
+        assert_eq!(packed_package_without_overlay_in(&proton), Some(nup.clone()));
+
+        // A check run before any configuration exists also writes the overlay for that old engine, and the next fresh
+        // configuration points at that current overlay.
+        let ctx = crate::jobs::console(&REPAIR_STAGES);
+        let before_build = d.path().join("before-build");
+        let result = repair_in(&ctx, &root, Some(&before_build), nup.clone()).unwrap();
+        assert!(matches!(result, crate::jobs::JobResult::Repaired(Some(_))));
+        let overlay = output_root(&root).join("work/romfs-overlay");
+        assert!(overlay.join("data.bin").is_file());
+        // That current overlay satisfies the check even while the engine still has no configuration.
+        let still_missing = d.path().join("still-missing");
+        assert_eq!(
+            packed_package_without_overlay_with(&still_missing, Some(&config), Some(&root)),
+            None
+        );
+        let after_check = d.path().join("after-check");
+        crate::linux::ensure_run_config_native(&root, &after_check, &config).unwrap();
+        let text = std::fs::read_to_string(after_check.join("fefw.ini")).unwrap();
+        assert!(!text.contains("packed_stream"), "{text}");
+        assert!(
+            text.contains(&format!("romfs_overlay = {}", overlay.display())),
+            "{text}"
+        );
+        assert_eq!(packed_package_without_overlay_in(&after_check), None);
+    }
+
+    #[test]
+    fn repair_uses_the_overlay_fallback_for_an_old_engine_and_streams_for_a_new_one() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("engine/fefw-recomp");
+        let run = d.path().join("play");
+        let exefs = root.join("game/dump/exefs");
+        let mods = d.path().join("mods");
+        let nup = d.path().join("game.nup");
+        write_packed_nup(&nup);
+        for dir in [&run, &exefs, &mods] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                fwd(&exefs),
+                fwd(&nup),
+                fwd(&mods),
+            ),
+        )
+        .unwrap();
+        let ctx = crate::jobs::console(&REPAIR_STAGES);
+        let result = repair_in(&ctx, &root, Some(&run), nup.clone()).unwrap();
+        assert!(matches!(result, crate::jobs::JobResult::Repaired(Some(_))));
+        let overlay = root.join("work/romfs-overlay");
+        assert_eq!(std::fs::read(overlay.join("data.bin")).unwrap(), b"VOICE\n");
+        let fields = ini_map(&run.join("fefw.ini"));
+        let overlay_value = fields.get("fs.romfs_overlay").expect("the old engine gets its overlay key");
+        assert_eq!(ini_host_path(overlay_value), overlay);
+        assert!(!fields.contains_key("engine.packed_stream"));
+        assert_eq!(fields.get("fefw.fps60").map(String::as_str), Some("0"));
+        assert_eq!(fields.get("upscale.mode").map(String::as_str), Some("fsr1"));
+        let mods_value = fwd(&mods);
+        assert_eq!(fields.get("fs.mods").map(String::as_str), Some(mods_value.as_str()));
+
+        // A streaming build removes the managed overlay and its key, while leaving the F1 and mod settings alone.
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                fwd(&exefs),
+                fwd(&nup),
+                overlay_value,
+                fwd(&mods),
+            ),
+        )
+        .unwrap();
+        let result = repair_in(&ctx, &root, Some(&run), nup.clone()).unwrap();
+        assert!(matches!(result, crate::jobs::JobResult::Repaired(None)));
+        assert!(!overlay.exists(), "the streaming repair removes the managed overlay");
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(!text.contains("romfs_overlay"), "{text}");
+        assert_eq!(ini_map(&run.join("fefw.ini")).get("fefw.fps60").map(String::as_str), Some("0"));
+        assert_eq!(ini_map(&run.join("fefw.ini")).get("upscale.mode").map(String::as_str), Some("fsr1"));
+    }
+
+    #[test]
+    fn a_streaming_build_drops_the_old_managed_overlay_and_keeps_a_custom_one() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("engine/fefw-recomp");
+        let run = d.path().join("data/play");
+        let exefs = root.join("game/dump/exefs");
+        let overlay = root.join("work/romfs-overlay");
+        let custom = d.path().join("custom-overlay");
+        let mods = d.path().join("custom-mods");
+        let nup = d.path().join("game.nup");
+        write_packed_nup(&nup);
+        for dir in [&run, &exefs, &overlay, &custom, &mods] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(exefs.join("rtld"), b"rtld").unwrap();
+        let mut config = crate::config::Config::default();
+        config.paths.romfs = nup.display().to_string();
+        let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
+        let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                fwd(&exefs),
+                fwd(&nup),
+                fwd(&overlay),
+                fwd(&mods),
+            ),
+        )
+        .unwrap();
+        assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(!text.contains("romfs_overlay"), "{text}");
+        assert!(text.contains("packed_stream = 1"), "{text}");
+        assert!(text.contains(&format!("mods = {}", fwd(&mods))), "{text}");
+        assert!(text.contains("fps60 = 0"), "the F1 frame-rate choice stays: {text}");
+        assert!(text.contains("mode = fsr1"), "the F1 upscaler choice stays: {text}");
+        assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
+
+        // A working custom overlay is the player's choice and stays.
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                fwd(&exefs),
+                fwd(&nup),
+                fwd(&custom),
+                fwd(&mods),
+            ),
+        )
+        .unwrap();
+        let _ = reconcile_run_paths(&root, &run, &config, style);
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(
+            text.contains(&format!("romfs_overlay = {}", fwd(&custom))),
+            "{text}"
+        );
+        assert!(text.contains(&format!("mods = {}", fwd(&mods))), "{text}");
+
+        // An older engine without the streaming marker still uses the extracted overlay fallback; Play asks for it and
+        // keeps the overlay key, mods, and F1 settings.
+        std::fs::write(
+            run.join("fefw.ini"),
+            format!(
+                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                fwd(&exefs),
+                fwd(&nup),
+                fwd(&overlay),
+                fwd(&mods),
+            ),
+        )
+        .unwrap();
+        assert_eq!(packed_package_without_overlay_in(&run), Some(nup.clone()));
+        let _ = reconcile_run_paths(&root, &run, &config, style);
+        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(
+            text.contains(&format!("romfs_overlay = {}", fwd(&overlay))),
+            "the fallback keeps its overlay key: {text}"
+        );
+        assert!(!text.contains("packed_stream"), "{text}");
+        assert!(text.contains(&format!("mods = {}", fwd(&mods))), "{text}");
+        assert!(text.contains("fps60 = 0"), "{text}");
+        assert!(text.contains("mode = fsr1"), "{text}");
     }
 }
 

@@ -4,6 +4,7 @@
 // The image is laid out in memory: the header, the four tables and a map of segments. File data is read from the host files on demand.
 #include "fs_romfs.h"
 #include "packed_cache.h"
+#include "packed_spill_cache.h"
 
 #include <nxrt/config.h>
 
@@ -347,8 +348,8 @@ bool scan_nup(const std::string& nup_path, Node& root, std::string& msg) {
     }
     size_t packed = 0;
     for (const nup::File& f : c.romfs) {
-        // A zstd entry has no random access into it: it is decompressed whole on its first read (Impl::packed_content), so a package that
-        // packed its files is served as it is, and an [fs] romfs_overlay holding the same files is not needed.
+        // A zstd entry is decoded on demand, only as far as its reads reach (Impl::packed_stream), so a package that packed its files
+        // is served as it is and an [fs] romfs_overlay holding the same files is not needed.
         if (f.compressed) ++packed;
         Node* d = &root;
         size_t at = 0;
@@ -380,7 +381,7 @@ bool scan_nup(const std::string& nup_path, Node& root, std::string& msg) {
         d->kids.push_back(std::move(k));
     }
     if (packed)
-        NXLOG_I("fs", "RomFS: %zu of %zu files are packed with zstd and are decompressed on their first read (an [fs] romfs_overlay holding them is not needed)", packed,
+        NXLOG_I("fs", "RomFS: %zu of %zu files are packed with zstd and are decoded on demand (an [fs] romfs_overlay holding them is not needed)", packed,
                 c.romfs.size());
     sort_tree(root);
     return true;
@@ -964,7 +965,7 @@ struct HandleBox {
 };
 
 struct OpenSlot {
-    uint32_t file = kNone;
+    std::string host;
     uint64_t used = 0;
     std::shared_ptr<HandleBox> box;
 };
@@ -986,33 +987,39 @@ struct RomfsImage::Impl {
         NXLOG_D("fs", "romfs: first read of %s", path.c_str());
         diag_note_file("rom", path.c_str());
     }
-    // A packed entry over the per-entry cap is decoded again on every read: say it once per file, because it is slow and the log is
-    // where a stutter report is read.
+    // A packed entry over the per-entry cap is not kept in memory: it decodes into a temporary file. Say it once per file when that
+    // happens (the temporary file needs disk space, and a folder build serves such a file without decoding).
     void note_unretained(uint32_t idx) const {
         {
             std::lock_guard<std::mutex> lk(mu);
             if (idx >= unretained_warned.size() || unretained_warned[idx]) return;
             unretained_warned[idx] = 1;
         }
-        NXLOG_W("fs", "romfs: %s is %llu MiB decoded, over the packed cache's per-file cap: it is not kept, so every read decodes the "
-                       "whole file (a folder build serves it without decoding)",
+        NXLOG_I("fs", "romfs: %s is %llu MiB decoded, over the packed cache's per-file cap: it is decoded on demand into a temporary "
+                       "file and is not kept in memory",
                 l.files[idx].path.c_str(), static_cast<unsigned long long>(l.files[idx].size >> 20));
     }
     mutable std::vector<OpenSlot> cache;    // at most kOpenFiles entries
     mutable uint64_t tick = 0;
 
-    // Decompressed zstd entries of the package, by file index: one frame per file has no random access into it, so the whole file is
-    // decoded on its first read and its ranges are copied from here. The cache evicts by LRU and leaves an entry above the per-file cap
-    // uncached, so a large packed audio file cannot pin the whole budget or make the next read clear it all.
+    // Zstd entries of the package, by file index: each Stream decodes only the prefix a read needs (nup.h). Entries within the
+    // per-file cap are retained in the LRU cache, charged the memory they actually hold (it grows as reads decode more of them); a
+    // larger entry is kept in packed_spills and decodes into a temporary file. That spill map is a bounded LRU of its own, charged
+    // the temporary-file bytes written and the number of open entries, so a long session cannot accumulate spill files or handles
+    // without bound.
     static constexpr uint64_t kPackedBudget = 1536ull << 20;
     static constexpr uint64_t kPackedEntryCap = 256ull << 20;
+    static constexpr uint64_t kPackedSpillBudget = 2ull << 30;
+    static constexpr size_t kMaxPackedSpills = 16;
     mutable PackedCache packed_cache{kPackedBudget, kPackedEntryCap};
+    mutable PackedSpillCache packed_spills{kPackedSpillBudget, kMaxPackedSpills};
 
     // Periodic line on the packed cache in the normal log while a packed image is in use (at most once every 60 s, only when the
     // figures changed since the last line). The same numbers are gauges (fs.romfs_packed_*) in the soak CSV and the freeze report.
     mutable std::mutex packed_log_mu;
     mutable std::atomic<int64_t> packed_log_next_s{0};
     mutable uint64_t packed_log_bytes = 0, packed_log_evictions = 0, packed_log_skipped = 0;
+    mutable uint64_t packed_log_spill_files = 0, packed_log_spill_bytes = 0, packed_log_spill_evictions = 0;
     void maybe_log_packed() const {
         const int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (now_s < packed_log_next_s.load(std::memory_order_relaxed)) return;
@@ -1020,59 +1027,136 @@ struct RomfsImage::Impl {
         if (now_s < packed_log_next_s.load(std::memory_order_relaxed)) return;
         packed_log_next_s.store(now_s + 60, std::memory_order_relaxed);
         const PackedCache::Stats st = packed_cache.stats();
-        if (st.bytes == packed_log_bytes && st.evictions == packed_log_evictions && st.skipped == packed_log_skipped) return;
+        uint64_t spill_files = 0, spill_bytes = 0, spill_evictions = 0;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            const PackedSpillCache::Stats sp = packed_spills.stats();
+            spill_files = sp.files;
+            spill_bytes = sp.bytes;
+            spill_evictions = sp.evictions;
+        }
+        if (st.bytes == packed_log_bytes && st.evictions == packed_log_evictions && st.skipped == packed_log_skipped &&
+            spill_files == packed_log_spill_files && spill_bytes == packed_log_spill_bytes &&
+            spill_evictions == packed_log_spill_evictions)
+            return;
         packed_log_bytes = st.bytes;
         packed_log_evictions = st.evictions;
         packed_log_skipped = st.skipped;
-        NXLOG_I("fs", "packed cache: %.1f MiB in %llu file(s) (peak %.1f MiB), %llu eviction(s), %llu file(s) over the per-file cap (decoded per read), %llu large decode wait(s)",
+        packed_log_spill_files = spill_files;
+        packed_log_spill_bytes = spill_bytes;
+        packed_log_spill_evictions = spill_evictions;
+        NXLOG_I("fs", "packed cache: %.1f MiB in %llu file(s) (peak %.1f MiB), %llu eviction(s), %llu file(s) over the per-file cap (streamed from a temporary file), "
+                       "%.1f MiB in %llu spill file(s), %llu spill eviction(s), %llu large decode wait(s)",
                 static_cast<double>(st.bytes) / (1024.0 * 1024.0), static_cast<unsigned long long>(st.entries), static_cast<double>(st.peak) / (1024.0 * 1024.0),
                 static_cast<unsigned long long>(st.evictions), static_cast<unsigned long long>(st.skipped),
-                static_cast<unsigned long long>(st.large_decode_waits));
+                static_cast<double>(spill_bytes) / (1024.0 * 1024.0), static_cast<unsigned long long>(spill_files),
+                static_cast<unsigned long long>(spill_evictions), static_cast<unsigned long long>(st.large_decode_waits));
     }
 
-    std::shared_ptr<const std::vector<uint8_t>> packed_content(uint32_t idx) const {
-        if (auto hit = packed_cache.get(idx)) return hit;
-        packed_cache.make_room(l.files[idx].pkg.size);
-
-        // For entries that might exceed the per-entry cap (too large to cache),
-        // acquire a permit to limit concurrent large decodes.
-        bool large_decode = l.files[idx].pkg.size > (kPackedEntryCap / 2);
-        if (large_decode) packed_cache.acquire_large_decode();
-
-        std::vector<uint8_t> data;
-        std::string err;
-        if (!nup::read_file(l.package, l.files[idx].pkg, data, &err)) {
-            if (large_decode) packed_cache.release_large_decode();
-            NXLOG_E("fs", "romfs: %s", err.c_str());
-            return nullptr;
+    // A pinned stream for a packed file idx, opened on first use. Creating it does no I/O; the first read decodes only the prefix it
+    // needs. A lease releases the pin and refreshes the cache's byte accounting (or drops a failed entry) when the read ends.
+    struct PackedLease {
+        const Impl* owner = nullptr;
+        uint32_t idx = 0;
+        std::shared_ptr<nup::Stream> stream;
+        bool spilled = false;
+        bool ok = true;
+        PackedLease() = default;
+        PackedLease(const Impl* o, uint32_t i, std::shared_ptr<nup::Stream> s, bool sp)
+            : owner(o), idx(i), stream(std::move(s)), spilled(sp) {}
+        PackedLease(const PackedLease&) = delete;
+        PackedLease& operator=(const PackedLease&) = delete;
+        PackedLease(PackedLease&& other) noexcept
+            : owner(other.owner), idx(other.idx), stream(std::move(other.stream)), spilled(other.spilled), ok(other.ok) {
+            other.owner = nullptr;
         }
-        auto box = std::make_shared<const std::vector<uint8_t>>(std::move(data));
-        if (!packed_cache.put(idx, box)) note_unretained(idx);
-        if (large_decode) packed_cache.release_large_decode();
+        PackedLease& operator=(PackedLease&& other) noexcept {
+            if (this != &other) {
+                finish();
+                owner = other.owner;
+                idx = other.idx;
+                stream = std::move(other.stream);
+                spilled = other.spilled;
+                ok = other.ok;
+                other.owner = nullptr;
+            }
+            return *this;
+        }
+        ~PackedLease() { finish(); }
+        void finish() {
+            if (!owner) return;
+            const Impl* o = owner;
+            owner = nullptr;
+            o->release_packed(idx, stream.get(), spilled, ok, stream->memory(), stream->spilled());
+        }
+    };
+
+    PackedLease packed_lease(uint32_t idx) const {
+        PackedLease lease;
+        bool unretained = false;
+        PackedSpillCache::Streams evicted;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (auto hit = packed_cache.pin(idx)) return PackedLease(this, idx, std::move(hit), false);
+            if (auto hit = packed_spills.pin(idx)) return PackedLease(this, idx, std::move(hit), true);
+            const nup::File& f = l.files[idx].pkg;
+            nup::Stream::Options options;
+            options.spill_above = kPackedEntryCap;
+            auto stream = std::make_shared<nup::Stream>(l.package, f, options);
+            if (f.size > kPackedEntryCap) {
+                packed_spills.insert_pinned(idx, stream, evicted);
+                packed_cache.note_skipped();
+                lease = PackedLease(this, idx, std::move(stream), true);
+                unretained = true;
+            } else {
+                packed_cache.insert_pinned(idx, stream, 0);
+                lease = PackedLease(this, idx, std::move(stream), false);
+            }
+        }
+        // Close evicted spill handles and delete their temporary files without holding the image lock.
+        evicted.clear();
+        if (unretained) note_unretained(idx);
         maybe_log_packed();
-        return box;
+        return lease;
     }
 
-    // The handle for file idx, opened if it is not cached. The least recently used entry is dropped when the cache is full.
-    std::shared_ptr<HandleBox> acquire(uint32_t idx) const {
+    void release_packed(uint32_t idx, nup::Stream* which, bool spilled, bool ok, uint64_t memory, uint64_t spill_bytes) const {
+        PackedSpillCache::Streams evicted;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (spilled) {
+                packed_spills.release(idx, which, ok, spill_bytes, evicted);
+            } else if (!ok) {
+                packed_cache.remove(idx, which);
+            } else {
+                packed_cache.release(idx, which, memory);
+            }
+        }
+        // Close evicted spill handles and delete their temporary files without holding the image lock.
+        evicted.clear();
+        maybe_log_packed();
+    }
+
+    // The handle for a host file, opened if it is not cached. One handle serves every packed/stored entry of the same package, and
+    // the least recently used host file is dropped when the cache is full.
+    std::shared_ptr<HandleBox> acquire(const std::string& host) const {
         std::lock_guard<std::mutex> lk(mu);
         for (OpenSlot& s : cache) {
-            if (s.file == idx) {
+            if (s.host == host) {
                 s.used = ++tick;
                 return s.box;
             }
         }
-        const FileRec& f = l.files[idx];
-        nxrt::platform::File* opened = nxrt::platform::file_open(f.host.c_str(), false);
+        nxrt::platform::File* opened = nxrt::platform::file_open(host.c_str(), false);
         if (!opened) return nullptr;
         auto box = std::make_shared<HandleBox>();
         box->f = opened;
         if (cache.size() < kOpenFiles) {
-            cache.push_back(OpenSlot{idx, ++tick, box});
+            cache.push_back(OpenSlot{host, ++tick, box});
         } else {
             auto victim = std::min_element(cache.begin(), cache.end(),
                                            [](const OpenSlot& a, const OpenSlot& b) { return a.used < b.used; });
-            *victim = OpenSlot{idx, ++tick, box};
+            *victim = OpenSlot{host, ++tick, box};
         }
         return box;
     }
@@ -1084,12 +1168,19 @@ struct RomfsImage::Impl {
             // The caller's offset is absolute in the package file (the segment carries the compressed extent's start), and the decoded
             // content starts at that extent: read from the file's own offset.
             const uint64_t in = ofs >= rec.src ? ofs - rec.src : 0;
-            const auto data = packed_content(idx);
-            if (!data || in > data->size() || n > data->size() - in) {
-                NXLOG_E("fs", "nup: cannot read %s at %llu", rec.path.c_str(), static_cast<unsigned long long>(ofs));
+            auto lease = packed_lease(idx);
+            const auto& stream = lease.stream;
+            const bool in_range = in <= stream->size() && n <= stream->size() - in;
+            const bool large_decode = rec.pkg.size > (kPackedEntryCap / 2) && n > 0 && in_range && stream->decoded() < in + n;
+            if (large_decode) packed_cache.acquire_large_decode();
+            std::string err;
+            const bool ok = stream->read(in, out, n, &err);
+            if (large_decode) packed_cache.release_large_decode();
+            lease.ok = ok;
+            if (!ok) {
+                NXLOG_E("fs", "nup: %s", err.c_str());
                 return false;
             }
-            if (n) std::memcpy(out, data->data() + in, static_cast<size_t>(n));
             return true;
         }
         if (rec.archived) {
@@ -1100,7 +1191,7 @@ struct RomfsImage::Impl {
             }
             return true;
         }
-        std::shared_ptr<HandleBox> box = acquire(idx);
+        std::shared_ptr<HandleBox> box = acquire(rec.host);
         if (!box) return false;
         const mem::ww::OsWriteScope ws(out, n);   // reading into a page the write tracker made read-only
         std::size_t got = 0;
@@ -1123,25 +1214,43 @@ bool RomfsImage::build(const std::string& host_dir, std::string* err, const std:
 bool RomfsImage::build(const std::string& host_dir, std::string* err, const std::vector<RomfsOverlay>& overlays, const RomfsEdits* edits) {
     Layout fresh;
     const bool ok = make_layout(host_dir, overlays, edits, fresh, err);
-    std::lock_guard<std::mutex> lk(p_->mu);
-    p_->cache.clear();
-    p_->packed_cache.clear();
-    p_->l = ok ? std::move(fresh) : Layout{};
-    p_->read_seen.assign(p_->l.files.size(), 0);
-    p_->unretained_warned.assign(p_->l.files.size(), 0);
+    PackedSpillCache::Streams evicted;
+    {
+        std::lock_guard<std::mutex> lk(p_->mu);
+        p_->cache.clear();
+        p_->packed_cache.clear();
+        p_->packed_spills.clear(evicted);
+        p_->l = ok ? std::move(fresh) : Layout{};
+        p_->read_seen.assign(p_->l.files.size(), 0);
+        p_->unretained_warned.assign(p_->l.files.size(), 0);
+    }
+    evicted.clear();
     return ok;
 }
 
 bool RomfsImage::built() const { return p_->l.built; }
 uint64_t RomfsImage::size() const { return p_->l.size; }
 RomfsImage::Stats RomfsImage::stats() const {
-    Stats s = p_->l.stats;
+    Stats s;
+    uint32_t spill_files = 0;
+    uint64_t spill_bytes = 0, spill_evictions = 0;
+    {
+        std::lock_guard<std::mutex> lk(p_->mu);
+        s = p_->l.stats;
+        const PackedSpillCache::Stats sp = p_->packed_spills.stats();
+        spill_files = static_cast<uint32_t>(sp.files);
+        spill_bytes = sp.bytes;
+        spill_evictions = sp.evictions;
+    }
     const PackedCache::Stats packed = p_->packed_cache.stats();
     s.packed_cache_bytes = packed.bytes;
     s.packed_cache_peak = packed.peak;
     s.packed_cache_files = static_cast<uint32_t>(packed.entries);
     s.packed_cache_evictions = packed.evictions;
     s.packed_cache_skipped = packed.skipped;
+    s.packed_spill_files = spill_files;
+    s.packed_spill_bytes = spill_bytes;
+    s.packed_spill_evictions = spill_evictions;
     return s;
 }
 

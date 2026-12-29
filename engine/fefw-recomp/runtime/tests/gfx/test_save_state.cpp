@@ -20,6 +20,7 @@
 #include "nxrt/gfx.h"
 #include "nxrt/input.h"
 #include "nxrt/overlay.h"
+#include "nxrt/game_identity.h"
 #include "nxrt/save_state.h"
 #include "play/play_save_state_ui.h"
 
@@ -725,7 +726,8 @@ NXTEST(capability_matrix_lists_every_class_and_reports_nothing_restorable) {
     const ss::ReaderSupport cur = ss::current_support();
     CHECK_EQ(cur.runtime_abi, ss::kSnapshotAbi);
     CHECK_MSG(!cur.platform.empty() && cur.platform != "unknown", "platform must name this build's target");
-    CHECK(cur.game_build.empty());         // no executable identity is produced yet; see docs/SAVE_STATES.md
+    nxrt::game_identity::reset_for_tests();
+    CHECK(cur.game_build.empty());         // no exefs main is configured in the test environment; unknown stays empty
     CHECK_MSG(cur.mod_fingerprint.rfind("mods:", 0) == 0 && cur.mod_fingerprint != "mods:unreadable",
               "current_support must publish the enabled mod configuration fingerprint: " + cur.mod_fingerprint);
     CHECK(cur.features.empty());            // no snapshot feature is implemented yet
@@ -905,8 +907,38 @@ NXTEST(current_support_mod_fingerprint_feeds_the_snapshot_gate) {
     REQUIRE(!sections.empty());
     CHECK(ss::validate_snapshot(sections, r).ok());
     ss::ReaderSupport other = r;
-    other.mod_fingerprint = "mods:0000000000000000";
+    other.mod_fingerprint = "mods:v2:0000000000000000";
     expect_reject(sections, other, ss::Reject::ModMismatch, "different active mod fingerprint");
+}
+
+NXTEST(game_build_identity_reaches_current_support_and_unknown_is_rejected) {
+    nxrt::game_identity::Identity id;
+    id.known = true;
+    id.authoritative = true;
+    id.supported = true;
+    id.build = "nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77";
+    id.version = "131072";
+    id.source = "nso-header";
+    nxrt::game_identity::set_current_for_tests(id);
+    const ss::ReaderSupport cur = ss::current_support();
+    CHECK_EQ(cur.game_build, id.build);
+    CHECK_EQ(cur.game_id, std::string("fefw"));
+    const std::vector<ss::Section> payload = payload_for_tests();
+    ss::ReaderSupport r = reader_for_tests();
+    r.game_build = cur.game_build;
+    r.mod_fingerprint = cur.mod_fingerprint;
+    const ss::Manifest m = manifest_for(r, payload);
+    const std::vector<ss::Section> sections = sections_with_manifest(m, payload);
+    REQUIRE(!sections.empty());
+    CHECK(ss::validate_snapshot(sections, r).ok());
+    // An empty build identity is unknown, never compatible; a different build is a mismatch.
+    ss::ReaderSupport unknown = r;
+    unknown.game_build.clear();
+    expect_reject(sections, unknown, ss::Reject::GameBuildUnknown, "unknown runtime game build");
+    ss::ReaderSupport other = r;
+    other.game_build = "nso:0000000000000000000000000000000000000001";
+    expect_reject(sections, other, ss::Reject::GameMismatch, "different known game build");
+    nxrt::game_identity::reset_for_tests();
 }
 
 NXTEST(validation_rejects_incompatible_incomplete_and_corrupt_snapshots) {
@@ -963,6 +995,11 @@ NXTEST(validation_rejects_incompatible_incomplete_and_corrupt_snapshots) {
         ss::ReaderSupport other = r;
         other.game_build = "exefs:fedcba9876543210";
         expect_reject(good, other, ss::Reject::GameMismatch, "game executable mismatch");
+    }
+    {
+        ss::ReaderSupport other = r;
+        other.game_build.clear();
+        expect_reject(good, other, ss::Reject::GameBuildUnknown, "unknown runtime game build");
     }
     {
         ss::ReaderSupport other = r;

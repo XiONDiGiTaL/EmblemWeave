@@ -293,6 +293,8 @@ NXTEST(the_report_lists_discovered_mods_with_enabled_state) {
     on.folder = "On";
     on.enabled = true;
     on.has_romfs = true;
+    on.validated = true;
+    on.eligible = true;
     services::modapi::ModDiscovered off;
     off.folder = "_Off";
     off.enabled = false;
@@ -300,11 +302,30 @@ NXTEST(the_report_lists_discovered_mods_with_enabled_state) {
     off.has_code = true;
     m.discovered = {on, off};
     const std::string json = services::modapi::mods_report_json(m, {});
-    const std::string first = "\"discovered\":[{\"folder\":\"On\",\"enabled\":true,\"has_romfs\":true,\"has_code\":false},";
-    const std::string second = "{\"folder\":\"_Off\",\"enabled\":false,\"has_romfs\":true,\"has_code\":true}]";
+    const std::string first = "\"discovered\":[{\"folder\":\"On\",\"enabled\":true,\"has_romfs\":true,\"has_code\":false,\"validated\":true,\"eligible\":true,\"rejected\":false}";
+    const std::string second = "{\"folder\":\"_Off\",\"enabled\":false,\"has_romfs\":true,\"has_code\":true,\"validated\":false,\"eligible\":false,\"rejected\":false}]";
     CHECK(json.find(first) != std::string::npos);
     CHECK(json.find(second) != std::string::npos);
     CHECK(json.find("\"mods\":[],\"discovered\":") != std::string::npos);
+}
+
+NXTEST(the_report_carries_game_identity_and_rejected_rows) {
+    services::modapi::ModReportMeta m = meta();
+    m.game_build = "nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77";
+    m.game_version = "131072";
+    m.game_build_source = "nso-header";
+    services::modapi::ModReportRow rejected;
+    rejected.folder = "BadApi";
+    rejected.rejected = true;
+    rejected.compatibility_errors = {"requires NxModApi nxmod:1-3; this runtime provides NxModApi 7"};
+    const std::string json = services::modapi::mods_report_json(m, {rejected});
+    CHECK(json.find("\"game_build\":\"nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77\"") != std::string::npos);
+    CHECK(json.find("\"game_version\":\"131072\"") != std::string::npos);
+    CHECK(json.find("\"game_build_source\":\"nso-header\"") != std::string::npos);
+    CHECK(json.find("\"status\":\"rejected\"") != std::string::npos);
+    CHECK(json.find("\"rejected\":true") != std::string::npos);
+    CHECK(json.find("\"state\":\"rejected\"") != std::string::npos);
+    CHECK(json.find("requires NxModApi nxmod:1-3") != std::string::npos);
 }
 
 #ifdef _WIN32

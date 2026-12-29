@@ -626,20 +626,22 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
     if crate::platform::game_running() {
         return Err("the game is already running: close it, then run this again".into());
     }
-    // The repair the Play button does is a launcher job with progress and a window. Say
-    // so instead of refusing with the engine's own sentence about a packed file.
-    if let Some(packed) = crate::engine::packed_package_without_overlay() {
-        return Err(format!(
-            "{} keeps some of its files packed, and the launcher writes them before a start: press Play once, then run this again",
-            packed.display()
-        ));
-    }
     let (mut config, _warning) = crate::config::Config::load();
     if let Some(game) = options.game.as_deref() {
         apply_game_arg(&mut config, game)?;
     }
     #[cfg(target_os = "linux")]
     crate::linux::resolve_saved_game(&mut config);
+    // The repair the Play button does is a launcher job with progress and a window. Say
+    // so instead of refusing with the engine's own sentence about a packed file.
+    if let Some(packed) =
+        crate::engine::packed_package_without_overlay_for(&config, crate::engine::root().as_deref())
+    {
+        return Err(format!(
+            "{} keeps some of its files packed, and the launcher writes them before a start: press Play once, then run this again",
+            packed.display()
+        ));
+    }
     // A fresh install needs the uncompressed main and the shader cache before a start can draw.
     // The Play button runs this as a job; here it runs with the same stages printed, so a run
     // from the command line reaches the same state. The report lines are unchanged.

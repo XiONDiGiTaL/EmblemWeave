@@ -105,6 +105,14 @@ preparation. The tests read the folder named in `TRINITY_ROOT`, or else the
 sibling `../Trinity` folder. On 2026-12-26, with the sibling checkout at an
 older 0.3.0, the tests failed there and passed, 5 of 5 on Windows and on Linux,
 when `TRINITY_ROOT` named a checkout of the `v0.4.0` tag (`869f78e`).
+On 2026-12-28 the sibling checkout was still at `c84860e` (shared files
+`0.3.0`, tags only `v0.2.0` and `v0.3.0`, no `869f78e` object). The two
+shared-file drift checks now skip an implicit older sibling checkout with a
+message, while the three content tests still pass; an explicit `TRINITY_ROOT`
+is still compared strictly, so point it at a `v0.4.0` checkout to run the drift
+checks.
+The embedded snapshots stay pinned to `0.4.0`; do not sync them from an older
+checkout.
 
 ### Version and ABI interface
 

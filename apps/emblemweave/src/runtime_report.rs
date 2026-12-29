@@ -19,6 +19,16 @@ pub struct Report {
     pub phase: String,
     #[serde(default)]
     pub game: String,
+    /// Game build identity: `nso:<40 hex>` (authoritative NSO build ID), `exefs-fnv1a64:<16 hex>` (deterministic
+    /// exefs fingerprint), or empty when unknown. Empty in older reports.
+    #[serde(default)]
+    pub game_build: String,
+    /// Game version for a listed build; empty when unknown or unlisted.
+    #[serde(default)]
+    pub game_version: String,
+    /// `nso-header`, `exefs-fingerprint`, or empty when unknown.
+    #[serde(default)]
+    pub game_build_source: String,
     #[serde(default = "on")]
     pub dll_mods: bool,
     /// Whether the build has `<exe>.sites`, which hook sites are checked against.
@@ -60,6 +70,14 @@ pub struct Discovered {
     pub has_romfs: bool,
     #[serde(default)]
     pub has_code: bool,
+    /// Compatibility enforcement flags (missing in older reports): manifest read/validated, eligible to load, and
+    /// rejected by a blocking compatibility finding.
+    #[serde(default)]
+    pub validated: Option<bool>,
+    #[serde(default)]
+    pub eligible: Option<bool>,
+    #[serde(default)]
+    pub rejected: Option<bool>,
     /// Manifest id when the runtime read one.
     #[serde(default)]
     pub id: String,
@@ -115,6 +133,9 @@ pub struct ModRow {
     /// Hook sites the mod lists that this build was not lifted with; -1 unknown.
     #[serde(default)]
     pub missing_sites: i64,
+    /// True when the mod was rejected by compatibility enforcement before its library was loaded.
+    #[serde(default)]
+    pub rejected: bool,
     /// Why a requirement, cycle, `nxmod_early` or `nxmod_init` stopped the mod.
     #[serde(default)]
     pub declined_reason: String,
@@ -182,6 +203,8 @@ pub enum State {
     Declined { code: i32, reason: String },
     /// The DLL did not load at all; the message is the runtime's reason.
     Failed(String),
+    /// Rejected by manifest compatibility enforcement before any library was loaded; `reasons` are the blocking findings.
+    Rejected { reasons: Vec<String> },
     Unknown(String),
 }
 
@@ -201,6 +224,13 @@ impl State {
                     format!("unsupported on this platform: {why}")
                 } else {
                     format!("failed to load: {why}")
+                }
+            }
+            State::Rejected { reasons } => {
+                if reasons.is_empty() {
+                    "rejected by compatibility check; not loaded".into()
+                } else {
+                    format!("rejected by compatibility check; not loaded: {}", reasons.join("; "))
                 }
             }
             State::Unknown(s) => format!("unknown ({s})"),
@@ -263,6 +293,39 @@ impl Report {
     pub fn discovered_disabled(&self) -> usize {
         self.discovered.iter().filter(|d| !d.enabled).count()
     }
+
+    /// How many discovered folders the runtime validated, found eligible, and rejected (None in older reports).
+    pub fn discovered_stage_counts(&self) -> Option<(usize, usize, usize)> {
+        if !self.discovered.iter().any(|d| d.validated.is_some()) {
+            return None;
+        }
+        let validated = self.discovered.iter().filter(|d| d.validated == Some(true)).count();
+        let eligible = self.discovered.iter().filter(|d| d.eligible == Some(true)).count();
+        let rejected = self.discovered.iter().filter(|d| d.rejected == Some(true)).count();
+        Some((validated, eligible, rejected))
+    }
+
+    /// One line naming the game build identity this run used, and whether it can verify game version requirements.
+    pub fn game_identity_line(&self) -> String {
+        if self.game_build.is_empty() {
+            return "unknown: game version requirements are not verified".into();
+        }
+        if self.game_build.starts_with("nso:") {
+            let mut line = format!("{} (authoritative NSO build ID", self.game_build);
+            if !self.game_version.is_empty() {
+                line.push_str(&format!(", game version {}", self.game_version));
+            } else {
+                line.push_str(", not a listed game build");
+            }
+            line.push(')');
+            line
+        } else {
+            format!(
+                "{} (deterministic exefs fingerprint; not an authoritative build ID)",
+                self.game_build
+            )
+        }
+    }
 }
 
 impl ModRow {
@@ -296,6 +359,11 @@ impl ModRow {
     }
 
     pub fn state(&self) -> State {
+        if self.rejected || self.state == "rejected" || self.status == "rejected" {
+            return State::Rejected {
+                reasons: self.compatibility_errors.clone(),
+            };
+        }
         if !self.error.is_empty() {
             return State::Failed(self.error.clone());
         }
@@ -354,7 +422,7 @@ impl ModRow {
                 initialized: false,
                 operational: false,
             },
-            State::Failed(_) | State::Unknown(_) => Stages::default(),
+            State::Failed(_) | State::Rejected { .. } | State::Unknown(_) => Stages::default(),
         }
     }
 }
@@ -381,6 +449,20 @@ pub fn activation_line(
     } else {
         line.push_str("; enabled");
         if !has_code {
+            if let Some(row) = row {
+                if let State::Rejected { reasons } = row.state() {
+                    line.push_str("; last run: not loaded; ");
+                    if reasons.is_empty() {
+                        line.push_str("rejected by compatibility check");
+                    } else {
+                        line.push_str(&format!("rejected by compatibility check: {}", reasons.join("; ")));
+                    }
+                    if has_romfs {
+                        line.push_str("; its RomFS files are not applied");
+                    }
+                    return line;
+                }
+            }
             line.push_str(if has_romfs {
                 "; data-only mod (no code library): its RomFS files apply when the game starts"
             } else {
@@ -410,6 +492,13 @@ pub fn activation_line(
         State::DeclinedAtLoad { reason, .. } => format!("loaded; declined at load: {reason}"),
         State::Declined { reason, .. } => format!("loaded; initialization declined: {reason}"),
         State::Failed(why) => format!("not loaded: {why}"),
+        State::Rejected { reasons } => {
+            if reasons.is_empty() {
+                "not loaded; rejected by compatibility check".to_string()
+            } else {
+                format!("not loaded; rejected by compatibility check: {}", reasons.join("; "))
+            }
+        }
         State::Unknown(s) => format!("unknown ({s})"),
     });
     line
@@ -698,5 +787,61 @@ mod tests {
             activation_line(true, false, true, None, Some(&report)),
             "discovered; enabled; data-only mod (no code library): its RomFS files apply when the game starts"
         );
+        // A rejected data-only mod must not claim its RomFS overlay applies.
+        let rejected_report: Report = serde_json::from_str(
+            r#"{"phase":"loaded","mods":[{"folder":"DataBad","dll":"","status":"rejected","rejected":true,"state":"rejected","compatibility_errors":["invalid manifest: emblemweave.json"]}],"discovered":[]}"#,
+        )
+        .unwrap();
+        let bad = rejected_report.row("DataBad").unwrap();
+        let line = activation_line(true, false, true, Some(bad), Some(&rejected_report));
+        assert!(line.contains("rejected by compatibility check: invalid manifest: emblemweave.json"), "{line}");
+        assert!(line.contains("RomFS files are not applied"), "{line}");
+        assert!(!line.contains("apply when the game starts"), "{line}");
+    }
+
+    #[test]
+    fn game_identity_is_parsed_and_described() {
+        let r: Report = serde_json::from_str(
+            r#"{"phase":"started","game_build":"nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77","game_version":"131072","game_build_source":"nso-header","discovered":[{"folder":"A","enabled":true,"validated":true,"eligible":true,"rejected":false},{"folder":"B","enabled":true,"validated":true,"eligible":false,"rejected":true}],"mods":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(r.game_version, "131072");
+        assert_eq!(r.game_build_source, "nso-header");
+        assert!(r.game_identity_line().contains("authoritative NSO build ID"));
+        assert!(r.game_identity_line().contains("game version 131072"));
+        assert_eq!(r.discovered_stage_counts(), Some((2, 1, 1)));
+        let fp: Report = serde_json::from_str(
+            r#"{"phase":"started","game_build":"exefs-fnv1a64:0123456789abcdef","game_build_source":"exefs-fingerprint","mods":[]}"#,
+        )
+        .unwrap();
+        assert!(fp.game_identity_line().contains("deterministic exefs fingerprint"));
+        let unknown = sample();
+        assert!(unknown.game_identity_line().starts_with("unknown"));
+        assert!(unknown.game_identity_line().contains("not verified"));
+        assert_eq!(unknown.discovered_stage_counts(), None);
+    }
+
+    #[test]
+    fn rejected_rows_are_not_loaded_and_carry_blocking_reasons() {
+        let r: Report = serde_json::from_str(
+            r#"{"phase":"loaded","mods":[{"folder":"Bad","dll":"","status":"rejected","rejected":true,"state":"rejected","compatibility_errors":["requires NxModApi nxmod:1-3; this runtime provides NxModApi 7","requires runtime other"],"compatibility_warnings":["optional capability not provided: nxp.future (the mod may load with reduced function)"]}],"discovered":[]}"#,
+        )
+        .unwrap();
+        let row = r.row("Bad").unwrap();
+        let state = row.state();
+        assert!(matches!(&state, State::Rejected { reasons } if reasons.len() == 2));
+        assert!(state.phrase().contains("rejected by compatibility check"));
+        assert!(state.phrase().contains("requires NxModApi nxmod:1-3"));
+        assert_eq!(row.stages(), Stages::default());
+        let line = activation_line(true, true, false, Some(row), Some(&r));
+        assert!(line.starts_with("discovered; enabled; last run: not loaded; rejected by compatibility check"), "{line}");
+        assert!(!line.contains("loaded →"), "{line}");
+        // Older runtime row without the explicit flag: state/status still say rejected.
+        let legacy = ModRow {
+            folder: "Old".into(),
+            status: "rejected".into(),
+            ..ModRow::default()
+        };
+        assert_eq!(legacy.state(), State::Rejected { reasons: vec![] });
     }
 }

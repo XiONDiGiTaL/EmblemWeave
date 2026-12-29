@@ -14,10 +14,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "nxrt/mods.h"
+
+namespace nxrt::game_identity {
+struct Identity;
+}
 
 namespace nxrt::mod_info {
 
@@ -47,32 +52,74 @@ struct InstalledManifest {
     std::vector<std::string> required_runtime;
     std::vector<std::string> supported_game_version;
     std::vector<std::string> required_capabilities;
+    std::vector<std::string> optional_capabilities;
+};
+
+// How a finding affects eligibility to load code. Blocking findings reject the mod; warnings and informational notes do not.
+enum class FindingKind {
+    InvalidManifest,       // blocking: malformed/unreadable manifest
+    UnsupportedApi,        // blocking: supported_api_versions rejects this runtime's NxModApi/NXP
+    IncompatibleRuntime,   // blocking: required_runtime does not include this runtime
+    IncompatibleGameBuild, // blocking: supported_game_version rejects the known game build/version
+    MissingCapability,     // blocking: a required capability is not provided
+    MissingDependency,     // blocking: missing or ambiguous dependency
+    RejectedDependency,    // blocking (propagated): a required dependency is itself rejected
+    DependencyCycle,       // blocking: dependency cycle
+    DuplicateId,           // blocking: duplicate mod id among enabled mods
+    ActiveConflict,        // blocking: conflicts with another enabled mod (both rejected)
+    OptionalCapability,    // warning: optional capability not provided
+    UnverifiedGameBuild,   // warning: game build unknown/fingerprint only; requirement not verified
+    ManifestWarning,       // warning: wrong-typed manifest field ignored, other notes
+    LegacyNoManifest,      // warning/informational: explicit legacy policy (no manifest; not verified)
+    Info,
+};
+// True when a finding blocks loading code under the compatibility enforcement policy.
+bool finding_blocks(FindingKind kind);
+
+struct ManifestFinding {
+    FindingKind kind = FindingKind::Info;
+    std::string text;
 };
 
 // Findings that need only the manifest and host facts. `manifest_compat` checks supported_api_versions for the
-// `nxmod` and `nxp` namespaces, required_runtime against runtime_id(), and required_capabilities against the interfaces
-// this runtime always serves. It returns user-facing error strings; supported_game_version cannot be checked against a
-// game build id in the play runtime, so a stated requirement is returned as a warning instead of a false pass or fail.
+// `nxmod` and `nxp` namespaces, required_runtime against runtime_id(), required_capabilities against the interfaces
+// this runtime always serves, optional_capabilities as warnings, and supported_game_version against `game` when a known
+// authoritative build id is supplied. With no game identity (or only a fingerprint), a stated game version requirement
+// is an explicit `unverified` warning, never a pass: unknown is not compatible.
 struct ManifestCompat {
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
+    std::vector<ManifestFinding> findings;
 };
-ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_version);
+ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_version,
+                               const game_identity::Identity* game = nullptr);
 
-// The full manifest findings for one installed mod folder, shared by the F1 Mods page and the runtime report so they
-// cannot disagree: invalid manifest, duplicate identifier among enabled mods, manifest_compat() errors and warnings,
-// missing dependencies and active conflicts. `self_folder` matches InstalledMod::folder; `manifest_for` returns the
-// cached manifest of any installed mod folder (including `self_folder`).
+// The full manifest findings for one installed mod folder, shared by the F1 Mods page, the runtime loader and the runtime
+// report so they cannot disagree. `evaluate_all_manifests()` runs the whole policy over every installed mod in one pass:
+// manifest validity, duplicate identifiers, API/runtime/game/capability checks, missing/ambiguous dependencies, active
+// conflicts (both sides are rejected), dependency cycles and transitive rejection through required dependencies.
+// `self_folder` matches InstalledMod::folder (the folder name when the field is empty); `manifest_for` returns the
+// cached manifest of any installed mod folder (including `self_folder`). A folder with no manifest is a legacy mod:
+// it stays eligible (no manifest checks can be made) with an explicit LegacyNoManifest warning; absent information is
+// never reported as verified compatibility.
 struct ManifestEvaluation {
-    std::vector<std::string> errors;
-    std::vector<std::string> warnings;
+    std::vector<std::string> errors;                 // blocking findings, in deterministic order
+    std::vector<std::string> warnings;               // non-blocking findings, in deterministic order
+    std::vector<ManifestFinding> findings;           // every finding with its kind, same order as errors then warnings
     std::vector<std::string> missing_dependencies;
+    std::vector<std::string> rejected_dependencies;  // required dependencies that were themselves rejected
     std::vector<std::string> active_conflicts;
+    bool invalid_manifest = false;
+    bool legacy_no_manifest = false;
+    bool eligible() const { return errors.empty(); }
 };
 using ManifestLookupFn = std::function<const InstalledManifest&(const std::string&)>;
+std::map<std::string, ManifestEvaluation> evaluate_all_manifests(
+    const std::vector<InstalledMod>& mods, const ManifestLookupFn& manifest_for, unsigned nxmod_version,
+    const game_identity::Identity* game = nullptr);
 ManifestEvaluation evaluate_manifest(const InstalledManifest& mf, const std::string& self_folder,
                                      const std::vector<InstalledMod>& mods, const ManifestLookupFn& manifest_for,
-                                     unsigned nxmod_version);
+                                     unsigned nxmod_version, const game_identity::Identity* game = nullptr);
 // Host runtime id for manifest required_runtime checks (NXRT_HOST_ID when built with one, else "emblemweave").
 const char* runtime_id();
 

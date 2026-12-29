@@ -97,3 +97,59 @@ fn malformed_tables_are_errors_not_panics() {
     assert!(cases > 100, "only {cases} mutations ran");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn directory_cycles_are_rejected_when_opening() {
+    let original = std::fs::read(fixture()).unwrap();
+    let le16 = |o: usize| u16::from_le_bytes(original[o..o + 2].try_into().unwrap()) as usize;
+    let le32 = |o: usize| u32::from_le_bytes(original[o..o + 4].try_into().unwrap()) as usize;
+    let le64 = |o: usize| u64::from_le_bytes(original[o..o + 8].try_into().unwrap()) as usize;
+    let toc_off = le64(8);
+    let toc_size = le64(16);
+    assert_eq!(le16(4), 0x80);
+    let n_pkg = le32(toc_off + 4);
+    let n_dir = le64(toc_off + 8);
+    let n_file = le64(toc_off + 16);
+    let pkg_at = toc_off + 0x30;
+    let dir_at = pkg_at + n_pkg * 0x40;
+    let child_at = dir_at + n_dir * 0x18 + n_file * 0x50;
+    let root = le32(pkg_at + 8);
+    assert!((root as usize) < n_dir);
+
+    let mut cyclic = original.clone();
+    let rec = dir_at + root as usize * 0x18;
+    cyclic[rec + 8..rec + 12].copy_from_slice(&0u32.to_le_bytes());
+    cyclic[rec + 12..rec + 16].copy_from_slice(&1u32.to_le_bytes());
+    cyclic[child_at..child_at + 4].copy_from_slice(&(root as u32).to_le_bytes());
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&cyclic[toc_off..toc_off + toc_size]);
+    cyclic[24..56].copy_from_slice(&digest);
+
+    let dir = scratch("cycle");
+    let path = dir.join("cycle.nup");
+    std::fs::write(&path, &cyclic).unwrap();
+    let err = Nup::open(&path).expect_err("a folder that contains itself must not open");
+    assert!(
+        err.to_string().contains("cycle"),
+        "unexpected error: {err:#}"
+    );
+
+    // A folder listed by two parents would expand exponentially when walked.
+    let first = le32(dir_at + root as usize * 0x18 + 8);
+    let count = le32(dir_at + root as usize * 0x18 + 12);
+    assert!(count >= 2, "the fixture root lists several folders");
+    let shared_dir = le32(child_at + first * 4);
+    assert!((shared_dir as usize) < n_dir);
+    let mut shared = original.clone();
+    let second = child_at + (first + 1) * 4;
+    shared[second..second + 4].copy_from_slice(&(shared_dir as u32).to_le_bytes());
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&shared[toc_off..toc_off + toc_size]);
+    shared[24..56].copy_from_slice(&digest);
+    let shared_path = dir.join("shared.nup");
+    std::fs::write(&shared_path, &shared).unwrap();
+    let err = Nup::open(&shared_path).expect_err("a shared folder must not open");
+    assert!(
+        err.to_string().contains("more than once"),
+        "unexpected error: {err:#}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

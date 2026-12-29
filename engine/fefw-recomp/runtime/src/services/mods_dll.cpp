@@ -7,6 +7,7 @@
 // image applies when it is built (fs.cpp, on the game's first file access, long before the first frame).
 #define _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <cctype>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/game.h"
+#include "nxrt/game_identity.h"
 #include "nxrt/hooks.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
@@ -86,7 +88,10 @@ std::string exception_text(const std::exception& e) {
     return w && *w ? std::string(w) : std::string("std::exception");
 }
 
-void write_mods_report(const char* phase);   // defined below with the other report code
+void write_mods_report_now(const char* phase);   // the report body (defined with the other report code)
+void write_mods_report(const char* phase);        // immediate full report write (load/start/shutdown)
+void request_report_update(const char* phase);    // coalesced write after repeated callback failures
+void flush_mods_report(bool force);               // write a pending report when due (or when force is set)
 
 struct FrameFn {
     NxModFrameFn fn;
@@ -125,6 +130,14 @@ struct Panel {
     int failures = 0;            // caught exceptions; the panel is disabled at kMaxCallbackFailures
 };
 
+// An enabled code mod rejected by manifest compatibility enforcement: no library was loaded and no code ran.
+struct Rejection {
+    std::string folder;
+    std::string id;
+    std::string version;
+    std::vector<std::string> reasons;   // blocking findings from evaluate_all_manifests(), in its order
+};
+
 struct State {
     std::mutex mu;
     std::vector<Panel> panels;
@@ -141,12 +154,15 @@ struct State {
     uint64_t main_base = 0;
     std::vector<std::string> notices;   // shown on screen at start (notice())
     std::vector<std::pair<std::string, std::string>> failures;   // (mod/folder.dll, why it did not load), for the mods report
+    std::vector<Rejection> rejections;   // enabled code mods rejected by manifest compatibility enforcement
     std::vector<Mod*> init_order; // non-declined mods in dependency order (provider before dependent)
     bool ready_emitted = false;   // game.ready event was emitted for this run
     bool loaded = false;
     bool started = false;        // nxmod_init has run (first frame boundary)
     bool shut_down = false;      // shutdown_dll_mods has run
     std::string report_phase;    // last phase written to the mods report ("loaded" / "started"); kept through shutdown
+    bool report_dirty = false;   // a callback failure was recorded since the last report write
+    std::chrono::steady_clock::time_point last_report_write{};
 };
 State& st() {
     static State s;
@@ -177,7 +193,7 @@ void note_callback_failure(const char* owner_name, Mod* owner, const char* what,
         phase = st().report_phase;
     }
     if (phase.empty()) phase = st().started ? "started" : "loaded";
-    write_mods_report(phase.c_str());
+    request_report_update(phase.c_str());
 }
 
 // A hook callback threw a C++ exception. hooks.cpp already caught it and skips the hook; this attributes it to the mod
@@ -209,7 +225,7 @@ void note_hook_failure(const char* owner_name, const char* kind, uint64_t addr, 
     NXLOG_W(kTag, "%s: %s hook at 0x%016llx threw: %s (caught, failure %d; %s)", name.c_str(), k.c_str(),
             static_cast<unsigned long long>(addr), d.c_str(), failures, removed ? "hook removed" : "the game continues");
     diag_note_event("mods", (name + ": hook " + k + " exception").c_str());
-    write_mods_report(phase.empty() ? "started" : phase.c_str());
+    request_report_update(phase.empty() ? "started" : phase.c_str());
 }
 
 bool mods_shut_down() {
@@ -374,6 +390,7 @@ std::string report_target() {
 }
 
 std::string row_status_text(const ModReportRow& r) {
+    if (r.rejected) return "rejected";
     if (!r.error.empty()) return "failed";
     if (r.declined_at_load) return "declined-at-load";
     if (r.declined || r.init_rc > 0) return "declined";
@@ -396,9 +413,60 @@ void fill_manifest_fields(ModReportRow& row, const std::string& mod_dir) {
     if (!mf.error.empty()) row.manifest_error = mf.error;
 }
 
+constexpr auto kReportMinInterval = std::chrono::milliseconds(250);
+
+std::mutex g_report_write_mu;   // serializes whole report builds/writes from callback, frame and shutdown threads
+
 void write_mods_report(const char* phase) {
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().report_phase = phase ? phase : "";
+        st().report_dirty = false;
+        st().last_report_write = std::chrono::steady_clock::now();
+    }
+    write_mods_report_now(phase);
+}
+
+void request_report_update(const char* phase) {
+    bool due = false;
+    std::string p;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (phase && *phase) st().report_phase = phase;
+        p = st().report_phase.empty() ? (st().started ? "started" : "loaded") : st().report_phase;
+        const auto now = std::chrono::steady_clock::now();
+        if (st().last_report_write.time_since_epoch().count() == 0 || now - st().last_report_write >= kReportMinInterval) {
+            due = true;
+            st().report_dirty = false;
+            st().last_report_write = now;
+        } else {
+            st().report_dirty = true;
+        }
+    }
+    if (due) write_mods_report_now(p.c_str());
+}
+
+void flush_mods_report(bool force) {
+    bool write = false;
+    std::string p;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        if (!st().report_dirty) return;
+        p = st().report_phase.empty() ? (st().started ? "started" : "loaded") : st().report_phase;
+        const auto now = std::chrono::steady_clock::now();
+        if (force || now - st().last_report_write >= kReportMinInterval) {
+            write = true;
+            st().report_dirty = false;
+            st().last_report_write = now;
+        }
+    }
+    if (write && !report_target().empty()) write_mods_report_now(p.c_str());
+}
+
+void write_mods_report_now(const char* phase) {
     const std::string path = report_target();
     if (path.empty()) return;
+    std::lock_guard<std::mutex> write_lk(g_report_write_mu);
     std::vector<Mod*> mods;
     std::unordered_map<const Mod*, int> panels, edits, frames, cb_errors;
     {
@@ -414,12 +482,14 @@ void write_mods_report(const char* phase) {
         for (const Mod* m : mods) cb_errors[m] = m->callback_errors;
     }
     std::vector<std::pair<std::string, std::string>> failures;
+    std::vector<Rejection> rejections;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         failures = st().failures;
+        rejections = st().rejections;
     }
-    // Manifest compatibility findings come from mod_info::evaluate_manifest(), the same evaluator the F1 Mods page uses,
-    // and are attached to both discovered[] and the code-mod rows (plus load errors and caught callback errors here).
+    // Manifest compatibility findings come from mod_info::evaluate_all_manifests(), the same evaluator the F1 Mods page
+    // uses, and are attached to discovered[] and the code-mod rows (plus load errors and caught callback errors here).
     const std::vector<InstalledMod> all = all_mods();
     const std::filesystem::path root = std::filesystem::u8path(mods_dir());
     std::unordered_map<std::string, mod_info::InstalledManifest> manifests;
@@ -431,17 +501,15 @@ void write_mods_report(const char* phase) {
     const mod_info::ManifestLookupFn manifest_lookup = [&](const std::string& folder) -> const mod_info::InstalledManifest& {
         return manifest_of(folder);
     };
-    std::unordered_map<std::string, mod_info::ManifestEvaluation> compat_cache;
+    const game_identity::Identity& game_id = game_identity::current();
+    const std::map<std::string, mod_info::ManifestEvaluation> eval_all =
+        mod_info::evaluate_all_manifests(all, manifest_lookup, NXMOD_API_VERSION, &game_id);
     auto compat_for = [&](const std::string& folder) -> mod_info::ManifestEvaluation {
-        const auto cached = compat_cache.find(folder);
-        if (cached != compat_cache.end()) return cached->second;
-        mod_info::ManifestEvaluation cf =
-            mod_info::evaluate_manifest(manifest_of(folder), folder, all, manifest_lookup, NXMOD_API_VERSION);
-        compat_cache[folder] = cf;
-        return cf;
+        const auto it = eval_all.find(folder);
+        return it == eval_all.end() ? mod_info::ManifestEvaluation{} : it->second;
     };
     std::vector<ModReportRow> rows;
-    rows.reserve(mods.size() + failures.size());
+    rows.reserve(mods.size() + failures.size() + rejections.size());
     // name is "<mod folder>/<file>": cut at the last '/', so a mod nested below the mods folder ("contents/Extra/Name") keeps
     // its whole folder path and matches the installed mod's name in the launcher's Mods page.
     for (const auto& [name, error] : failures) {
@@ -456,6 +524,18 @@ void write_mods_report(const char* phase) {
         if (!error.empty()) cf.errors.push_back("load error: " + leaf + ": " + error);
         row.compatibility_errors = std::move(cf.errors);
         row.compatibility_warnings = std::move(cf.warnings);
+        rows.push_back(std::move(row));
+    }
+    for (const Rejection& rj : rejections) {
+        ModReportRow row;
+        row.folder = rj.folder;
+        row.rejected = true;
+        row.id = rj.id;
+        row.version = rj.version;
+        const mod_info::ManifestEvaluation cf = compat_for(rj.folder);
+        row.compatibility_errors = cf.errors;
+        row.compatibility_warnings = cf.warnings;
+        row.manifest_error = manifest_of(rj.folder).error;
         rows.push_back(std::move(row));
     }
     int load_order = 0;
@@ -520,6 +600,9 @@ void write_mods_report(const char* phase) {
     meta.platform = "linux";
 #endif
     meta.notices = true;
+    meta.game_build = game_id.build;
+    meta.game_version = game_id.version;
+    meta.game_build_source = game_id.source;
     // Every mod folder found, enabled or not: the report says what the runtime discovered and what it was allowed to load.
     for (const InstalledMod& im : all_mods()) {
         ModDiscovered d;
@@ -539,6 +622,9 @@ void write_mods_report(const char* phase) {
         d.version = mf.version;
         d.manifest_error = mf.error;
         const mod_info::ManifestEvaluation cf = compat_for(d.folder);
+        d.validated = !cf.invalid_manifest;
+        d.eligible = im.enabled && cf.eligible();
+        d.rejected = im.enabled && !cf.eligible();
         d.compatibility_errors = cf.errors;
         d.compatibility_warnings = cf.warnings;
         meta.discovered.push_back(std::move(d));
@@ -856,7 +942,7 @@ int api_add_panel(const char* title, NxModPanelFn fn, void* user) {
         NXLOG_W(kTag, "add_panel(%s): refused, mods have shut down", title);
         return 0;
     }
-    if (started) write_mods_report("started");   // a panel added after the start belongs in the report too
+    if (started) request_report_update("started");   // coalesced: a mod adding panels in a loop does not rewrite the report each time
     return 1;
 }
 int api_panel_visible() { return g_panel_visible.load(std::memory_order_relaxed) ? 1 : 0; }
@@ -1002,6 +1088,7 @@ int frame_hook(::Ctx* c, uint64_t, void*) {
         note_callback_failure(f.owner ? f.owner->name.c_str() : "runtime", const_cast<Mod*>(f.owner), "on_frame", thrown);
         if (disabled) NXLOG_W(kTag, "%s: frame callback disabled after %d exceptions", f.owner ? f.owner->name.c_str() : "runtime", failures);
     }
+    flush_mods_report(false);
     return 0;
 }
 
@@ -1459,6 +1546,10 @@ void reset_loader_for_tests() {
         st().init_order.clear();
         st().ready_emitted = false;
         st().failures.clear();
+        st().rejections.clear();
+        st().report_phase.clear();
+        st().report_dirty = false;
+        st().last_report_write = {};
     }
     ::nxrt::services::modext::reset_for_tests();
 }
@@ -1480,6 +1571,14 @@ bool code_mod_inactive(const std::string& mod_name, std::string* why) {
     for (const auto& [name, error] : st().failures) {
         if (name.compare(0, prefix.size(), prefix) != 0) continue;
         if (why) *why = error.empty() ? "load failed" : error;
+        return true;
+    }
+    for (const Rejection& rj : st().rejections) {
+        if (rj.folder != mod_name) continue;
+        if (why) {
+            *why = "rejected by compatibility check";
+            for (size_t i = 0; i < rj.reasons.size(); ++i) *why += (i == 0 ? ": " : "; ") + rj.reasons[i];
+        }
         return true;
     }
     for (const Mod* m : st().mods) {
@@ -1575,9 +1674,64 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
     st().loaded = true;
     st().shut_down = false;
     st().main_base = base;
+    {
+        std::lock_guard<std::mutex> lk(st().mu);
+        st().rejections.clear();
+        st().report_dirty = false;
+        st().last_report_write = {};
+    }
+    // Manifest evaluation happens before any code library is loaded: only eligible mods reach the loader.
+    const std::vector<InstalledMod> all = all_mods();
+    const std::filesystem::path root_dir = std::filesystem::u8path(mods_dir());
+    std::unordered_map<std::string, mod_info::InstalledManifest> manifest_cache;
+    auto manifest_of = [&](const std::string& folder) -> const mod_info::InstalledManifest& {
+        const auto it = manifest_cache.find(folder);
+        if (it != manifest_cache.end()) return it->second;
+        return manifest_cache.emplace(folder, mod_info::installed_manifest(u8(root_dir / std::filesystem::u8path(folder)))).first->second;
+    };
+    const mod_info::ManifestLookupFn manifest_lookup = [&](const std::string& folder) -> const mod_info::InstalledManifest& {
+        return manifest_of(folder);
+    };
+    const game_identity::Identity& game_id = game_identity::current();
+    const std::map<std::string, mod_info::ManifestEvaluation> manifest_evals =
+        mod_info::evaluate_all_manifests(all, manifest_lookup, NXMOD_API_VERSION, &game_id);
+    auto rejection_of = [&](const std::string& folder) -> const mod_info::ManifestEvaluation* {
+        const auto it = manifest_evals.find(folder);
+        return it == manifest_evals.end() ? nullptr : &it->second;
+    };
+    NXLOG_I(kTag, "game build: %s", game_identity::describe(game_id).c_str());
+    namespace stdfs = std::filesystem;
+    // Compatibility enforcement covers every enabled mod, not only code mods: a rejected data-only mod leaves its RomFS
+    // overlay out as well (code_mod_inactive() reports it), and a rejected code mod's library is never loaded below.
+    for (const RomfsMod& mod : installed_mods()) {
+        const std::string folder = mod.folder.empty() ? mod.name : mod.folder;
+        const mod_info::ManifestEvaluation* ev = rejection_of(folder);
+        if (!ev || ev->eligible()) continue;
+        const mod_info::InstalledManifest mf = mod_info::installed_manifest(u8(root_dir / stdfs::u8path(folder)));
+        bool first = false;
+        {
+            std::lock_guard<std::mutex> lk(st().mu);
+            const bool seen = std::any_of(st().rejections.begin(), st().rejections.end(),
+                                          [&](const Rejection& r) { return r.folder == folder; });
+            if (!seen) {
+                st().rejections.push_back({folder, mf.id, mf.version, ev->errors});
+                first = true;
+            }
+        }
+        if (first) {
+            std::string joined;
+            for (size_t i = 0; i < ev->errors.size(); ++i) joined += (i == 0 ? "" : "; ") + ev->errors[i];
+            const bool is_code = !mod.exefs.empty() || !mod.lib.empty();
+            NXLOG_W(kTag, "%s: rejected by compatibility check (%s)%s", folder.c_str(), joined.c_str(),
+                    is_code ? "; its code library is not loaded" : "; its RomFS overlay is left out");
+            diag_note_event("mods", (folder + ": rejected by compatibility check").c_str());
+        }
+    }
     // a mod whose hook sites this build was not lifted with: say so on screen as well as in the log, since its hooks would never run
     for (const RomfsMod& mod : installed_mods()) {
         if (mod.exefs.empty()) continue;
+        const std::string folder = mod.folder.empty() ? mod.name : mod.folder;
+        if (const mod_info::ManifestEvaluation* ev = rejection_of(folder); ev && !ev->eligible()) continue;
         const int missing = sites_missing(u8(std::filesystem::u8path(mod.exefs).parent_path()));
         if (missing <= 0) continue;
         NXLOG_W(kTag, "%s: %d of its hook sites (exefs/*.sites) are not in this build: its hooks will not run. Build the game "
@@ -1591,9 +1745,10 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
         write_mods_report("loaded");
         return;
     }
-    namespace stdfs = std::filesystem;
     for (const RomfsMod& mod : installed_mods()) {
         if (mod.exefs.empty() && mod.lib.empty()) continue;
+        const std::string folder = mod.folder.empty() ? mod.name : mod.folder;
+        if (const mod_info::ManifestEvaluation* ev = rejection_of(folder); ev && !ev->eligible()) continue;
         std::error_code ec;
         std::vector<stdfs::path> libs;
 #ifndef _WIN32
@@ -1630,13 +1785,13 @@ void load_dll_mods(uint64_t base, uint64_t frame_update) {
     }
     // Resolve declared identities and requirements before any mod starts. A failed requirement, identity clash or
     // dependency cycle declines only the affected mods; the mods that remain runnable start providers first.
-    std::vector<Mod*> all_mods;
+    std::vector<Mod*> loaded_mods;
     {
         std::lock_guard<std::mutex> lk(st().mu);
-        all_mods = st().mods;
+        loaded_mods = st().mods;
     }
     std::unordered_map<const NxModApi*, Mod*> by_api;
-    for (Mod* m : all_mods) by_api.emplace(&m->api, m);
+    for (Mod* m : loaded_mods) by_api.emplace(&m->api, m);
     const auto resolved = ::nxrt::services::modext::resolve_dependencies();
     for (const auto& [api, reason] : resolved.declined) {
         const auto it = by_api.find(api);
@@ -1731,6 +1886,7 @@ void shutdown_dll_mods() {
         }
         withdraw(m);   // remove this mod's hooks, frame callbacks, editors, panels and functions
     }
+    flush_mods_report(true);
 }
 
 // ---- the Mods tab's panels (mod API version 4) ----
@@ -1788,12 +1944,14 @@ std::vector<ModRuntimeInfo> runtime_status(const std::string& folder) {
     };
     std::vector<Mod*> mods;
     std::vector<std::pair<std::string, std::string>> failures;
+    std::vector<Rejection> rejections;
     std::unordered_map<const Mod*, Counts> counts;
     std::unordered_map<const Mod*, int> cb_errors;
     {
         std::lock_guard<std::mutex> lk(st().mu);
         mods = st().mods;
         failures = st().failures;
+        rejections = st().rejections;
         for (const Panel& p : st().panels)
             if (p.owner && p.live && p.fn) ++counts[p.owner].panels;
         for (const Editor& e : st().editors)
@@ -1803,6 +1961,15 @@ std::vector<ModRuntimeInfo> runtime_status(const std::string& folder) {
         for (const Mod* m : mods) cb_errors[m] = m->callback_errors;
     }
     std::vector<ModRuntimeInfo> out;
+    for (const Rejection& rj : rejections) {
+        if (rj.folder != folder) continue;
+        ModRuntimeInfo i;
+        i.folder = rj.folder;
+        i.status = "rejected";
+        i.state = "rejected";
+        for (size_t k = 0; k < rj.reasons.size(); ++k) i.reason += (k == 0 ? "" : "; ") + rj.reasons[k];
+        out.push_back(std::move(i));
+    }
     for (const auto& [name, error] : failures) {
         const std::string f = name.substr(0, name.rfind('/'));
         if (f != folder) continue;
@@ -1864,6 +2031,9 @@ void set_panel_visible(bool visible) { g_panel_visible.store(visible, std::memor
 
 std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModReportRow>& rows) {
     std::string out = "{\"phase\":" + json_text(meta.phase) + ",\"game\":" + json_text(meta.game) +
+                      ",\"game_build\":" + json_text(meta.game_build) +
+                      ",\"game_version\":" + json_text(meta.game_version) +
+                      ",\"game_build_source\":" + json_text(meta.game_build_source) +
                       ",\"dll_mods\":" + (meta.dll_mods ? "true" : "false") +
                       ",\"sites_known\":" + (meta.sites_known ? "true" : "false") +
                       ",\"sites\":" + std::to_string(meta.sites) +
@@ -1882,7 +2052,7 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
         const ModReportRow& r = rows[i];
         if (i) out += ',';
         out += "{\"folder\":" + json_text(r.folder) + ",\"dll\":" + json_text(r.dll) + ",\"status\":\"" + row_status_text(r) +
-               "\",\"early\":" + (r.early_rc < 0 ? "null" : std::to_string(r.early_rc)) +
+               "\"" + (r.rejected ? ",\"rejected\":true" : "") + ",\"early\":" + (r.early_rc < 0 ? "null" : std::to_string(r.early_rc)) +
                ",\"init\":" + (r.init_rc < 0 ? "null" : std::to_string(r.init_rc)) +
                ",\"state\":\"" + row_state_text(r) +
                "\",\"hooks\":{\"inline\":" + std::to_string(r.inline_hooks) + ",\"midhook\":" + std::to_string(r.mid_hooks) +
@@ -1907,6 +2077,8 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
         if (i) out += ',';
         out += "{\"folder\":" + json_text(d.folder) + ",\"enabled\":" + (d.enabled ? "true" : "false") +
                ",\"has_romfs\":" + (d.has_romfs ? "true" : "false") + ",\"has_code\":" + (d.has_code ? "true" : "false") +
+               ",\"validated\":" + (d.validated ? "true" : "false") + ",\"eligible\":" + (d.eligible ? "true" : "false") +
+               ",\"rejected\":" + (d.rejected ? "true" : "false") +
                (d.id.empty() ? "" : ",\"id\":" + json_text(d.id)) +
                (d.version.empty() ? "" : ",\"version\":" + json_text(d.version)) +
                (d.manifest_error.empty() ? "" : ",\"manifest_error\":" + json_text(d.manifest_error)) +
@@ -1916,12 +2088,32 @@ std::string mods_report_json(const ModReportMeta& meta, const std::vector<ModRep
     return out + "]}";
 }
 
-std::string mods_report_path() { return report_target(); }
+std::string mods_report_path() {
+    flush_mods_report(true);
+    return report_target();
+}
 
 bool mods_report_file(const std::string& path, const ModReportMeta& meta, const std::vector<ModReportRow>& rows) {
-    std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+    const std::string body = mods_report_json(meta, rows) + '\n';
+    const std::filesystem::path target = std::filesystem::u8path(path);
+    std::filesystem::path tmp = target;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out << body;
+        out.flush();
+        if (!out.good()) return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, target, ec);
+    if (!ec) return true;
+    // A filesystem that cannot replace the target by rename: fall back to writing it in place.
+    std::error_code ignore;
+    std::filesystem::remove(tmp, ignore);
+    std::ofstream out(target, std::ios::binary | std::ios::trunc);
     if (!out) return false;
-    out << mods_report_json(meta, rows) << '\n';
+    out << body;
     return out.good();
 }
 
@@ -2037,7 +2229,7 @@ std::string mod_fingerprint() {
         const std::vector<RomfsMod> mods = installed_mods();
         if (mods.empty()) return "mods:none";
         Hasher h;
-        h.str("emblemweave-mods-v1");
+        h.str("emblemweave-mods-v2");
         const std::filesystem::path root = std::filesystem::u8path(mods_dir());
         for (const RomfsMod& m : mods) {
             h.str("mod");
@@ -2051,9 +2243,82 @@ std::string mod_fingerprint() {
             else h.str("lib:<absent>");
             if (!m.romfs.empty()) tree(h, std::filesystem::u8path(m.romfs), "romfs", true);
             else h.str("romfs:<absent>");
+            // Other mod-owned files outside exefs/, lib/, romfs/ and .emblemweave-storage/ (root or nested config,
+            // settings or data files) can affect gameplay: hash every regular one. Manifests, launcher metadata
+            // (.emblemweave-*) and presentation files (images, documents) are not behaviour state.
+            {
+                h.str("other-files");
+                std::error_code ec;
+                if (!std::filesystem::is_directory(dir, ec)) {
+                    h.str("<absent>");
+                } else {
+                    struct OtherEntry {
+                        std::string rel;
+                        uint64_t size = 0;
+                    };
+                    std::vector<OtherEntry> entries;
+                    const auto lower_of = [](const std::string& s) {
+                        std::string out = s;
+                        for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        return out;
+                    };
+                    try {
+                        std::filesystem::recursive_directory_iterator it(
+                            dir, std::filesystem::directory_options::skip_permission_denied, ec);
+                        const std::filesystem::recursive_directory_iterator end;
+                        for (; it != end; it.increment(ec)) {
+                            if (ec) break;
+                            const std::filesystem::directory_entry& de = *it;
+                            std::error_code e2;
+                            const std::filesystem::path relp = de.path().lexically_relative(dir);
+                            const std::u8string relu = relp.generic_u8string();
+                            const std::string rel(reinterpret_cast<const char*>(relu.data()), relu.size());
+                            if (rel.empty()) continue;
+                            const size_t slash = rel.find('/');
+                            const size_t leaf_at = rel.rfind('/');
+                            const std::string first = lower_of(slash == std::string::npos ? rel : rel.substr(0, slash));
+                            const std::string leaf = lower_of(leaf_at == std::string::npos ? rel : rel.substr(leaf_at + 1));
+                            if (de.is_directory(e2)) {
+                                const bool root_dir = slash == std::string::npos;
+                                const bool semantic = root_dir && (first == "exefs" || first == "lib" || first == "romfs" ||
+                                                                   first == ".emblemweave-storage");
+                                if (semantic || first.rfind(".emblemweave-", 0) == 0 || leaf.rfind(".emblemweave-", 0) == 0)
+                                    it.disable_recursion_pending();
+                                continue;
+                            }
+                            if (!de.is_regular_file(e2)) continue;
+                            if (slash == std::string::npos && (first == "emblemweave.json" || first == "plugin.json")) continue;
+                            if (first.rfind(".emblemweave-", 0) == 0 || leaf.rfind(".emblemweave-", 0) == 0) continue;
+                            const size_t dot = leaf.rfind('.');
+                            const std::string suffix = dot == std::string::npos ? std::string() : leaf.substr(dot);
+                            const bool presentational = suffix == ".png" || suffix == ".jpg" || suffix == ".jpeg" ||
+                                                        suffix == ".webp" || suffix == ".gif" || suffix == ".bmp" ||
+                                                        suffix == ".ico" || suffix == ".svg" || suffix == ".md" ||
+                                                        suffix == ".rtf" || suffix == ".pdf";
+                            if (presentational) continue;
+                            OtherEntry oe;
+                            oe.rel = rel;
+                            const uint64_t sz = de.file_size(e2);
+                            oe.size = e2 ? 0 : sz;
+                            entries.push_back(std::move(oe));
+                        }
+                    } catch (const std::exception&) {
+                        h.str("<walk-error>");
+                    }
+                    std::sort(entries.begin(), entries.end(), [](const OtherEntry& a, const OtherEntry& b) { return a.rel < b.rel; });
+                    h.u64(entries.size());
+                    for (const OtherEntry& e : entries) {
+                        h.str(e.rel);
+                        h.u64(e.size);
+                        file_bytes(h, dir / std::filesystem::u8path(e.rel), "file");
+                    }
+                }
+            }
+            // Mod-owned runtime storage (saved state, generated caches under .emblemweave-storage/).
+            tree(h, dir / ".emblemweave-storage", "storage", true);
         }
-        char out[32];
-        std::snprintf(out, sizeof out, "mods:%016llx", static_cast<unsigned long long>(h.h));
+        char out[40];
+        std::snprintf(out, sizeof out, "mods:v2:%016llx", static_cast<unsigned long long>(h.h));
         return out;
     } catch (const std::exception& e) {
         NXLOG_W(kTag, "mod fingerprint could not be computed: %s", e.what());

@@ -304,6 +304,42 @@ impl Nup {
                 }
             }
         }
+        // A folder that lists itself or an ancestor would make walk() loop forever, and a folder listed by two parents would make
+        // walk() expand exponentially: validate the folder graph as a forest with a bounded depth once here.
+        const MAX_DEPTH: usize = 64;
+        let mut state = vec![0u8; dirs.len()];
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        for start in 0..dirs.len() {
+            if state[start] != 0 {
+                continue;
+            }
+            state[start] = 1;
+            stack.push((start, 0));
+            while !stack.is_empty() {
+                let last = stack.len() - 1;
+                let (dir, next) = stack[last];
+                if next >= dirs[dir].children.len() {
+                    state[dir] = 2;
+                    stack.pop();
+                    continue;
+                }
+                stack[last].1 = next + 1;
+                if let Node::Dir(id) = dirs[dir].children[next] {
+                    let id = id as usize;
+                    if state[id] == 1 {
+                        bail!("the .nup folder tree contains a cycle");
+                    }
+                    if state[id] == 2 {
+                        bail!("the .nup folder tree references a folder more than once");
+                    }
+                    if stack.len() + 1 > MAX_DEPTH {
+                        bail!("the .nup folder tree is nested too deeply");
+                    }
+                    state[id] = 1;
+                    stack.push((id, 0));
+                }
+            }
+        }
         Ok(Nup {
             path: path.to_path_buf(),
             size,

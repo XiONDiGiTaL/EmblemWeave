@@ -158,12 +158,62 @@ decision; a later mod's hook runs only when the earlier one passes.
 A mod folder can hold `romfs/` data, a code mod (`exefs/*.dll` on Windows; `exefs/*.so` or `lib/*.so` on Linux), or both.
 The code mods load when play mode starts (`load_dll_mods`), before the RomFS image is first opened (`fs.cpp`).
 
+### Compatibility enforcement policy
+
+Manifest compatibility is enforced before any code library is loaded. `mod_info::evaluate_all_manifests()` is the
+single evaluator; the loader, the F1 Mods page, the runtime report and `runtime_status()` all use its result.
+
+Loading order in `load_dll_mods()`:
+
+1. Discover candidate mods (`all_mods()`: every installed folder, enabled or not, sorted deterministically).
+2. Read manifests (`installed_manifest()`, strict JSON; malformed JSON is `invalid`, never silently absent).
+3. Evaluate every mod with `evaluate_all_manifests()` (including duplicate ids, dependencies, conflicts, cycles and
+   transitive rejection).
+4. Apply the deterministic conflict policy and resolve the eligible set: `errors.empty()`. A folder with no manifest
+   is a **legacy mod** under the explicit legacy policy: it is eligible, with the non-blocking warning
+   `legacy mod: no manifest; loads without manifest checks (compatibility not verified)`. Absent information is
+   never reported as verified compatibility.
+5. Load libraries only for eligible mods (`load_one()` / `LoadLibrary`/`dlopen`); a rejected folder is recorded with
+   its blocking findings and skipped before any library scan or load.
+6. Code-declared `emblemweave.mods` requirements are resolved after `nxmod_early` (they are only known once the
+   library runs); failures there decline the mod and `withdraw()` removes its partial registrations.
+7. Eligible mods initialize at the first frame boundary (`nxmod_init`, providers before dependents), and the runtime
+   records actual status (`waiting`, `initialized`, `operational`, `declined`, `declined-at-load`, `failed`).
+
+Finding classification (`FindingKind` in `include/nxrt/mod_info.h`):
+
+| Kind | Effect |
+| --- | --- |
+| `InvalidManifest` (fatal error: malformed/unreadable manifest) | Blocks; the library is not loaded. Malformed manifests cannot bypass validation. |
+| `UnsupportedApi` (`supported_api_versions` rejects NxModApi or NXP) | Blocks (incompatible requirement). NxModApi 3–7 support and token rules are unchanged. |
+| `IncompatibleRuntime`, `MissingCapability`, `IncompatibleGameBuild` | Blocks (incompatible requirement). |
+| `MissingDependency` (missing or ambiguous required dependency) | Blocks. |
+| `RejectedDependency` | Blocks transitively: a mod whose required provider is rejected is rejected with `dependency rejected: <token> (<provider>: <reason>)`. |
+| `DependencyCycle` | Blocks every member of a dependency cycle (including a self-dependency): `dependency cycle among enabled mods: A, B` or `dependency cycle: A -> A`. |
+| `DuplicateId` | Blocks every enabled mod that shares the same manifest id: `duplicate mod identifier among enabled mods: <id>`. |
+| `ActiveConflict` | Deterministic conflict policy: **both** enabled mods are rejected, whether one side or both declare the conflict. Own declared tokens are listed first in manifest order, then the other side's id/folder name; a self-conflict is rejected too. |
+| `OptionalCapability` | Warning only: `optional capability not provided: <name> (the mod may load with reduced function)`; the mod stays eligible. |
+| `UnverifiedGameBuild` | Warning only: unknown game build, only an exefs fingerprint, or an authoritative build ID this game module does not list (unknown version) never passes a game version requirement; the requirement text is kept (`game version requirement not checked by the runtime...`). A requirement naming a different build ID still blocks. |
+| `ManifestWarning` (wrong-typed field ignored, other notes) | Warning only. |
+| `LegacyNoManifest` | Warning only under the explicit legacy policy; the mod stays eligible. |
+| `Info` | Informational, never blocks. |
+
+Rejected mods leave no partial state: no library is loaded, no `nxmod_early`/`nxmod_init` runs, no hooks, panels,
+edits or callbacks are registered, and `code_mod_inactive()` reports every rejected folder (code mod or data-only) as
+inactive so its RomFS overlay is left out as well. The rejection reason is in the log (`<folder>: rejected by compatibility check (<reasons>); its code
+library is not loaded`, or `; its RomFS overlay is left out` for a data-only mod), in the report row
+(`status: "rejected"`, `state: "rejected"`, `rejected: true`, `compatibility_errors`, `dll: ""` for every rejected
+enabled mod) and on the F1 Mods page (`rejected: <reason>`). `discovered[]` entries carry `validated`,
+`eligible` and `rejected` flags. Game build identity (see below) is evaluated as part of the same policy.
+
 - A code mod that loads keeps its folder's `romfs/` overlay.
 - A code mod that fails to load (for example `G0.dll` of Firebird's Weave importing `fefw_rt.dll`, Windows error 126, on a
-  build without that DLL) or declines at load (`nxmod_early` returned nonzero, a requirement or identity clash) leaves the
-  mod inactive. Its folder's `romfs/` overlay is left out as well, with the log line `mod '<name>': RomFS left out: its
-  code mod is not active (<reason>)`: the game must not run with the mod's data files and none of its hooks (issue #151).
-- A data-only mod (no code mod) always keeps its overlay.
+  build without that DLL), is rejected by compatibility enforcement, or declines at load (`nxmod_early` returned nonzero,
+  a requirement or identity clash) leaves the mod inactive. Its folder's `romfs/` overlay is left out as well, with the
+  log line `mod '<name>': RomFS left out: its code mod is not active (<reason>)`: the game must not run with the mod's
+  data files and none of its hooks (issue #151).
+- A data-only mod (no code mod) keeps its overlay when its manifest evaluation is eligible (including the legacy
+  no-manifest policy); a rejected data-only mod leaves its overlay out like a rejected code mod.
 - `modapi::code_mod_inactive(name, &why)` (`include/nxrt/services_api.h`) answers this for `fs.cpp`.
 
 Tests: `nxrt_tests svc_fs_romfs` (`romfs_overlay_of_an_inactive_code_mod_is_left_out`, Windows) builds an image with a
@@ -174,18 +224,23 @@ declined, a loaded and a data-only folder.
 
 ### Activation states
 
-The launcher and the runtime keep five stages apart instead of treating "enabled" as "working":
+The launcher and the runtime keep the stages apart instead of treating "enabled" as "working":
 
 | Stage | Decided by | Visible as |
 | --- | --- | --- |
-| discovered | a folder under `[fs] mods`, enabled or not | launcher `mods::list()`; report `discovered[]` (`folder`, `enabled`, `has_romfs`, `has_code`) |
+| discovered | a folder under `[fs] mods`, enabled or not | launcher `mods::list()`; report `discovered[]` (`folder`, `enabled`, `has_romfs`, `has_code`, `validated`, `eligible`, `rejected`) |
+| validated | manifest read and parsed without fatal error, or the explicit legacy no-manifest policy applies | report `discovered[].validated`; F1 `Enforcement:` detail (`validated; eligible`, `legacy; eligible (no manifest checks)`, or `manifest invalid; rejected`) |
+| eligible / rejected | `evaluate_all_manifests()` result for an enabled folder: no blocking finding = eligible; any blocking finding = rejected (not applied: code library not loaded, RomFS overlay left out) | report `discovered[].eligible` / `rejected`; rejected row (`dll: ""`) `status: "rejected"`, `state: "rejected"`, `rejected: true`; F1 compatibility line `rejected: <reason>` |
 | enabled | folder name does not start with `-` or `_`; a switch applies at the next start | launcher `Mods` row toggle; report `discovered[].enabled`; a disabled folder is never opened |
-| loaded | the code library opened and `nxmod_init` was found (a data-only mod keeps its RomFS overlay) | report row `status` `waiting`/`started`/`declined-at-load`/`failed`, `state` `waiting` or later; arrival in `mods[]` |
+| loaded | the eligible code library opened and `nxmod_init` was found (a data-only mod keeps its RomFS overlay) | report row `status` `waiting`/`started`/`declined-at-load`/`failed`, `state` `waiting` or later; arrival in `mods[]` |
 | initialized | `nxmod_early` did not decline, requirements and identities resolved, `nxmod_init` returned 0 | report `status: "started"`, `state: "initialized"` or `"operational"` |
 | operational | initialized with a live effect the runtime can see: a hook registration at a site this build has, a panel, a file edit or a frame callback | report `state: "operational"`; `hooks_missing` counts registrations with no site and they are not live |
+| disabled | folder name starts with `-` or `_` | `discovered[].enabled: false`; never loaded; F1 `disabled for the next start` |
 
-- `status` keeps its old values (`started`, `waiting`, `declined`, `declined-at-load`, `failed`) for older readers. `state`
-  adds the split between `initialized` and `operational`, and is set to the status for the other stages.
+- `status` keeps its old values (`started`, `waiting`, `declined`, `declined-at-load`, `failed`) for older readers and adds
+  `rejected` for a mod rejected before loading. `state` adds the split between `initialized` and `operational`, and is
+  set to the status for the other stages (`rejected` included). Rejected rows are emitted in the report before loaded
+  rows; their `dll` is empty and their load/init fields are null.
 - A mod declined at the first frame boundary because a required provider did not start is `declined` (its `nxmod_init`
   never ran), distinct from `declined-at-load` (stopped during load by `nxmod_early`, an identity clash or dependency
   resolution). `declined_reason` names the cause, for example `requires fixture.absent >= 1 (not available)`,
@@ -247,16 +302,23 @@ the real fixtures in `tests/mods/test_early_mod.cpp`, `tests/mods/test_decline_m
 `mod_panels.h` read the live runtime state, while `installed_manifest()` in `include/nxrt/mod_info.h` reads installed
 manifest identity fields for F1 without loading code.
 
-- **Report fields.** Each code-mod row keeps its existing fields and can add `id`, `version`, `order` (1-based
-  position among loaded libraries in loader order; absent for libraries that failed before loading),
-  `callback_errors` (always present, an integer), `manifest_error`, `compatibility_errors` and
-  `compatibility_warnings`. Each `discovered[]` entry can add `id`, `version`, `manifest_error`,
-  `compatibility_errors` and `compatibility_warnings`. `id`, `version` and `title` come from `emblemweave.json`, then a
-  valid `plugin.json` fallback; empty arrays/fields stay omitted for old readers. Compatibility arrays carry the same
-  findings as F1: invalid manifest, API/runtime/capability requirements, missing dependencies, active conflicts,
-  duplicate identifiers, load errors, unchecked game-version requirements and caught callback errors. Both the report and
-  the F1 Mods page get the manifest checks from `mod_info::evaluate_manifest()`, so dependency, conflict and
+- **Report fields.** The report meta adds `game_build` (`nso:<40 upper hex>` for the authoritative ExeFS main NSO
+  build ID, `exefs-fnv1a64:<16 hex>` for the labeled fallback fingerprint, or empty when unknown), `game_version` (the
+  listed game version for a known build, empty otherwise) and `game_build_source` (`nso-header`, `exefs-fingerprint` or
+  empty). Each code-mod row keeps its existing fields and can add `id`, `version`, `order` (1-based position among
+  loaded libraries in loader order; absent for libraries that failed or were rejected before loading), `rejected: true`,
+  `callback_errors` (always present, an integer), `manifest_error`, `compatibility_errors` (blocking findings and load
+  errors) and `compatibility_warnings` (optional capability notes, unverified requirements, legacy policy notes and
+  caught callback errors). Each `discovered[]` entry adds `validated`, `eligible` and `rejected` and can add `id`,
+  `version`, `manifest_error`, `compatibility_errors` and `compatibility_warnings`. `id`, `version` and `title` come
+  from `emblemweave.json`, then a valid `plugin.json` fallback; empty arrays/fields stay omitted for old readers except
+  the fixed booleans. The loader, the report and the F1 Mods page get their findings from
+  `mod_info::evaluate_all_manifests()`, so eligibility, dependency, conflict, cycle, transitive rejection and
   duplicate-identifier findings cannot disagree.
+- **Report write coalescing.** `write_mods_report()` writes the full report at load, at start, at shutdown and when a
+  panel is added after start. Repeated callback/hook exceptions mark the report dirty and coalesce writes to at most
+  one every 250 ms (`request_report_update()`), flushed by the frame boundary when due, forced by
+  `mods_report_path()` and at shutdown, so counts stay fresh without rewriting the report for every failure.
 - **Manifest validation.** `installed_manifest(folder)` parses `emblemweave.json` (or `plugin.json` when no unified
   manifest exists) with a strict top-level JSON reader. Malformed JSON, an unterminated object or trailing data sets
   `invalid` and an error such as `emblemweave.json: expected a string at byte 12`; readable fallback fields in
@@ -264,23 +326,37 @@ manifest identity fields for F1 without loading code.
   warning (`manifest warning: ...`), not treated as a valid value; F1 shows that warning line (orange) instead of
   green `compatible`. `api_versions_accept(tokens, ns, version, &stated)` accepts `ns:N` and `ns:min-max` for a
   namespace; a malformed token for that namespace (including a bare `nxmod`) is false, and a namespace named by no
-  token leaves `stated` false and is not constrained. `manifest_compat(mf, 7)` checks `supported_api_versions` for
-  `nxmod` (against the runtime's NxModApi version 7) and `nxp` (against NXP 1), `required_runtime` against the host
-  runtime id, and `required_capabilities` against the interfaces this runtime always serves
-  (`nxp.nxmod`, `nxp.host`, `nxp.input`, `nxp.render`, `nxp.notice`, `nxp.graphics`). `supported_game_version` is
-  reported as `game version requirement not checked by the runtime: ...` rather than a false pass or fail, because a
-  runtime run has no game update/build id.
-- **F1 Mods page.** The page shows title, identifier, version and a compatibility line. With no problem it shows
-  `compatible`; with no manifest at all it shows `not checked: no manifest`; warnings (including a caught callback
-  error or an unchecked game version) show orange with the first warning. The first problem becomes the compatibility
-  line, followed by `(+N)` when there are more, and each problem has a reason in the row details: invalid manifest
-  (`invalid manifest: <file>: <reason>`), API range the runtime does not satisfy
-  (`requires NxModApi nxmod:1-3; this runtime provides NxModApi 7`), NXP range, required runtime or missing capability,
-  missing dependency, conflict with an enabled mod, duplicate identifier, no runnable content, or a load error from
-  the runtime report. For code mods it shows the live runtime state from `runtime_status()`: started/declined/failed
-  state and reason, load order, hook/panel/edit/frame counts and caught callback errors. Data-only mods say
-  `data-only; applies at start`; disabled mods say `disabled for the next start`. The page caches manifests until
-  `Reload` is pressed; `runtime_status()` reflects the last report the runtime wrote.
+  token leaves `stated` false and is not constrained. `manifest_compat(mf, 7, &game_identity)` checks
+  `supported_api_versions` for `nxmod` (against the runtime's NxModApi version 7) and `nxp` (against NXP 1),
+  `required_runtime` against the host runtime id (accepting `emblemweave` as this project's product id), and
+  `required_capabilities` against the interfaces this runtime always serves (`nxp.nxmod`, `nxp.host`, `nxp.input`,
+  `nxp.render`, `nxp.notice`, `nxp.graphics`). `optional_capabilities` not served produce a non-blocking warning. A
+  stated non-wildcard `supported_game_version` is checked against a known **authoritative** game build (NSO build ID or
+  listed version); a mismatch is blocking `IncompatibleGameBuild`, while an unknown build or a fallback fingerprint
+  produces the warning `game version requirement not checked by the runtime...` and never a false pass. The legacy
+  `plugin.json` fallback and malformed-field warnings behave as before.
+- **Game build identity.** `game_identity::current()` (`include/nxrt/game_identity.h`) reads the `[fs] exefs` main
+  executable's first bytes (or `[fs] main`) without modifying any game file and parses the authoritative 20-byte NSO
+  build ID at header offset `0x40:0x54` (`NSO0` magic) into `nso:<40 upper hex>`. The fefw game data module lists known
+  build IDs (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` = game version `131072`); an unlisted build is still a known
+  authoritative build ID but has no version and is not supported. If `main` is not an NSO binary, a clearly labeled
+  deterministic fingerprint `exefs-fnv1a64:<16 hex>` over the sorted ExeFS files (path, size, bytes) is used; its cache
+  file (launcher data folder, `game-identity-cache.txt`, or `NXRT_GAME_IDENTITY_CACHE`) is reused only when the exefs
+  path, file list, sizes and modification times all match. With no exefs main the identity is unknown (empty), which
+  never proves compatibility. The identity is logged at load, stored in report meta, shown on the F1 Mods page
+  (`Game build: ...`), published to `cpu::set_game_build`, feeds manifest game-version checks and fills
+  `current_support().game_build`.
+- **F1 Mods page.** The page shows the game build line (`Game build: <identity>`), counts of validated, eligible and
+  rejected folders, and for each mod its title, identifier, version and a compatibility line. With no problem it shows
+  `compatible`; a legacy no-manifest mod shows the orange `legacy mod: no manifest; loads without manifest checks ...`
+  warning; a blocked enabled mod shows red `rejected: <first blocking reason>` followed by `(+N)`. Details show
+  `Enforcement: validated; eligible` / `legacy; eligible (no manifest checks)` / `manifest invalid; rejected` /
+  `rejected by compatibility check` / `disabled`, every `Blocking finding:` and `Compatibility note:`, dependency
+  status (`all enabled`, `missing: ...`, `rejected: ...`), the game build check note and live runtime status from
+  `runtime_status()`: rejected/waiting/declined/failed/started state and reason, load order, hook/panel/edit/frame
+  counts and caught callback errors. Eligible data-only mods say `data-only; applies at start`; rejected data-only mods
+  show `RomFS overlay left out — rejected`; disabled mods say `disabled for the next start`. The page caches manifests until `Reload` is pressed; `runtime_status()` reflects the
+  live loader state.
 - **Exception isolation.** C++ exceptions are caught and counted around `nxmod_early`, `nxmod_init`, `nxmod_shutdown`,
   inline/midhook/entry hook callbacks, frame callbacks, file-edit callbacks, mod functions, panel draw callbacks and
   `emblemweave.events` handler/filter calls. A throwing `nxmod_early` or `nxmod_init` path withdraws that mod's

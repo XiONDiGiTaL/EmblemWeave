@@ -200,8 +200,9 @@ struct Manifest {
 bool encode_manifest(const Manifest& m, std::vector<uint8_t>* out, std::string* err = nullptr);
 bool decode_manifest(const std::vector<uint8_t>& bytes, Manifest* out, std::string* err = nullptr);
 
-// What a reader can load. current_support() fills mod_fingerprint from the mod registry ("mods:none" or a mod hash) and
-// leaves game_build empty until module identity is published, so no real snapshot is accepted yet.
+// What a reader can load. current_support() fills game_build from game_identity::current() (the NSO build ID, or a labeled
+// exefs fingerprint, or empty when unknown) and mod_fingerprint from the pending enabled mod set in load order. An empty
+// game_build means unknown and is refused by validate_snapshot (Reject::GameBuildUnknown); it never proves compatibility.
 struct ReaderSupport {
     uint32_t runtime_abi = kSnapshotAbi;
     std::string runtime_version;
@@ -228,6 +229,7 @@ enum class Reject {
     RuntimeAbiMismatch,
     RuntimeVersionMismatch,
     GameMismatch,               // game id or executable identity differs
+    GameBuildUnknown,           // reader has no game build identity; unknown is not compatible
     ModMismatch,
     MissingRequiredFeature,     // manifest needs a semantic feature the reader does not implement
     UnsupportedRequiredSection, // manifest marks a section required that the reader does not know
@@ -241,9 +243,10 @@ struct Validation {
 };
 const char* reject_text(Reject r);
 // Checks, in this order: manifest section (present once, EWMF, format, decodable), section table (duplicate tags, sections not
-// declared by the manifest), capture_complete, platform, runtime ABI and version, game id and build, mods, required features,
-// section contract (unknown required, required present, size/checksum), reader-required sections. Unknown optional sections are
-// allowed when omitted and are integrity-checked but never interpreted when present.
+// declared by the manifest), capture_complete, platform, runtime ABI and version, game id and build (an empty reader
+// game_build is GameBuildUnknown, never a pass), mods (a changed mod fingerprint rejects; there is no override path here),
+// required features, section contract (unknown required, required present, size/checksum), reader-required sections. Unknown
+// optional sections are allowed when omitted and are integrity-checked but never interpreted when present.
 Validation validate_snapshot(const std::vector<Section>& sections, const ReaderSupport& reader);
 
 // Slot-level gate for a future loader: scans the slot, reads state.ewstate and runs validate_snapshot. It never changes the

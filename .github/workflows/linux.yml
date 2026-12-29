@@ -20,7 +20,7 @@ jobs:
   launcher:
     name: Native launcher build and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Two tests compare the embedded Trinity manifests with Trinity/shared, at
@@ -43,12 +43,13 @@ jobs:
           ref: main
           path: Trinity-main
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - name: Install desktop, Vulkan and multilingual font dependencies
+      - name: Install desktop, Vulkan, font and runtime-test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev \
             libxcursor-dev libxi-dev libxrandr-dev libegl1-mesa-dev \
-            wayland-protocols libvulkan-dev fonts-noto-cjk fonts-noto-color-emoji python3-venv
+            wayland-protocols libvulkan-dev fonts-noto-cjk fonts-noto-color-emoji python3-venv \
+            clang lld cmake ninja-build libasound2-dev
           fc-cache -f
       - name: Test the classifier mirror retry wrapper
         run: python3 -m unittest tools.tests.test_check_trinity_compat -v
@@ -58,6 +59,17 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/Trinity-main
         run: python3 Trinity-main/tests/test_mod_compat.py
+      - name: Build nxrt_tests for the launcher integration test
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/nxrt-tests"
+          cmake -S engine/fefw-recomp/runtime -B "$build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DNXRT_PLATFORM_ONLY=OFF -DNXRT_BUILD_GFX=OFF -DNXRT_BUILD_TESTS=ON \
+            -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF -DNXRT_BUILD_LIFT_TESTS=OFF \
+            -DNXRT_DEPS_DIR="$RUNNER_TEMP/nxrt-deps"
+          cmake --build "$build" --target nxrt_tests --parallel 4
       - name: cargo test -p emblemweave
         env:
           RUST_BACKTRACE: 1
@@ -66,6 +78,8 @@ jobs:
           # The header layout check must run here, not skip: a missing checkout
           # or compiler is a broken job, not a reason to pass.
           TRINITY_LAYOUT_REQUIRED: 1
+          EW_NXRT_TESTS_BIN: ${{ runner.temp }}/nxrt-tests/nxrt_tests
+          EW_REQUIRE_NXRT_TESTS: "1"
         run: cargo test -p emblemweave --locked
       - name: Validate native Linux DLC import and run configuration
         env:

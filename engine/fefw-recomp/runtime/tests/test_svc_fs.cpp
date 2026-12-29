@@ -5,6 +5,7 @@
 #include "test_win32.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -13,9 +14,13 @@
 #include <zstd.h>
 
 #include "../src/services/fs_romfs.h"
+#include "../src/services/packed_spill_cache.h"
+#include "nup_test_util.h"
 #include "nxrt/config.h"
 #include "nxrt/gauge.h"
 #include "nxrt/game.h"
+#include "nxrt/nup.h"
+#include "nxrt/services.h"
 #include "nxrt/services_api.h"
 #include "svc_test_util.h"
 
@@ -25,6 +30,7 @@ namespace stdfs = std::filesystem;
 using nxsvc::Args;
 using nxsvc::Reply;
 using nxsvc::Session;
+using nxrt::services::fs::PackedSpillCache;
 
 namespace {
 
@@ -189,6 +195,7 @@ std::vector<uint8_t> packed_nup(const std::vector<uint8_t>& a, const std::vector
     std::memcpy(v.data() + t + pool_at, pool.data(), pool.size());
     std::memcpy(v.data() + a_at, sa.data(), sa.size());
     std::memcpy(v.data() + b_at, sb.data(), sb.size());
+    nup_test::set_toc_digest(v);
     return v;
 }
 
@@ -314,6 +321,429 @@ NXTEST(rom_storage_packed_nup_cache_gauges) {
         CHECK_EQ(g_peak, static_cast<int64_t>(a.size() + b.size()));
         CHECK_EQ(g_evict, 0);
         CHECK_EQ(g_skip, 0);
+    }
+    nxrt::config_clear();
+    nxrt::services::reset_all();
+    stdfs::remove_all(dir, ec);
+}
+
+// The production service path mounts a zstd-packed .nup with no overlay key: file metadata, directory enumeration, random reads
+// and a mod override all work while only the package member actually opened is decoded into the cache.
+// Spilled members over the 256 MiB cache cap live in a bounded map charged both open entries and temporary-file bytes. This
+// portable regression test uses small spill limits and small spun-to-disk streams: eviction takes the oldest unpinned entry,
+// destroys its Stream (closing the spill handle and removing the file), skips entries with active readers, rejects duplicate
+// inserts, keeps an all-pinned overflow until readers release, and drops a failed read without counting an eviction.
+NXTEST(rom_storage_packed_spill_cache_bounds_entries_bytes_and_drains_pinned_overflow) {
+    const stdfs::path dir = stdfs::temp_directory_path() / ("nxrt_svcfs_spill_" + std::to_string(GetCurrentProcessId()));
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+    stdfs::create_directories(dir, ec);
+    const stdfs::path nup = dir / "game.nup";
+    std::vector<uint8_t> payload(1u << 20), other(1024);
+    for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>(i * 131u + 17u + (i >> 9) * 7u);
+    for (size_t i = 0; i < other.size(); ++i) other[i] = static_cast<uint8_t>(i * 29u + 3u);
+    write_bytes(nup, packed_nup(payload, other));
+    nxrt::nup::Content content;
+    std::string err;
+    REQUIRE(nxrt::nup::open(nup.string(), content, &err));
+    nxrt::nup::File member;
+    for (const auto& f : content.romfs) {
+        if (f.path == "a.bin") member = f;
+    }
+    REQUIRE(!member.path.empty());
+
+    auto make_stream = [&]() {
+        nxrt::nup::Stream::Options options;
+        options.spill_above = 1024;
+        options.spill_dir = dir.string();
+        auto stream = std::make_shared<nxrt::nup::Stream>(nup.string(), member, options);
+        std::vector<uint8_t> head(4096);
+        std::string read_err;
+        CHECK_MSG(stream->read(0, head.data(), head.size(), &read_err), read_err);
+        CHECK(stream->spills());
+        CHECK(stream->spilled() > 0);
+        return stream;
+    };
+    auto temp_spills = [&]() {
+        size_t n = 0;
+        std::error_code dc;
+        const stdfs::directory_iterator end;
+        for (stdfs::directory_iterator it(dir, dc); !dc && it != end; it.increment(dc)) {
+            if (it->path().filename().string().rfind("nxrt-nup-", 0) == 0) ++n;
+        }
+        return n;
+    };
+    PackedSpillCache::Streams evicted;
+    auto add = [&](PackedSpillCache& cache, uint32_t idx, const std::shared_ptr<nxrt::nup::Stream>& stream) {
+        CHECK(cache.insert_pinned(idx, stream, evicted));
+        evicted.clear();
+        cache.release(idx, stream.get(), true, stream->spilled(), evicted);
+        evicted.clear();
+    };
+
+    // Entry limit 3: touching entries 1, 2 (pinned) and 3 then inserting 4 evicts 1, the oldest unpinned entry.
+    PackedSpillCache cache(1ull << 30, 3);
+    auto s1 = make_stream();
+    const uint64_t one = s1->spilled();
+    std::weak_ptr<nxrt::nup::Stream> w1 = s1;
+    add(cache, 1, s1);
+    s1.reset();
+    CHECK_EQ(temp_spills(), 1u);
+    auto s2 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> w2 = s2;
+    add(cache, 2, s2);
+    auto held2 = cache.pin(2);   // stands in for an active reader of entry 2
+    CHECK(held2 == s2);
+    s2.reset();
+    auto s3 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> w3 = s3;
+    add(cache, 3, s3);
+    s3.reset();
+    CHECK_EQ(temp_spills(), 3u);
+    auto s4 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> w4 = s4;
+    CHECK(cache.insert_pinned(4, s4, evicted));
+    evicted.clear();
+    CHECK(w1.expired());
+    CHECK(!w2.expired());
+    CHECK_EQ(temp_spills(), 3u);   // entry 1's file was removed while entry 2 stayed because its reader pins it
+    cache.release(4, s4.get(), true, s4->spilled(), evicted);
+    evicted.clear();
+    s4.reset();
+    auto st = cache.stats();
+    CHECK_EQ(st.files, 3u);
+    CHECK_EQ(st.bytes, one * 3u);
+    CHECK_EQ(st.evictions, 1u);
+
+    // A failed read removes entry 2 without recording an eviction once its reader's reference is gone.
+    cache.release(2, held2.get(), false, 0, evicted);
+    evicted.clear();
+    held2.reset();
+    CHECK(w2.expired());
+    CHECK_EQ(temp_spills(), 2u);
+    st = cache.stats();
+    CHECK_EQ(st.files, 2u);
+    CHECK_EQ(st.bytes, one * 2u);
+    CHECK_EQ(st.evictions, 1u);
+    cache.clear(evicted);
+    evicted.clear();
+    CHECK_EQ(temp_spills(), 0u);
+    CHECK(w3.expired() && w4.expired());
+    st = cache.stats();
+    CHECK_EQ(st.files, 0u);
+    CHECK_EQ(st.bytes, 0u);
+    CHECK_EQ(st.evictions, 0u);
+
+    // Byte budget of two spills: releasing a third over budget evicts the oldest unpinned one, leaving the two retained files.
+    PackedSpillCache budget(one * 2u, 16);
+    auto p1 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> wp1 = p1;
+    add(budget, 1, p1);
+    p1.reset();
+    auto p2 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> wp2 = p2;
+    add(budget, 2, p2);
+    p2.reset();
+    CHECK_EQ(temp_spills(), 2u);
+    auto p3 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> wp3 = p3;
+    CHECK(budget.insert_pinned(3, p3, evicted));
+    budget.release(3, p3.get(), true, p3->spilled(), evicted);
+    evicted.clear();
+    p3.reset();
+    CHECK(wp1.expired());
+    CHECK(!wp2.expired() && !wp3.expired());
+    CHECK_EQ(temp_spills(), 2u);
+    st = budget.stats();
+    CHECK_EQ(st.files, 2u);
+    CHECK_EQ(st.bytes, one * 2u);
+    CHECK_EQ(st.evictions, 1u);
+    budget.clear(evicted);
+    evicted.clear();
+    CHECK_EQ(temp_spills(), 0u);
+    CHECK(wp2.expired() && wp3.expired());
+
+    // All entries pinned at the limit: inserting another temporarily exceeds the limit, then releasing a reader drains it.
+    PackedSpillCache pinned(one * 2u, 2);
+    auto q1 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> wq1 = q1;
+    CHECK(pinned.insert_pinned(1, q1, evicted));
+    CHECK(!pinned.insert_pinned(1, q1, evicted));   // duplicate index is rejected, not replaced
+    evicted.clear();
+    pinned.release(1, q1.get(), true, q1->spilled(), evicted);
+    evicted.clear();
+    q1.reset();
+    auto q2 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> wq2 = q2;
+    add(pinned, 2, q2);
+    q2.reset();
+    auto hold1 = pinned.pin(1), hold2 = pinned.pin(2);
+    CHECK(hold1 && hold2);
+    auto q3 = make_stream();
+    std::weak_ptr<nxrt::nup::Stream> wq3 = q3;
+    CHECK(pinned.insert_pinned(3, q3, evicted));
+    evicted.clear();
+    st = pinned.stats();
+    CHECK_EQ(st.files, 3u);
+    CHECK_EQ(st.evictions, 0u);
+    CHECK_EQ(temp_spills(), 3u);
+    // Reader 1 finishes: its entry is now unpinned and is evicted down to the limit; pinned 2 and 3 stay.
+    pinned.release(1, hold1.get(), true, one, evicted);
+    evicted.clear();
+    hold1.reset();
+    CHECK(wq1.expired());
+    CHECK(!wq2.expired() && !wq3.expired());
+    CHECK_EQ(temp_spills(), 2u);
+    st = pinned.stats();
+    CHECK_EQ(st.files, 2u);
+    CHECK_EQ(st.evictions, 1u);
+    pinned.release(3, q3.get(), true, q3->spilled(), evicted);
+    evicted.clear();
+    q3.reset();
+    pinned.release(2, hold2.get(), true, one, evicted);
+    evicted.clear();
+    hold2.reset();
+    CHECK_EQ(temp_spills(), 2u);
+    pinned.clear(evicted);
+    evicted.clear();
+    CHECK_EQ(temp_spills(), 0u);
+    CHECK(wq2.expired() && wq3.expired());
+    nxrt::config_clear();
+    nxrt::services::reset_all();
+    stdfs::remove_all(dir, ec);
+}
+
+// Small limits exercise the spill LRU directly: a pinned entry that has become the oldest is skipped and the oldest unpinned
+// entry is evicted with its temporary file; after the reader finishes, the unpinned entry is evicted, and a pin refresh changes
+// the next LRU victim.
+NXTEST(packed_spill_cache_lru_evicts_unpinned_and_skips_pinned_oldest) {
+    const stdfs::path dir = stdfs::temp_directory_path() / ("nxrt_svcfs_spill_lru_" + std::to_string(GetCurrentProcessId()));
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+    stdfs::create_directories(dir, ec);
+    const stdfs::path nup = dir / "game.nup";
+    std::vector<uint8_t> payload(1u << 20), other(1024);
+    for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>(i * 131u + 17u + (i >> 9) * 7u);
+    for (size_t i = 0; i < other.size(); ++i) other[i] = static_cast<uint8_t>(i * 29u + 3u);
+    write_bytes(nup, packed_nup(payload, other));
+    nxrt::nup::Content content;
+    std::string err;
+    REQUIRE(nxrt::nup::open(nup.string(), content, &err));
+    nxrt::nup::File member;
+    for (const auto& f : content.romfs) {
+        if (f.path == "a.bin") member = f;
+    }
+    REQUIRE(!member.path.empty());
+
+    auto make_stream = [&]() {
+        nxrt::nup::Stream::Options options;
+        options.spill_above = 1024;
+        options.spill_dir = dir.string();
+        auto stream = std::make_shared<nxrt::nup::Stream>(nup.string(), member, options);
+        std::vector<uint8_t> head(4096);
+        std::string read_err;
+        if (!stream->read(0, head.data(), head.size(), &read_err)) {
+            CHECK_MSG(false, read_err);
+            return std::shared_ptr<nxrt::nup::Stream>();
+        }
+        CHECK(stream->spills());
+        CHECK(stream->spilled() > 0);
+        return stream;
+    };
+    auto temp_spills = [&]() {
+        size_t n = 0;
+        std::error_code dc;
+        const stdfs::directory_iterator end;
+        for (stdfs::directory_iterator it(dir, dc); !dc && it != end; it.increment(dc)) {
+            if (it->path().filename().string().rfind("nxrt-nup-", 0) == 0) ++n;
+        }
+        return n;
+    };
+    PackedSpillCache::Streams evicted;
+    auto add = [&](PackedSpillCache& cache, uint32_t idx, const std::shared_ptr<nxrt::nup::Stream>& stream) {
+        CHECK(cache.insert_pinned(idx, stream, evicted));
+        CHECK(evicted.empty());
+        cache.release(idx, stream.get(), true, stream->spilled(), evicted);
+        CHECK(evicted.empty());
+    };
+
+    // Entry limit 3 and a byte budget of four spills. Entry 1 is pinned by an active reader and becomes the oldest entry after
+    // later inserts; inserting entry 4 skips it and evicts entry 2, the oldest unpinned entry.
+    auto s1 = make_stream();
+    REQUIRE(s1 != nullptr);
+    const uint64_t one = s1->spilled();
+    PackedSpillCache cache(one * 4u, 3);
+    std::weak_ptr<nxrt::nup::Stream> w1 = s1;
+    add(cache, 1, s1);
+    s1.reset();
+    auto held1 = cache.pin(1);
+    REQUIRE(held1 != nullptr);
+    CHECK(!w1.expired());
+    auto s2 = make_stream();
+    REQUIRE(s2 != nullptr);
+    std::weak_ptr<nxrt::nup::Stream> w2 = s2;
+    add(cache, 2, s2);
+    s2.reset();
+    auto s3 = make_stream();
+    REQUIRE(s3 != nullptr);
+    std::weak_ptr<nxrt::nup::Stream> w3 = s3;
+    add(cache, 3, s3);
+    s3.reset();
+    CHECK_EQ(temp_spills(), 3u);
+    auto s4 = make_stream();
+    REQUIRE(s4 != nullptr);
+    std::weak_ptr<nxrt::nup::Stream> w4 = s4;
+    CHECK(cache.insert_pinned(4, s4, evicted));
+    CHECK_EQ(evicted.size(), 1u);
+    CHECK(evicted[0] && evicted[0]->spills());
+    CHECK(evicted[0].get() == w2.lock().get());
+    evicted.clear();
+    CHECK(w2.expired());
+    CHECK(!w1.expired() && !w3.expired() && !w4.expired());
+    CHECK_EQ(temp_spills(), 3u);
+    cache.release(4, s4.get(), true, s4->spilled(), evicted);
+    CHECK(evicted.empty());
+    evicted.clear();
+    s4.reset();
+    auto st = cache.stats();
+    CHECK_EQ(st.files, 3u);
+    CHECK_EQ(st.bytes, one * 3u);
+    CHECK_EQ(st.evictions, 1u);
+
+    // The active reader of entry 1 finishes; its entry stays under the limits and is now unpinned. The next insert over the
+    // entry limit evicts entry 1 as the oldest unpinned entry.
+    cache.release(1, held1.get(), true, one, evicted);
+    CHECK(evicted.empty());
+    held1.reset();
+    CHECK(!w1.expired());
+    auto s5 = make_stream();
+    REQUIRE(s5 != nullptr);
+    std::weak_ptr<nxrt::nup::Stream> w5 = s5;
+    CHECK(cache.insert_pinned(5, s5, evicted));
+    CHECK_EQ(evicted.size(), 1u);
+    CHECK(evicted[0] && evicted[0].get() == w1.lock().get());
+    evicted.clear();
+    CHECK(w1.expired());
+    CHECK(!w3.expired() && !w4.expired());
+    cache.release(5, s5.get(), true, s5->spilled(), evicted);
+    CHECK(evicted.empty());
+    evicted.clear();
+    s5.reset();
+    CHECK_EQ(temp_spills(), 3u);
+    st = cache.stats();
+    CHECK_EQ(st.files, 3u);
+    CHECK_EQ(st.bytes, one * 3u);
+    CHECK_EQ(st.evictions, 2u);
+
+    // Touching entry 3 through pin/release makes it recent, so inserting entry 6 evicts entry 4 instead.
+    auto touch3 = cache.pin(3);
+    REQUIRE(touch3 != nullptr);
+    cache.release(3, touch3.get(), true, one, evicted);
+    CHECK(evicted.empty());
+    touch3.reset();
+    auto s6 = make_stream();
+    REQUIRE(s6 != nullptr);
+    std::weak_ptr<nxrt::nup::Stream> w6 = s6;
+    CHECK(cache.insert_pinned(6, s6, evicted));
+    CHECK_EQ(evicted.size(), 1u);
+    CHECK(evicted[0] && evicted[0].get() == w4.lock().get());
+    evicted.clear();
+    CHECK(w4.expired());
+    CHECK(!w3.expired() && !w5.expired() && !w6.expired());
+    cache.release(6, s6.get(), true, s6->spilled(), evicted);
+    CHECK(evicted.empty());
+    evicted.clear();
+    s6.reset();
+    st = cache.stats();
+    CHECK_EQ(st.files, 3u);
+    CHECK_EQ(st.bytes, one * 3u);
+    CHECK_EQ(st.evictions, 3u);
+    CHECK_EQ(temp_spills(), 3u);
+    cache.clear(evicted);
+    evicted.clear();
+    CHECK_EQ(temp_spills(), 0u);
+    CHECK(w3.expired() && w5.expired() && w6.expired());
+    nxrt::config_clear();
+    nxrt::services::reset_all();
+    stdfs::remove_all(dir, ec);
+}
+
+NXTEST(rom_storage_packed_nup_streams_with_mods_and_no_overlay) {
+    const stdfs::path dir = stdfs::temp_directory_path() / ("nxrt_svcfs_nupmod_" + std::to_string(GetCurrentProcessId()));
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+    stdfs::create_directories(dir, ec);
+    const stdfs::path nup = dir / "game.nup";
+    const std::string a(40000, 'a'), b(70000, 'b');
+    write_bytes(nup, packed_nup(std::vector<uint8_t>(a.begin(), a.end()), std::vector<uint8_t>(b.begin(), b.end())));
+    const stdfs::path mods = dir / "mods";
+    const std::string mod_a = "mod-override";
+    stdfs::create_directories(mods / "TestMod" / "romfs" / "d", ec);
+    Fixture::write(mods / "TestMod" / "romfs" / "a.bin", mod_a);
+    Fixture::write(mods / "TestMod" / "romfs" / "d" / "extra.bin", "extra");
+    // The launcher writes this configuration: the package in [fs] romfs, mods beside it, no romfs_overlay key, and the streaming
+    // engine markers in [engine]. Load it through the runtime's real ini parser rather than setting keys in code.
+    const stdfs::path ini = dir / "fefw.ini";
+    {
+        std::ofstream out(ini, std::ios::binary | std::ios::trunc);
+        out << "; Written by EmblemWeave.\n[fs]\nexefs = " << (dir / "exefs").string() << "\nromfs = " << nup.string()
+            << "\nsave_dir = " << (dir / "save").string() << "\nmods = " << mods.string()
+            << "\n[aoc]\ndir = \nexclude = \n[engine]\nbuilt_by = test\npacked_nup = 1\npacked_stream = 1\n";
+    }
+    nxrt::config_clear();
+    REQUIRE(nxrt::config_load_file(ini.string().c_str()));
+    nxrt::services::reset_all();
+    {
+        Session s = open_fsp();
+        Reply r = s.call(200);                 // OpenDataStorageByCurrentProcess: a .nup is served as byte-addressed RomFS
+        REQUIRE(r.ok());
+        Session st = s.sub(r);
+        REQUIRE(st.valid());
+
+        // The same package and installed mod layer build a tree with two mod files (one replacement, one addition) beside the package's.
+        nxrt::services::fs::RomfsImage probe;
+        std::string err;
+        const std::vector<nxrt::services::fs::RomfsOverlay> layers{{(mods / "TestMod" / "romfs").string(), "TestMod", true}};
+        REQUIRE(probe.build(nup.string(), &err, layers));
+        CHECK_EQ(probe.stats().files, 3u);
+        CHECK_EQ(probe.stats().installed_mod_files, 2u);
+        CHECK_EQ(probe.stats().mod_added_files, 1u);
+        CHECK_EQ(st.call(4).get<int64_t>(0), static_cast<int64_t>(probe.size()));
+        uint64_t off_a = 0, size_a = 0, off_b = 0, size_b = 0, off_extra = 0, size_extra = 0;
+        REQUIRE(probe.file_extent("/a.bin", &off_a, &size_a));
+        CHECK_EQ(size_a, mod_a.size());
+        REQUIRE(probe.file_extent("/d/b.bin", &off_b, &size_b));
+        CHECK_EQ(size_b, b.size());
+        REQUIRE(probe.file_extent("/d/extra.bin", &off_extra, &size_extra));
+        CHECK_EQ(size_extra, 5u);
+        CHECK(!probe.file_extent("/missing", &off_a, &size_a));
+
+        // The storage bytes at each extent match the mod or the package, and service reads agree.
+        auto read_image = [&](uint64_t off, uint64_t size) {
+            std::string out(static_cast<size_t>(size), '\0');
+            Reply rr = st.call(0, Args().i64(static_cast<int64_t>(off)).i64(static_cast<int64_t>(size)).buf_b(out.data(), out.size()));
+            if (!rr.ok()) return std::string();
+            return out;
+        };
+        CHECK_EQ(read_image(off_a, size_a), mod_a);
+        CHECK_EQ(read_image(off_b, size_b), b);
+        CHECK_EQ(read_image(off_extra, size_extra), std::string("extra"));
+        std::vector<uint8_t> got;
+        REQUIRE(nxrt::services::read_romfs_file("/a.bin", got));
+        CHECK_EQ(std::string(got.begin(), got.end()), mod_a);
+        REQUIRE(nxrt::services::read_romfs_file("/d/extra.bin", got));
+        CHECK_EQ(std::string(got.begin(), got.end()), std::string("extra"));
+        REQUIRE(nxrt::services::read_romfs_file("/d/b.bin", got));
+        CHECK_EQ(std::string(got.begin(), got.end()), b);
+        CHECK(!nxrt::services::read_romfs_file("/missing", got));
+        int64_t g_bytes = -1, g_files = -1;
+        for (const auto& kv : nxrt::gauge_read_all()) {
+            if (kv.first == "fs.romfs_packed_bytes") g_bytes = kv.second;
+            else if (kv.first == "fs.romfs_packed_files") g_files = kv.second;
+        }
+        // Only /d/b.bin came from the package; the modded /a.bin was never decoded.
+        CHECK_EQ(g_bytes, static_cast<int64_t>(b.size()));
+        CHECK_EQ(g_files, 1);
     }
     nxrt::config_clear();
     nxrt::services::reset_all();
@@ -734,4 +1164,117 @@ NXTEST(multi_commit_manager_opens) {
     // (Add / Commit are exercised through the file system's own Commit: the manager only forwards)
     CHECK(fsys.call(10).ok());
     CHECK(stdfs::is_directory(f.save / "account" / "03000000000000000400000000000000" / "d"));
+}
+
+// Runs as `nxrt_tests --child play_config_probe <fefw.ini> <active add-on id> <excluded add-on id>`: loads the
+// launcher's normal Play configuration through the real ini parser, then checks the packed .nup, mod layer and add-on
+// content through the fsp service and that the configuration has no extracted overlay. Returns 0 only on success.
+NXTEST_CHILD(play_config_probe) {
+    if (argc < 3) {
+        std::fprintf(stderr, "play-config probe: expected <fefw.ini> <active-dlc-id> <excluded-dlc-id>\n");
+        return 2;
+    }
+    nxsvc::Env env;
+    const stdfs::path ini = argv[0];
+    const uint64_t active = std::strtoull(argv[1], nullptr, 16);
+    const uint64_t excluded = std::strtoull(argv[2], nullptr, 16);
+    bool ok = true;
+    auto check = [&](bool condition, const std::string& message) {
+        if (!condition) {
+            std::fprintf(stderr, "play-config probe: %s\n", message.c_str());
+            ok = false;
+        }
+    };
+    nxrt::config_clear();
+    check(nxrt::config_load_file(ini.string().c_str()), "could not load " + ini.string());
+    check(!nxrt::config_has("fs", "romfs_overlay"), "the configuration names a romfs_overlay");
+    check(nxrt::config_get_str("engine", "packed_stream") == "1", "the configuration is not marked as streaming");
+    const std::string romfs = nxrt::config_get_str("fs", "romfs");
+    const std::string mods = nxrt::config_get_str("fs", "mods");
+    const std::string aoc = nxrt::config_get_str("aoc", "dir");
+    const std::string exclude = nxrt::config_get_str("aoc", "exclude");
+    check(romfs.size() >= 4 && romfs.compare(romfs.size() - 4, 4, ".nup") == 0, "fs.romfs does not name a .nup package");
+    nxrt::services::reset_all();
+    Session s = nxsvc::connect("fsp-srv");
+    if (!s.valid()) {
+        check(false, "fsp-srv did not connect");
+        return 1;
+    }
+    check(s.call(1, Args().with_pid().u64(0)).ok(), "SetCurrentProcess failed");
+    // The main RomFS storage serves the mod layer over the packed package.
+    Reply main = s.call(200);
+    check(main.ok(), "OpenDataStorageByCurrentProcess failed");
+    if (main.ok()) {
+        Session st = s.sub(main);
+        nxrt::services::fs::RomfsImage probe;
+        std::string err;
+        const stdfs::path modrom = stdfs::u8path(mods) / "TestMod" / "romfs";
+        const std::vector<nxrt::services::fs::RomfsOverlay> layers{{modrom.string(), "TestMod", true}};
+        const bool built = probe.build(romfs, &err, layers);
+        check(built, "the package and mods did not build a RomFS image: " + err);
+        if (built) {
+            check(st.call(4).get<int64_t>(0) == static_cast<int64_t>(probe.size()),
+                  "the mounted storage size does not match the package and mod image");
+            uint64_t off_a = 0, size_a = 0, off_b = 0, size_b = 0, off_extra = 0, size_extra = 0;
+            check(probe.file_extent("/a.bin", &off_a, &size_a), "the mod override /a.bin is missing");
+            check(probe.file_extent("/d/b.bin", &off_b, &size_b), "the package file /d/b.bin is missing");
+            check(probe.file_extent("/d/extra.bin", &off_extra, &size_extra), "the mod-added /d/extra.bin is missing");
+            auto storage_read = [&](uint64_t off, uint64_t size, const char* what) {
+                std::string data(static_cast<size_t>(size), '\0');
+                Reply rr = st.call(0, Args().i64(static_cast<int64_t>(off)).i64(static_cast<int64_t>(size)).buf_b(data.data(), data.size()));
+                if (!rr.ok()) {
+                    check(false, std::string("storage read failed for ") + what);
+                    return std::string();
+                }
+                return data;
+            };
+            check(storage_read(off_a, size_a, "/a.bin") == "mod-override", "the mod override was not served");
+            check(storage_read(off_b, size_b, "/d/b.bin") == "packed-from-nup", "the packed NUP file was not served");
+            check(storage_read(off_extra, size_extra, "/d/extra.bin") == "mod-extra", "the mod-added file was not served");
+            std::vector<uint8_t> got;
+            check(nxrt::services::read_romfs_file("/a.bin", got) && std::string(got.begin(), got.end()) == "mod-override",
+                  "read_romfs_file did not apply the mod override");
+            check(nxrt::services::read_romfs_file("/d/b.bin", got) && std::string(got.begin(), got.end()) == "packed-from-nup",
+                  "read_romfs_file did not read the packed NUP entry");
+            check(nxrt::services::read_romfs_file("/d/extra.bin", got) && std::string(got.begin(), got.end()) == "mod-extra",
+                  "read_romfs_file missed the mod-added file");
+            int64_t packed_bytes = -1, packed_files = -1;
+            for (const auto& kv : nxrt::gauge_read_all()) {
+                if (kv.first == "fs.romfs_packed_bytes") packed_bytes = kv.second;
+                else if (kv.first == "fs.romfs_packed_files") packed_files = kv.second;
+            }
+            check(packed_files == 1 && packed_bytes == static_cast<int64_t>(std::strlen("packed-from-nup")),
+                  "the packed gauge does not show one decoded NUP member");
+        }
+    }
+    char active_name[17] = {};
+    std::snprintf(active_name, sizeof active_name, "%016llX", static_cast<unsigned long long>(active));
+    char excluded_name[17] = {};
+    std::snprintf(excluded_name, sizeof excluded_name, "%016llX", static_cast<unsigned long long>(excluded));
+    check(exclude == excluded_name, "[aoc] exclude does not name the disabled pack");
+    // The active add-on pack mounts and serves its files; the disabled pack does not mount but its files remain.
+    Reply active_storage = s.call(202, Args().u8(0).pad(7).u64(active));
+    check(active_storage.ok(), "the active DLC did not mount");
+    if (active_storage.ok()) {
+        Session ast = s.sub(active_storage);
+        nxrt::services::fs::RomfsImage image;
+        std::string err;
+        const stdfs::path aoc_rom = stdfs::u8path(aoc) / active_name / "0" / "romfs";
+        const bool built = image.build(aoc_rom.string(), &err);
+        check(built, "the active DLC RomFS did not build: " + err);
+        if (built) {
+            uint64_t off = 0, size = 0;
+            check(image.file_extent("/dlc_active.txt", &off, &size), "the active DLC file is missing");
+            std::string data(static_cast<size_t>(size), '\0');
+            Reply rr = ast.call(0, Args().i64(static_cast<int64_t>(off)).i64(static_cast<int64_t>(size)).buf_b(data.data(), data.size()));
+            check(rr.ok() && data == "active-dlc", "the active DLC file did not read");
+        }
+    }
+    Reply excluded_storage = s.call(202, Args().u8(0).pad(7).u64(excluded));
+    check(excluded_storage.result == kTargetNotFound, "the excluded DLC was still served");
+    check(stdfs::exists(stdfs::u8path(aoc) / excluded_name / "0" / "romfs" / "dlc_excluded.txt"),
+          "the excluded DLC files were removed");
+    nxrt::config_clear();
+    nxrt::services::reset_all();
+    return ok ? 0 : 1;
 }

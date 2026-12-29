@@ -26,7 +26,9 @@
 
 #include "../src/services/fs_romfs.h"
 #include "../src/services/packed_cache.h"
+#include "nup_test_util.h"
 #include "nxrt/config.h"
+#include "nxrt/nup.h"
 #include "nxrt/log.h"
 #include "nxrt/services.h"
 #include "nxrt/services_api.h"
@@ -765,6 +767,7 @@ std::vector<uint8_t> tiny_nup(const std::vector<uint8_t>& a, const std::vector<u
     std::memcpy(v.data() + t + pool_at, pool.data(), pool.size());
     std::memcpy(v.data() + a_at, sa.data(), sa.size());
     std::memcpy(v.data() + b_at, sb.data(), sb.size());
+    nup_test::set_toc_digest(v);
     return v;
 }
 }  // namespace
@@ -847,12 +850,23 @@ NXTEST(romfs_interrupted_overlay_leaves_packed_nup_usable) {
 // cap is served but not retained. The tiny limits make the policy visible without allocating a gigabyte-sized fixture.
 NXTEST(packed_cache_evicts_lru_and_skips_oversize_entries) {
     PackedCache cache(12, 4);
-    auto bytes = [](size_t n, uint8_t fill) {
-        return std::make_shared<const std::vector<uint8_t>>(n, fill);
+    auto bytes = [](size_t) {
+        return std::make_shared<nxrt::nup::Stream>("", nxrt::nup::File{}, nxrt::nup::Stream::Options{});
     };
-    CHECK(cache.put(1, bytes(4, 1)));
-    CHECK(cache.put(2, bytes(4, 2)));
-    CHECK(cache.put(3, bytes(4, 3)));
+    auto add = [&](uint32_t idx, const std::shared_ptr<nxrt::nup::Stream>& stream) {
+        CHECK(cache.insert_pinned(idx, stream, 0));
+        cache.release(idx, stream.get(), 4);
+    };
+    auto present = [&](uint32_t idx) {
+        auto stream = cache.pin(idx);
+        if (!stream) return false;
+        cache.release(idx, stream.get(), 4);
+        return true;
+    };
+    auto a = bytes(4), b = bytes(4), c = bytes(4), d = bytes(4);
+    add(1, a);
+    add(2, b);
+    add(3, c);
     auto st = cache.stats();
     CHECK_EQ(st.entries, 3u);
     CHECK_EQ(st.bytes, 12u);
@@ -860,45 +874,54 @@ NXTEST(packed_cache_evicts_lru_and_skips_oversize_entries) {
     CHECK_EQ(st.evictions, 0u);
 
     // Reading 1 makes it the most recently used entry, so adding 4 evicts 2, not 1.
-    CHECK(cache.get(1) != nullptr);
-    CHECK(cache.put(4, bytes(4, 4)));
+    CHECK(present(1));
+    add(4, d);
     st = cache.stats();
     CHECK_EQ(st.entries, 3u);
     CHECK_EQ(st.bytes, 12u);
     CHECK_EQ(st.evictions, 1u);
-    CHECK(cache.get(1) != nullptr);
-    CHECK(cache.get(2) == nullptr);
-    CHECK(cache.get(3) != nullptr);
-    CHECK(cache.get(4) != nullptr);
+    CHECK(present(1));
+    CHECK(!present(2));
+    CHECK(present(3));
+    CHECK(present(4));
 
-    // A file larger than the per-file cap is not retained, even when the budget has room.
-    CHECK(!cache.put(5, bytes(5, 5)));
+    // A file larger than the per-file cap is not retained, even when the budget has room, and counting it as skipped leaves the
+    // retained entries alone.
+    auto big = bytes(5);
+    CHECK(!cache.insert_pinned(5, big, 5));
+    cache.note_skipped();
     st = cache.stats();
+    CHECK_EQ(st.entries, 3u);
+    CHECK_EQ(st.bytes, 12u);
     CHECK_EQ(st.skipped, 1u);
-    CHECK(cache.get(5) == nullptr);
-    CHECK_EQ(st.peak, 12u);
+    CHECK_EQ(st.peak, 16u);   // adding the fourth pinned entry peaked at 16 before LRU eviction brought it back to 12
+    CHECK(!present(5));
 
-    // Reserving room for an entry that cannot be retained keeps every retained entry: it is served from its own decode and never
-    // added, so evicting them would only make the next read of each file pay its decode again (one large audio bank used to clear the
-    // whole cache on every read).
-    cache.make_room(5);
+    // A failed read removes the entry without recording an eviction.
+    cache.remove(3, c.get());
     st = cache.stats();
-    CHECK_EQ(st.entries, 3u);
-    CHECK_EQ(st.bytes, 12u);
+    CHECK_EQ(st.entries, 2u);
+    CHECK_EQ(st.bytes, 8u);
     CHECK_EQ(st.evictions, 1u);
-    CHECK(cache.get(1) != nullptr);
-    CHECK(cache.get(3) != nullptr);
-    CHECK(cache.get(4) != nullptr);
 
-    // An entry that big is decoded once, beside the cache, and that would double the peak: it clears the cache first, as before.
-    cache.make_room((1ull << 30) + 1);
+    // Large decodes wait on two permits at a time; clear resets the accounting.
+    CHECK(cache.acquire_large_decode());
+    CHECK(cache.acquire_large_decode());
+    cache.release_large_decode();
+    cache.release_large_decode();
+    st = cache.stats();
+    CHECK_EQ(st.large_decode_waits, 2u);
+    cache.clear();
     st = cache.stats();
     CHECK_EQ(st.entries, 0u);
     CHECK_EQ(st.bytes, 0u);
+    CHECK_EQ(st.peak, 0u);
+    CHECK_EQ(st.evictions, 0u);
+    CHECK_EQ(st.skipped, 0u);
 }
 
 // A packed audio entry is named `audio.elf.zst` in the real packages. The extension is not special to the reader, but this checks its
-// first read through RomfsImage and the retained/peak byte accounting, rather than only the cache class's tiny limits.
+// first small read through RomfsImage charges only the decoded blocks, then the retained/peak byte accounting after a full read.
 NXTEST(romfs_packed_elf_zst_cache_peak) {
     TempTree t;
     const std::vector<uint8_t> audio = pattern(4u << 20, 31), tail = pattern(1000, 32);
@@ -911,13 +934,69 @@ NXTEST(romfs_packed_elf_zst_cache_peak) {
     uint64_t off = 0, size = 0;
     REQUIRE(img.file_extent("/audio.elf.zst", &off, &size));
     CHECK_EQ(size, audio.size());
+    std::vector<uint8_t> head(4096);
+    REQUIRE(img.read(off, head.data(), head.size()));
+    CHECK(std::memcmp(head.data(), audio.data(), head.size()) == 0);
+    auto st = img.stats();
+    CHECK_EQ(st.packed_cache_files, 1u);
+    CHECK(st.packed_cache_bytes > head.size());
+    CHECK(st.packed_cache_bytes < audio.size());
+    CHECK(st.packed_cache_peak < audio.size());
     std::vector<uint8_t> got(size);
     REQUIRE(img.read(off, got.data(), size));
     CHECK(got == audio);
-    const auto st = img.stats();
+    st = img.stats();
     CHECK_EQ(st.packed_cache_files, 1u);
     CHECK_EQ(st.packed_cache_bytes, audio.size());
     CHECK_EQ(st.packed_cache_peak, audio.size());
+}
+
+// The cache grows entries by the bytes their reads actually decode, and eviction skips an entry another reader has pinned.
+NXTEST(packed_cache_tracks_actual_bytes_and_pins_active_readers) {
+    PackedCache cache(8, 8);
+    auto stream = []() {
+        return std::make_shared<nxrt::nup::Stream>("", nxrt::nup::File{}, nxrt::nup::Stream::Options{});
+    };
+    auto a = stream(), b = stream(), c = stream();
+    CHECK(cache.insert_pinned(1, a, 0));
+    auto st = cache.stats();
+    CHECK_EQ(st.entries, 1u);
+    CHECK_EQ(st.bytes, 0u);
+    // A second pin stands in for a concurrent reader still using entry 1.
+    CHECK(cache.pin(1) == a);
+    cache.release(1, a.get(), 4);
+    st = cache.stats();
+    CHECK_EQ(st.bytes, 4u);
+    CHECK_EQ(st.peak, 4u);
+    CHECK(cache.insert_pinned(2, b, 0));
+    cache.release(2, b.get(), 4);
+    CHECK(cache.insert_pinned(3, c, 0));
+    cache.release(3, c.get(), 4);
+    // Budget 8 is exceeded by three entries of 4: the least recently used unpinned entry (2) is evicted, while pinned 1 stays.
+    st = cache.stats();
+    CHECK_EQ(st.entries, 2u);
+    CHECK_EQ(st.bytes, 8u);
+    CHECK_EQ(st.evictions, 1u);
+    auto present = [&](uint32_t idx) {
+        auto stream = cache.pin(idx);
+        if (!stream) return false;
+        cache.release(idx, stream.get(), 4);
+        return true;
+    };
+    CHECK(present(1));
+    CHECK(!present(2));
+    CHECK(present(3));
+    // Releasing the last pin with the same byte count leaves the accounting unchanged.
+    cache.release(1, a.get(), 4);
+    st = cache.stats();
+    CHECK_EQ(st.entries, 2u);
+    CHECK_EQ(st.bytes, 8u);
+    // A failed read removes the entry without recording an eviction.
+    cache.remove(3, c.get());
+    st = cache.stats();
+    CHECK_EQ(st.entries, 1u);
+    CHECK_EQ(st.bytes, 4u);
+    CHECK_EQ(st.evictions, 1u);
 }
 
 // #39: the launcher writes the originals of zstd-packed .nup files into its package overlay, below installed mods. A mod that

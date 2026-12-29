@@ -1690,6 +1690,13 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         "Runtime capabilities",
         &report.capabilities_line(),
     );
+    widgets::status_line(
+        ui,
+        p,
+        if report.game_build.is_empty() { Tone::Warn } else { Tone::Neutral },
+        "Game build",
+        &report.game_identity_line(),
+    );
     if let Some(other) = report.platform_mismatch() {
         widgets::status_line(
             ui,
@@ -1720,13 +1727,21 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
         );
     }
     if !report.discovered.is_empty() {
+        let stages = report
+            .discovered_stage_counts()
+            .map(|(validated, eligible, rejected)| {
+                format!(
+                    " {validated} validated, {eligible} eligible to load, {rejected} rejected by compatibility enforcement."
+                )
+            })
+            .unwrap_or_default();
         widgets::status_line(
             ui,
             p,
             Tone::Neutral,
             "Discovered in that run",
             &format!(
-                "{} mod folder(s): {} enabled, {} disabled. A disabled folder is discovered but not offered to the code loader or the RomFS overlays.",
+                "{} mod folder(s): {} enabled, {} disabled. A disabled folder is discovered but not offered to the code loader or the RomFS overlays.{stages}",
                 report.discovered.len(),
                 report.discovered_enabled(),
                 report.discovered_disabled()
@@ -1753,6 +1768,17 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
                     (Tone::Bad, format!("failed to load: {why}"))
                 }
             }
+            State::Rejected { ref reasons } => (
+                Tone::Bad,
+                if reasons.is_empty() {
+                    "rejected by compatibility check: not applied".to_string()
+                } else {
+                    format!(
+                        "rejected by compatibility check: not applied ({})",
+                        reasons.join("; ")
+                    )
+                },
+            ),
             State::Unknown(ref s) => (Tone::Warn, format!("unrecognized runtime status: {s}")),
         };
         let hooks = m.hooks.total();
@@ -3131,6 +3157,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                         crate::runtime_report::State::DeclinedAtLoad { reason, .. } => {
                             by_title.insert(title.clone(), reason);
+                        }
+                        crate::runtime_report::State::Rejected { reasons } => {
+                            by_title.insert(
+                                title.clone(),
+                                format!("rejected by compatibility check: {}", reasons.join("; ")),
+                            );
                         }
                         _ => {}
                     }

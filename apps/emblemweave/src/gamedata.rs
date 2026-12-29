@@ -411,10 +411,10 @@ fn file_len(p: &Path) -> Option<u64> {
     std::fs::metadata(p).ok().map(|m| m.len())
 }
 
-/// The zstd entries of a `.nup`'s RomFS cannot be read in place by the engine (one zstd frame per file, no random access), so they are
-/// written out as files once, into the folder the game reads as `[fs] romfs_overlay` over the package. Returns how many files were written
-/// and how many bytes. A file already at its full size is left alone, so a run of the same package resumes where it stopped; the caller
-/// is what guarantees a destination folder only ever holds the package its identity names. `say` gets progress.
+/// The zstd entries of a `.nup`'s RomFS, written out as files into a folder an older engine can read as `[fs] romfs_overlay` over the
+/// package; current engines stream them from the package instead. Returns how many files were written and how many bytes. A file already
+/// at its full size is left alone, so a run of the same package resumes where it stopped; the caller is what guarantees a destination
+/// folder only ever holds the package its identity names. `say` gets progress.
 ///
 /// Each file is written into `<dest>/.emblemweave-parts` and renamed into place, so a file at its final path is always complete and the
 /// length check below is a safe resume test. The staging folder lives inside the folder being written: it is covered by the same
@@ -613,7 +613,7 @@ pub fn write_romfs_overlay(
         });
     }
     say(format!(
-        "{} files of this package ({:.1} GB) are packed with zstd, which the engine cannot read in place, so those files are written once into {} and read from there; the package is used as it is for everything else",
+        "{} files of this package ({:.1} GB) are packed with zstd; they are written once into {} for an engine that reads an overlay, while current engines stream them from the package directly",
         id.count,
         id.bytes as f64 / (1024.0 * 1024.0 * 1024.0),
         dest.display()
@@ -638,7 +638,7 @@ pub fn write_romfs_overlay(
     })
 }
 
-/// `--unpack-romfs`: write the same overlay the launcher serves, with the same identity marker and staging, so a folder that held an
+/// `--unpack-romfs`: write an overlay for an older engine that reads one, with the same identity marker and staging, so a folder that held an
 /// older package is rebuilt instead of resumed by matching sizes, and paths the older package packed are cleared.
 ///
 /// The overlay writer clears `dest` when the package's identity changes. That is safe for the launcher's own `<engine-root>/work/...`
@@ -719,6 +719,20 @@ fn reset_managed_dir(dest: &Path) -> Result<(), String> {
         }
     }
     std::fs::create_dir_all(dest).map_err(|e| format!("creating {}: {e}", dest.display()))
+}
+
+/// Removes the packed-ROMFS overlay folder the launcher wrote, leaving a folder that lacks its markers untouched. Returns whether a
+/// managed overlay was removed.
+pub fn remove_managed_overlay(dest: &Path) -> Result<bool, String> {
+    if !dest.is_dir() {
+        return Ok(false);
+    }
+    let managed = dest.join(OVERLAY_SOURCE).is_file() || dest.join(OVERLAY_WRITTEN).is_file();
+    if !managed {
+        return Ok(false);
+    }
+    std::fs::remove_dir_all(dest).map_err(|e| format!("removing {}: {e}", dest.display()))?;
+    Ok(true)
 }
 
 /// Removes the managed DLC folder unless the unpack armed it off after writing
@@ -1455,8 +1469,8 @@ fn use_nup(
         )),
     }
 
-    // The engine serves stored files straight from the package and cannot read into a zstd frame, so a packed package is unpacked
-    // into the work folder once, at build time, and the game reads that. Say how much disk that takes before it starts.
+    // The engine streams both stored and zstd-compressed entries straight from the package. Report how many are compressed so the
+    // package state is visible on Game Setup; no packed files are copied into the work folder.
     let listed: Vec<u32> = nup
         .walk(pkg.exefs)
         .into_iter()
@@ -1477,7 +1491,7 @@ fn use_nup(
             Severity::Info,
             "Game file",
             format!(
-                "{} of {} files are zstd-compressed: the engine reads packages in place and cannot read into a zstd frame, so the game's files are unpacked into your work folder once, during the build (about {:.1} GB of disk, and the package itself is never rewritten)",
+                "{} of {} files are zstd-compressed (about {:.1} GB of game data): the engine streams them from the package on demand; only shader archives are copied out for the translator (the package itself is never rewritten)",
                 packed.len(),
                 listed.len(),
                 bytes as f64 / (1024.0 * 1024.0 * 1024.0)
@@ -2763,13 +2777,71 @@ mod tests {
         std::fs::write(path, out).unwrap();
     }
 
-    /// A zstd frame with one raw block: `ruzstd` decodes it back to `payload`. The tests need a package `Nup::read` accepts, without
-    /// depending on an encoder.
-    fn zstd_raw(payload: &[u8]) -> Vec<u8> {
-        assert!(
-            payload.len() < 256,
-            "the test frame uses a one-byte content size"
+    #[test]
+    fn play_preparation_leaves_a_packed_package_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let package = root.join("game.nup");
+        write_overlay_nup(&package, &[("big.bin", &[7u8; 4096])]);
+        let ctx = crate::jobs::console(&crate::engine::PREPARE_STAGES);
+        let prepared = crate::engine::romfs_folder_for_play(root, &package, &ctx).unwrap();
+        assert!(prepared.is_none());
+        let (files, bytes) = folder_disk_use(&root.join("work/romfs-overlay"));
+        assert_eq!((files, bytes), (0, 0));
+    }
+
+    /// Older engines without the streaming marker still use the extracted overlay fallback. Keep that path working.
+    #[test]
+    fn overlay_fallback_still_extracts_packed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("game.nup");
+        let dest = dir.path().join("work/romfs-overlay");
+        write_overlay_nup(&package, &[("voice.bin", b"VOICE\n"), ("movie.bin", b"MOVIE\n")]);
+        assert_eq!(packed_romfs(&package), Some((2, 12)));
+        let written = write_romfs_overlay(&package, &dest, &mut |_| {}).unwrap();
+        assert!(!written.reused);
+        assert_eq!(std::fs::read(dest.join("voice.bin")).unwrap(), b"VOICE\n");
+        assert_eq!(std::fs::read(dest.join("movie.bin")).unwrap(), b"MOVIE\n");
+        assert!(overlay_is_current(&package, &dest));
+    }
+
+    /// Benchmark: time and temporary disk use of the launcher's Play preparation for a 64 MiB packed package.
+    /// Run with `cargo test -p emblemweave --lib benchmark_packed_package_play_preparation -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark: run explicitly with --ignored --nocapture"]
+    fn benchmark_packed_package_play_preparation() {
+        use std::time::Instant;
+        let dir = std::env::temp_dir().join(format!("ew-play-prep-bench-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let package = dir.join("game.nup");
+        let content: Vec<u8> = (0..(64usize << 20))
+            .map(|i| (i * 131 + (i >> 9) * 7) as u8)
+            .collect();
+        write_overlay_nup(&package, &[("big.bin", &content)]);
+        let ctx = crate::jobs::console(&crate::engine::PREPARE_STAGES);
+        let t0 = Instant::now();
+        let prepared = crate::engine::romfs_folder_for_play(&root, &package, &ctx).unwrap();
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let (files, bytes) = folder_disk_use(&root.join("work/romfs-overlay"));
+        println!(
+            "BENCH play-prep: 64 MiB packed package: {:.3} ms, overlay files {}, bytes {}, prepared {}",
+            ms,
+            files,
+            bytes,
+            prepared.is_some()
         );
+        assert!(prepared.is_none() && files == 0 && bytes == 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A zstd frame `ruzstd` decodes back to `payload`: one raw block for short payloads (no encoder needed), a regular
+    /// compressed frame for larger ones.
+    fn zstd_raw(payload: &[u8]) -> Vec<u8> {
+        if payload.len() >= 256 {
+            return zstd::bulk::compress(payload, 3).unwrap();
+        }
         let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x20, payload.len() as u8];
         let block = ((payload.len() as u32) << 3) | 1; // last block, raw, this size
         frame.extend_from_slice(&block.to_le_bytes()[..3]);
@@ -2861,9 +2933,26 @@ mod tests {
         std::fs::write(path, out).unwrap();
     }
 
+    #[test]
+    fn managed_overlay_cleanup_only_removes_a_marked_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let managed = tmp.path().join("work/romfs-overlay");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join(".written"), b"identity").unwrap();
+        std::fs::write(managed.join("packed.bin"), b"old").unwrap();
+        assert!(remove_managed_overlay(&managed).unwrap());
+        assert!(!managed.exists());
+        let unmarked = tmp.path().join("custom-overlay");
+        std::fs::create_dir_all(&unmarked).unwrap();
+        std::fs::write(unmarked.join("mod.bin"), b"user").unwrap();
+        assert!(!remove_managed_overlay(&unmarked).unwrap());
+        assert!(unmarked.join("mod.bin").is_file());
+        assert!(!remove_managed_overlay(&tmp.path().join("missing")).unwrap());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_keeps_the_package_and_its_overlay_separate_from_shader_archives() {
+    fn linux_keeps_the_package_and_shader_archives_separate() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let package = root.join("game.nup");
@@ -2878,7 +2967,10 @@ mod tests {
         assert!(shaders.join("effect.bfsha").is_file());
         assert!(!shaders.join("voice.bin").exists());
         let overlay = root.join("work/romfs-overlay");
-        assert_eq!(std::fs::read(overlay.join("voice.bin")).unwrap(), b"VOICE");
+        assert!(
+            !overlay.exists(),
+            "Play reads packed files from the package; it writes no overlay"
+        );
         let mut config = crate::config::Config::default();
         config.paths.exefs = root.display().to_string();
         config.paths.romfs = package.display().to_string();
@@ -2886,16 +2978,18 @@ mod tests {
         crate::linux::ensure_run_config_native(root, &run, &config).unwrap();
         let ini = read_ini();
         assert!(ini.contains(&format!("romfs = {}\n", package.display())));
-        let overlay_line = format!("romfs_overlay = {}", overlay.display());
-        assert!(ini.contains(&overlay_line));
+        // A fresh configuration gives no proof the engine streams, and no overlay has been written yet.
+        assert!(!ini.contains("packed_stream"));
+        assert!(ini.contains("packed_nup = 1"));
+        assert!(!ini.contains("romfs_overlay"));
 
         config.paths.romfs = root.display().to_string();
         crate::linux::ensure_run_config_native(root, &run, &config).unwrap();
         assert!(!read_ini().contains("romfs_overlay"));
         config.paths.romfs = package.display().to_string();
         crate::linux::ensure_run_config_native(root, &run, &config).unwrap();
-        assert!(read_ini().contains(&overlay_line));
-
+        assert!(!read_ini().contains("romfs_overlay"));
+        assert!(!overlay.exists());
         let (corpus, _) = crate::linux::shader_paths(root);
         std::fs::create_dir_all(&corpus).unwrap();
         std::fs::write(
@@ -2911,11 +3005,11 @@ mod tests {
         assert!(!crate::linux::current_romfs(root, &other));
     }
 
-    /// Shader repair must refresh the runtime overlay as well as the shader
-    /// cache, even when no shader blocks are missing.
+    /// Shader repair refreshes the shader cache and must not write a runtime
+    /// RomFS overlay; the native engine streams packed entries from the package.
     #[cfg(target_os = "linux")]
     #[test]
-    fn translate_missing_shaders_refreshes_a_missing_romfs_overlay() {
+    fn translate_missing_shaders_writes_no_romfs_overlay() {
         use std::os::unix::fs::PermissionsExt;
 
         let tmp = tempfile::tempdir().unwrap();
@@ -2985,16 +3079,13 @@ done
             crate::linux::translate_missing_shaders(&ctx, root, &exefs, &package).unwrap();
         assert_eq!(repaired, (1, 1, 0));
         assert!(spirv.join("abc123.spv").is_file());
-        assert_eq!(std::fs::read(overlay.join("voice.bin")).unwrap(), b"VOICE");
-        assert!(overlay_is_current(&package, &overlay));
+        assert!(!overlay.exists());
 
-        std::fs::remove_dir_all(&overlay).unwrap();
         let ctx = crate::jobs::console(&crate::engine::REPAIR_SHADER_STAGES);
         let repaired =
             crate::linux::translate_missing_shaders(&ctx, root, &exefs, &package).unwrap();
         assert_eq!(repaired, (1, 0, 0));
-        assert_eq!(std::fs::read(overlay.join("voice.bin")).unwrap(), b"VOICE");
-        assert!(overlay_is_current(&package, &overlay));
+        assert!(!overlay.exists());
     }
 
     /// Replacing a package in place with a same-size package and restoring the

@@ -11,7 +11,16 @@ use crate::i18n::Language;
 use crate::theme::Scheme;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Writes `bytes` to `path` and flushes them to the device before returning, so a following rename never publishes a file whose
+/// contents are still only in the page cache.
+pub(crate) fn write_file_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
 
 /// Where the user's own game data lives. Every path is optional: the setup
 /// page detects what it can from `game_root` and the user may override any
@@ -1481,7 +1490,10 @@ impl Config {
         std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+        if let Err(e) = write_file_synced(&tmp, json.as_bytes()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("writing {}: {e}", tmp.display()));
+        }
         std::fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))
     }
 

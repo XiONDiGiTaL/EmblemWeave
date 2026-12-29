@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bounded LRU for decompressed zstd entries of a .nup package. A zstd entry is one frame for the whole file, so the RomFS reader decodes
-// it whole and serves ranges from memory. Keeping every entry until a fixed budget is exceeded makes a large audio bank pin the budget
-// and then drops every entry at once; this cache evicts the least recently used entry individually, and a file larger than the per-file
-// cap is not retained at all. An unretainable entry also reserves no room: it is served from its own decode and dropped, so reading it
-// must not evict the entries that are retained (one large bank otherwise threw away every other decompressed file on every read).
+// Bounded LRU for packed .nup members decoded in memory. An entry is charged the memory it currently holds (its decoded blocks),
+// grown as reads decode more of it, and evicted as one entry, least recently used first. An entry with an active reader is
+// pinned until that read finishes, so eviction never makes a read in progress decode its data again. A member larger than the
+// per-file cap is not retained here (the caller keeps its Stream, which decodes into a temporary file instead).
 #pragma once
 
 #include <algorithm>
@@ -11,8 +10,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <vector>
 #include <semaphore>
+
+namespace nxrt::nup {
+class Stream;
+}
 
 namespace nxrt::services::fs {
 
@@ -34,47 +36,61 @@ public:
     PackedCache(uint64_t budget, uint64_t entry_cap)
         : budget_(budget), entry_cap_(entry_cap), large_decode_sem_(kMaxConcurrentLargeDecodes) {}
 
-    // Returns the cached copy and marks it most recently used, or null.
-    std::shared_ptr<const std::vector<uint8_t>> get(uint32_t idx) {
+    // Returns the cached stream pinned for one reader (pair with release), or null.
+    std::shared_ptr<nup::Stream> pin(uint32_t idx) {
         std::lock_guard<std::mutex> lk(mu_);
         auto it = entries_.find(idx);
         if (it == entries_.end()) return nullptr;
         it->second.used = ++tick_;
-        return it->second.data;
+        ++it->second.pins;
+        return it->second.stream;
     }
 
-    // Drops the least recently used entries until `size` fits. An entry that cannot be retained needs no room at all: it is served from
-    // the decode's own buffer and is never added, so nothing is evicted for it. The exception is an entry so large that decoding it
-    // beside the retained cache would double the peak: that one still clears the cache first (see kNoEvictCeiling).
-    void make_room(uint64_t size) {
+    // Inserts a stream pinned for one reader with the bytes it holds now (usually 0 before its first read).
+    bool insert_pinned(uint32_t idx, std::shared_ptr<nup::Stream> stream, uint64_t bytes) {
+        if (!stream) return false;
         std::lock_guard<std::mutex> lk(mu_);
-        if (size > entry_cap_ || size > budget_) {
-            if (size > kNoEvictCeiling) drop_all();
-            return;
-        }
-        while (bytes_ + size > budget_) drop_lru();
-    }
-
-    // Retains `data` when it fits the per-file cap and makes room by evicting the least recently used entries. Returns whether it was
-    // retained; the caller still serves `data` when it was not.
-    bool put(uint32_t idx, std::shared_ptr<const std::vector<uint8_t>> data) {
-        if (!data) return false;
-        const uint64_t size = data->size();
-        std::lock_guard<std::mutex> lk(mu_);
-        auto old = entries_.find(idx);
-        if (old != entries_.end()) {
-            bytes_ -= old->second.data->size();
-            entries_.erase(old);
-        }
-        if (size > entry_cap_ || size > budget_) {
-            ++skipped_;
-            return false;
-        }
-        while (bytes_ + size > budget_) drop_lru();
-        entries_.emplace(idx, Entry{std::move(data), ++tick_});
-        bytes_ += size;
+        erase_existing(idx);
+        if (bytes > entry_cap_ || bytes > budget_) return false;
+        entries_.emplace(idx, Entry{std::move(stream), bytes, ++tick_, 1});
+        bytes_ += bytes;
         peak_ = std::max(peak_, bytes_);
         return true;
+    }
+
+    // Updates a pinned entry after a read: its real held bytes may have grown, and the pin is dropped. Entries that do not
+    // fit the budget are evicted least recently used first, skipping entries that still have an active reader.
+    void release(uint32_t idx, nup::Stream* which, uint64_t bytes) {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto it = entries_.find(idx);
+        if (it == entries_.end() || it->second.stream.get() != which) return;
+        if (it->second.pins > 0) --it->second.pins;
+        if (bytes > entry_cap_ || bytes > budget_) {
+            drop(it);
+            return;
+        }
+        const uint64_t old = it->second.size;
+        bytes_ = bytes_ >= old ? bytes_ - old : 0;
+        it->second.size = bytes;
+        bytes_ += bytes;
+        peak_ = std::max(peak_, bytes_);
+        while (bytes_ > budget_ && drop_lru(true)) {
+        }
+    }
+
+    // Drops one entry after a failed read (no eviction recorded; the data was not usable).
+    void remove(uint32_t idx, nup::Stream* which) {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto it = entries_.find(idx);
+        if (it == entries_.end() || it->second.stream.get() != which) return;
+        bytes_ = bytes_ >= it->second.size ? bytes_ - it->second.size : 0;
+        entries_.erase(it);
+    }
+
+    // Counts an entry over the per-file cap that the caller serves from a temporary file instead of this cache.
+    void note_skipped() {
+        std::lock_guard<std::mutex> lk(mu_);
+        ++skipped_;
     }
 
     void clear() {
@@ -108,27 +124,35 @@ public:
     }
 
 private:
-    // An unretainable entry up to this size is decoded without evicting the cache (a several-hundred-MB audio bank would otherwise make
-    // every read throw away up to the whole budget and pay each decode again). Above it, the decode is big enough that holding it beside
-    // the retained entries would meaningfully raise the process peak, so the old clear-first behavior stays.
-    static constexpr uint64_t kNoEvictCeiling = 1ull << 30;
-
     struct Entry {
-        std::shared_ptr<const std::vector<uint8_t>> data;
+        std::shared_ptr<nup::Stream> stream;
+        uint64_t size = 0;
         uint64_t used = 0;
+        uint32_t pins = 0;
     };
 
-    void drop_lru() {
-        if (entries_.empty()) return;
-        auto victim = std::min_element(entries_.begin(), entries_.end(),
-                                       [](const auto& a, const auto& b) { return a.second.used < b.second.used; });
-        bytes_ -= victim->second.data->size();
-        entries_.erase(victim);
+    void erase_existing(uint32_t idx) {
+        auto old = entries_.find(idx);
+        if (old == entries_.end()) return;
+        bytes_ = bytes_ >= old->second.size ? bytes_ - old->second.size : 0;
+        entries_.erase(old);
+    }
+
+    void drop(std::map<uint32_t, Entry>::iterator it) {
+        bytes_ = bytes_ >= it->second.size ? bytes_ - it->second.size : 0;
+        entries_.erase(it);
         ++evictions_;
     }
 
-    void drop_all() {
-        while (!entries_.empty()) drop_lru();
+    bool drop_lru(bool only_unpinned) {
+        auto victim = entries_.end();
+        for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+            if (only_unpinned && it->second.pins > 0) continue;
+            if (victim == entries_.end() || it->second.used < victim->second.used) victim = it;
+        }
+        if (victim == entries_.end()) return false;
+        drop(victim);
+        return true;
     }
 
     uint64_t budget_;

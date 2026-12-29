@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "nxrt/game.h"
+#include "nxrt/game_identity.h"
 #include "nxrt/services_api.h"
 
 namespace nxrt::save_state {
@@ -259,10 +260,12 @@ ReaderSupport current_support() {
 #else
     r.platform = "unknown";
 #endif
-    // game_build stays empty until the module loader hashes the ExeFS modules. The mod fingerprint is published here so the
-    // compatibility gate can compare the enabled mod configuration; validate_snapshot still refuses states today because
-    // game_build is empty, so no state can be captured or restored yet.
+    // The game build identity comes from the installed game's ExeFS main executable (NSO build ID when present, otherwise a
+    // labeled deterministic exefs fingerprint); it is empty when no identity can be found, and validate_snapshot refuses to
+    // treat an unknown identity as compatible. The mod fingerprint is published from the same enabled-mod scan the loader
+    // uses; both are compatibility identifiers (FNV-1a), not security signatures.
     r.game_id = game::info().id;
+    r.game_build = game_identity::current().build;
     r.mod_fingerprint = services::modapi::mod_fingerprint();
     return r;
 }
@@ -280,6 +283,7 @@ const char* reject_text(Reject r) {
         case Reject::RuntimeAbiMismatch: return "different runtime ABI";
         case Reject::RuntimeVersionMismatch: return "different runtime build";
         case Reject::GameMismatch: return "different game build";
+        case Reject::GameBuildUnknown: return "game build identity unknown";
         case Reject::ModMismatch: return "different mod set";
         case Reject::MissingRequiredFeature: return "missing required feature";
         case Reject::UnsupportedRequiredSection: return "unsupported required section";
@@ -325,6 +329,8 @@ Validation validate_snapshot(const std::vector<Section>& sections, const ReaderS
         return rej(Reject::RuntimeAbiMismatch, "state ABI " + std::to_string(m.runtime_abi) + " does not match runtime ABI " + std::to_string(reader.runtime_abi));
     if (m.runtime_version != reader.runtime_version)
         return rej(Reject::RuntimeVersionMismatch, "state runtime '" + m.runtime_version + "' does not match runtime build '" + reader.runtime_version + "'");
+    if (reader.game_build.empty())
+        return rej(Reject::GameBuildUnknown, "runtime game build identity is unknown; state build '" + m.game_build + "' cannot be verified");
     if (m.game_id != reader.game_id || m.game_build != reader.game_build)
         return rej(Reject::GameMismatch, "state game '" + m.game_id + "' build '" + m.game_build + "' does not match '" + reader.game_id + "' build '" + reader.game_build + "'");
     if (m.mod_fingerprint != reader.mod_fingerprint)

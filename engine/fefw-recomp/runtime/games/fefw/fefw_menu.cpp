@@ -71,6 +71,7 @@
 #include "nxrt/units.h"
 #include "nxrt/mods.h"
 #include "nxrt/mod_api.h"   // NXMOD_API_VERSION: the panel's text must not name an old version
+#include "nxrt/game_identity.h"
 #include "nxrt/mod_panels.h"   // runtime_status: in-memory registration status for the Mods tab
 #include "nxrt/perf.h"
 #include "nxrt/ui_theme.h"
@@ -2791,12 +2792,17 @@ void mods_page() {
         }
         return out;
     };
+    // One shared evaluation for the whole page, the same policy the loader and report use.
+    const nxrt::game_identity::Identity game_id = nxrt::game_identity::current();
+    const std::map<std::string, nxrt::mod_info::ManifestEvaluation> evals =
+        nxrt::mod_info::evaluate_all_manifests(mods, manifest_for, NXMOD_API_VERSION, &game_id);
     auto state_label = [](const std::string& state) -> const char* {
         if (state == "operational") return tr("operational");
         if (state == "initialized") return tr("initialized");
         if (state == "waiting") return tr("waiting for the first frame");
         if (state == "declined-at-load") return tr("declined at load");
         if (state == "declined") return tr("declined at initialization");
+        if (state == "rejected") return tr("rejected by compatibility check");
         if (state == "failed") return tr("failed to load");
         if (state == "started") return tr("started");
         return tr("unknown");
@@ -2826,11 +2832,12 @@ void mods_page() {
             v.sub += "v" + mf.version;
         }
         if (v.sub.empty()) v.sub = tr("folder name only");
-        const nxrt::mod_info::ManifestEvaluation eval =
-            nxrt::mod_info::evaluate_manifest(mf, r.folder, mods, manifest_for, NXMOD_API_VERSION);
+        nxrt::mod_info::ManifestEvaluation eval;
+        if (const auto eit = evals.find(r.folder); eit != evals.end()) eval = eit->second;
         std::vector<std::string> errors = eval.errors;
         std::vector<std::string> warnings = eval.warnings;
         const std::vector<std::string>& missing_deps = eval.missing_dependencies;
+        const std::vector<std::string>& rejected_deps = eval.rejected_dependencies;
         const std::vector<std::string>& active_conflicts = eval.active_conflicts;
         bool api_stated = false;
         const bool api_ok = nxrt::mod_info::api_versions_accept(mf.supported_api_versions, "nxmod", NXMOD_API_VERSION, &api_stated);
@@ -2847,15 +2854,25 @@ void mods_page() {
         if (!mf.required_runtime.empty())
             v.details.push_back(std::string(tr("Required runtime: ")) + join_names(mf.required_runtime) + " (" + tr("this runtime is ") +
                                 nxrt::mod_info::runtime_id() + ")");
-        if (!mf.supported_game_version.empty())
-            v.details.push_back(std::string(tr("Game version requirement: ")) + join_names(mf.supported_game_version) + " (" +
-                                tr("not checked by the runtime") + ")");
+        if (!mf.supported_game_version.empty()) {
+            const std::string note = !game_id.known
+                                        ? std::string(tr("game build unknown; not verified"))
+                                        : (game_id.authoritative
+                                               ? std::string(tr("checked against ")) + game_id.build +
+                                                     (game_id.version.empty() ? std::string() : " (game " + game_id.version + ")")
+                                               : std::string(tr("not verifiable from exefs fingerprint ")) + game_id.build);
+            v.details.push_back(std::string(tr("Game version requirement: ")) + join_names(mf.supported_game_version) + " (" + note + ")");
+        }
         if (!mf.required_capabilities.empty())
             v.details.push_back(std::string(tr("Required capabilities: ")) + join_names(mf.required_capabilities));
+        if (!mf.optional_capabilities.empty())
+            v.details.push_back(std::string(tr("Optional capabilities: ")) + join_names(mf.optional_capabilities));
         if (!mf.dependencies.empty())
             v.details.push_back(std::string(tr("Dependencies: ")) + join_names(mf.dependencies) +
-                                (missing_deps.empty() ? std::string(tr(" (all enabled)"))
-                                                      : std::string(tr(" (missing: ")) + join_names(missing_deps) + ")"));
+                                (missing_deps.empty() && rejected_deps.empty()
+                                     ? std::string(tr(" (all enabled)"))
+                                     : (missing_deps.empty() ? std::string() : std::string(tr(" (missing: ")) + join_names(missing_deps) + ")") +
+                                           (rejected_deps.empty() ? std::string() : std::string(tr(" (rejected: ")) + join_names(rejected_deps) + ")")));
         if (!mf.conflicts.empty())
             v.details.push_back(std::string(tr("Conflicts: ")) + join_names(mf.conflicts) +
                                 (active_conflicts.empty() ? std::string() : std::string(tr(" (enabled: ")) + join_names(active_conflicts) + ")"));
@@ -2872,13 +2889,22 @@ void mods_page() {
         for (const nxrt::services::modapi::ModRuntimeInfo& row : rt) {
             const size_t dslash = row.dll.rfind('/');
             const std::string dll_leaf = dslash == std::string::npos ? row.dll : row.dll.substr(dslash + 1);
-            runtime_brief += (runtime_brief.empty() ? "" : "; ") + dll_leaf + " — " + state_label(row.state);
-            if (row.status == "failed" || row.status == "declined" || row.status == "declined-at-load")
-                errors.push_back(std::string(tr("load error: ")) + dll_leaf + ": " +
+            const bool has_library = r.has_exefs || r.has_lib;
+            const std::string row_label = row.dll.empty() ? std::string(has_library ? tr("library not loaded") : tr("RomFS overlay left out")) : dll_leaf;
+            runtime_brief += (runtime_brief.empty() ? "" : "; ") + row_label + " — " + state_label(row.state);
+            if (row.status == "rejected") {
+                // Compatibility errors are already in `errors` from the shared evaluation; add the runtime's reason only
+                // when the current evaluation has none (for example a report from another run).
+                if (errors.empty() && !row.reason.empty())
+                    errors.push_back(std::string(tr("rejected by compatibility check: ")) + row.reason);
+            } else if (row.status == "failed" || row.status == "declined" || row.status == "declined-at-load") {
+                errors.push_back(std::string(tr("load error: ")) + row_label + ": " +
                                  (row.reason.empty() ? std::string(state_label(row.status)) : row.reason));
+            }
             if (row.callback_errors > 0)
                 warnings.push_back(dll_leaf + ": " + std::to_string(row.callback_errors) + tr(" callback error(s) caught"));
-            std::string det = std::string(tr("Runtime ")) + row.dll + ": " + state_label(row.state);
+            std::string det = std::string(tr("Runtime ")) +
+                              (row.dll.empty() ? row_label : row.dll) + ": " + state_label(row.state);
             if (row.load_order > 0) det += " (" + std::string(tr("load order")) + " " + std::to_string(row.load_order) + ")";
             det += " · " + std::string(tr("hooks")) + " " + std::to_string(row.inline_hooks) + "/" + std::to_string(row.mid_hooks) + "/" +
                    std::to_string(row.entry_hooks);
@@ -2890,13 +2916,20 @@ void mods_page() {
             v.details.push_back(det);
         }
         v.runtime = runtime_brief;
+        // Stage facts shared with the loader/report: validated, eligible, rejected, disabled.
+        const char* stage_text = !r.enabled                    ? tr("disabled")
+                                 : eval.invalid_manifest        ? tr("manifest invalid; rejected")
+                                 : !eval.eligible()             ? tr("rejected by compatibility check")
+                                 : eval.legacy_no_manifest      ? tr("legacy; eligible (no manifest checks)")
+                                                                : tr("validated; eligible");
+        v.details.push_back(std::string(tr("Enforcement: ")) + stage_text);
         if (!errors.empty()) {
-            v.compat = errors.front();
+            v.compat = (r.enabled ? std::string(tr("rejected: ")) : std::string()) + errors.front();
             if (errors.size() > 1) v.compat += " (+" + std::to_string(errors.size() - 1) + ")";
             v.tone = kRed;
-            for (const std::string& e : errors) v.details.push_back(std::string(tr("Compatibility: ")) + e);
+            for (const std::string& e : errors) v.details.push_back(std::string(tr("Blocking finding: ")) + e);
         } else if (!warnings.empty()) {
-            v.compat = warnings.front();
+            v.compat = (r.enabled ? std::string(tr("warning: ")) : std::string()) + warnings.front();
             if (warnings.size() > 1) v.compat += " (+" + std::to_string(warnings.size() - 1) + ")";
             v.tone = kOrange;
             for (const std::string& w : warnings) v.details.push_back(std::string(tr("Compatibility note: ")) + w);
@@ -2910,8 +2943,19 @@ void mods_page() {
     }
 
     section("Installed mods");
-    ImGui::TextDisabled(tr("%d mod(s) below %s. The launcher installs and removes them; a switch here needs a restart."),
-                        static_cast<int>(mods.size()), root.c_str());
+    ImGui::TextDisabled(tr("Game build: %s"), nxrt::game_identity::describe(game_id).c_str());
+    {
+        int validated = 0, eligible = 0, rejected = 0;
+        for (size_t i = 0; i < mods.size(); ++i) {
+            const nxrt::InstalledMod& r = mods[i];
+            const nxrt::mod_info::ManifestEvaluation& ev = evals.count(r.folder) ? evals.at(r.folder) : nxrt::mod_info::ManifestEvaluation{};
+            if (!ev.invalid_manifest) ++validated;
+            if (r.enabled && ev.eligible()) ++eligible;
+            if (r.enabled && !ev.eligible()) ++rejected;
+        }
+        ImGui::TextDisabled(tr("%d mod(s) below %s: %d validated, %d enabled and eligible, %d rejected. The launcher installs and removes them; a switch here needs a restart."),
+                            static_cast<int>(mods.size()), root.c_str(), validated, eligible, rejected);
+    }
     ImGui::Spacing();
     if (mods.empty()) {
         ImGui::TextDisabled("%s", tr("No mod is installed. Add one on the launcher's Mods page."));

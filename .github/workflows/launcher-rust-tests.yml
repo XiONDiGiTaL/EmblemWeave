@@ -20,7 +20,7 @@ jobs:
   test:
     name: cargo test -p emblemweave
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Two tests compare the embedded Trinity manifests with Trinity/shared.
@@ -42,6 +42,52 @@ jobs:
           ref: main
           path: Trinity-main
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      # Runtime tests need clang-cl 23; the runner's compiler is older. Use the same pinned toolchain and cache as engine-windows.yml.
+      - name: Restore pinned LLVM 23.1.5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm23
+          key: llvm-23.1.5-win64-v4
+
+      - name: Install pinned LLVM 23.1.5
+        shell: pwsh
+        run: |
+          $expected = 'b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7'
+          $archive = Join-Path $env:RUNNER_TEMP 'llvm23.tar.zst'
+          $tarFile = Join-Path $env:RUNNER_TEMP 'llvm23.tar'
+          $dest = Join-Path $env:RUNNER_TEMP 'llvm23'
+          $bin = Join-Path $dest 'clang+llvm-23.1.5-x86_64-pc-windows-msvc\bin'
+          $marker = Join-Path $dest '.llvm-23.1.5-complete'
+
+          if (-not (Test-Path $marker) -or -not (Test-Path (Join-Path $bin 'clang-cl.exe'))) {
+            $url = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/clang%2Bllvm-23.1.5-x86_64-pc-windows-msvc.tar.zst'
+            & "$env:SystemRoot\System32\curl.exe" -L --fail --retry 3 --retry-delay 5 -o $archive $url
+            if ($LASTEXITCODE -ne 0) { throw "downloading LLVM failed ($LASTEXITCODE)" }
+
+            $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "LLVM archive hash mismatch: expected $expected, got $actual"
+            }
+
+            # Windows' tar on the 2022 image cannot decompress zstd (and its xz path is extremely slow here).
+            # 7-Zip on the image decodes zstd; unpack the tar.zst to a tar and then unpack that.
+            $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+            if (-not (Test-Path $sevenZip)) { throw "7-Zip not found at $sevenZip; it is needed to unpack LLVM" }
+            if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+            if (Test-Path $tarFile) { Remove-Item -LiteralPath $tarFile -Force }
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            & $sevenZip x $archive "-o$env:RUNNER_TEMP" -y
+            if ($LASTEXITCODE -ne 0) { throw "unpacking the LLVM zstd archive failed ($LASTEXITCODE)" }
+            & $sevenZip x $tarFile "-o$dest" -y
+            if ($LASTEXITCODE -ne 0) { throw "unpacking the LLVM tar archive failed ($LASTEXITCODE)" }
+            Remove-Item -LiteralPath $archive, $tarFile -Force
+            Set-Content -LiteralPath $marker -Value 'LLVM 23.1.5 extracted from the pinned archive' -Encoding ascii
+          }
+
+          if (-not (Test-Path (Join-Path $bin 'clang-cl.exe'))) { throw "clang-cl.exe not found in $bin" }
+          "NX_LLVM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       # The mirror check advances Trinity-main to the latest main first, so the
       # DLL build and the header checks use one verified commit.
@@ -83,6 +129,12 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}\Trinity-main
         run: python Trinity-main\tests\test_mod_compat.py
 
+      - name: Build nxrt_tests with clang-cl
+        shell: pwsh
+        run: |
+          cmd /c "call engine\fefw-recomp\runtime\scripts\env.cmd && cmake -S engine\fefw-recomp\runtime -B build\engine-units-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNXRT_BUILD_TESTS=ON -DNXRT_ASTC2BC7=OFF -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF -DNXRT_BUILD_LIFT_TESTS=OFF && cmake --build build\engine-units-ci --target nxrt_tests --parallel 4"
+          if ($LASTEXITCODE -ne 0) { throw "building nxrt_tests failed ($LASTEXITCODE)" }
+
       # The layout test compiles a small probe against Trinity's headers, so
       # this job needs a C++ compiler on PATH. vcvars64 puts cl.exe, INCLUDE and
       # LIB there; without it the test would skip and the reference target would
@@ -96,6 +148,8 @@ jobs:
           TRINITY_HEADERS: ${{ github.workspace }}/Trinity-main/include
           TRINITY_LAYOUT_REQUIRED: 1
           EMBLEMWEAVE_TRINITY: ${{ runner.temp }}/trinity-build/Trinity.dll
+          EW_NXRT_TESTS_BIN: ${{ github.workspace }}/build/engine-units-ci/nxrt_tests.exe
+          EW_REQUIRE_NXRT_TESTS: "1"
         run: |
           set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
           for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"

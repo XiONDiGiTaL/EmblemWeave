@@ -17,6 +17,7 @@
 #include "nxrt/overlay.h"
 #include "play/play_audio_ui.h"
 #include "play/play_ui.h"
+#include "nxrt/game_identity.h"
 #include "test_framework.h"
 
 NXTEST_GROUP(fefw_menu)
@@ -332,6 +333,7 @@ NXTEST(mods_page_shows_identity_version_compatibility_and_runtime_notes) {
     const std::string compatible = "Compatible " + tag;
     const std::string bad_api = "Bad API " + tag;
     const std::string broken = "Broken Manifest " + tag;
+    const std::string wrong_game = "Wrong Game " + tag;
     write_manifest(tracked, R"({"id":"fixture.tracked","title":")" + tracked +
                                 R"(","version":"1.2.3","author":"Tester","dependencies":["fixture.missing.dep"],"supported_api_versions":["nxmod:1-7"]})");
     write_manifest(compatible, R"({"id":"fixture.compatible","title":")" + compatible +
@@ -339,6 +341,17 @@ NXTEST(mods_page_shows_identity_version_compatibility_and_runtime_notes) {
     write_manifest(bad_api, R"({"id":"fixture.badapi","title":")" + bad_api +
                                 R"(","version":"0.1","supported_api_versions":["nxmod:1-3"]})");
     write_manifest(broken, "{ not json");
+    write_manifest(wrong_game, R"({"id":"fixture.wronggame","title":")" + wrong_game +
+                                     R"(","version":"0.1","supported_api_versions":["nxmod:7"],"supported_game_version":["2.0.0"]})");
+
+    nxrt::game_identity::Identity test_game;
+    test_game.known = true;
+    test_game.authoritative = true;
+    test_game.supported = true;
+    test_game.build = "nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77";
+    test_game.version = "131072";
+    test_game.source = "nso-header";
+    nxrt::game_identity::set_current_for_tests(test_game);
 
     const std::string saved = nxrt::config_get_str("fs", "mods", "mods");
     nxrt::config_set("fs", "mods", mods.string().c_str());
@@ -420,7 +433,23 @@ NXTEST(mods_page_shows_identity_version_compatibility_and_runtime_notes) {
               "API range mismatch reason missing; log was:\n" + log);
     CHECK_MSG(log.find(broken) != std::string::npos && log.find("invalid manifest: emblemweave.json") != std::string::npos,
               "invalid manifest reason missing; log was:\n" + log);
+    // Enforcement labels agree with the loader: rejected mods, game identity, game-build mismatch, eligibility stages.
+    CHECK_MSG(log.find("Game build: nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77 (game version 131072)") != std::string::npos,
+              "game build identity line missing; log was:\n" + log);
+    CHECK_MSG(log.find("rejected: missing dependency: fixture.missing.dep") != std::string::npos,
+              "rejected missing dependency label missing; log was:\n" + log);
+    CHECK_MSG(log.find("does not satisfy supported_game_version: 2.0.0") != std::string::npos,
+              "game version mismatch reason missing; log was:\n" + log);
+    CHECK_MSG(log.find(wrong_game) != std::string::npos, "wrong-game mod title missing; log was:\n" + log);
+    // The page summary counts the same stages the loader report records: 4 parsed manifests, 1 eligible, 4 rejected.
+    CHECK_MSG(log.find("4 validated, 1 enabled and eligible, 4 rejected") != std::string::npos,
+              "validated/eligible/rejected stage counts missing; log was:\n" + log);
+    CHECK_MSG(log.find("rejected: invalid manifest: emblemweave.json") != std::string::npos,
+              "invalid-manifest rejected label missing; log was:\n" + log);
+    CHECK_MSG(log.find("rejected: game build nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77 (game version 131072) does not satisfy supported_game_version: 2.0.0") != std::string::npos,
+              "game build mismatch rejected label missing; log was:\n" + log);
 
+    nxrt::game_identity::reset_for_tests();
     nxrt::config_set("fs", "mods", saved.c_str());
     fs::remove_all(root, ec);
 }

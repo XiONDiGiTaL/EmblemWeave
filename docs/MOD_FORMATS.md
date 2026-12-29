@@ -183,7 +183,8 @@ field that takes a list also accepts one string.
 | `required_runtime` (`required_runtimes`) | Host runtimes the package accepts, such as `emblemweave`. A list is a set of alternatives. |
 | `dependencies` | Mod IDs or names that must be active. All are required. |
 | `conflicts` | Mod IDs or names that must not be active. |
-| `required_capabilities` (`requires_capabilities`) | Host capabilities the mod requires, such as `nxp.notice`. All are required. |
+| `required_capabilities` (`requires_capabilities`) | Host capabilities the mod requires, such as `nxp.notice`. All are required; a missing one rejects the mod at runtime. |
+| `optional_capabilities` (`optional_capability`) | Host capabilities the mod can use but does not require. An unprovided one is a runtime warning only; the mod stays eligible. |
 | `package_contents` | Parts the package declares: `romfs`, `code`, `patch`. These are checked against package detection; other entries are informational. |
 | `installation_instructions` (`install_instructions`) | Text, or a list joined by newlines. |
 
@@ -200,12 +201,13 @@ an install error. Package detection still decides what can be installed.
 
 ### Runtime-side validation and compatibility errors
 
-The play runtime reads installed manifests for the F1 Mods page and the mods
-report through `nxrt::mod_info::installed_manifest()` (`mod_info.cpp`). It reads
-`id`, `title`, `version`, `author`, `dependencies`, `conflicts`,
-`supported_api_versions`, `required_runtime` (`required_runtimes`),
-`supported_game_version` (`supported_game_versions`) and
-`required_capabilities` (`requires_capabilities`) from `emblemweave.json`, with
+The play runtime reads installed manifests for compatibility enforcement, the F1
+Mods page and the mods report through `nxrt::mod_info::installed_manifest()`
+(`mod_info.cpp`) and `evaluate_all_manifests()`. It reads `id`, `title`,
+`version`, `author`, `dependencies`, `conflicts`, `supported_api_versions`,
+`required_runtime` (`required_runtimes`), `supported_game_version`
+(`supported_game_versions`), `required_capabilities` (`requires_capabilities`) and
+`optional_capabilities` (`optional_capability`) from `emblemweave.json`, with
 `plugin.json` as the fallback when no unified manifest exists. Fields missing
 from a valid `emblemweave.json` are filled from a valid `plugin.json`.
 
@@ -231,22 +233,43 @@ and F1 shows the warning line instead of green `compatible`.
 - `required_capabilities` against the interfaces the runtime always serves
   (`nxp.nxmod`, `nxp.host`, `nxp.input`, `nxp.render`, `nxp.notice`,
   `nxp.graphics`), producing `requires capability: <name>` for a missing one.
-- `supported_game_version` is not checked against a game build id: the play
-  runtime has no update/build id to compare. A stated non-wildcard requirement
-  produces the warning `game version requirement not checked by the runtime:
-  <values>` (and is shown in details as not checked), never a false compatible
-  or incompatible result. The launcher's install-time classifier checks it when
-  it has the build/update facts.
+- `optional_capabilities` not provided by the runtime produce the warning
+  `optional capability not provided: <name> (the mod may load with reduced
+  function)`; the mod stays eligible.
+- `supported_game_version` is checked against the installed game's build
+  identity when it is known and authoritative (the ExeFS main NSO build ID, or a
+  listed game version from the game module's known-build table). A mismatch is a
+  blocking finding (`game build <id> does not satisfy supported_game_version:
+  <values>`). When the identity is unknown, is only the labeled exefs
+  fingerprint, or is an authoritative build ID this game module does not list
+  (so its game version is unknown), a stated non-wildcard requirement produces
+  the warning `game version requirement not checked by the runtime...`; unknown
+  never passes as compatible. A requirement token that names a different build
+  ID on an unlisted build still blocks. The launcher's install-time classifier
+  checks it when it has the build/update facts.
 
-The F1 page and the report also check missing dependencies and active conflicts
-against enabled mods, duplicate mod identifiers, invalid manifests and the live
-runtime load state. The report carries these findings in optional
-`compatibility_errors` and `compatibility_warnings` arrays on code-mod rows and
-`discovered[]` entries. A code library with a malformed manifest is still
-subject to normal loader and `emblemweave.mods` checks; the manifest problem is
-reported and shown, never treated as a clean compatible state. The launcher's
-package classifier (`--preview`, `prepare`) uses the same field names but is a
-separate install-time policy.
+The shared evaluator also checks missing or ambiguous dependencies, active
+conflicts, duplicate mod identifiers, dependency cycles, transitive rejection
+through required dependencies and invalid manifests; the loader enforces the
+same result before loading any library. The deterministic policy is in
+`engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md` ("Compatibility enforcement
+policy"): invalid manifests, unsupported API requirements, incompatible
+runtime/game/capability requirements, missing dependencies, duplicate ids and
+active conflicts (both sides) reject the mod; a rejected provider rejects its
+dependents transitively; cycle members are all rejected; optional capability
+warnings, unverified game-version requirements and legacy no-manifest notes do
+not block. A folder with no manifest is a legacy mod under the explicit legacy
+policy: it stays eligible with the warning `legacy mod: no manifest; loads
+without manifest checks (compatibility not verified)`. A malformed manifest is
+never bypassed by the loader.
+
+The report carries these findings in `compatibility_errors` and
+`compatibility_warnings`, adds `validated`/`eligible`/`rejected` flags to
+`discovered[]`, game identity fields to its meta, and a `rejected` row
+(`status`/`state` `rejected`, `dll: ""`) for each enabled mod rejected before
+loading (a rejected data-only mod's RomFS overlay is left out as well). The
+launcher's package classifier (`--preview`, `prepare`) uses the same field names
+but is a separate install-time policy.
 
 The launcher also classifies the package from the manifest and the detected
 parts. `--preview PATH` prints the manifest source, the class and the reasons
@@ -260,8 +283,10 @@ Classification does not change install decisions.
   ask the mod author; the runtime does not guess missing identity fields.
 - The runtime's API range check understands numeric `nxmod:` and `nxp:`
   versions and ranges only; other namespaces are left to their owning layer.
-- `supported_game_version` is not verified by the play runtime because it has
-  no game update/build id; it is shown as an unchecked warning instead.
+- `supported_game_version` is verified only against an authoritative game build
+  identity (the ExeFS main NSO build ID and the game module's known-build table).
+  With an unknown identity or only the labeled exefs fingerprint it is shown as
+  an unverified warning instead of a pass.
 - An archive must be one the launcher can read: ZIP, 7z, RAR, TAR, TAR.GZ. On
   Windows the system `tar.exe` (bsdtar) reads ZIP, 7z and TAR. A RAR is read by
   the `rar-reader` crate on every system. On Linux the launcher reads ZIP and 7z with

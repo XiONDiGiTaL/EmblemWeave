@@ -5,6 +5,14 @@
 
 namespace nxrt::games::fefw {
 
+namespace {
+// NSO build IDs (main header 0x40:0x54) of the supported game updates; keep in step with recomp/games/fefw/config.py BUILDS.
+const game::KnownBuild kKnownBuilds[] = {
+    {"DB93B0125F4850601D61C3EDDE012F8EB2ECFE77", "131072"},
+    {nullptr, nullptr},
+};
+}  // namespace
+
 const game::Info& data_info() {
     static const game::Info info = [] {
         game::Info g;
@@ -32,6 +40,7 @@ const game::Info& data_info() {
         g.shader_pack = "shader_cache.fefwshc";
         g.save_folder = "FortunesWeaveRecompPC";
         g.jc2_mouse_default = "auto";  // the PC mouse is the game's Joy-Con 2 mouse, the last device used wins (hid.cpp, fefw_mouse.cpp)
+        g.known_builds = kKnownBuilds;
         return g;
     }();
     return info;

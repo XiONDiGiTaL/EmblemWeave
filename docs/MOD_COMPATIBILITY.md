@@ -335,15 +335,22 @@ so the runtime's F1 Mods page and mods report also show live load state,
 manifest errors, API range mismatches and compatibility problems from the
 loaded runtime (see [MOD_INTERFACES.md](engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md)).
 
-Runtime compatibility failures are reported, not silently skipped: invalid
-manifests show `invalid manifest: <file>: <reason>`; API range mismatches show
-`requires NxModApi <tokens>; this runtime provides NxModApi 7` or the matching
-message for `nxp:`; a missing required runtime or capability, missing
-dependency, conflict, duplicate identifier and load error each appear with
-their own reason in F1 and in the mods report's `compatibility_errors` array.
-A manifest without an `nxmod:` token does not constrain the NxModApi version.
-A stated `supported_game_version` is shown as an unchecked warning because the
-play runtime has no game update/build id to compare.
+Runtime compatibility failures are enforced before code libraries load, not
+silently skipped: invalid manifests show `invalid manifest: <file>: <reason>`;
+API range mismatches show `requires NxModApi <tokens>; this runtime provides
+NxModApi 7` or the matching message for `nxp:`; a missing required runtime or
+capability, missing or ambiguous dependency, active conflict (both sides),
+duplicate identifier, dependency cycle, transitively rejected dependency and
+incompatible game build each reject the mod with their own reason in F1 and in
+the mods report's `compatibility_errors` array. A manifest without an `nxmod:`
+token does not constrain the NxModApi version. A stated
+`supported_game_version` is checked against the authoritative ExeFS main NSO
+build ID when available; a mismatch rejects the mod, while an unknown build or
+the labeled exefs fingerprint is shown as the unverified warning `game version
+requirement not checked by the runtime...`. Optional capabilities not provided
+and folders with no manifest (the explicit legacy policy) produce warnings and
+the mod stays eligible. The full policy is in
+[MOD_INTERFACES.md](engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md).
 
 ## Status vocabulary
 

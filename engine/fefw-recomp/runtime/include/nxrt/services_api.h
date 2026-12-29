@@ -152,12 +152,18 @@ struct ModDiscovered {
     std::string id;      // manifest id when a manifest gives one
     std::string version; // manifest version when a manifest gives one
     std::string manifest_error; // manifest parse/type problem when one was found
-    std::vector<std::string> compatibility_errors;   // manifest/API/runtime/dependency/conflict findings
-    std::vector<std::string> compatibility_warnings; // unchecked requirements and manifest notes
+    bool validated = false;        // manifest read and valid (or legacy no-manifest policy applied)
+    bool eligible = false;         // enabled and evaluate_all_manifests() has no blocking finding
+    bool rejected = false;         // enabled and rejected by compatibility enforcement (code library not loaded)
+    std::vector<std::string> compatibility_errors;   // blocking manifest/API/runtime/game/dependency/conflict findings
+    std::vector<std::string> compatibility_warnings; // non-blocking findings: optional capabilities, unverified requirements, legacy policy, notes
 };
 struct ModReportMeta {
     std::string phase;   // "loaded" or "started"
     std::string game;    // the game id (nxrt/game.h)
+    std::string game_build;   // game identity: "nso:<40 hex>", "exefs-fnv1a64:<16 hex>", or empty when unknown
+    std::string game_version; // game version for a listed build; empty when unknown/unlisted
+    std::string game_build_source; // "nso-header", "exefs-fingerprint", or empty
     bool dll_mods = true;
     bool sites_known = false;
     int sites = 0;       // sites in this build's list
@@ -181,6 +187,7 @@ struct ModReportRow {
     int missing_sites = -1;
     bool declined = false;       // stopped: nxmod_early, a requirement/identity check, or nxmod_init
     bool declined_at_load = false; // stopped before any nxmod_init call, during load (nxmod_early or dependency resolution)
+    bool rejected = false;       // rejected by manifest compatibility enforcement: no library was loaded and no code ran
     std::string decline_reason; // why a requirement, cycle, early or init check stopped it (optional)
     std::string error;   // why the DLL could not be loaded at all (empty: it was); names the missing DLL or symbol when known
     std::string id;      // declared mod id, or the manifest id when the mod declared none
@@ -202,10 +209,11 @@ std::string mods_report_path();
 std::string windows_load_failure_text_for_tests(const std::string& dll_path, unsigned long error);
 // What the overlay shows on screen at start about code mods (installed mods whose sites are missing): lines, "" for nothing.
 std::string notice();
-// Deterministic identity of the enabled mod configuration in load order: "mods:none" when no mods are enabled, otherwise
-// "mods:" and 16 hex digits of a hash over each enabled folder (load order), its manifest/plugin files, its code libraries and its
-// RomFS path/size/content tree. Disabled mods and file modification times do not affect it. Used by the save-state gate; safe on any
-// thread.
+// Deterministic identity of the enabled mod configuration in load order, format "mods:v2:<16 lowercase hex>": "mods:none" when
+// no mods are enabled. The hash (FNV-1a 64, a compatibility identifier and not a security signature) covers each enabled folder
+// (load order), its manifest/plugin files, its code libraries, its RomFS path/size/content tree, its root-level configuration
+// files (presentation files such as images/docs are skipped) and its mod-owned `.emblemweave-storage` tree. Disabled mods and
+// file modification times do not affect it. Used by the save-state gate; safe on any thread.
 std::string mod_fingerprint();
 bool file_edit_run(const std::string& image_path, std::vector<uint8_t>& data);
 // A file edit of the runtime or the game module itself (not a mod), with the same NxModFile interface: match gets the image path in lower

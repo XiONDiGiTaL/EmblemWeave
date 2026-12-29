@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "nxrt/game_identity.h"
 #include "nxrt/mod_info.h"
 #include "test_framework.h"
 NXTEST_GROUP(svc_mod_info)
@@ -218,6 +219,141 @@ NXTEST(manifest_compat_checks_api_runtime_capabilities_and_game_version_note) {
     CHECK(r.errors[3].find("requires capability: nxp.future") != std::string::npos);
     REQUIRE(r.warnings.size() == 1u);
     CHECK(r.warnings[0].find("game version requirement not checked by the runtime: 2.0.0") != std::string::npos);
+    CHECK(r.findings.size() == 5u);
+    CHECK(r.findings.back().kind == nxrt::mod_info::FindingKind::UnverifiedGameBuild);
+}
+
+NXTEST(game_build_compatibility_checks_known_identity_and_warns_on_unknown_or_fingerprint) {
+    nxrt::mod_info::InstalledManifest mf;
+    mf.present = true;
+    mf.supported_game_version = {"131072"};
+    mf.optional_capabilities = {"nxp.future"};
+
+    // Unknown game identity: the requirement is unverified, never a pass and never a blocking mismatch.
+    const auto unknown = nxrt::mod_info::manifest_compat(mf, 7, nullptr);
+    CHECK(unknown.errors.empty());
+    REQUIRE(unknown.warnings.size() == 2u);
+    CHECK(unknown.warnings[0].find("optional capability not provided: nxp.future") != std::string::npos);
+    CHECK(unknown.warnings[1].find("game version requirement not checked by the runtime: 131072") != std::string::npos);
+
+    // A fingerprint is known but not authoritative: game version requirements stay unverified.
+    nxrt::game_identity::Identity fp;
+    fp.known = true;
+    fp.authoritative = false;
+    fp.build = "exefs-fnv1a64:0123456789abcdef";
+    fp.source = "exefs-fingerprint";
+    const auto fp_check = nxrt::mod_info::manifest_compat(mf, 7, &fp);
+    CHECK(fp_check.errors.empty());
+    CHECK(fp_check.warnings.back().find("exefs fingerprint is not an authoritative build ID") != std::string::npos);
+
+    // An authoritative build: matching version or build ID verifies; another version blocks.
+    nxrt::game_identity::Identity id;
+    id.known = true;
+    id.authoritative = true;
+    id.supported = true;
+    id.build = "nso:DB93B0125F4850601D61C3EDDE012F8EB2ECFE77";
+    id.version = "131072";
+    id.source = "nso-header";
+    mf.optional_capabilities.clear();
+    const auto match_version = nxrt::mod_info::manifest_compat(mf, 7, &id);
+    CHECK(match_version.errors.empty());
+    CHECK(match_version.warnings.empty());
+    mf.supported_game_version = {"DB93B0125F4850601D61C3EDDE012F8EB2ECFE77"};
+    const auto match_id = nxrt::mod_info::manifest_compat(mf, 7, &id);
+    CHECK(match_id.errors.empty());
+    CHECK(match_id.warnings.empty());
+    mf.supported_game_version = {"2.0.0"};
+    const auto mismatch = nxrt::mod_info::manifest_compat(mf, 7, &id);
+    REQUIRE(mismatch.errors.size() == 1u);
+    CHECK(mismatch.errors[0].find("does not satisfy supported_game_version: 2.0.0") != std::string::npos);
+    REQUIRE(mismatch.findings.size() == 1u);
+    CHECK(mismatch.findings[0].kind == nxrt::mod_info::FindingKind::IncompatibleGameBuild);
+
+    // An authoritative build this module does not list has no known game version: a version-number requirement is
+    // unverified (not a false mismatch), while a requirement naming another build ID still blocks.
+    nxrt::game_identity::Identity unlisted = id;
+    unlisted.supported = false;
+    unlisted.version.clear();
+    mf.supported_game_version = {"131072"};
+    const auto unlisted_version = nxrt::mod_info::manifest_compat(mf, 7, &unlisted);
+    CHECK(unlisted_version.errors.empty());
+    REQUIRE(unlisted_version.warnings.size() == 1u);
+    CHECK(unlisted_version.warnings[0].find("game version requirement not checked by the runtime (build is not listed by this game module): 131072") !=
+          std::string::npos);
+    mf.supported_game_version = {"nso:0123456789ABCDEF0123456789ABCDEF01234567"};
+    const auto unlisted_build = nxrt::mod_info::manifest_compat(mf, 7, &unlisted);
+    REQUIRE(unlisted_build.errors.size() == 1u);
+    CHECK(unlisted_build.errors[0].find("does not satisfy supported_game_version") != std::string::npos);
+}
+
+NXTEST(evaluate_all_manifests_propagates_rejection_cycles_conflicts_and_legacy) {
+    nxrt::InstalledMod a{"A", "", false, "", false, "", "A", true};
+    nxrt::InstalledMod b{"B", "", false, "", false, "", "B", true};
+    nxrt::InstalledMod c{"C", "", false, "", false, "", "C", true};
+    nxrt::InstalledMod badapi{"BadApi", "", false, "", false, "", "BadApi", true};
+    nxrt::InstalledMod child{"Child", "", false, "", false, "", "Child", true};
+    nxrt::InstalledMod first{"First", "", false, "", false, "", "First", true};
+    nxrt::InstalledMod second{"Second", "", false, "", false, "", "Second", true};
+    nxrt::InstalledMod legacy{"Legacy", "", false, "", false, "", "Legacy", true};
+    const std::vector<nxrt::InstalledMod> mods = {a, b, c, badapi, child, first, second, legacy};
+    std::map<std::string, nxrt::mod_info::InstalledManifest> manifests;
+    auto manifest_for = [&](const std::string& folder) -> const nxrt::mod_info::InstalledManifest& { return manifests[folder]; };
+    manifests["A"].present = true;
+    manifests["A"].id = "fixture.a";
+    manifests["A"].dependencies = {"fixture.b"};
+    manifests["B"].present = true;
+    manifests["B"].id = "fixture.b";
+    manifests["B"].dependencies = {"fixture.a"};
+    manifests["C"].present = true;
+    manifests["C"].id = "fixture.c";
+    manifests["C"].dependencies = {"fixture.a"};
+    manifests["BadApi"].present = true;
+    manifests["BadApi"].id = "fixture.bad";
+    manifests["BadApi"].supported_api_versions = {"nxmod:1-3"};
+    manifests["Child"].present = true;
+    manifests["Child"].id = "fixture.child";
+    manifests["Child"].dependencies = {"fixture.bad"};
+    manifests["First"].present = true;
+    manifests["First"].id = "fixture.first";
+    manifests["First"].conflicts = {"fixture.second"};
+    manifests["Second"].present = true;
+    manifests["Second"].id = "fixture.second";
+    // Legacy has no manifest: explicit legacy warning, still eligible.
+
+    const auto all = nxrt::mod_info::evaluate_all_manifests(mods, manifest_for, 7);
+    REQUIRE(all.size() == mods.size());
+    // Cycle members are rejected and name the cycle.
+    CHECK(!all.at("A").eligible());
+    CHECK(!all.at("B").eligible());
+    CHECK(std::any_of(all.at("A").errors.begin(), all.at("A").errors.end(), [](const std::string& e) {
+        return e.find("dependency cycle among enabled mods: A, B") != std::string::npos;
+    }));
+    // A dependant of a rejected mod is rejected transitively with its provider's reason.
+    CHECK(!all.at("C").eligible());
+    CHECK(std::any_of(all.at("C").errors.begin(), all.at("C").errors.end(), [](const std::string& e) {
+        return e.find("dependency rejected: fixture.a (A: dependency cycle") != std::string::npos;
+    }));
+    CHECK_EQ(all.at("C").rejected_dependencies.size(), size_t(1));
+    CHECK(!all.at("Child").eligible());
+    CHECK(std::any_of(all.at("Child").errors.begin(), all.at("Child").errors.end(), [](const std::string& e) {
+        return e.find("dependency rejected: fixture.bad (BadApi: requires NxModApi") != std::string::npos;
+    }));
+    // A one-sided conflict declaration rejects both enabled mods.
+    CHECK(!all.at("First").eligible());
+    CHECK(!all.at("Second").eligible());
+    CHECK(std::any_of(all.at("Second").errors.begin(), all.at("Second").errors.end(), [](const std::string& e) {
+        return e.find("conflicts with enabled mod: fixture.first") != std::string::npos;
+    }));
+    // Legacy policy: eligible, with an explicit warning that it is not verified.
+    CHECK(all.at("Legacy").eligible());
+    CHECK(all.at("Legacy").legacy_no_manifest);
+    REQUIRE(all.at("Legacy").warnings.size() == 1u);
+    CHECK(all.at("Legacy").warnings[0].find("legacy mod: no manifest") != std::string::npos);
+    CHECK(all.at("Legacy").findings[0].kind == nxrt::mod_info::FindingKind::LegacyNoManifest);
+    // Findings carry their classification.
+    CHECK(all.at("BadApi").findings[0].kind == nxrt::mod_info::FindingKind::UnsupportedApi);
+    CHECK(nxrt::mod_info::finding_blocks(nxrt::mod_info::FindingKind::UnsupportedApi));
+    CHECK(!nxrt::mod_info::finding_blocks(nxrt::mod_info::FindingKind::OptionalCapability));
 }
 
 NXTEST(evaluate_manifest_shares_dependency_conflict_and_duplicate_checks) {

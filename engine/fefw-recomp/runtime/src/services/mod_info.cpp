@@ -2,6 +2,8 @@
 // Reads the launcher's GameBanana cache for the F1 menu's Mods tab (include/nxrt/mod_info.h).
 #include "nxrt/mod_info.h"
 
+#include "nxrt/game_identity.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -459,6 +461,7 @@ InstalledManifest installed_manifest(const std::string& folder) {
     pick_list({"required_runtime", "required_runtimes"}, &out.required_runtime, "manifest");
     pick_list({"supported_game_version", "supported_game_versions"}, &out.supported_game_version, "manifest");
     pick_list({"required_capabilities", "requires_capabilities"}, &out.required_capabilities, "manifest");
+    pick_list({"optional_capabilities", "optional_capability"}, &out.optional_capabilities, "manifest");
     if (out.error.empty() && primary.exists && !primary.valid) out.error = "emblemweave.json: " + primary.error;
     return out;
 }
@@ -516,8 +519,32 @@ const char* runtime_id() {
 #endif
 }
 
-ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_version) {
+bool finding_blocks(FindingKind kind) {
+    switch (kind) {
+        case FindingKind::InvalidManifest:
+        case FindingKind::UnsupportedApi:
+        case FindingKind::IncompatibleRuntime:
+        case FindingKind::IncompatibleGameBuild:
+        case FindingKind::MissingCapability:
+        case FindingKind::MissingDependency:
+        case FindingKind::RejectedDependency:
+        case FindingKind::DependencyCycle:
+        case FindingKind::DuplicateId:
+        case FindingKind::ActiveConflict:
+            return true;
+        default:
+            return false;
+    }
+}
+
+ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_version, const game_identity::Identity* game) {
     ManifestCompat out;
+    auto add = [&](FindingKind kind, std::string text) {
+        out.findings.push_back({kind, std::move(text)});
+        const std::string& stored = out.findings.back().text;
+        if (finding_blocks(kind)) out.errors.push_back(stored);
+        else out.warnings.push_back(stored);
+    };
     auto tokens_for = [](const std::vector<std::string>& tokens, const std::string& ns) {
         std::vector<std::string> out_tokens;
         for (const std::string& raw : tokens) {
@@ -539,33 +566,41 @@ ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_versi
     bool stated = false;
     const bool nxmod_ok = api_versions_accept(mf.supported_api_versions, "nxmod", nxmod_version, &stated);
     if (stated && !nxmod_ok) {
-        out.errors.push_back("requires NxModApi " + join(tokens_for(mf.supported_api_versions, "nxmod")) +
-                             "; this runtime provides NxModApi " + std::to_string(nxmod_version));
+        add(FindingKind::UnsupportedApi, "requires NxModApi " + join(tokens_for(mf.supported_api_versions, "nxmod")) +
+                                             "; this runtime provides NxModApi " + std::to_string(nxmod_version));
     }
     stated = false;
     const bool nxp_ok = api_versions_accept(mf.supported_api_versions, "nxp", 1, &stated);
     if (stated && !nxp_ok) {
-        out.errors.push_back("requires NXP " + join(tokens_for(mf.supported_api_versions, "nxp")) +
-                             "; this runtime provides NXP 1");
+        add(FindingKind::UnsupportedApi, "requires NXP " + join(tokens_for(mf.supported_api_versions, "nxp")) +
+                                             "; this runtime provides NXP 1");
     }
     if (!mf.required_runtime.empty()) {
         const std::string host = lower_ascii(runtime_id());
         bool ok = false;
         for (const std::string& raw : mf.required_runtime) {
             const std::string t = lower_ascii(trim_ws(raw));
-            if (t == "*" || t == "any" || t == host) ok = true;
+            // This project's product id is emblemweave, so a manifest that requires it also runs on a plain development
+            // build of the same runtime whose NXRT_HOST_ID is fefw-recomp; host-specific requirements still fail.
+            if (t == "*" || t == "any" || t == host || t == "emblemweave") ok = true;
         }
-        if (!ok) out.errors.push_back("requires runtime " + join(mf.required_runtime) + "; this runtime is " + runtime_id());
+        if (!ok)
+            add(FindingKind::IncompatibleRuntime,
+                "requires runtime " + join(mf.required_runtime) + "; this runtime is " + runtime_id());
     }
-    if (!mf.required_capabilities.empty()) {
-        static const char* const kProvided[] = {"nxp.nxmod", "nxp.host", "nxp.input", "nxp.render", "nxp.notice", "nxp.graphics"};
-        for (const std::string& raw : mf.required_capabilities) {
-            const std::string t = lower_ascii(trim_ws(raw));
-            bool provided = false;
-            for (const char* p : kProvided)
-                if (t == p) provided = true;
-            if (!provided) out.errors.push_back("requires capability: " + trim_ws(raw));
-        }
+    static const char* const kProvided[] = {"nxp.nxmod", "nxp.host", "nxp.input", "nxp.render", "nxp.notice", "nxp.graphics"};
+    auto is_provided = [&](const std::string& raw) {
+        const std::string t = lower_ascii(trim_ws(raw));
+        for (const char* p : kProvided)
+            if (t == p) return true;
+        return false;
+    };
+    for (const std::string& raw : mf.required_capabilities)
+        if (!is_provided(raw)) add(FindingKind::MissingCapability, "requires capability: " + trim_ws(raw));
+    for (const std::string& raw : mf.optional_capabilities) {
+        if (is_provided(raw)) continue;
+        add(FindingKind::OptionalCapability, "optional capability not provided: " + trim_ws(raw) +
+                                                 " (the mod may load with reduced function)");
     }
     if (!mf.supported_game_version.empty()) {
         bool wildcard_only = true;
@@ -573,56 +608,280 @@ ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_versi
             const std::string t = lower_ascii(trim_ws(raw));
             if (t != "*" && t != "any") wildcard_only = false;
         }
-        if (!wildcard_only)
-            out.warnings.push_back("game version requirement not checked by the runtime: " + join(mf.supported_game_version));
+        if (!wildcard_only) {
+            if (game && game->known && game->authoritative && !game->build.empty()) {
+                const std::string build_lower = lower_ascii(game->build);
+                const std::string build_hex = build_lower.rfind("nso:", 0) == 0 ? build_lower.substr(4) : build_lower;
+                const std::string version_lower = lower_ascii(game->version);
+                const auto is_hex40 = [](const std::string& s) {
+                    return s.size() == 40 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+                };
+                bool mismatch = false;
+                std::vector<std::string> unverified;
+                for (const std::string& raw : mf.supported_game_version) {
+                    const std::string t = lower_ascii(trim_ws(raw));
+                    if (t == "*" || t == "any" || t == build_lower || t == build_hex) continue;
+                    if (!version_lower.empty() && t == version_lower) continue;
+                    // A token that names a build ID is decidable against the authoritative identity. A version number on a
+                    // build this game module does not list has no known mapping: warn, never claim a false mismatch.
+                    if (t.rfind("nso:", 0) == 0 || is_hex40(t)) mismatch = true;
+                    else if (version_lower.empty()) unverified.push_back(trim_ws(raw));
+                    else mismatch = true;
+                }
+                if (mismatch) {
+                    const std::string gdesc = game->build +
+                                             (game->version.empty() ? std::string() : " (game version " + game->version + ")");
+                    add(FindingKind::IncompatibleGameBuild,
+                        "game build " + gdesc + " does not satisfy supported_game_version: " +
+                            join(mf.supported_game_version));
+                } else if (!unverified.empty()) {
+                    add(FindingKind::UnverifiedGameBuild,
+                        "game version requirement not checked by the runtime (build is not listed by this game module): " +
+                            join(unverified));
+                }
+            } else {
+                add(FindingKind::UnverifiedGameBuild,
+                    std::string("game version requirement not checked by the runtime") +
+                        (game && game->known ? " (exefs fingerprint is not an authoritative build ID)" : "") + ": " +
+                        join(mf.supported_game_version));
+            }
+        }
     }
     return out;
 }
 
-ManifestEvaluation evaluate_manifest(const InstalledManifest& mf, const std::string& self_folder,
-                                     const std::vector<InstalledMod>& mods, const ManifestLookupFn& manifest_for,
-                                     unsigned nxmod_version) {
-    ManifestEvaluation out;
-    if (mf.invalid) out.errors.push_back("invalid manifest: " + mf.error);
-    else if (!mf.error.empty()) out.warnings.push_back("manifest warning: " + mf.error);
-    if (!mf.id.empty()) {
-        int same_id = 0;
-        const std::string want = lower_ascii(trim_ws(mf.id));
-        for (const InstalledMod& o : mods)
-            if (o.enabled && lower_ascii(trim_ws(manifest_for(o.folder).id)) == want) ++same_id;
-        if (same_id > 1) out.errors.push_back("duplicate mod identifier among enabled mods: " + mf.id);
+std::map<std::string, ManifestEvaluation> evaluate_all_manifests(const std::vector<InstalledMod>& mods,
+                                                                 const ManifestLookupFn& manifest_for,
+                                                                 unsigned nxmod_version,
+                                                                 const game_identity::Identity* game) {
+    struct Entry {
+        std::string folder;
+        std::string name;
+        bool enabled = true;
+        const InstalledManifest* mf = nullptr;
+    };
+    std::map<std::string, InstalledManifest> manifest_cache;
+    auto manifest_of = [&](const std::string& folder) -> const InstalledManifest& {
+        const auto it = manifest_cache.find(folder);
+        if (it != manifest_cache.end()) return it->second;
+        return manifest_cache.emplace(folder, manifest_for(folder)).first->second;
+    };
+    std::map<std::string, Entry> entries;
+    for (const InstalledMod& m : mods) {
+        Entry e;
+        e.folder = m.folder.empty() ? m.name : m.folder;
+        e.name = m.name.empty() ? e.folder : m.name;
+        e.enabled = m.enabled;
+        e.mf = &manifest_of(e.folder);
+        entries[e.folder] = e;
     }
-    const ManifestCompat mc = manifest_compat(mf, nxmod_version);
-    out.errors.insert(out.errors.end(), mc.errors.begin(), mc.errors.end());
-    out.warnings.insert(out.warnings.end(), mc.warnings.begin(), mc.warnings.end());
-    auto enabled_has = [&](const std::string& token) {
-        const std::string want = lower_ascii(trim_ws(token));
+    auto leaf_of = [](const std::string& name) {
+        const size_t slash = name.rfind('/');
+        return slash == std::string::npos ? name : name.substr(slash + 1);
+    };
+    auto matches_entry = [&](const Entry& e, const std::string& raw_token) {
+        const std::string want = lower_ascii(trim_ws(raw_token));
         if (want.empty()) return false;
-        for (const InstalledMod& o : mods) {
-            if (!o.enabled || o.folder == self_folder) continue;
-            const std::string& name = o.name;
-            const size_t slash = name.rfind('/');
-            const std::string leaf = slash == std::string::npos ? name : name.substr(slash + 1);
-            if (lower_ascii(trim_ws(leaf)) == want || lower_ascii(trim_ws(name)) == want) return true;
-            const InstalledManifest& omf = manifest_for(o.folder);
-            if (!omf.id.empty() && lower_ascii(trim_ws(omf.id)) == want) return true;
-            if (!omf.title.empty() && lower_ascii(trim_ws(omf.title)) == want) return true;
-        }
+        if (lower_ascii(trim_ws(leaf_of(e.name))) == want || lower_ascii(trim_ws(e.name)) == want) return true;
+        if (lower_ascii(trim_ws(e.folder)) == want) return true;
+        if (!e.mf->id.empty() && lower_ascii(trim_ws(e.mf->id)) == want) return true;
+        if (!e.mf->title.empty() && lower_ascii(trim_ws(e.mf->title)) == want) return true;
         return false;
     };
-    for (const std::string& dep : mf.dependencies) {
-        if (!enabled_has(dep)) {
-            out.missing_dependencies.push_back(dep);
-            out.errors.push_back("missing dependency: " + dep);
+    std::map<std::string, ManifestEvaluation> evals;
+    for (const auto& [folder, e] : entries) evals[folder] = ManifestEvaluation{};
+    auto add_finding = [](ManifestEvaluation& ev, FindingKind kind, std::string text) {
+        ev.findings.push_back({kind, std::move(text)});
+        const std::string& stored = ev.findings.back().text;
+        if (finding_blocks(kind)) ev.errors.push_back(stored);
+        else ev.warnings.push_back(stored);
+    };
+    // Required-dependency edges that resolve to exactly one other enabled mod: folder -> (token, provider folder).
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> resolved;
+    for (const auto& [folder, e] : entries) {
+        ManifestEvaluation& ev = evals[folder];
+        const InstalledManifest& mf = *e.mf;
+        ev.invalid_manifest = mf.invalid;
+        ev.legacy_no_manifest = !mf.present;
+        if (mf.invalid) add_finding(ev, FindingKind::InvalidManifest, "invalid manifest: " + mf.error);
+        else if (!mf.error.empty()) add_finding(ev, FindingKind::ManifestWarning, "manifest warning: " + mf.error);
+        if (e.enabled) {
+            if (!mf.present)
+                add_finding(ev, FindingKind::LegacyNoManifest,
+                            "legacy mod: no manifest; loads without manifest checks (compatibility not verified)");
+            if (!mf.id.empty()) {
+                int same_id = 0;
+                const std::string want = lower_ascii(trim_ws(mf.id));
+                for (const auto& [ofolder, oe] : entries)
+                    if (oe.enabled && lower_ascii(trim_ws(oe.mf->id)) == want) ++same_id;
+                if (same_id > 1) add_finding(ev, FindingKind::DuplicateId, "duplicate mod identifier among enabled mods: " + mf.id);
+            }
+        }
+        const ManifestCompat mc = manifest_compat(mf, nxmod_version, game);
+        for (const ManifestFinding& f : mc.findings) add_finding(ev, f.kind, f.text);
+        if (!e.enabled) continue;
+        for (const std::string& dep : mf.dependencies) {
+            if (matches_entry(e, dep)) {
+                add_finding(ev, FindingKind::DependencyCycle, "dependency cycle: " + folder + " -> " + folder);
+                continue;
+            }
+            std::vector<std::string> matches;
+            for (const auto& [ofolder, oe] : entries) {
+                if (!oe.enabled || ofolder == folder) continue;
+                if (matches_entry(oe, dep)) matches.push_back(ofolder);
+            }
+            if (matches.empty()) {
+                ev.missing_dependencies.push_back(dep);
+                add_finding(ev, FindingKind::MissingDependency, "missing dependency: " + dep);
+            } else if (matches.size() > 1) {
+                std::string names;
+                for (const std::string& m : matches) names += (names.empty() ? "" : ", ") + m;
+                add_finding(ev, FindingKind::MissingDependency, "ambiguous dependency: " + dep + " (matches " + names + ")");
+            } else {
+                resolved[folder].push_back({dep, matches.front()});
+            }
+        }
+        // Conflicts reject both enabled mods: own tokens first (in manifest order), then any other enabled mod whose
+        // conflict token names this mod, so a one-sided conflict declaration still stops both sides deterministically.
+        for (const std::string& c : mf.conflicts) {
+            if (matches_entry(e, c)) {
+                if (std::find(ev.active_conflicts.begin(), ev.active_conflicts.end(), c) == ev.active_conflicts.end()) {
+                    ev.active_conflicts.push_back(c);
+                    add_finding(ev, FindingKind::ActiveConflict, "conflicts with itself: " + c);
+                }
+                continue;
+            }
+            bool any = false;
+            for (const auto& [ofolder, oe] : entries) {
+                if (!oe.enabled || ofolder == folder) continue;
+                if (matches_entry(oe, c)) any = true;
+            }
+            if (any && std::find(ev.active_conflicts.begin(), ev.active_conflicts.end(), c) == ev.active_conflicts.end()) {
+                ev.active_conflicts.push_back(c);
+                add_finding(ev, FindingKind::ActiveConflict, "conflicts with enabled mod: " + c);
+            }
+        }
+        for (const auto& [ofolder, oe] : entries) {
+            if (!oe.enabled || ofolder == folder) continue;
+            bool other_lists_us = false;
+            for (const std::string& c : oe.mf->conflicts)
+                if (matches_entry(e, c)) {
+                    other_lists_us = true;
+                    break;
+                }
+            if (!other_lists_us) continue;
+            const std::string label = !oe.mf->id.empty() ? oe.mf->id : leaf_of(oe.name);
+            if (std::find(ev.active_conflicts.begin(), ev.active_conflicts.end(), label) != ev.active_conflicts.end()) continue;
+            ev.active_conflicts.push_back(label);
+            add_finding(ev, FindingKind::ActiveConflict, "conflicts with enabled mod: " + label);
         }
     }
-    for (const std::string& c : mf.conflicts) {
-        if (enabled_has(c)) {
-            out.active_conflicts.push_back(c);
-            out.errors.push_back("conflicts with enabled mod: " + c);
+    // Dependency cycles among enabled mods: strongly connected components of the resolved required-dependency graph.
+    std::map<std::string, std::vector<std::string>> graph;
+    for (const auto& [folder, edges] : resolved) {
+        for (const auto& [token, provider] : edges) {
+            if (provider == folder) continue;
+            auto& v = graph[folder];
+            if (std::find(v.begin(), v.end(), provider) == v.end()) v.push_back(provider);
+        }
+        std::sort(graph[folder].begin(), graph[folder].end());
+    }
+    std::map<std::string, int> index, low;
+    std::vector<std::string> stack;
+    std::map<std::string, bool> on_stack;
+    int next_index = 0;
+    std::vector<std::vector<std::string>> sccs;
+    std::function<void(const std::string&)> strong = [&](const std::string& v) {
+        index[v] = low[v] = next_index++;
+        stack.push_back(v);
+        on_stack[v] = true;
+        const auto git = graph.find(v);
+        if (git != graph.end()) {
+            for (const std::string& w : git->second) {
+                if (index.find(w) == index.end()) {
+                    strong(w);
+                    low[v] = std::min(low[v], low[w]);
+                } else if (on_stack[w]) {
+                    low[v] = std::min(low[v], index[w]);
+                }
+            }
+        }
+        if (low[v] == index[v]) {
+            std::vector<std::string> comp;
+            for (;;) {
+                const std::string w = stack.back();
+                stack.pop_back();
+                on_stack[w] = false;
+                comp.push_back(w);
+                if (w == v) break;
+            }
+            if (comp.size() > 1) {
+                std::sort(comp.begin(), comp.end());
+                sccs.push_back(std::move(comp));
+            }
+        }
+    };
+    for (const auto& [folder, e] : entries)
+        if (e.enabled && index.find(folder) == index.end()) strong(folder);
+    for (const std::vector<std::string>& comp : sccs) {
+        std::string names;
+        for (const std::string& name : comp) names += (names.empty() ? "" : ", ") + name;
+        for (const std::string& name : comp)
+            add_finding(evals[name], FindingKind::DependencyCycle, "dependency cycle among enabled mods: " + names);
+    }
+    // Transitive dependency rejection: a mod whose required provider is rejected is rejected too, with the reason.
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& [folder, e] : entries) {
+            if (!e.enabled) continue;
+            const auto rit = resolved.find(folder);
+            if (rit == resolved.end()) continue;
+            ManifestEvaluation& ev = evals[folder];
+            for (const auto& [token, provider] : rit->second) {
+                const ManifestEvaluation& pe = evals[provider];
+                if (pe.errors.empty()) continue;
+                if (std::find(ev.rejected_dependencies.begin(), ev.rejected_dependencies.end(), token) !=
+                    ev.rejected_dependencies.end())
+                    continue;
+                ev.rejected_dependencies.push_back(token);
+                add_finding(ev, FindingKind::RejectedDependency,
+                            "dependency rejected: " + token + " (" + provider + ": " + pe.errors.front() + ")");
+                changed = true;
+            }
         }
     }
-    return out;
+    return evals;
+}
+
+ManifestEvaluation evaluate_manifest(const InstalledManifest& mf, const std::string& self_folder,
+                                     const std::vector<InstalledMod>& mods, const ManifestLookupFn& manifest_for,
+                                     unsigned nxmod_version, const game_identity::Identity* game) {
+    bool found = false;
+    for (const InstalledMod& m : mods)
+        if ((m.folder.empty() ? m.name : m.folder) == self_folder) {
+            found = true;
+            break;
+        }
+    if (found) {
+        const std::map<std::string, ManifestEvaluation> all =
+            evaluate_all_manifests(mods, manifest_for, nxmod_version, game);
+        const auto it = all.find(self_folder);
+        if (it != all.end()) return it->second;
+    }
+    std::vector<InstalledMod> extended = mods;
+    InstalledMod self{};
+    self.name = self_folder;
+    self.folder = self_folder;
+    self.enabled = true;
+    extended.push_back(self);
+    const ManifestLookupFn lookup = [&](const std::string& folder) -> const InstalledManifest& {
+        if (folder == self_folder) return mf;
+        return manifest_for(folder);
+    };
+    const std::map<std::string, ManifestEvaluation> all = evaluate_all_manifests(extended, lookup, nxmod_version, game);
+    const auto it = all.find(self_folder);
+    return it != all.end() ? it->second : ManifestEvaluation{};
 }
 
 bool allowed_source_url(const std::string& url) {

@@ -1093,8 +1093,8 @@ impl App {
         self.jobs.push(job);
     }
 
-    /// Play, after preparing the game folder when it needs it: a package that keeps some of its files packed cannot be read in place, so
-    /// the same check Game Setup offers runs first, and the game starts on its own the moment that finishes (issue #24).
+    /// Play, after preparing the game folder when it needs it: engines that stream packed files start directly, while an older game
+    /// folder that still needs an extracted overlay runs the same check Game Setup offers and starts on its own when it finishes (issue #24).
     pub fn play(&mut self) {
         #[cfg(target_os = "linux")]
         if self.detecting_paths.is_some() {
@@ -1129,7 +1129,13 @@ impl App {
             );
             return;
         }
-        if let Some(romfs) = engine::packed_package_without_overlay() {
+        // A freshly extracted install has no uncompressed `main` and no shader cache yet. Both are
+        // made from the player's own dump on this PC before the first start, or the game exits in
+        // under a second or presents black frames.
+        let config = self.play_config();
+        if let Some(romfs) =
+            engine::packed_package_without_overlay_for(&config, engine::root().as_deref())
+        {
             self.play_after_repair = true;
             self.notify("This package keeps some of its files packed: writing them first, then the game starts", Tone::Accent);
             if self.game.nup.is_none() {
@@ -1150,10 +1156,6 @@ impl App {
                 }
             }
         }
-        // A freshly extracted install has no uncompressed `main` and no shader cache yet. Both are
-        // made from the player's own dump on this PC before the first start, or the game exits in
-        // under a second or presents black frames.
-        let config = self.play_config();
         if engine::play_needs_preparation(&config) {
             self.play_after_repair = true;
             self.notify(
@@ -3812,6 +3814,51 @@ fn print_storage_paths() -> ! {
     std::process::exit(0)
 }
 
+/// Write the run configuration for a packed package, mods and add-on content
+/// through the normal Play configuration path, print the result and exit.
+/// Used by the launcher-to-runtime integration test; it does not start a game.
+fn write_play_config_probe() -> ! {
+    let probe = (|| -> Result<(), String> {
+        let (config, _) = Config::load();
+        let root = engine::root().ok_or("the engine folder engine/fefw-recomp is missing")?;
+        let dir = engine::run_dir().ok_or(crate::platform::NO_DATA_DIR)?;
+        let exe = engine::game_exe(&root);
+        let romfs = PathBuf::from(config.paths.romfs.trim());
+        let dlc = Some(PathBuf::from(config.paths.dlc.trim())).filter(|p| p.is_dir());
+        let save_dir = Config::save_dir().ok_or(crate::platform::NO_DATA_DIR)?;
+        let mods = dir.join("mods");
+        std::fs::create_dir_all(&mods)
+            .map_err(|e| format!("creating {}: {e}", mods.display()))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        // The build-written configuration, with a pack switched off after the build so Play must sync [aoc] exclude.
+        let ini = engine::ini_text(
+            &root,
+            &engine::RunConfig {
+                exefs: engine::prepared_exefs(&root),
+                romfs,
+                dlc,
+                dlc_exclude: Vec::new(),
+                save_dir,
+                mods,
+            },
+        );
+        let ini_path = dir.join("fefw.ini");
+        std::fs::write(&ini_path, ini)
+            .map_err(|e| format!("writing {}: {e}", ini_path.display()))?;
+        engine::prepare_play_config(&root, &dir, &exe, &config)?;
+        println!("ini={}", ini_path.display());
+        Ok(())
+    })();
+    match probe {
+        Ok(()) => std::process::exit(0),
+        Err(error) => {
+            eprintln!("play-config-probe: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
 /// Write the settings file, a save profile, a switched-off mod and a job log
 /// through the same code paths the launcher uses, print each file and exit.
 /// Used by the integration test that starts the real executable with
@@ -3896,6 +3943,9 @@ pub fn desktop_main() -> eframe::Result<()> {
     }
     if args.iter().any(|a| a == "--write-storage-probe") {
         write_storage_probe();
+    }
+    if args.iter().any(|a| a == "--write-play-config-probe") {
+        write_play_config_probe();
     }
     // The commit this binary was built from, for the deploy guard (tools/check_exe_revision.ps1). A rebuilt tree can
     // still yield an old executable when `target/` is reused; this line lets a script compare the artifact with HEAD.
@@ -4063,7 +4113,8 @@ pub fn desktop_main() -> eframe::Result<()> {
         print!("{}", crate::deps::active_markdown());
         std::process::exit(0);
     }
-    // Unpack a package whose RomFS is packed with zstd, the step the build does on its own, so it can be run by hand on a package.
+    // Unpack a package whose RomFS is packed with zstd for an older engine that reads an overlay; current builds stream packed entries
+    // directly from the package and need no unpack. Kept as an explicit tool so it can be run by hand on a package.
     if let Some(i) = args.iter().position(|a| a == "--unpack-romfs") {
         let src = args.get(i + 1).cloned().unwrap_or_default();
         let dest = args

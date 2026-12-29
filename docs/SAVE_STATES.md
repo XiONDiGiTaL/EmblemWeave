@@ -209,9 +209,9 @@ out of scope for this round.
 | `runtime_abi` | `kSnapshotAbi = 1` | Must equal the reader's snapshot ABI. |
 | `runtime_version` | `current_support()`: host id + build commit (`NXRT_HOST_ID`, `NXRT_BUILD_COMMIT`; `+unknown` when unset) | Exact match. |
 | `game_id` | `nxrt::game::info().id` (`fefw`) | Exact match. |
-| `game_build` | Not produced yet. Must become a digest of the ExeFS module set / executable identity. | Exact match; `current_support()` leaves it empty, so every real state is refused today. |
+| `game_build` | `game_identity::current().build`: the authoritative 20-byte NSO build ID from the ExeFS `main` header at `0x40:0x54` (`NSO0` magic) as `nso:<40 upper hex>`; or, when `main` is not an NSO binary, the clearly labeled deterministic fingerprint `exefs-fnv1a64:<16 lowercase hex>` over the sorted ExeFS files; empty when no exefs main is configured or found (unknown). The game module lists supported build IDs and their game versions (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` = `131072`). No game file is written. The fallback fingerprint cache is reused only when the exefs path, file list, sizes and modification times all validate. | Exact match. An empty reader `game_build` returns `GameBuildUnknown`, never a pass: unknown is not compatible. A different known build returns `GameMismatch`. |
 | `platform` | Compile target (`windows-x64`, `linux-x86_64`, ...) | Exact match. |
-| `mod_fingerprint` | `modapi::mod_fingerprint()`: FNV-1a 64 over the enabled mods in `installed_mods()` load order, each folder name, `emblemweave.json`/`plugin.json` contents, code tree (relative path, size and file bytes) and RomFS tree (relative path, size and file bytes). Format `mods:<16 lowercase hex digits>`; `mods:none` when no mod is enabled; `mods:unreadable` when the walk fails. Disabled folders (leading `-` or `_`) are excluded. | Exact match: enabling, disabling, reordering, updating, adding a mod, or changing a mod's code or RomFS file bytes by even one byte with the same size changes the fingerprint and rejects the snapshot with `ModMismatch`. |
+| `mod_fingerprint` | `modapi::mod_fingerprint()`, format `mods:v2:<16 lowercase hex digits>`: FNV-1a 64 over the enabled mods in `installed_mods()` load order, each folder name, `emblemweave.json`/`plugin.json` contents, code tree (relative path, size and file bytes), RomFS tree (relative path, size and file bytes), every other mod-owned file outside `exefs/`, `lib/`, `romfs/` and `.emblemweave-storage/` (root or nested configuration and data files; excluding the manifests, `.emblemweave-*` launcher metadata and presentation files: images, `.md`, `.rtf`, `.pdf`) and the mod-owned `.emblemweave-storage/` tree (paths, sizes, bytes). `mods:none` when no mod is enabled; `mods:unreadable` when the walk fails. Disabled folders (leading `-` or `_`) are excluded. FNV-1a is a compatibility identifier, not cryptographic integrity protection. | Exact match, reject-only: enabling, disabling, reordering, updating, adding a mod, or changing a manifest, code library, RomFS file, any other mod configuration/data file or `.emblemweave-storage/` state by even one byte with the same size changes the fingerprint and rejects the snapshot with `ModMismatch`. There is no override path in `validate_snapshot()` / `validate_slot_state()`; a future loader must never silently restore under a different fingerprint, and any explicit override would have to be a separate, clearly labeled user action. Older `mods:<16 hex>` fingerprints never match the v2 format. |
 | `captured_frame`, `captured_tick` | Capture layer (not implemented) | Recorded for restore rebase and diagnostics; not compatibility keys. |
 | `capture_complete` | Capture layer | Must be true; false is `IncompleteCapture`. |
 | `required_features` | Capture layer (`memory.regions.v1`, `contexts.v1`, ...) | Every listed feature must be implemented by the reader; none are implemented today. |
@@ -234,13 +234,14 @@ failure with a readable reason:
 | 7 | `UnsupportedPlatform` | Platform string differs. |
 | 8 | `RuntimeAbiMismatch` | Snapshot ABI differs. |
 | 9 | `RuntimeVersionMismatch` | Runtime build string differs. |
-| 10 | `GameMismatch` | Game id or executable identity differs. |
-| 11 | `ModMismatch` | Mod fingerprint differs. |
-| 12 | `MissingRequiredFeature` | The manifest needs a semantic feature the reader does not implement. |
-| 13 | `UnsupportedRequiredSection` | The manifest marks a section required that the reader does not know. |
-| 14 | `MissingRequiredSection` | A section marked required is absent. |
-| 15 | `SectionMismatch` | A present section's size or checksum differs from its manifest entry. |
-| 16 | `MissingRequiredSection` | A section the reader itself needs is absent, whichever way the manifest marked it. |
+| 10 | `GameBuildUnknown` | The reader's game build identity is empty (unknown); unknown is not compatible. |
+| 11 | `GameMismatch` | Game id or executable identity differs. |
+| 12 | `ModMismatch` | Mod fingerprint differs (reject-only; no override). |
+| 13 | `MissingRequiredFeature` | The manifest needs a semantic feature the reader does not implement. |
+| 14 | `UnsupportedRequiredSection` | The manifest marks a section required that the reader does not know. |
+| 15 | `MissingRequiredSection` | A section marked required is absent. |
+| 16 | `SectionMismatch` | A present section's size or checksum differs from its manifest entry. |
+| 17 | `MissingRequiredSection` | A section the reader itself needs is absent, whichever way the manifest marked it. |
 
 Unknown **optional** sections are allowed: if omitted they are skipped; if present their size/checksum is still
 checked and their bytes are never interpreted. Unknown **required** features or sections are refused, so a newer
@@ -252,13 +253,17 @@ wrong-schema or bad-checksum container returns `InvalidContainer` before the man
 the slot. It is the function a loader or the F6 manager will call; the UI does not call it yet because restore
 does not exist.
 
-`current_support()` reports `runtime_abi = 1`, the platform, the runtime build string, the registered game id and
-the mod fingerprint (`mods:none` with no enabled mods, otherwise `mods:<16 hex>` from `modapi::mod_fingerprint()`).
-It still leaves `game_build` empty and the features and section lists empty, because the runtime has no
-implementation for them yet. Therefore validation refuses every snapshot this build could produce; that is
-deliberate and matches `capabilities()`. The validator, manifest codec, mod-fingerprint gate and matrix are real,
-tested groundwork for the future capture/restore serializer, not a loadable feature. Snapshot validation tests
-cover both an unchanged mod configuration and a changed one (`ModMismatch`).
+`current_support()` reports `runtime_abi = 1`, the platform, the runtime build string, the registered game id,
+the game build identity from `game_identity::current().build` (`nso:<40 hex>`, the labeled `exefs-fnv1a64:<16 hex>`
+fingerprint, or empty when unknown) and the mod fingerprint (`mods:none` with no enabled mods, otherwise
+`mods:v2:<16 hex>` from `modapi::mod_fingerprint()`). It still leaves the features and required-section lists empty,
+because no snapshot feature is implemented yet. Therefore validation refuses every real snapshot this build could
+produce; that is deliberate and matches `capabilities()`. The validator, manifest codec, game identity, mod
+fingerprint gate and matrix are real, tested groundwork for the future capture/restore serializer, not a loadable
+feature. Snapshot validation tests cover an unchanged mod configuration, a changed one (`ModMismatch`), a known game
+build (`GameMismatch` on another build) and an unknown game build (`GameBuildUnknown`; empty is never a pass).
+FNV-1a 64 checks and fingerprints detect accidental mismatch only; they are not cryptographic integrity or
+anti-tamper protection.
 
 ## 4. Architecture: ownership and modules
 
@@ -381,14 +386,14 @@ Ordered by dependency; the execution checkpoint is the hard blocker.
 3. **Memory serialization (R3).** Region descriptors from `mem/memory.cpp`: committed pages, protections, vm-map
    states, kernel region (TLS blocks, main stack), heap alias views and shared memory deduplicated to one copy;
    streaming reader/writer with bounds checks and layout validation on load (`svc_memory.cpp`).
-4. **Executable and mod identity (R4).** Hash the ExeFS module set (at least `main`; names, sizes and SHA-256 of
-   modules) and publish it as `game_build`;    the lifted `NXRECOMP_ABI`. Publish a deterministic
-   `mod_fingerprint` from the mod load order, code-mod DLL hashes and NXP plugin identities. `current_support()`
-   already copies the deterministic mod fingerprint published by `modapi::mod_fingerprint()` (enabled folder names,
-   manifests, code bytes and RomFS path/size/content); `game_build` and separate NXP plugin identities are still
-   empty, so every real state is still refused. The target `publish_identity(game_build, mod_fingerprint)` entry in
-   `nxrt/save_state.h` is still future work. Files: `fefw_main.cpp`, `loader/module.cpp`, `mods_dll.cpp`,
-   `mod_nxp_host.cpp`, `hooks.cpp`.
+4. **Executable and mod identity (R4).** `current_support()` now copies `game_build` from
+   `game_identity::current()` (NSO build ID from the ExeFS main header, or the labeled exefs fingerprint, or empty
+   when unknown) and `mod_fingerprint` from `modapi::mod_fingerprint()` (v2: enabled folders in load order, manifests,
+   code bytes, RomFS path/size/content, other mod configuration/data files and `.emblemweave-storage/` state). A separate NXP
+   plugin identity and a full multi-module cryptographic ExeFS hash remain future work; every real state is still
+   refused because capture/restore features are not implemented and `required_features`/sections are empty. Any future
+   `publish_identity(game_build, mod_fingerprint)` path stays compatibility-gated and reject-only. Files:
+   `services/game_identity.cpp`, `save_state/snapshot_format.cpp`, `mods_dll.cpp`, `mod_nxp_host.cpp`, `hooks.cpp`.
 5. **Game metadata and host-side game state (R5).** A game hook that publishes scene/chapter/map id, playtime and
    frame at the frame boundary, and a reset path for game-module statics after restore (for example the input
    caches in `fefw_game.cpp`, `fefw_filecache.cpp`, prompt/menu state). Files: `games/fefw/*.cpp`.
@@ -460,7 +465,8 @@ C++ (`runtime/tests/gfx/test_save_state.cpp`, group `save_state`, `nxrt_gfx_test
   manager UI with blockers.
 - Added in this round:
   - `capability_matrix_lists_every_class_and_reports_nothing_restorable`: unique ids, all five classes present,
-    no row claims restorability, `current_support()` reports ABI/platform and no invented build/mod identity.
+    no row claims restorability, `current_support()` reports ABI/platform and no invented build/mod identity
+    (an unknown game build stays empty; the mod fingerprint is the real enabled-mod scan).
   - `manifest_round_trips_and_rejects_invalid_fields`: encode/decode round trip; rejects empty identity fields,
     duplicate/self/oversize section tags, duplicate/empty/too many features, more than 64 sections; decode rejects
     bad magic, truncation, trailing bytes and unsupported format; incomplete flag round-trips.

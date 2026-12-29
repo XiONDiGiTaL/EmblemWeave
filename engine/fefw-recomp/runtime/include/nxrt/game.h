@@ -31,6 +31,13 @@ namespace nxrt::game {
 // (system tick 31.25 MHz instead of 19.2 MHz, the NVN2 graphics API).
 enum class Platform : uint8_t { Switch1, Switch2 };
 
+// One known game build: the 40-hex-digit NSO build ID from the ExeFS main executable's header (0x40:0x54) and the game
+// version (title version) it belongs to. Listed by the game data module; used only for identity, never invented.
+struct KnownBuild {
+    const char* build_id = nullptr;
+    const char* version = nullptr;
+};
+
 struct Info {
     // ---- identity ----
     const char* id = "";                    // short id, also the stem of the game's file names: "mpr"
@@ -62,6 +69,7 @@ struct Info {
     const char* shader_pack = "";           // the shader pack file next to the setup tool: "shader_cache.mprshc"
     const char* save_folder = "";           // save data folder under %APPDATA%: "MPRRecomp" (empty: "nxrt")
     const char* jc2_mouse_default = "";     // [input] jc2_mouse when the ini does not set it: "off" (empty: "auto")
+    const KnownBuild* known_builds = nullptr; // null-terminated {nullptr, nullptr} table of listed NSO build IDs (null: none)
 
     // ---- tables (null = the feature is off) ----
     void (*title_defaults)(services::TitleProfile& p) = nullptr;

@@ -1738,7 +1738,23 @@ mod tests {
             })
     }
 
+    fn manifest_version(text: &str) -> Option<String> {
+        serde_json::from_str::<serde_json::Value>(text)
+            .ok()?
+            .get("version")?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    fn shared_manifest_is_older(shared: &str, embedded: &str) -> bool {
+        let version = |text: &str| {
+            manifest_version(text).and_then(|v| crate::updater::parse_version(&v))
+        };
+        matches!((version(shared), version(embedded)), (Some(shared), Some(embedded)) if shared < embedded)
+    }
+
     fn assert_embedded_matches_shared(name: &str, embedded: &str) {
+        let explicit_root = std::env::var_os("TRINITY_ROOT").is_some();
         let shared = trinity_root().join("shared").join(name);
         let expected = std::fs::read_to_string(&shared).unwrap_or_else(|error| {
             panic!(
@@ -1749,6 +1765,19 @@ mod tests {
         let embedded = embedded.replace("\r\n", "\n");
         let expected = expected.replace("\r\n", "\n");
         if embedded == expected {
+            return;
+        }
+        // The embedded snapshots are pinned to the bundled release. A stale sibling checkout of an older release
+        // cannot be used to re-sync them, so the implicit-sibling check skips it instead of reporting false drift.
+        // An explicit TRINITY_ROOT is always compared strictly, and a newer shared release or unparseable version
+        // still fails as drift.
+        if !explicit_root && shared_manifest_is_older(&expected, &embedded) {
+            println!(
+                "SKIP Trinity {name} drift check: {} is version {}, older than the embedded {}; set TRINITY_ROOT to a matching Trinity checkout to compare",
+                shared.display(),
+                manifest_version(&expected).as_deref().unwrap_or("unknown"),
+                manifest_version(&embedded).as_deref().unwrap_or("unknown")
+            );
             return;
         }
         let first_difference = embedded
@@ -1776,6 +1805,20 @@ mod tests {
         let prefixes: Prefixes = serde_json::from_str(PREFIXES).unwrap();
         assert_eq!(prefixes.neutral.len(), 2);
         assert_eq!(prefixes.hosts.len(), 3);
+    }
+
+    #[test]
+    fn older_shared_manifest_only_skips_a_strictly_older_version() {
+        let embedded = r#"{"version":"0.4.0"}"#;
+        assert!(shared_manifest_is_older(r#"{"version":"0.3.0"}"#, embedded));
+        assert!(shared_manifest_is_older(r#"{"version":"0.3.9"}"#, embedded));
+        assert!(!shared_manifest_is_older(r#"{"version":"0.4.0"}"#, embedded));
+        assert!(!shared_manifest_is_older(r#"{"version":"0.4.1"}"#, embedded));
+        assert!(!shared_manifest_is_older(r#"{"version":"0.10.0"}"#, r#"{"version":"0.9.0"}"#));
+        assert!(!shared_manifest_is_older(r#"{"version":"0.4.0-beta.1"}"#, embedded));
+        assert!(!shared_manifest_is_older(r#"{"version":"unparseable"}"#, embedded));
+        assert!(!shared_manifest_is_older("not json", embedded));
+        assert!(!shared_manifest_is_older(r#"{"version":"0.3.0"}"#, r#"{"version":"unparseable"}"#));
     }
 
     #[test]

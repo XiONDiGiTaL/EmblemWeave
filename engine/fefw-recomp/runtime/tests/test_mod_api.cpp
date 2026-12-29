@@ -1012,8 +1012,8 @@ NXTEST(mod_fingerprint_tracks_enabled_mods_deterministically) {
         std::ofstream(mods / "B_Mod" / "exefs" / "b.bin", std::ios::binary) << "code-v1";
     }
     const std::string f1 = fingerprint();
-    CHECK(f1.rfind("mods:", 0) == 0);
-    CHECK_EQ(f1.size(), size_t(21));
+    CHECK(f1.rfind("mods:v2:", 0) == 0);
+    CHECK_EQ(f1.size(), size_t(24));
     CHECK(f1 != "mods:none");
     CHECK_EQ(fingerprint(), f1);
 
@@ -1057,9 +1057,166 @@ NXTEST(mod_fingerprint_tracks_enabled_mods_deterministically) {
         std::ofstream(mods / "B_Mod" / "exefs" / "b.bin", std::ios::binary | std::ios::trunc) << "code-v2";
     }
     CHECK(fingerprint() != f1);
+    const std::string base = fingerprint();
+
+    // Mod configuration (root config.json and a nested config file) is part of the identity; presentation files are not.
+    {
+        std::ofstream(mods / "A_Mod" / "config.json", std::ios::binary) << R"({"volume":0.5})";
+    }
+    const std::string with_config = fingerprint();
+    CHECK(with_config != base);
+    {
+        fs::create_directories(mods / "A_Mod" / "config" / "deep", ec);
+        std::ofstream(mods / "A_Mod" / "config" / "deep" / "settings.ini", std::ios::binary) << "volume=0.7";
+    }
+    const std::string with_nested = fingerprint();
+    CHECK(with_nested != with_config);
+    {
+        std::ofstream(mods / "A_Mod" / "preview.png", std::ios::binary) << "not really a png";
+        std::ofstream(mods / "A_Mod" / "config" / "notes.md", std::ios::binary) << "docs";
+    }
+    CHECK_EQ(fingerprint(), with_nested);
+    std::filesystem::remove(mods / "A_Mod" / "preview.png", ec);
+    std::filesystem::remove(mods / "A_Mod" / "config" / "notes.md", ec);
+
+    // Mod-owned runtime storage (.emblemweave-storage/) is part of the identity; restoring it restores the tag.
+    fs::create_directories(mods / "A_Mod" / ".emblemweave-storage", ec);
+    std::ofstream(mods / "A_Mod" / ".emblemweave-storage" / "k_1.dat", std::ios::binary) << "saved";
+    const std::string with_storage = fingerprint();
+    CHECK(with_storage != with_nested);
+    fs::remove_all(mods / "A_Mod" / ".emblemweave-storage", ec);
+    CHECK_EQ(fingerprint(), with_nested);
+
+    // A fingerprint written in the old format is not a current fingerprint.
+    CHECK(fingerprint() != "mods:0000000000000000");
     fs::remove_all(root, ec);
     config_set("fs", "mods", saved.c_str());
     fs::remove_all(root, ec);
+}
+
+// Compatibility enforcement: manifest evaluation happens before any code library is loaded. Rejected mods leave no
+// registrations and no runtime row other than their rejection; dependency rejection propagates; conflicts reject both
+// sides; legacy no-manifest mods still load under the documented legacy policy.
+NXTEST(manifest_enforcement_rejects_before_library_load_and_propagates) {
+#ifdef NXRT_TEST_EARLY_MOD_PATH
+    using namespace nxrt;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() /
+                          ("nxrt-mod-enforce-" + std::to_string(static_cast<unsigned long>(platform::process_id())));
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    fs::create_directories(mods, ec);
+    REQUIRE(!ec);
+#ifdef _WIN32
+    constexpr const char* kExt = "dll";
+#else
+    constexpr const char* kExt = "so";
+#endif
+    auto place = [&](const char* folder, const char* manifest) {
+        const fs::path dir = mods / folder;
+        fs::create_directories(dir / "exefs", ec);
+        REQUIRE(!ec);
+        fs::copy_file(std::string(NXRT_TEST_EARLY_MOD_PATH), dir / "exefs" / (std::string("Mod.") + kExt),
+                      fs::copy_options::overwrite_existing, ec);
+        REQUIRE(!ec);
+        if (manifest) std::ofstream(dir / "emblemweave.json", std::ios::binary) << manifest;
+    };
+    place("Good", R"({"id":"fixture.good","version":"1.0","supported_api_versions":["nxmod:3-7"]})");
+    place("Legacy", nullptr);
+    place("BadApi", R"({"id":"fixture.badapi","version":"1.0","supported_api_versions":["nxmod:1-3"]})");
+    place("MissingDep", R"({"id":"fixture.missingdep","version":"1.0","dependencies":["fixture.absent"]})");
+    place("ConflictA", R"({"id":"fixture.conflicta","version":"1.0","conflicts":["fixture.conflictb"]})");
+    place("ConflictB", R"({"id":"fixture.conflictb","version":"1.0"})");
+    place("CycleA", R"({"id":"fixture.cyclea","version":"1.0","dependencies":["fixture.cycleb"]})");
+    place("CycleB", R"({"id":"fixture.cycleb","version":"1.0","dependencies":["fixture.cyclea"]})");
+    place("Child", R"({"id":"fixture.child","version":"1.0","dependencies":["fixture.badapi"]})");
+    place("Invalid", "{ not json");
+    place("Optional", R"({"id":"fixture.optional","version":"1.0","optional_capabilities":["nxp.future"]})");
+    // A data-only mod with a rejected manifest: it has no library to skip, but its RomFS overlay must be left out too.
+    {
+        const fs::path dir = mods / "DataBad";
+        fs::create_directories(dir / "romfs", ec);
+        REQUIRE(!ec);
+        std::ofstream(dir / "romfs" / "data.bin", std::ios::binary) << "data";
+        std::ofstream(dir / "emblemweave.json", std::ios::binary) << "{ not json";
+    }
+
+    LogOptions lo;
+    const std::string log_text = (root / "fefw.log").string();
+    lo.path = log_text.c_str();
+    lo.to_stderr = false;
+    log_init(lo);
+    const std::string saved = config_get_str("fs", "mods", "mods");
+    config_set("fs", "mods", mods.string().c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    services::modapi::load_dll_mods(0x7100000000ull, 0);
+
+    const std::string report = [&] {
+        std::ifstream in(services::modapi::mods_report_path(), std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }();
+    CHECK(report.find("\"game_build\":") != std::string::npos);
+    // Eligible code mods are waiting for init; the optional capability mod loads with a warning.
+    for (const char* ok : {"Good", "Legacy", "Optional"}) {
+        const auto rows = services::modapi::runtime_status(ok);
+        REQUIRE(rows.size() == 1u);
+        CHECK_EQ(rows[0].status, std::string("waiting"));
+        CHECK(!services::modapi::code_mod_inactive(ok, nullptr));
+    }
+    CHECK(report.find("optional capability not provided: nxp.future") != std::string::npos);
+    CHECK(report.find("legacy mod: no manifest") != std::string::npos);
+    // Rejected mods: no library loaded, no runtime registration, and a readable reason.
+    struct Expect {
+        const char* folder;
+        const char* reason;
+    };
+    const Expect rejected[] = {
+        {"BadApi", "requires NxModApi nxmod:1-3; this runtime provides NxModApi 7"},
+        {"MissingDep", "missing dependency: fixture.absent"},
+        {"ConflictA", "conflicts with enabled mod: fixture.conflictb"},
+        {"ConflictB", "conflicts with enabled mod: fixture.conflicta"},
+        {"CycleA", "dependency cycle among enabled mods"},
+        {"CycleB", "dependency cycle among enabled mods"},
+        {"Child", "dependency rejected: fixture.badapi"},
+        {"Invalid", "invalid manifest: emblemweave.json"},
+        {"DataBad", "invalid manifest: emblemweave.json"},
+    };
+    for (const Expect& e : rejected) {
+        const auto rows = services::modapi::runtime_status(e.folder);
+        REQUIRE(rows.size() == 1u);
+        CHECK_EQ(rows[0].status, std::string("rejected"));
+        CHECK_EQ(rows[0].state, std::string("rejected"));
+        CHECK_MSG(rows[0].reason.find(e.reason) != std::string::npos, std::string(e.folder) + ": " + rows[0].reason);
+        CHECK_MSG(rows[0].edits == 0 && rows[0].panels == 0 && rows[0].frames == 0 && rows[0].early_rc == -1 && rows[0].init_rc == -1,
+                  std::string(e.folder) + " must not have loaded");
+        std::string why;
+        CHECK(services::modapi::code_mod_inactive(e.folder, &why));
+        CHECK(!why.empty());
+        CHECK(report.find(std::string("\"folder\":\"") + e.folder + "\",\"dll\":\"\",\"status\":\"rejected\"") != std::string::npos);
+    }
+    // Discovered flags: validated, eligible, rejected.
+    CHECK(report.find("{\"folder\":\"Good\",\"enabled\":true,\"has_romfs\":false,\"has_code\":true,\"validated\":true,\"eligible\":true,\"rejected\":false") != std::string::npos);
+    CHECK(report.find("{\"folder\":\"BadApi\",\"enabled\":true,\"has_romfs\":false,\"has_code\":true,\"validated\":true,\"eligible\":false,\"rejected\":true") != std::string::npos);
+    CHECK(report.find("{\"folder\":\"Invalid\",\"enabled\":true,\"has_romfs\":false,\"has_code\":true,\"validated\":false,\"eligible\":false,\"rejected\":true") != std::string::npos);
+    CHECK(report.find("{\"folder\":\"DataBad\",\"enabled\":true,\"has_romfs\":true,\"has_code\":false,\"validated\":false,\"eligible\":false,\"rejected\":true") != std::string::npos);
+
+    // Shutdown: loaded early mods write their marker; rejected libraries never ran, so they have no marker.
+    services::modapi::shutdown_dll_mods();
+    CHECK(fs::exists(mods / "Good" / "shutdown-ran.txt"));
+    CHECK(fs::exists(mods / "Legacy" / "shutdown-ran.txt"));
+    CHECK(fs::exists(mods / "Optional" / "shutdown-ran.txt"));
+    for (const Expect& e : rejected) CHECK_MSG(!fs::exists(mods / e.folder / "shutdown-ran.txt"), e.folder);
+
+    config_set("fs", "mods", saved.c_str());
+    services::modapi::reset_loader_for_tests();
+    services::modapi::clear_notices_for_tests();
+    log_shutdown();
+    fs::remove_all(root, ec);
+#else
+    nxtest::skip("NXRT_TEST_EARLY_MOD_PATH is not defined");
+#endif
 }
 
 // Runtime callback exceptions: init/early/shutdown throws, repeated frame/panel/edit failures, partial initialization
@@ -1095,8 +1252,9 @@ NXTEST(runtime_callback_exceptions_are_isolated_counted_and_disabled) {
     place("C_PanelThrow", "panel_throw", nullptr);
     place("D_ShutdownThrow", "shutdown_throw", nullptr);
     place("E_EarlyThrow", "early_throw", nullptr);
-    place("F_EditThrow", "edit_throw", "{ not json");
+    place("F_EditThrow", "edit_throw", R"({"id":"fixture.edit","version":"1.0"})");
     place("G_HookThrow", "hook_throw", nullptr);
+    place("H_InvalidManifest", "frame_throw", "{ not json");
 
     LogOptions lo;
     const std::string log_text = (root / "fefw.log").string();
@@ -1120,8 +1278,16 @@ NXTEST(runtime_callback_exceptions_are_isolated_counted_and_disabled) {
         CHECK(loaded.find("\"id\":\"fixture.frame\"") != std::string::npos);
         CHECK(loaded.find("\"version\":\"2.1\"") != std::string::npos);
         CHECK(loaded.find("\"order\":2") != std::string::npos);
+        // A malformed manifest rejects the mod before its library is loaded; its row says so.
+        CHECK(loaded.find("\"folder\":\"H_InvalidManifest\",\"dll\":\"\",\"status\":\"rejected\",\"rejected\":true") != std::string::npos);
         CHECK(loaded.find("\"manifest_error\"") != std::string::npos);
         CHECK(loaded.find("\"compatibility_errors\":[\"invalid manifest: emblemweave.json:") != std::string::npos);
+        {
+            const auto rows = services::modapi::runtime_status("H_InvalidManifest");
+            REQUIRE(rows.size() == 1u);
+            CHECK_EQ(rows[0].status, std::string("rejected"));
+            CHECK_EQ(rows[0].callback_errors, 0);
+        }
     }
     {
         const auto rows = services::modapi::runtime_status("E_EarlyThrow");
@@ -1202,7 +1368,8 @@ NXTEST(runtime_callback_exceptions_are_isolated_counted_and_disabled) {
         CHECK_EQ(f[0].callback_errors, 3);
     }
     {
-        std::ifstream in(report_path, std::ios::binary);
+        // Callback failures coalesce report writes; reading through mods_report_path() flushes a pending update.
+        std::ifstream in(services::modapi::mods_report_path(), std::ios::binary);
         const std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         CHECK(report.find("\"callback_errors\":3") != std::string::npos);
     }
@@ -1213,6 +1380,7 @@ NXTEST(runtime_callback_exceptions_are_isolated_counted_and_disabled) {
     CHECK(fs::exists(mods / "C_PanelThrow" / "shutdown.txt"));
     CHECK(fs::exists(mods / "D_ShutdownThrow" / "shutdown.txt"));
     CHECK(fs::exists(mods / "F_EditThrow" / "shutdown.txt"));
+    CHECK(!fs::exists(mods / "H_InvalidManifest" / "shutdown.txt"));
     CHECK(!fs::exists(mods / "A_InitThrow" / "shutdown.txt"));
     CHECK(!fs::exists(mods / "E_EarlyThrow" / "shutdown.txt"));
     {

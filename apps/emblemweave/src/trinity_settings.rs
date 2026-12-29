@@ -199,6 +199,7 @@ fn summarize_game_report(report: &crate::runtime_report::Report) -> GameReport {
             State::Declined { .. }
             | State::DeclinedAtLoad { .. }
             | State::Failed(_)
+            | State::Rejected { .. }
             | State::Unknown(_) => out.failed.push(entry),
         }
     }

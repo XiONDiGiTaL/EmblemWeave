@@ -581,8 +581,6 @@ fn translate_shaders(
     harness: &ShaderHarness,
     python: &Path,
 ) -> Result<crate::engine::ShaderReport, String> {
-    // The runtime needs the overlay even when the shader cache is current.
-    crate::engine::romfs_folder_for_play(root, romfs, ctx)?;
     let corpus = ensure_shader_corpus(ctx, root, exefs, main, romfs, python)?;
     let (_, spirv) = shader_paths(root);
     std::fs::create_dir_all(&spirv).map_err(|e| format!("creating {}: {e}", spirv.display()))?;
@@ -812,8 +810,6 @@ pub fn translate_missing_shaders(
     ctx.start(0);
     let prepared = prepare_exefs(ctx, root, exefs, &python)?;
     let harness = shader_harness(ctx, root)?;
-    // The runtime needs the overlay even when the shader cache is current.
-    crate::engine::romfs_folder_for_play(root, romfs, ctx)?;
     let corpus = ensure_shader_corpus(ctx, root, exefs, &prepared.join("main"), romfs, &python)?;
     let (_, spirv) = shader_paths(root);
     let before = crate::engine::shader_report(&corpus, &spirv)?;
@@ -1478,6 +1474,7 @@ pub fn build_native(
         config.paths.dlc = dlc.display().to_string();
     }
     ensure_run_config_native(root, &run_dir, &config)?;
+    mark_streaming_engine(root, &run_dir)?;
     ctx.end(
         7,
         StageStatus::Done,
@@ -1919,6 +1916,28 @@ pub fn ensure_run_config_native(
     Ok(())
 }
 
+/// Marks a configuration whose native engine was just compiled from this streaming runtime, and retires the old extracted overlay
+/// folder. Only a real build calls this: an existing configuration without the marker belongs to an older engine that may still need
+/// its overlay, so Play must not opt it into streaming on its own.
+fn mark_streaming_engine(root: &Path, dir: &Path) -> Result<(), String> {
+    let dest = crate::engine::output_root(root).join("work/romfs-overlay");
+    let ini = dir.join("fefw.ini");
+    if ini.is_file() {
+        let text =
+            std::fs::read_to_string(&ini).map_err(|e| format!("reading {}: {e}", ini.display()))?;
+        let mut patched = set_ini_key(&text, "engine", "packed_nup", "1");
+        patched = set_ini_key(&patched, "engine", "packed_stream", "1");
+        patched = crate::engine::clear_managed_overlay(patched, &dest.display().to_string());
+        if patched != text {
+            let tmp = dir.join("fefw.ini.tmp");
+            std::fs::write(&tmp, patched).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))?;
+        }
+    }
+    let _ = crate::gamedata::remove_managed_overlay(&dest);
+    Ok(())
+}
+
 pub(crate) fn current_romfs(root: &Path, romfs: &Path) -> bool {
     let (corpus, _) = shader_paths(root);
     std::fs::read_to_string(corpus.join(".romfs"))
@@ -1973,6 +1992,11 @@ fn ensure_run_config_with(
         .then(|| crate::dlc::disabled_ids_any(&dlc_path).join(","))
         .unwrap_or_default();
     let (_, spirv_cache) = shader_paths(root);
+    // A fresh configuration gives no proof that the engine streams; an old engine still gets its current overlay.
+    // A build of this release marks its fresh configuration through `mark_streaming_engine` once the engine exists.
+    let overlay = runtime_overlay(root, &romfs)
+        .map(|p| format!("romfs_overlay = {}\n", style(&p)))
+        .unwrap_or_default();
     let text = format!(
         "; Written by EmblemWeave on Linux. {note}\n\
          [log]\npath = fefw.log\n\
@@ -1985,12 +2009,10 @@ fn ensure_run_config_with(
          [fatal]\nreport_path = {}\n\
          [fefw]\nfps60 = 1\n\
          [memory]\nheap_import_private = {}\n\
-         [engine]\nbuilt_by = {}\n",
+         [engine]\nbuilt_by = {}\npacked_nup = 1\n",
         style(&exefs),
         style(&romfs),
-        runtime_overlay(root, &romfs)
-            .map(|p| format!("romfs_overlay = {}\n", style(&p)))
-            .unwrap_or_default(),
+        overlay,
         style(&save),
         style(&mods),
         dlc,
@@ -2052,13 +2074,14 @@ fn rewrite_ini_paths_with(
     }
     if runtime_romfs(&romfs) {
         text = set_ini_key(&text, "fs", "romfs", &style(&romfs));
-        if let Some(overlay) = runtime_overlay(root, &romfs) {
+        let managed_overlay = style(&crate::engine::output_root(root).join("work/romfs-overlay"));
+        if crate::engine::text_streams_packed(&text) {
+            // The runtime streams packed entries directly: drop the old extracted overlay key and leave a custom overlay alone.
+            text = crate::engine::clear_managed_overlay(text, &managed_overlay);
+        } else if let Some(overlay) = runtime_overlay(root, &romfs) {
             text = set_ini_key(&text, "fs", "romfs_overlay", &style(&overlay));
         } else {
-            text = crate::engine::clear_managed_overlay(
-                text,
-                &style(&crate::engine::output_root(root).join("work/romfs-overlay")),
-            );
+            text = crate::engine::clear_managed_overlay(text, &managed_overlay);
         }
     }
     let dlc = PathBuf::from(config.paths.dlc.trim());
@@ -3379,6 +3402,91 @@ mod tests {
             text.contains("heap_import_private = 0"),
             "the key follows the page: {text}"
         );
+    }
+
+    /// An existing native configuration without the streaming marker belongs to an older engine: Play keeps its overlay folder and
+    /// does not add the marker. A native build compiled by this release marks streaming and retires the managed overlay; a custom
+    /// overlay path is left alone.
+    #[test]
+    fn the_native_run_configuration_keeps_an_old_engine_overlay_and_a_build_marks_streaming() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("engine");
+        let dump = dir.path().join("dump");
+        std::fs::create_dir_all(dump.join("exefs")).unwrap();
+        std::fs::create_dir_all(dump.join("romfs")).unwrap();
+        let mut config = crate::config::Config::default();
+        config.paths.exefs = dump.join("exefs").display().to_string();
+        config.paths.romfs = dump.join("romfs").display().to_string();
+
+        let overlay = root.join("work/romfs-overlay");
+        std::fs::create_dir_all(&overlay).unwrap();
+        std::fs::write(overlay.join(".written"), b"identity").unwrap();
+        std::fs::write(overlay.join("packed.bin"), b"old").unwrap();
+        let custom = dir.path().join("custom-overlay");
+        std::fs::create_dir_all(&custom).unwrap();
+        let run = dir.path().join("play");
+        std::fs::create_dir_all(&run).unwrap();
+        let ini = run.join("fefw.ini");
+        std::fs::write(
+            &ini,
+            format!(
+                "[engine]\nbuilt_by = 0.1.40\n[fs]\nexefs = /old/exefs\nromfs = /old/romfs\nromfs_overlay = {}\n",
+                overlay.display()
+            ),
+        )
+        .unwrap();
+        ensure_run_config_native(&root, &run, &config).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(text.contains("built_by = 0.1.40"), "{text}");
+        assert!(!text.contains("packed_stream"), "Play must not opt an old engine into streaming: {text}");
+        assert!(overlay.is_dir(), "the old engine's overlay folder stays");
+
+        // The build path compiled a streaming engine: it marks the configuration and retires the managed overlay.
+        std::fs::write(
+            &ini,
+            format!(
+                "[engine]\nbuilt_by = 0.1.40\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n",
+                dump.join("exefs").display(),
+                dump.join("romfs").display(),
+                overlay.display()
+            ),
+        )
+        .unwrap();
+        mark_streaming_engine(&root, &run).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(text.contains("packed_nup = 1"), "{text}");
+        assert!(text.contains("packed_stream = 1"), "{text}");
+        assert!(!text.contains("romfs_overlay"), "{text}");
+        assert!(!overlay.exists(), "the managed overlay folder is removed");
+
+        // A custom overlay path is not the managed folder and stays in the configuration.
+        std::fs::write(
+            &ini,
+            format!(
+                "[engine]\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n",
+                dump.join("exefs").display(),
+                dump.join("romfs").display(),
+                custom.display()
+            ),
+        )
+        .unwrap();
+        mark_streaming_engine(&root, &run).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(
+            text.contains(&format!("romfs_overlay = {}", custom.display())),
+            "{text}"
+        );
+
+        // A fresh configuration does not claim streaming before a build; the build marks the engine that streams.
+        let fresh_build = dir.path().join("fresh-build");
+        ensure_run_config_native(&root, &fresh_build, &config).unwrap();
+        let fresh_ini = fresh_build.join("fefw.ini");
+        let text = std::fs::read_to_string(&fresh_ini).unwrap();
+        assert!(!text.contains("packed_stream"), "{text}");
+        mark_streaming_engine(&root, &fresh_build).unwrap();
+        let text = std::fs::read_to_string(&fresh_ini).unwrap();
+        assert!(text.contains("packed_stream = 1"), "{text}");
+        assert!(!text.contains("romfs_overlay"), "{text}");
     }
 
     /// Native Linux validation for the DLC import, run configuration and

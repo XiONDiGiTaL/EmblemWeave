@@ -70,6 +70,7 @@ FsState& st() {
 // device-lost snapshot carry them, so long-session growth of the file cache is visible next to the texture and pipeline gauges.
 struct RomfsPackedTotals {
     uint64_t bytes = 0, files = 0, peak = 0, evictions = 0, skipped = 0;
+    uint64_t spill_files = 0, spill_bytes = 0, spill_evictions = 0;
 };
 RomfsPackedTotals romfs_packed_totals() {
     std::lock_guard<std::mutex> lk(st().mu);
@@ -82,6 +83,9 @@ RomfsPackedTotals romfs_packed_totals() {
         t.peak += s.packed_cache_peak;
         t.evictions += s.packed_cache_evictions;
         t.skipped += s.packed_cache_skipped;
+        t.spill_files += s.packed_spill_files;
+        t.spill_bytes += s.packed_spill_bytes;
+        t.spill_evictions += s.packed_spill_evictions;
     };
     add(st().rom);
     for (const auto& kv : st().aoc_rom) add(kv.second);
@@ -97,6 +101,9 @@ FsGaugeHook gauge_packed_files("fs.romfs_packed_files", [] { return static_cast<
 FsGaugeHook gauge_packed_peak("fs.romfs_packed_peak_bytes", [] { return static_cast<int64_t>(romfs_packed_totals().peak); });
 FsGaugeHook gauge_packed_evictions("fs.romfs_packed_evictions", [] { return static_cast<int64_t>(romfs_packed_totals().evictions); });
 FsGaugeHook gauge_packed_skipped("fs.romfs_packed_skipped", [] { return static_cast<int64_t>(romfs_packed_totals().skipped); });
+FsGaugeHook gauge_spill_files("fs.romfs_spill_files", [] { return static_cast<int64_t>(romfs_packed_totals().spill_files); });
+FsGaugeHook gauge_spill_bytes("fs.romfs_spill_bytes", [] { return static_cast<int64_t>(romfs_packed_totals().spill_bytes); });
+FsGaugeHook gauge_spill_evictions("fs.romfs_spill_evictions", [] { return static_cast<int64_t>(romfs_packed_totals().spill_evictions); });
 
 // ---- save data keys ---------------------------------------------------------------------------------------------------------------
 
@@ -518,9 +525,9 @@ std::shared_ptr<fs::RomfsImage> rom_image() {
     const std::string dir = romfs_dir();
     std::vector<fs::RomfsOverlay> overlays;
     size_t package_overlays = 0, installed_romfs_mods = 0;
-    // [fs] romfs_overlay: what the launcher writes for a package whose RomFS is packed with zstd, since those files cannot be served from the
-    // package itself. Semi-colon separated, so more than one folder can be laid over it. This is base game data, so it goes *below* the
-    // installed mods: a mod replacing a packed file must not be undone by the unpacked original (#39).
+    // [fs] romfs_overlay: optional base-game overlay below installed mods. Current engines stream zstd-packed entries from the package
+    // itself, so Play writes this only for older engines that cannot stream. Semi-colon separated, so more than one folder can be laid
+    // over it. A mod replacing a packed file must not be undone by the unpacked original (#39).
     for (std::string list = config_get_str("fs", "romfs_overlay", ""); !list.empty();) {
         const size_t at = list.find(';');
         const std::string one = list.substr(0, at);
