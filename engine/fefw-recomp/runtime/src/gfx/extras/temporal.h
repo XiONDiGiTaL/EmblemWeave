@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace nxrt::extras {
@@ -76,6 +77,25 @@ TemporalBackend* temporal_xess(void* gfx_device);   // Intel XeSS (temporal_xess
 // True when the backend's DLLs can be found (for the F1 page; does not load anything).
 bool temporal_ffx_available();
 bool temporal_ffx_fsr4();   // the current FidelityFX context runs an FSR 4 provider (FSR 4.1.2), not FSR 3.1
+
+// Whether FSR 4 can actually run on the live GPU and driver, as answered by the FidelityFX provider's version list.
+// checked stays false until temporal_ffx_probe_device() runs; an unchecked capability is never treated as available.
+struct Fsr4Capability {
+    bool checked = false;
+    bool available = false;
+    std::string provider;   // "FSR 4.1.2" when available
+    std::string fallback;   // provider the FidelityFX path uses instead when FSR 4 is not available (e.g. "FSR 3.1.6"); empty when none is known
+    std::string reason;     // why it is unavailable, written for the F1 page
+};
+Fsr4Capability temporal_ffx_fsr4_capability();
+// Ask the installed FidelityFX SDK 2.4 provider which upscaler versions it offers for this live Vulkan device. Safe to call
+// repeatedly: the answer is cached for the device. Missing DLLs, a v1.1.4 DLL or no FSR 4 in the provider list marks it unavailable.
+void temporal_ffx_probe_device(void* gfx_device);
+// Internal: record a backend result that FSR 4 cannot run. Keeps a more specific reason already recorded by the probe and
+// fills the fallback provider when it was not known yet.
+void temporal_ffx_note_fsr4_unavailable(const std::string& reason, const std::string& fallback);
+// Internal: temporal_ffx.cpp's probe and backend update the cached capability; tests use it to set a scenario.
+void temporal_ffx_set_fsr4_capability(const Fsr4Capability& cap);
 bool temporal_dlss_available();
 bool temporal_xess_available();   // libxess.dll is found
 bool temporal_xess_ready();       // libxess.dll is loaded and the Vulkan instance and device were made with what XeSS needs

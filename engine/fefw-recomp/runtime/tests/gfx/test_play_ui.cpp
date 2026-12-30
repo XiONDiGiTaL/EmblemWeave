@@ -17,6 +17,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "extras/temporal.h"
 #include "nxrt/input_source.h"
 #include "play/play_audio_ui.h"
 #include "play/play_ui.h"
@@ -312,4 +313,70 @@ NXTEST(fps_flip_after_load_draws_without_apply) {
     CHECK(draw_all_tabs(host));
     CHECK_EQ(host.applies, 0);
     CHECK_EQ(host.begins, 0);
+}
+
+// Display > Upscaling: FSR 4 is not offered unless the live GPU/provider lists it. A saved FSR 4 choice stays selected and the page
+// explains the provider's verdict and the FSR 3.1 fallback. Runs in a fresh process so the page's working copy loads the saved choice.
+NXTEST_CHILD(play_ui_fsr4_unavailable) {
+    const nxrt::play::test::PlayTestGame play_game;
+    Headless ui;
+    ImGui::GetIO().DisplaySize = ImVec2(1280, 4000);
+    FakeHost host;
+    const nxrt::extras::Fsr4Capability saved_cap = nxrt::extras::temporal_ffx_fsr4_capability();
+    nxrt::extras::Fsr4Capability unavailable;
+    unavailable.checked = true;
+    unavailable.available = false;
+    unavailable.fallback = "FSR 3.1.6";
+    unavailable.reason = "The FidelityFX provider on Test GPU offers FSR 3.1.6, not FSR 4.1.2.";
+    nxrt::extras::temporal_ffx_set_fsr4_capability(unavailable);
+    host.settings_.extras.upscale.mode = nxrt::extras::UpscaleMode::Fsr4;
+
+    std::string log;
+    auto frame = [&](bool want_log) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(1000, 3800), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Controls")) {
+            if (want_log) ImGui::LogToBuffer();
+            play::draw_settings_page(host);
+            if (want_log) {
+                const ImGuiContext* ctx = ImGui::GetCurrentContext();
+                if (ctx->LogBuffer.c_str()) log.assign(ctx->LogBuffer.c_str(), ctx->LogBuffer.size());
+                ImGui::LogFinish();
+            }
+        }
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame(false);
+    open_tab(pages_bar_id(), "Display");
+    frame(false);
+    frame(true);
+
+    bool ok = true;
+    auto want = [&](const std::string& text) {
+        if (log.find(text) == std::string::npos) {
+            std::printf("    missing \"%s\"; log was:\n%s\n", text.c_str(), log.c_str());
+            ok = false;
+        }
+    };
+    want("FSR 4.1.2 (not available)");
+    want("FSR 4.1.2 is unavailable:");
+    want(unavailable.reason);
+    want("Your FSR 4 selection is kept, but FSR 4 does not run. The FidelityFX path falls back to FSR 3.1.6.");
+    if (host.applies != 0) {
+        std::printf("    the page applied settings by itself (%d)\n", host.applies);
+        ok = false;
+    }
+    if (host.settings_.extras.upscale.mode != nxrt::extras::UpscaleMode::Fsr4) {
+        std::printf("    the saved FSR 4 choice changed in the host settings\n");
+        ok = false;
+    }
+    nxrt::extras::temporal_ffx_set_fsr4_capability(saved_cap);
+    return ok ? 0 : 1;
+}
+
+NXTEST(fsr4_saved_unavailable_explains_fallback_in_display_page) {
+    const nxrt::play::test::PlayTestGame play_game;
+    const int rc = nxtest::run_self_child("play_ui_fsr4_unavailable");
+    CHECK_MSG(rc == 0, std::string("child play_ui_fsr4_unavailable returned ") + std::to_string(rc));
 }

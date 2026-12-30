@@ -1340,6 +1340,14 @@ enum Verdict {
     DriverUpdate(String),
 }
 
+/// AMD's Vulkan FSR 4.1 path: Radeon RX 9000/7000/6000 (RDNA 4/3/2) with Adrenalin
+/// 26.10.1 or later. Shared by the component verdict and the Graphics page's note.
+const FSR4_MIN_ADRENALIN: (u32, u32, u32) = (26, 10, 1);
+
+fn fsr4_listed_gpu(gpu: &Gpu) -> bool {
+    gpu.vendor == GpuVendor::Amd && matches!(gpu.arch, Arch::AmdRdna4 | Arch::AmdRdna3 | Arch::AmdRdna2)
+}
+
 fn fsr_upscaling(gpu: &Gpu, adrenalin: Option<(u32, u32, u32)>) -> Verdict {
     if !gpu.vulkan_at_least(1, 2) {
         return Verdict::Unsupported(format!(
@@ -1347,10 +1355,10 @@ fn fsr_upscaling(gpu: &Gpu, adrenalin: Option<(u32, u32, u32)>) -> Verdict {
             gpu.api
         ));
     }
-    if matches!(gpu.arch, Arch::AmdRdna2 | Arch::AmdRdna3 | Arch::AmdRdna4) {
+    if fsr4_listed_gpu(gpu) {
         let arch = gpu.arch.label();
         match adrenalin {
-            Some(v) if v >= (26, 10, 1) => Verdict::Ready(format!(
+            Some(v) if v >= FSR4_MIN_ADRENALIN => Verdict::Ready(format!(
                 "FSR Upscaling 4.1.2 is officially supported on this {arch} GPU, and AMD Software: Adrenalin Edition {}.{}.{} meets AMD's 26.10.1 requirement for the Vulkan FSR 4.1 path.",
                 v.0, v.1, v.2
             )),
@@ -1374,6 +1382,45 @@ fn fsr_upscaling(gpu: &Gpu, adrenalin: Option<(u32, u32, u32)>) -> Verdict {
             gpu.vendor.label()
         ))
     }
+}
+
+/// A Graphics-page warning when FSR 4.1.2 is selected on hardware AMD does not
+/// list for it, or on an Adrenalin release older than its Vulkan path needs.
+/// `None` leaves the provider query to the runtime (supported Radeon, or a
+/// driver release that could not be read). The user's selection is never changed.
+pub fn fsr4_hardware_note(gpu: &Gpu, adrenalin: Option<(u32, u32, u32)>) -> Option<String> {
+    if fsr4_listed_gpu(gpu) {
+        return match adrenalin {
+            Some(v) if v < FSR4_MIN_ADRENALIN => Some(format!(
+                "FSR 4.1.2 needs AMD Software: Adrenalin Edition 26.10.1 or later for the Vulkan path; this PC reports {}.{}.{}. The runtime asks the FidelityFX provider and uses FSR 3.1.6 until the driver is updated; your FSR 4.1.2 selection is kept.",
+                v.0, v.1, v.2
+            )),
+            _ => None,
+        };
+    }
+    let reason = match gpu.vendor {
+        GpuVendor::Amd => format!("this GPU is {}", gpu.arch.label()),
+        _ => format!("the active GPU is {} ({})", gpu.name, gpu.vendor.label()),
+    };
+    Some(format!(
+        "AMD lists FSR 4.1.2 for Radeon RX 9000/7000/6000 (RDNA 4/3/2) and select Ryzen AI processors; {reason}. The runtime asks the FidelityFX provider on the next start and uses FSR 3.1.6 where FSR 4.1.2 is not offered; your FSR 4.1.2 selection is kept."
+    ))
+}
+
+/// The same warning for the adapter the Graphics configuration selects.
+pub fn fsr4_gpu_note(
+    graphics: &crate::config::Graphics,
+    profiles: &[crate::gpu::Profile],
+) -> Option<String> {
+    let active = crate::labb::active_profile_for(&graphics.gpu, profiles)?;
+    let p = profiles.get(active)?;
+    let gpu = Gpu::from_profile(p, true);
+    let adrenalin = if gpu.vendor == GpuVendor::Amd {
+        read_adrenalin(&gpu.name).or_else(|| parse_adrenalin(&gpu.driver))
+    } else {
+        None
+    };
+    fsr4_hardware_note(&gpu, adrenalin)
 }
 
 fn fsr_framegen(gpu: &Gpu) -> Verdict {
@@ -2133,6 +2180,31 @@ mod tests {
         assert!(fsr.reason.contains("FSR 3.1.6"));
         // The same package still installs the FSR 3.1.6 fallback on an older driver.
         assert!(fsr.status.installable());
+    }
+
+    #[test]
+    fn fsr4_hardware_note_covers_unlisted_gpus_and_old_drivers() {
+        let supported = rx7900xt(Os::Windows, "26.12.1");
+        assert!(fsr4_hardware_note(supported.active().unwrap(), supported.adrenalin).is_none());
+
+        let old = rx7900xt(Os::Windows, "25.5.1");
+        let note = fsr4_hardware_note(old.active().unwrap(), old.adrenalin).unwrap();
+        assert!(note.contains("25.5.1") && note.contains("26.10.1") && note.contains("FSR 3.1.6"), "{note}");
+        assert!(note.contains("selection is kept"), "{note}");
+
+        let nvidia = hardware(
+            Os::Windows,
+            &[profile(0x10DE, 0x2684, "NVIDIA GeForce RTX 4090", "Discrete", NVIDIA_EXTS)],
+        );
+        let note = fsr4_hardware_note(nvidia.active().unwrap(), None).unwrap();
+        assert!(note.contains("NVIDIA") && note.contains("FSR 3.1.6"), "{note}");
+
+        let rdna1 = hardware(
+            Os::Windows,
+            &[profile(0x1002, 0x731F, "AMD Radeon RX 5700 XT", "Discrete", AMD_EXTS)],
+        );
+        let note = fsr4_hardware_note(rdna1.active().unwrap(), None).unwrap();
+        assert!(note.contains("RDNA (Radeon RX 5000)") && note.contains("FSR 3.1.6"), "{note}");
     }
 
     #[test]

@@ -932,11 +932,17 @@ void upscaling_row(Menu& m) {
     const IniKey& k = *ini_key("upscale", "mode");
     row(m, "Upscaling", When::Restart,
         "The engine's upscaler, and the filter used when the output is scaled to the window. FSR 4.1.2 needs the FidelityFX SDK 2.4 "
-        "loader pair (amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll in upscalers\\fsr next to the launcher) and uses "
-        "FSR 3.1 where the driver does not offer FSR 4; FSR 3.1 uses the same DLLs. DLSS / DLAA need an RTX GPU and the Streamline DLLs; "
-        "XeSS needs libxess.dll. A mode whose files are missing logs why and leaves the picture as Off. Applies at the next start.");
+        "loader pair (amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll in upscalers\\fsr next to the launcher) and is "
+        "offered only when the live GPU/provider lists it; otherwise FSR 3.1 is the fallback. FSR 3.1 uses the same DLLs. DLSS / DLAA "
+        "need an RTX GPU and the Streamline DLLs; XeSS needs libxess.dll. A mode whose files are missing logs why and leaves the picture "
+        "as Off. Applies at the next start.");
     if (env_locked(k)) return;
     const extras::UpscaleMode running = m.edit.extras.upscale.mode;
+    const extras::Fsr4Capability fsr4 = extras::temporal_ffx_fsr4_capability();
+    int fsr4_idx = -1;
+    for (int i = 0; i < static_cast<int>(std::size(kUpscaleModes)); ++i)
+        if (kUpscaleModes[i] == extras::UpscaleMode::Fsr4) fsr4_idx = i;
+    const auto offered = [&](int i) { return i != fsr4_idx || fsr4.available; };
     int idx = -1;
     if (ini_pending(m, k)) {   // a choice waits for the restart: show it, with the running value below
         const std::string now = normalized(k, ini_now(k));
@@ -946,14 +952,49 @@ void upscaling_row(Menu& m) {
         for (int i = 0; i < static_cast<int>(std::size(kUpscaleModes)); ++i)
             if (running == kUpscaleModes[i]) idx = i;
     }
+    // A saved FSR 4 choice stays visible and is never rewritten silently. When the live GPU/provider does not offer FSR 4, the
+    // list omits it (so it cannot be picked just because the DLL exists), and the explanation below says what runs instead.
     ImGui::PushID(k.key);
-    if (combo(m, "##v", &idx, kUpscaleModeNames, static_cast<int>(std::size(kUpscaleModeNames)), "Custom (set in the ini)"))
-        ini_put(m, k, kUpscaleModeVals[idx]);
+    std::string preview = idx >= 0 ? tr(kUpscaleModeNames[idx]) : tr("Custom (set in the ini)");
+    if (idx == fsr4_idx && !fsr4.available) preview += std::string(" (") + tr("unavailable") + ")";
+    bool changed = false;
+    if (ImGui::BeginCombo("##v", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+        for (int i = 0; i < static_cast<int>(std::size(kUpscaleModeNames)); ++i) {
+            if (!offered(i)) continue;
+            const bool sel = i == idx;
+            if (ImGui::Selectable(tr(kUpscaleModeNames[i]), sel) && !sel) {
+                idx = i;
+                changed = true;
+            }
+            if (sel) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    after_item(m);
+    if (const int d = step_dir()) {
+        if (idx < 0) {
+            for (int i = 0; i < static_cast<int>(std::size(kUpscaleModes)); ++i)
+                if (offered(i)) {
+                    idx = i;
+                    changed = true;
+                    break;
+                }
+        } else {
+            for (int to = idx + d; to >= 0 && to < static_cast<int>(std::size(kUpscaleModes)); to += d)
+                if (offered(to)) {
+                    idx = to;
+                    changed = true;
+                    break;
+                }
+        }
+    }
     ImGui::PopID();
+    if (changed) ini_put(m, k, kUpscaleModeVals[idx]);
     if (ini_pending(m, k)) {
-        const char* label = "Custom (set in the ini)";
+        std::string label = "Custom (set in the ini)";
         for (int i = 0; i < static_cast<int>(std::size(kUpscaleModes)); ++i)
             if (running == kUpscaleModes[i]) label = kUpscaleModeNames[i];
+        if (running == extras::UpscaleMode::Fsr4 && !fsr4.available) label += std::string(" (") + tr("unavailable") + ")";
         pending_note(true, label);
     }
     // A mode whose vendor files are not next to the game leaves the picture as Off and logs the missing file: say so where it is chosen.
@@ -968,10 +1009,37 @@ void upscaling_row(Menu& m) {
             default: break;
         }
     }
-    if (missing)
+    const bool fsr4_selected = idx == fsr4_idx;
+    // For FSR 4 the capability note below also covers missing files, so the generic warning is only for the other modes.
+    if (missing && !fsr4_selected)
         ImGui::TextColored(kOrange,
                            tr("%s is not available: its files are not next to the game, so the picture stays as Off (see Files found below)."),
                            tr(kUpscaleModeNames[idx]));
+    if (fsr4_selected && !fsr4.available && !fsr4.checked) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kOrange,
+                           tr("FSR 4.1.2 is not offered: the runtime has not checked the FidelityFX provider yet. Your FSR 4 selection is kept."));
+        ImGui::PopTextWrapPos();
+    } else if (fsr4.checked && !fsr4.available && (fsr4_selected || !fsr4.fallback.empty())) {
+        const std::string why = fsr4.reason.empty() ? "the runtime did not give a reason." : fsr4.reason;
+        ImGui::PushTextWrapPos(0.0f);
+        if (fsr4_selected) {
+            if (!fsr4.fallback.empty())
+                ImGui::TextColored(kOrange,
+                                   tr("FSR 4.1.2 is unavailable: %s Your FSR 4 selection is kept, but FSR 4 does not run. The FidelityFX path "
+                                      "falls back to %s."),
+                                   why.c_str(), fsr4.fallback.c_str());
+            else
+                ImGui::TextColored(kOrange,
+                                   tr("FSR 4.1.2 is unavailable: %s Your FSR 4 selection is kept, but FSR 4 does not run, and no FSR 3.1 fallback "
+                                      "is available."),
+                                   why.c_str());
+        } else {
+            ImGui::TextDisabled(tr("FSR 4.1.2 is not offered on this GPU/driver: %s %s is used instead when the FidelityFX upscaler runs."),
+                                 why.c_str(), fsr4.fallback.c_str());
+        }
+        ImGui::PopTextWrapPos();
+    }
 }
 
 void upscaler_group(Menu& m) {

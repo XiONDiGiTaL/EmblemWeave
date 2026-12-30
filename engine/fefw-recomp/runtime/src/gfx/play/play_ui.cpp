@@ -600,15 +600,16 @@ constexpr extras::UpscaleMode kUpscaleOrder[] = {extras::UpscaleMode::Off, extra
 constexpr const char* kUpscaleQualityNames[] = {"Native (AA only)", "Quality", "Balanced", "Performance", "Ultra performance", "Custom (scene resolution)"};
 
 // Off and the spatial upscalers (FSR 1, NIS, MAKO) always work. The temporal ones (src/gfx/extras/temporal.h) get depth, camera motion vectors made by
-// the runtime and the game's projection jitter: FSR 4.1.2 / FSR 3 when the FidelityFX DLLs are found, DLSS / DLAA when the Streamline DLLs and nvngx_dlss.dll are found (the GPU
-// check runs when the renderer starts them), XeSS when libxess.dll is found (applies at the next start). A file that holds an unavailable one shows it as selected (the game runs as Off).
+// the runtime and the game's projection jitter: FSR 3.1 when the FidelityFX DLLs are found, FSR 4.1.2 only when the live GPU/provider reports it
+// (otherwise the runtime falls back to FSR 3.1), DLSS / DLAA when the Streamline DLLs and nvngx_dlss.dll are found (the GPU check runs when the
+// renderer starts them), XeSS when libxess.dll is found (applies at the next start). A file that holds an unavailable one shows it as selected.
 bool upscale_available(extras::UpscaleMode m) {
     switch (m) {
         case extras::UpscaleMode::Off:
         case extras::UpscaleMode::Fsr1:
         case extras::UpscaleMode::Nis:
         case extras::UpscaleMode::Mako: return true;
-        case extras::UpscaleMode::Fsr4:
+        case extras::UpscaleMode::Fsr4: return extras::temporal_ffx_available() && extras::temporal_ffx_fsr4_capability().available;
         case extras::UpscaleMode::Fsr3: return extras::temporal_ffx_available();
         case extras::UpscaleMode::Dlss:
         case extras::UpscaleMode::Dlaa: return extras::temporal_dlss_available();
@@ -616,13 +617,17 @@ bool upscale_available(extras::UpscaleMode m) {
         default: return false;
     }
 }
-const char* temporal_why(extras::UpscaleMode m) {
-    if (m == extras::UpscaleMode::Fsr4 || m == extras::UpscaleMode::Fsr3)
-        return m == extras::UpscaleMode::Fsr4
-                   ? "Needs amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll (AMD FidelityFX SDK v2.4.0) in upscalers\\fsr next to the "
-                     "executable. The driver provides FSR 4.1.2 on supported Radeon GPUs and falls back to FSR 3.1 otherwise."
-                   : "Needs amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll (AMD FidelityFX SDK v2.4.0) in upscalers\\fsr next to the "
-                     "executable, or a path in [upscale] fsr_dll.";
+std::string temporal_why(extras::UpscaleMode m) {
+    if (m == extras::UpscaleMode::Fsr4) {
+        if (!extras::temporal_ffx_available())
+            return "Needs amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll (AMD FidelityFX SDK v2.4.0) in upscalers\\fsr next to the "
+                   "executable, or a path in [upscale] fsr_dll.";
+        const extras::Fsr4Capability cap = extras::temporal_ffx_fsr4_capability();
+        return cap.reason.empty() ? "The runtime has not checked the FidelityFX provider for FSR 4.1.2 yet." : cap.reason;
+    }
+    if (m == extras::UpscaleMode::Fsr3)
+        return "Needs amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll (AMD FidelityFX SDK v2.4.0) in upscalers\\fsr next to the "
+               "executable, or a path in [upscale] fsr_dll.";
     if (m == extras::UpscaleMode::Dlss || m == extras::UpscaleMode::Dlaa)
         return "Needs an NVIDIA RTX GPU and the Streamline DLLs (sl.interposer.dll, sl.common.dll, sl.dlss.dll, nvngx_dlss.dll) in upscalers\\streamline "
                "next to the launcher, or their folder in [upscale] dlss_dll. They come from NVIDIA's Streamline SDK (bin/x64); this project does not ship them.";
@@ -709,16 +714,18 @@ void upscale_group(Page& p) {
     ImGui::SeparatorText("Upscaling");
 
     // Only the modes that work are offered. A file that holds another one shows it as the current entry, marked, until the player picks.
+    const extras::Fsr4Capability fsr4 = extras::temporal_ffx_fsr4_capability();
     const int mode = static_cast<int>(u.mode);
     std::string preview = kUpscaleNames[mode];
     if (!upscale_available(u.mode)) preview += " (not available)";
     const bool open = ImGui::BeginCombo("Upscaler##upscale_mode", preview.c_str());
     tip(        "FSR 1 (AMD), NIS (NVIDIA Image Scaling) and MAKO enlarge the game's picture from a lower render or scene resolution and sharpen it; all three run on any GPU. "
         "NIS covers up to 2x per side; FSR 1 and MAKO take any scale. MAKO is a single-pass sharpened-cubic filter adapted from the MAKO layer. FSR 4.1.2, FSR 3 and DLSS / DLAA are temporal: they anti-alias the HDR scene using depth, "
-        "camera motion and the game's jitter (switched on with them); FSR 4 needs a current FidelityFX Vulkan provider on a supported Radeon GPU (FSR 3.1 otherwise), and DLSS and DLAA need an RTX GPU and apply from the next start.");
+        "camera motion and the game's jitter (switched on with them); FSR 4 is offered only when the live FidelityFX Vulkan provider lists it on this GPU/driver (FSR 3.1 otherwise), and DLSS and DLAA need an RTX GPU and apply from the next start.");
     if (open) {
         for (extras::UpscaleMode m : kUpscaleOrder) {
             const int i = static_cast<int>(m);
+            if (m == extras::UpscaleMode::Fsr4 && !fsr4.available) continue;   // not offered unless the live provider lists it
             const bool ok = upscale_available(m);
             if (!ok) ImGui::BeginDisabled();
             if (ImGui::Selectable(kUpscaleNames[i], i == mode) && i != mode && ok) {
@@ -727,10 +734,35 @@ void upscale_group(Page& p) {
             }
             if (!ok) {
                 ImGui::EndDisabled();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", temporal_why(m));
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", temporal_why(m).c_str());
             }
         }
         ImGui::EndCombo();
+    }
+    const bool fsr4_selected = u.mode == extras::UpscaleMode::Fsr4;
+    if (fsr4_selected && !fsr4.available && !fsr4.checked) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kOrange, "FSR 4.1.2 is not offered: the runtime has not checked the FidelityFX provider yet. Your FSR 4 selection is kept.");
+        ImGui::PopTextWrapPos();
+    } else if (fsr4.checked && !fsr4.available && (fsr4_selected || !fsr4.fallback.empty())) {
+        const std::string why = fsr4.reason.empty() ? "the runtime did not give a reason." : fsr4.reason;
+        ImGui::PushTextWrapPos(0.0f);
+        if (fsr4_selected) {
+            if (!fsr4.fallback.empty())
+                ImGui::TextColored(kOrange,
+                                   "FSR 4.1.2 is unavailable: %s Your FSR 4 selection is kept, but FSR 4 does not run. The FidelityFX path falls back "
+                                   "to %s.",
+                                   why.c_str(), fsr4.fallback.c_str());
+            else
+                ImGui::TextColored(kOrange,
+                                   "FSR 4.1.2 is unavailable: %s Your FSR 4 selection is kept, but FSR 4 does not run, and no FSR 3.1 fallback is "
+                                   "available.",
+                                   why.c_str());
+        } else {
+            ImGui::TextDisabled("FSR 4.1.2 is not offered on this GPU/driver: %s %s is used instead when the FidelityFX upscaler runs.",
+                                why.c_str(), fsr4.fallback.c_str());
+        }
+        ImGui::PopTextWrapPos();
     }
     if ((u.mode == extras::UpscaleMode::Dlss || u.mode == extras::UpscaleMode::Dlaa) && !extras::temporal_dlss_started()) restart_badge();
     if (u.mode == extras::UpscaleMode::Xess && !extras::temporal_xess_ready()) restart_badge();

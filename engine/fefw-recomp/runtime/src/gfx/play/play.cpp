@@ -42,6 +42,7 @@
 #include "nxrt/game.h"
 #include "play_display.h"
 #include "extras/display_state.h"
+#include "extras/temporal.h"
 #include "nxrt/kernel.h"
 #include "nxrt/mod_nxp.h"
 #include "nxrt/svc.h"
@@ -1690,6 +1691,7 @@ bool start(const StartOptions& opt) {
         }
     }
     st.device = opt.device;
+    extras::temporal_ffx_probe_device(st.device);   // real GPU/provider check for the F1 upscaling list, before any frame
     st.window = opt.window && platform::has_window();
     apply_frame_cap(st.settings);                      // the display's refresh rate is known now (vsync cap)
     kernel::sched_set_process_priority(st.window);     // a person is playing: keep the frame out of the background load

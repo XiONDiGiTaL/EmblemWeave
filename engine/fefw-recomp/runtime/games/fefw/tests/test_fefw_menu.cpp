@@ -10,6 +10,7 @@
 
 #include "fefw_game.h"
 #include "gfx/gfx_test_util.h"
+#include "extras/temporal.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "nxrt/config.h"
@@ -251,6 +252,141 @@ NXTEST(l_and_r_walk_every_tab) {
         if (tab == before) break;
     }
     CHECK(tab == first);
+}
+
+// F1 > Upscaling: FSR 4 is offered only when the live GPU/provider capability says it is available. When it is not, the
+// saved FSR 4 choice stays selected and unchanged, the page explains the fallback, and the open list does not offer FSR 4.
+NXTEST(upscaling_hides_unavailable_fsr4_and_keeps_saved_selection) {
+    DeviceDesc dd;
+    dd.validation = 1;
+    dd.headless = 1;
+    const auto dev = Device::create(dd);
+    REQUIRE(dev != nullptr);
+    RendererDesc rd;
+    rd.headless_width = 1280;
+    rd.headless_height = 720;
+    const auto rend = Renderer::create(*dev, rd);
+    REQUIRE(rend != nullptr);
+    Overlay::Context oc;
+    oc.device = dev.get();
+    oc.renderer = rend.get();
+    const auto overlay = Overlay::create(oc);
+    REQUIRE(overlay != nullptr);
+    overlay->install_on_renderer();
+
+    // The menu writes [upscale] mode through config_write when the player picks a mode, which needs a real ini file.
+    namespace fs = std::filesystem;
+    const auto tag = std::to_string(static_cast<unsigned long long>(
+        std::chrono::steady_clock::now().time_since_epoch().count() % 1000000ull));
+    const fs::path cfg = fs::temp_directory_path() / ("nxrt-fefw-upscale-" + tag + ".ini");
+    {
+        std::ofstream f(cfg, std::ios::binary);
+        REQUIRE(f.good());
+        f << "[upscale]\nmode = fsr4\n";
+    }
+    const std::string saved_mode = nxrt::config_get_str("upscale", "mode", "off");
+    const nxrt::extras::Fsr4Capability saved_cap = nxrt::extras::temporal_ffx_fsr4_capability();
+    REQUIRE(nxrt::config_load_file(cfg.string().c_str()));
+    nxrt::extras::Fsr4Capability unavailable;
+    unavailable.checked = true;
+    unavailable.available = false;
+    unavailable.fallback = "FSR 3.1.6";
+    unavailable.reason = "The FidelityFX provider on Test GPU offers FSR 3.1.6, not FSR 4.1.2.";
+    nxrt::extras::temporal_ffx_set_fsr4_capability(unavailable);
+
+    FakeHost host;
+    host.settings_.extras.upscale.mode = nxrt::extras::UpscaleMode::Fsr4;
+    nxrt::config_set("upscale", "mode", "fsr4");
+    Overlay& o = *overlay;
+    std::string tab;
+    std::string log;
+    bool capture = false;
+    bool captured = false;
+    o.set_menu([&] {
+        const bool logging = capture && !captured;
+        if (logging) {
+            ImGui::Begin("##upscaling_log", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+        }
+        nxrt::games::fefw::settings_menu(host, o);
+        tab.clear();
+        if (ImGuiWindow* w = ImGui::FindWindowByName("##fefw_menu"))
+            if (ImGuiTabBar* bar = ImGui::TabBarFindByID(w->GetID("##tabs")))
+                for (int i = 0; i < bar->Tabs.Size; ++i)
+                    if (bar->Tabs[i].ID == bar->SelectedTabId) tab = ImGui::TabBarGetTabName(bar, &bar->Tabs[i]);
+        if (logging) {
+            const ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (ctx->LogBuffer.c_str()) log.assign(ctx->LogBuffer.c_str(), ctx->LogBuffer.size());
+            ImGui::LogFinish();
+            ImGui::End();
+            captured = true;
+        }
+    });
+    const auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            FrameInfo fi;
+            if (rend->begin_frame(&fi)) rend->end_frame();
+        }
+    };
+    const auto press = [&](hid::NpadButtonBit b) {
+        o.set_menu_pad(hid::btn(b), 0, 0);
+        frames(2);
+        o.set_menu_pad(0, 0, 0);
+        frames(6);
+    };
+    const auto capture_log = [&] {
+        capture = true;
+        captured = false;
+        frames(2);
+        capture = false;
+    };
+
+    o.set_visible(true);
+    o.set_menu_pad(0, 0, 0);
+    frames(6);
+    REQUIRE(!tab.empty());
+    for (int step = 0; step < 20 && tab.find("Upscaling") == std::string::npos; ++step) press(hid::kBtnR);
+    REQUIRE(tab.find("Upscaling") != std::string::npos);
+
+    // A saved FSR 4 choice with the provider listing only FSR 3.1.6: kept, not rewritten, with the reason and the fallback.
+    capture_log();
+    CHECK_MSG(captured, "the menu never drew the Upscaling page while the log was on");
+    CHECK_MSG(log.find("FSR 4.1.2 is unavailable") != std::string::npos, "missing unavailable explanation; log was:\n" + log);
+    CHECK_MSG(log.find(unavailable.reason) != std::string::npos, "missing provider reason; log was:\n" + log);
+    CHECK_MSG(log.find("Your FSR 4 selection is kept") != std::string::npos, "missing saved-selection note; log was:\n" + log);
+    CHECK_MSG(log.find("The FidelityFX path falls back to FSR 3.1.6.") != std::string::npos, "missing FSR 3.1.6 fallback note; log was:\n" + log);
+    CHECK_EQ(nxrt::config_get_str("upscale", "mode", "off"), std::string("fsr4"));
+
+    // With an offered mode selected, the page still names the FSR 4 omission and the provider that runs instead.
+    host.settings_.extras.upscale.mode = nxrt::extras::UpscaleMode::Fsr3;
+    nxrt::config_set("upscale", "mode", "fsr3");
+    frames(2);
+    capture_log();
+    CHECK_MSG(captured, "the menu never drew the Upscaling page with FSR 3 selected");
+    CHECK_MSG(log.find("FSR 4.1.2 is not offered on this GPU/driver") != std::string::npos,
+              "missing not-offered note; log was:\n" + log);
+    CHECK_MSG(log.find("FSR 3.1.6 is used instead when the FidelityFX upscaler runs.") != std::string::npos,
+              "missing not-offered fallback note; log was:\n" + log);
+
+    // Left / Right on the combo skip the unavailable FSR 4 entry in both directions and save the chosen mode.
+    press(hid::kBtnLeft);
+    CHECK_EQ(nxrt::config_get_str("upscale", "mode", "off"), std::string("fsr1"));
+    press(hid::kBtnRight);
+    CHECK_EQ(nxrt::config_get_str("upscale", "mode", "off"), std::string("fsr3"));
+
+    // Open the list: FSR 4 must not be one of the choices.
+    o.set_menu_pad(hid::btn(hid::kBtnA), 0, 0);   // first row on the page: the Upscaling combo
+    frames(2);
+    o.set_menu_pad(0, 0, 0);
+    capture_log();
+    CHECK_MSG(captured, "the Upscaling list never opened");
+    CHECK_MSG(log.find("FSR 3.1 (AMD, temporal)") != std::string::npos, "the offered list is missing FSR 3; log was:\n" + log);
+    CHECK_MSG(log.find("FSR 4.1.2 (AMD, temporal)") == std::string::npos, "unavailable FSR 4 was still offered; log was:\n" + log);
+
+    nxrt::config_set("upscale", "mode", saved_mode.c_str());
+    nxrt::extras::temporal_ffx_set_fsr4_capability(saved_cap);
+    std::error_code ec;
+    fs::remove(cfg, ec);
 }
 
 // The header's mark is the official EmblemWeave logo, drawn as an image from bytes compiled into the executable. A

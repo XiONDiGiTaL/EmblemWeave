@@ -60,7 +60,7 @@ a separate full-screen vector buffer.
 | AMD FSR 1 | `extras/fsr1_spatial.cpp` | Spatial, any GPU, sharpening 0 to 1. |
 | NVIDIA Image Scaling 1.0.3 | `extras/nis_spatial.cpp` | Spatial, any GPU, up to 2x per side; FSR 1 is used beyond that. |
 | MAKO spatial scaler | `extras/mako_spatial.cpp` | Spatial, any GPU and any scale, one dispatch: a sharpened-cubic reconstruction adapted from MAKO (GPL-3.0-or-later). |
-| AMD FSR 4.1.2 / FSR 3.1 | `extras/temporal_ffx.cpp`, `ffx_files.cpp` | Temporal, through the FidelityFX API (SDK 2.4.0 Vulkan DLLs). The mode selects the provider generation; FSR 4.1.2 is verified on an RX 7900 XT with Adrenalin 26.10.1, with FSR 3.1 as the fallback. The older single-file 3.1 `amd_fidelityfx_vk.dll` still works. |
+| AMD FSR 4.1.2 / FSR 3.1 | `extras/temporal_ffx.cpp`, `ffx_files.cpp` | Temporal, through the FidelityFX API (SDK 2.4.0 Vulkan DLLs). The mode selects the provider generation: `fsr4` pins FSR 4.x where listed and otherwise falls back with a log line; every other mode pins FSR 3.x (or the newest non-FSR 4 provider) and refuses an FSR 4 context, so FSR 4 never runs unless the Upscaling mode is `fsr4`. FSR 4.1.2 is verified on an RX 7900 XT with Adrenalin 26.10.1 and 26.12.1; FSR 3.1 is the fallback. The older single-file 3.1 `amd_fidelityfx_vk.dll` still works. |
 | NVIDIA DLSS / DLAA | `extras/temporal_dlss.cpp` | Through Streamline (v2.14.16 files), RTX hardware, quality presets or native AA. |
 | Intel XeSS Super Resolution | `extras/temporal_xess.cpp` | Through `libxess.dll` (XeSS SDK 3.0.2), any GPU with DP4a, XMX on Intel Arc. |
 | AMD FSR 3 frame generation | `extras/framegen_ffx.cpp` | Implemented and validated with FSR 3.1 on an RX 7900 XT: 60 rendered fps presented as 120 fps at 2560 × 1440. Requires `amd_fidelityfx_vk.dll` from FidelityFX SDK 1.1.4 and Vsync off. |
@@ -115,7 +115,7 @@ reported slow, so use the log's decoder line and a frame-time capture to compare
 
 | Technology | Classification | Why |
 | --- | --- | --- |
-| AMD FSR Upscaling 4.1.2 (ML) | Integrated | The SDK 2.4 Vulkan provider exposes FSR 4.1.2 on supported Radeon GPUs and FSR 3.1 otherwise. `[upscale] mode = fsr4` pins the 4.x provider with `ffxOverrideVersion`; `mode = fsr3` pins 3.x. The DX12-only shader-override DLL and OptiScaler still do not apply to this Vulkan renderer. The launcher's AMD preset selects FSR 4.1.2 when the SDK 2.4 loader pair is installed (FSR 3.1 otherwise) and FSR 3 frame generation when the v1.1.4 DLL is present; the two were verified separately on the RX 7900 XT. |
+| AMD FSR Upscaling 4.1.2 (ML) | Integrated | The SDK 2.4 Vulkan provider exposes FSR 4.1.2 on supported Radeon GPUs and FSR 3.1 otherwise. `[upscale] mode = fsr4` pins the 4.x provider with `ffxOverrideVersion`; `mode = fsr3` and every other mode pin 3.x, and the runtime rejects a context that reports FSR 4 when `mode` is not `fsr4`. The runtime checks the installed FidelityFX SDK 2.4 provider for the live Vulkan GPU at play start; the F1 Upscaling page offers FSR 4 only when that provider lists it, keeps a saved `fsr4` selection unchanged, and shows the provider's reason and the FSR 3.1 fallback when it does not. The log lists each provider offered and the one pinned; the launcher's Graphics page shows the GPU/driver requirement for FSR 4.1.2 from the Vulkan profile (non-RDNA 2/3/4 or Adrenalin older than 26.10.1) and keeps the selected mode while the runtime falls back. The DX12-only shader-override DLL and OptiScaler still do not apply to this Vulkan renderer. The launcher's AMD preset selects FSR 4.1.2 when the SDK 2.4 loader pair is installed (FSR 3.1 otherwise) and FSR 3 frame generation when the v1.1.4 DLL is present; the two were verified separately on the RX 7900 XT. |
 | DLSS Frame Generation | Implemented, untested here | Streamline frame generation needs `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` and `NvLowLatencyVk.dll`, an RTX 40 class GPU and hardware-accelerated GPU scheduling. The engine has the path and detects the files; this project has not run it on RTX 40 hardware. |
 | XeSS Frame Generation | Not integrated | Separate SDK capability from XeSS Super Resolution; needs its own inputs and validation. |
 | OptiScaler | Incompatible as designed | It redirects an upscaler interface a game already calls (DLSS/FSR/XeSS shims). This engine calls FidelityFX, Streamline and XeSS directly, so there is no vendor interface to intercept, and DLL replacement would be an unsupported hook. |
@@ -200,16 +200,31 @@ redesigned and tested".
 
 ## Known gaps
 
-- FSR 4.1.2 upscaling is validated on the RX 7900 XT (Adrenalin 26.10.1, FidelityFX SDK 2.4 Vulkan). Other Radeon generations still need a run; FSR 3.1 is the automatic fallback when the driver does not offer 4.x.
+- FSR 4.1.2 upscaling is validated on the RX 7900 XT (Adrenalin 26.10.1 and 26.12.1, FidelityFX SDK 2.4 Vulkan). Other Radeon generations still need a run; FSR 3.1 is the automatic fallback when the driver does not offer 4.x. FSR 4 runs only with `[upscale] mode = fsr4`; the runtime pins FSR 3.x for every other mode and refuses an FSR 4 context there, and the launcher's Graphics page shows the FSR 4.1.2 GPU and driver requirement from the Vulkan profile without changing the selected mode.
 - FSR 3 frame generation is validated only on the RX 7900 XT (Adrenalin 26.10.1, FidelityFX SDK 1.1.4). Other AMD GPUs and drivers still need a run; DLSS Frame Generation is untested on RTX 40 hardware.
 - FFmpeg movie decoding is verified on the RX 7900 XT with FFmpeg 8.1 (libavcodec 62 / libavutil 60 / swresample 6) in software and D3D11VA modes. GPUs without AV1 hardware decode should fall back to FFmpeg's libdav1d, but that fallback and in-game cutscene timing still need runs on other hardware.
 - ReShade's layer, allowlist, overlay and disable switch are verified (6.8.0 Add-on, Vulkan, this build). Individual shader packs and depth-based effects are not: they are the user's to choose, and depth-based ones may not see the buffers they expect.
 - FSR 4.1.2 upscaling is integrated through the native Vulkan FidelityFX path. The DX12 FSR 4 shader-override builds, INT8 model swaps and OptiScaler remain unusable here because they hook DirectX or replace a DX12 DLL; DLSS 4 and XeSS 3 features are not integrated.
 - vkBasalt is not integrated.
-- Performance numbers for each upscaler on this project's hardware are not yet recorded in a complete benchmark table; the
-  FSR 3 frame-generation run above is a single validated result. The engine's own notes mention XeSS costing about 1.6 ms
-  per frame more than TAAU on an RTX 4070 Super at 720p to 1440p; that is a single measurement from the engine's
-  documentation, not a project benchmark.
+- Controlled RX 7900 XT capture (FEFW hub scene, 15 s, 1920x1080 window, the game's NVN DLSS network 2 at 960x540 input;
+  120 fps gameplay target so FPS is cap-bound):
+
+  | Mode | Mean FPS | GPU ms avg | GPU p99 ms |
+  | --- | ---: | ---: | ---: |
+  | FSR 4.1.2 (`mode=fsr4`, `upscaler=fsr3`) | 116.2 | 3.43 | 3.51 |
+  | FSR 3.1 (`mode=fsr3`, `upscaler=fsr3`) | 116.0 | 3.00 | 3.40 |
+  | TAAU (`mode=off`, `upscaler=taau`) | 116.3 | 2.85 | 3.28 |
+  | Bilinear (`mode=off`, `upscaler=bilinear`) | 116.3 | 2.83 | 3.33 |
+
+  The selection matrix also confirmed `mode=off` + `upscaler=auto` pins FSR 3.1.6 (not FSR 4), and `mode=fsr4` +
+  `upscaler=auto` pins FSR 4.1.2. A paired input/output dump check (same save and route, evaluation ~3900) showed the
+  temporal upscalers resolving the game's jitter: consecutive-frame luma MAE fell from 3.6-3.7/255 in the 960x540 inputs to
+  0.21/255 (FSR 4), 0.15/255 (FSR 3) and 2.73/255 (bilinear), and from 4.6/255 to 0.68/255 for TAAU (dumped at
+  evaluation 3700; the others near 3900), in the 1920x1080 outputs. The runs are not
+  a pixel-identical image-quality A/B because the hub character animation is at a different phase in each run, and there
+  is no forced native-1920x1080 baseline for this game path; no uncapped performance or other-GPU result is claimed. The
+  engine's own notes mention XeSS costing about 1.6 ms per frame more than TAAU on an RTX 4070 Super at 720p to 1440p;
+  that is a single measurement from the engine's documentation, not a project benchmark.
 
 ## Native graphics enhancements and Windows compatibility
 

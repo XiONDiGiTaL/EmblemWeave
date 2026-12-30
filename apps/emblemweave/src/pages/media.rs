@@ -73,6 +73,16 @@ fn fsr4_fallback_note(current: &str, sdk: &crate::engine::Sdk) -> Option<&'stati
     })
 }
 
+/// GPU requirement for FSR 4.1.2 on the adapter the configuration selects,
+/// from the same Vulkan profiles and vendor rules as the component catalog.
+fn fsr4_gpu_note(g: &Graphics) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let profiles = crate::gpu::cached_profiles()?;
+    crate::components::fsr4_gpu_note(g, &profiles)
+}
+
 /// What the selected upscaler needs, and whether it is there: FSR 4.1.2 and
 /// FSR 3.1 need DLLs AMD does not let us ship, and DLSS needs NVIDIA's.
 fn upscaler_help(current: &str, sdk: &crate::engine::Sdk) -> String {
@@ -324,6 +334,11 @@ fn standard_graphics(app: &mut App, ui: &mut egui::Ui) {
             let sdk = crate::engine::sdk();
             if let Some(note) = fsr4_fallback_note(&g.upscaling, &sdk) {
                 widgets::pending_note(ui, &p, note);
+            }
+            if sdk.fsr4() {
+                if let Some(note) = fsr4_gpu_note(g) {
+                    widgets::pending_note(ui, &p, &note);
+                }
             }
         }
         widgets::setting_row(
@@ -702,6 +717,11 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(note) = fsr4_fallback_note(&g.upscaling, &sdk) {
             widgets::pending_note(ui, &p, note);
+        }
+        if g.upscaling == "FSR 4.1.2" && sdk.fsr4() {
+            if let Some(note) = fsr4_gpu_note(g) {
+                widgets::pending_note(ui, &p, &note);
+            }
         }
         widgets::setting_row(
             ui,

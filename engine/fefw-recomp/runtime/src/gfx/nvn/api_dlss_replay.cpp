@@ -266,9 +266,12 @@ void aux_map(const Region& a, float per_img_w, float per_img_h, float base[2], f
 const char* fmt_name(Texture* t) { return t && t->fmt ? t->fmt->name : "?"; }
 
 void log_first(const DlssEval& e, const Region& c, const Region& o, Upscaler u) {
+    // FidelityFX has not made its context yet at this point, so its provider generation is not known here; the
+    // context line that follows names FSR 4.1.2 or FSR 3.1.6. Do not print a guessed generation.
+    const char* const who = u == Upscaler::Fsr3 ? "FidelityFX (provider chosen on first use)" : upscaler_name(u);
     NXLOG_I(kTag, "network %u: first evaluation, %s: colour %s %ux%u region %d,%d %dx%d -> output %s %ux%u region %d,%d %dx%d; depth %s, motion %s "
                   "(scale %g %g), mask %s, jitter %+.3f %+.3f, reset %d, index %d, pre-exposure %g",
-            e.net->id, upscaler_name(u), fmt_name(e.color.get()), e.color->b.width, e.color->b.height, c.x, c.y, c.w, c.h, fmt_name(e.output.get()),
+            e.net->id, who, fmt_name(e.color.get()), e.color->b.width, e.color->b.height, c.x, c.y, c.w, c.h, fmt_name(e.output.get()),
             e.output->b.width, e.output->b.height, o.x, o.y, o.w, o.h, e.depth ? fmt_name(e.depth.get()) : "none", e.motion ? fmt_name(e.motion.get()) : "none",
             static_cast<double>(e.p.mv_scale[0]), static_cast<double>(e.p.mv_scale[1]), e.mask ? fmt_name(e.mask.get()) : "none",
             static_cast<double>(e.p.jitter[0]), static_cast<double>(e.p.jitter[1]), e.p.reset, e.p.eval_index, static_cast<double>(e.p.pre_exposure));
@@ -650,6 +653,14 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
             if (s.upscaler == Upscaler::Auto) asked = render_status::Backend::Auto;
             render_status::set_upscaler(asked, ran, static_cast<int>(in_img.width), static_cast<int>(in_img.height),
                                         static_cast<int>(out_img.width), static_cast<int>(out_img.height));
+            if (asked == render_status::Backend::Fsr4 && ran != render_status::Backend::Fsr4) {
+                const extras::Fsr4Capability cap = extras::temporal_ffx_fsr4_capability();
+                std::string why = cap.reason;
+                if (why.empty())
+                    why = cap.fallback.empty() ? "FSR 4.1.2 is unavailable on this GPU/driver; the built-in upscaler runs instead."
+                                               : "FSR 4.1.2 is unavailable on this GPU/driver; " + cap.fallback + " runs instead.";
+                render_status::set_fallback(true, why.c_str());
+            }
             maybe_dump(f, n, *e, c, rm, n.sdk[3].img);
             feed_framegen(f, n, prep, in_img, out_img, tf.jitter, sdk_reset, tf.depth_inverted, true);   // FSR 3, DLSS, XeSS: out_img is the evaluated picture
             return;

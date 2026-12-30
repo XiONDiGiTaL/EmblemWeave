@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // AMD FSR 4 / 3 through the FidelityFX API (temporal.h). The Vulkan DLLs are loaded at run time (ffx_files.h: the FSR SDK v2.4.0
 // amd_fidelityfx_upscaler_vk.dll, through amd_fidelityfx_loader_vk.dll when it sits beside it, or the v1.1.4 amd_fidelityfx_vk.dll; MIT,
-// signed by AMD). FSR 4 and FSR 3 are providers in the same DLL: the mode asks for one generation, pins it with
-// ffxOverrideVersion when the SDK lists it, and otherwise uses the newest provider the driver offers (FSR 4.1.2 on
-// supported Radeon GPUs, FSR 3.1 on older ones).
+// signed by AMD). FSR 4 and FSR 3 are providers in the same DLL: [upscale] mode = fsr4 asks for FSR 4.1.2 and pins it
+// when the provider lists it (falling back to the newest listed provider otherwise). Every other mode asks for FSR 3 and
+// pins it; FSR 4 is never selected just because the SDK's newest provider is 4.x.
 #include <windows.h>
 
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include "extras/ffx_device_proc.h"
 #include "extras/ffx_files.h"
+#include "extras/ffx_provider_select.h"
 #include "extras/temporal.h"
 #include "nxrt/extras.h"
 #include "nxrt/gfx.h"
@@ -61,6 +63,57 @@ FfxApiResource resource(const TemporalImage& t, uint32_t state, uint32_t usage) 
     return r;
 }
 
+using Version = ffx_select::Version;
+
+// The providers the SDK 2.4 DLL lists for a device. A version query is a null-context query; the device context is
+// the same one the Vulkan backend receives.
+std::vector<Version> query_versions_raw(PfnFfxQuery query, const VkDeviceContext& dc) {
+    std::vector<Version> versions;
+    if (!query) return versions;
+    ffxQueryDescGetVersions q = {};
+    q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+    q.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    q.device = const_cast<VkDeviceContext*>(&dc);
+    uint64_t count = 0;
+    q.outputCount = &count;
+    if (query(nullptr, &q.header) != FFX_API_RETURN_OK || count == 0) return versions;
+    if (count > 64) count = 64;
+    std::vector<uint64_t> ids(count);
+    std::vector<const char*> names(count, nullptr);
+    uint64_t got = count;
+    q.outputCount = &got;
+    q.versionIds = ids.data();
+    q.versionNames = names.data();
+    if (query(nullptr, &q.header) != FFX_API_RETURN_OK) return versions;
+    for (uint64_t i = 0; i < got; ++i) {
+        const std::string name = names[i] ? names[i] : "";   // copy: the SDK may reuse its name storage
+        versions.push_back(Version{ids[i], name});
+    }
+    return versions;
+}
+
+// The provider's version names are "4.1.2" / "3.1.6" (FSR 4.1.2, FSR 3.1.6); some builds add the prefix already.
+std::string fsr_label(const std::string& name) {
+    if (name.empty()) return {};
+    if (name.rfind("FSR", 0) == 0) return name;
+    return "FSR " + name;
+}
+
+// The provider the FidelityFX path falls back to when FSR 4 is not listed: the FSR 3 provider the selector would pin
+// for every other mode (empty when the list has no other usable provider).
+std::string fallback_label(const std::vector<Version>& versions) {
+    const ffx_select::Choice c = ffx_select::choose(versions, false);
+    return c.kind == ffx_select::Choice::Kind::Pinned ? fsr_label(c.name) : std::string();
+}
+
+void note_fsr4_available(const std::string& provider) {
+    Fsr4Capability cap;
+    cap.checked = true;
+    cap.available = true;
+    cap.provider = provider;
+    temporal_ffx_set_fsr4_capability(cap);
+}
+
 class Ffx final : public TemporalBackend {
 public:
     const char* name() const override { return version_.empty() ? "FSR" : version_.c_str(); }
@@ -94,11 +147,18 @@ public:
     }
 
     bool evaluate(VkCommandBuffer cb, const TemporalFrame& f) override {
-        if (failed_) return false;
-        if (!ctx_ || made_mode_ != upscale_mode() || f.render.width > max_render_.width || f.render.height > max_render_.height ||
+        const UpscaleMode mode = upscale_mode();
+        if (failed_) {
+            // A failure belongs to the mode that was tried (for example FSR 4 refused because the provider lists only
+            // FSR 4 while the mode is not fsr4). A live mode change in F1 gets a fresh attempt.
+            if (failed_mode_ == mode) return false;
+            failed_ = false;
+        }
+        if (!ctx_ || made_mode_ != mode || f.render.width > max_render_.width || f.render.height > max_render_.height ||
             f.out.width != max_out_.width || f.out.height != max_out_.height) {
             if (!make(f.render, f.out)) {
                 failed_ = true;
+                failed_mode_ = mode;
                 return false;
             }
         }
@@ -126,42 +186,20 @@ public:
         if (r != FFX_API_RETURN_OK) {
             NXLOG_E(kTag, "ffxDispatch failed (%u): FSR off", r);
             failed_ = true;
+            failed_mode_ = mode;
             return false;
         }
         return true;
     }
 
 private:
-    struct Version {
-        uint64_t id = 0;
-        std::string name;
-    };
-
-    // The providers the SDK 2.4 DLL offers for this device. A version query is a null-context query; the
-    // device context is the same one the Vulkan backend receives.
+    // The providers the SDK 2.4 DLL offers for this device, logged once when the first context is made.
     std::vector<Version> query_versions(const VkDeviceContext& dc, bool log) {
-        std::vector<Version> versions;
-        if (!modern_ || !query_) return versions;
-        ffxQueryDescGetVersions q = {};
-        q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
-        q.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
-        q.device = const_cast<VkDeviceContext*>(&dc);
-        uint64_t count = 0;
-        q.outputCount = &count;
-        if (query_(nullptr, &q.header) != FFX_API_RETURN_OK || count == 0) return versions;
-        if (count > 64) count = 64;
-        std::vector<uint64_t> ids(count);
-        std::vector<const char*> names(count, nullptr);
-        uint64_t got = count;
-        q.outputCount = &got;
-        q.versionIds = ids.data();
-        q.versionNames = names.data();
-        if (query_(nullptr, &q.header) != FFX_API_RETURN_OK) return versions;
-        for (uint64_t i = 0; i < got; ++i) {
-            const std::string name = names[i] ? names[i] : "";   // copy: the SDK may reuse its name storage
-            versions.push_back(Version{ids[i], name});
-            if (log) NXLOG_I(kTag, "FidelityFX provider: %s (version id %llu)", name.c_str(), static_cast<unsigned long long>(ids[i]));
-        }
+        if (!modern_ || !query_) return {};
+        const std::vector<Version> versions = query_versions_raw(query_, dc);
+        if (log)
+            for (const Version& v : versions)
+                NXLOG_I(kTag, "FidelityFX provider: %s (version id %llu)", v.name.c_str(), static_cast<unsigned long long>(v.id));
         return versions;
     }
 
@@ -189,34 +227,32 @@ private:
         cd.maxUpscaleSize = {out.width, out.height};
         cd.fpMessage = &on_message;
 
-        // FSR 4 and FSR 3 live in the same SDK 2.4 DLL. Without a choice the newest provider wins; an
-        // ffxOverrideVersion pins the generation the mode asks for. If the query or that create fails, the
-        // provider's default is used instead of turning the picture off.
+        // FSR 4 and FSR 3 live in the same SDK 2.4 DLL, and without an override the newest provider wins. Only
+        // [upscale] mode = fsr4 may run FSR 4: every other mode pins FSR 3 (or the newest non-FSR 4 provider) and
+        // refuses a context that reports FSR 4. A requested FSR 4 that the driver does not list falls back to the
+        // newest provider it does list, which is FSR 3.1 on older Radeon GPUs.
+        const UpscaleMode want = upscale_mode();
+        const bool wants_fsr4 = want == UpscaleMode::Fsr4;
+        const char* wanted = wants_fsr4 ? "FSR 4" : "FSR 3";
         bool pinned = false;
         uint64_t version_id = 0;
-        std::string picked_name;
-        const char* wanted = nullptr;
         static bool logged_versions = false;
         if (modern_) {
             const std::vector<Version> versions = query_versions(dc, !logged_versions);
             logged_versions = true;
-            const UpscaleMode want = upscale_mode();
-            wanted = want == UpscaleMode::Fsr4 ? "FSR 4" : want == UpscaleMode::Fsr3 ? "FSR 3" : nullptr;
-            if (wanted) {
-                // The provider names are "4.1.2" / "3.1.6" in SDK 2.4; some builds prefix them with "FSR ".
-                const std::string bare = std::string(wanted + 4) + ".";
-                for (const Version& v : versions) {
-                    if (v.name.rfind(wanted, 0) == 0 || v.name.rfind(bare, 0) == 0) {
-                        version_id = v.id;
-                        picked_name = v.name;
-                        pinned = true;
-                        break;
-                    }
-                }
-                if (pinned)
-                    NXLOG_I(kTag, "%s selected: %s (version id %llu)", wanted, picked_name.c_str(), static_cast<unsigned long long>(version_id));
-                else
-                    NXLOG_W(kTag, "the FidelityFX provider lists no %s version: its newest provider is used", wanted);
+            const ffx_select::Choice choice = ffx_select::choose(versions, wants_fsr4);
+            if (choice.kind == ffx_select::Choice::Kind::Pinned) {
+                pinned = true;
+                version_id = choice.id;
+                NXLOG_I(kTag, "%s selected: %s (version id %llu%s)", wanted, choice.name.c_str(), static_cast<unsigned long long>(version_id),
+                        wants_fsr4 ? "" : "; Upscaling mode is not fsr4");
+            } else if (choice.kind == ffx_select::Choice::Kind::FallbackNewest) {
+                NXLOG_W(kTag, "the FidelityFX provider lists no FSR 4 version on this GPU/driver: FSR 4.1.2 is unavailable and the newest listed provider (FSR 3.1) is used");
+                temporal_ffx_note_fsr4_unavailable("The FidelityFX provider does not list FSR 4.1.2 for this GPU/driver.", fallback_label(versions));
+            } else if (choice.kind == ffx_select::Choice::Kind::RejectOnlyFsr4) {
+                NXLOG_W(kTag, "the FidelityFX provider lists only FSR 4 (%s), but the Upscaling mode is not fsr4: FSR 4 does not run and the built-in upscaler is used",
+                        choice.name.c_str());
+                return false;
             }
         }
 
@@ -233,12 +269,19 @@ private:
         }
 
         ffxReturnCode_t r = create_(&ctx_, &cd.header, nullptr);
+        uint32_t refused_code = 0;
         if (r != FFX_API_RETURN_OK && pinned) {
-            NXLOG_W(kTag, "the %s context was refused (%u): the provider's default is used", wanted ? wanted : "selected", r);
-            pinned = false;
-            ctx_ = nullptr;
-            cd.header.pNext = &be.header;
-            r = create_(&ctx_, &cd.header, nullptr);
+            if (wants_fsr4) {
+                NXLOG_W(kTag, "the %s context was refused (%u): the provider's default is used", wanted, r);
+                refused_code = static_cast<uint32_t>(r);
+                pinned = false;
+                ctx_ = nullptr;
+                cd.header.pNext = &be.header;
+                r = create_(&ctx_, &cd.header, nullptr);
+            } else {
+                NXLOG_W(kTag, "the %s context was refused (%u): FSR 4 is not requested, so no unpinned fallback is tried", wanted, r);
+                ctx_ = nullptr;
+            }
         }
         if (r != FFX_API_RETURN_OK) {   // the v1.1.4 DLL knows only the older backend descriptor
             ffxCreateBackendVKDesc_DEPRECATED old = {};
@@ -257,11 +300,35 @@ private:
         }
         max_render_ = render;
         max_out_ = out;
-        made_mode_ = upscale_mode();
+        made_mode_ = want;
         ffxQueryGetProviderVersion pv = {};
         pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
         if (query_(&ctx_, &pv.header) == FFX_API_RETURN_OK && pv.versionName) version_ = std::string("FSR ") + pv.versionName;
-        g_fsr4.store(version_.find("FSR 4") != std::string::npos || version_.find(" 4.") != std::string::npos, std::memory_order_relaxed);
+        const bool is_fsr4 = version_.find("FSR 4") != std::string::npos || version_.find(" 4.") != std::string::npos;
+        if (wants_fsr4) {
+            if (is_fsr4) {
+                note_fsr4_available(version_.empty() ? "FSR 4" : version_);
+            } else if (refused_code) {
+                temporal_ffx_note_fsr4_unavailable("The FidelityFX provider refused the FSR 4.1.2 context (code " + std::to_string(refused_code) + "); " +
+                                                       (version_.empty() ? std::string("FSR 3.1") : fsr_label(version_)) + " runs instead.",
+                                                   fsr_label(version_));
+            } else {
+                temporal_ffx_note_fsr4_unavailable("The FidelityFX provider returned " + (version_.empty() ? std::string("no named version") : fsr_label(version_)) +
+                                                       " instead of FSR 4.1.2 on this GPU/driver.",
+                                                   fsr_label(version_));
+            }
+        }
+        if (modern_ && !wants_fsr4 && (is_fsr4 || version_.empty())) {
+            NXLOG_W(kTag, "%s, but the Upscaling mode is not fsr4: FSR 4 does not run and the built-in upscaler is used",
+                    version_.empty() ? "the FidelityFX provider did not name its version" : version_.c_str());
+            dev_->wait_idle();
+            destroy_(&ctx_, nullptr);
+            ctx_ = nullptr;
+            version_.clear();
+            g_fsr4.store(false, std::memory_order_relaxed);
+            return false;
+        }
+        g_fsr4.store(is_fsr4, std::memory_order_relaxed);
         NXLOG_I(kTag, "context made: %s, %ux%u -> %ux%u, HDR, inverted depth, auto exposure%s", name(), render.width, render.height, out.width, out.height,
                 pinned ? " (pinned)" : "");
         return true;
@@ -277,11 +344,76 @@ private:
     VkExtent2D max_render_ = {}, max_out_ = {};
     std::string version_;
     UpscaleMode made_mode_ = UpscaleMode::Off;
+    UpscaleMode failed_mode_ = UpscaleMode::Off;
     bool modern_ = false;
     bool failed_ = false;
 };
 
 }  // namespace
+
+void temporal_ffx_probe_device(void* gfx_device) {
+    if (!gfx_device) return;
+    static std::mutex mu;
+    static void* probed = nullptr;
+    std::lock_guard<std::mutex> lk(mu);
+    if (probed == gfx_device && temporal_ffx_fsr4_capability().checked) return;
+    gfx::Device* dev = static_cast<gfx::Device*>(gfx_device);
+    const std::string gpu = !dev->gpu().name.empty() ? dev->gpu().name
+                             : dev->properties().deviceName[0] ? dev->properties().deviceName
+                                                              : std::string("this GPU");
+    const auto unavailable = [&](const std::string& reason, const std::string& fallback) {
+        Fsr4Capability cap;
+        cap.checked = true;
+        cap.available = false;
+        cap.fallback = fallback;
+        cap.reason = reason;
+        temporal_ffx_set_fsr4_capability(cap);
+        NXLOG_I(kTag, "FSR 4 capability on %s: unavailable (%s)", gpu.c_str(), reason.c_str());
+        probed = gfx_device;
+    };
+    const FfxFind found = ffx_find_upscaler();
+    if (found.dll.empty()) {
+        unavailable("The AMD FidelityFX SDK 2.4 Vulkan DLLs (amd_fidelityfx_upscaler_vk.dll with amd_fidelityfx_loader_vk.dll) are not installed.",
+                    {});
+        return;
+    }
+    if (found.version != "v2.4.0") {
+        unavailable("The installed FidelityFX DLL is " + found.version + ", which offers FSR 3.1 only; FSR 4 needs the SDK 2.4 upscaler.", "FSR 3.1");
+        return;
+    }
+    HMODULE mod = LoadLibraryW(found.dll.c_str());
+    if (!mod) {
+        unavailable("The FidelityFX DLL could not be loaded (Windows error " + std::to_string(GetLastError()) + ").", {});
+        return;
+    }
+    const PfnFfxQuery query = reinterpret_cast<PfnFfxQuery>(GetProcAddress(mod, "ffxQuery"));
+    if (!query) {
+        unavailable("The loaded FidelityFX DLL does not export the FidelityFX query API.", {});
+        return;
+    }
+    VkDeviceContext dc = {};
+    dc.vkDevice = dev->device();
+    dc.vkPhysicalDevice = dev->physical();
+    dc.vkDeviceProcAddr = &device_proc;
+    const std::vector<Version> versions = query_versions_raw(query, dc);
+    const ffx_select::Choice choice = ffx_select::choose(versions, true);
+    if (choice.kind == ffx_select::Choice::Kind::Pinned) {
+        Fsr4Capability cap;
+        cap.checked = true;
+        cap.available = true;
+        cap.provider = fsr_label(choice.name);
+        temporal_ffx_set_fsr4_capability(cap);
+        NXLOG_I(kTag, "FSR 4 capability on %s: available (%s)", gpu.c_str(), cap.provider.c_str());
+        probed = gfx_device;
+        return;
+    }
+    std::string listed;
+    for (const Version& v : versions) listed += (listed.empty() ? "" : ", ") + v.name;
+    if (versions.empty())
+        unavailable("The FidelityFX provider did not list any upscaler version for " + gpu + ".", {});
+    else
+        unavailable("The FidelityFX provider on " + gpu + " offers FSR " + listed + ", not FSR 4.1.2.", fallback_label(versions));
+}
 
 bool temporal_ffx_available() { return !ffx_find_upscaler().dll.empty(); }
 

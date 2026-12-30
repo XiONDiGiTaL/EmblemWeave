@@ -192,7 +192,13 @@ pub fn classify_host(s: &memory::Snapshot, t: &Thresholds) -> Option<(Level, Str
 }
 
 pub(crate) fn active_profile(config: &Config, profiles: &[crate::gpu::Profile]) -> Option<usize> {
-    let wanted = config.graphics.gpu.trim();
+    active_profile_for(&config.graphics.gpu, profiles)
+}
+
+/// The active adapter for a `[gfx] gpu` choice: a full device name, `discrete`,
+/// `integrated`, or Automatic (the largest discrete adapter).
+pub(crate) fn active_profile_for(wanted: &str, profiles: &[crate::gpu::Profile]) -> Option<usize> {
+    let wanted = wanted.trim();
     if !wanted.is_empty()
         && !wanted.eq_ignore_ascii_case("automatic")
         && !wanted.eq_ignore_ascii_case("discrete")

@@ -168,6 +168,11 @@ State& st() {
 
 std::atomic<float> g_game_jit_x{0.0f}, g_game_jit_y{0.0f};
 
+// FSR 4 runtime capability (FSR 4 needs the SDK 2.4 provider to list a 4.x version for the live GPU/driver). Read by the
+// F1 page and written by temporal_ffx_probe_device() / the FidelityFX backend. A small mutex around a rarely written struct.
+std::mutex g_fsr4_mu;
+Fsr4Capability g_fsr4_cap;
+
 struct Push {
     float reproj[16];
     float jitter[2];
@@ -303,6 +308,30 @@ void temporal_note_game_jitter(float x_ndc, float y_ndc) {
 }
 
 bool temporal_wanted() { return upscale_temporal(); }
+
+Fsr4Capability temporal_ffx_fsr4_capability() {
+    std::lock_guard<std::mutex> lk(g_fsr4_mu);
+    return g_fsr4_cap;
+}
+
+void temporal_ffx_set_fsr4_capability(const Fsr4Capability& cap) {
+    std::lock_guard<std::mutex> lk(g_fsr4_mu);
+    g_fsr4_cap = cap;
+}
+
+void temporal_ffx_note_fsr4_unavailable(const std::string& reason, const std::string& fallback) {
+    std::lock_guard<std::mutex> lk(g_fsr4_mu);
+    if (g_fsr4_cap.checked && !g_fsr4_cap.available && !g_fsr4_cap.reason.empty()) {
+        if (g_fsr4_cap.fallback.empty()) g_fsr4_cap.fallback = fallback;
+        return;   // keep the probe's more specific wording
+    }
+    Fsr4Capability cap;
+    cap.checked = true;
+    cap.available = false;
+    cap.fallback = fallback;
+    cap.reason = reason;
+    g_fsr4_cap = cap;
+}
 
 namespace {
 double radical_inverse(uint32_t i, uint32_t base) {
@@ -565,6 +594,12 @@ namespace nxrt::extras {
 TemporalBackend* temporal_ffx(void*) { return nullptr; }
 bool temporal_ffx_available() { return false; }
 bool temporal_ffx_fsr4() { return false; }
+void temporal_ffx_probe_device(void*) {
+    Fsr4Capability cap;
+    cap.checked = true;
+    cap.reason = "FSR 4.1.2 needs Windows and the AMD FidelityFX SDK 2.4 Vulkan provider.";
+    temporal_ffx_set_fsr4_capability(cap);
+}
 }
 #endif
 

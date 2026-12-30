@@ -86,7 +86,7 @@ The Game tab holds every Fortune's Weave setting, grouped in this order. Restart
 ### Change upscaling or sharpening
 
 1. Open **F1 > Upscaling** (or **Graphics** for sharpening).
-2. Choose the upscaler the engine and your GPU support. FSR 4.1.2/3.1, DLSS/DLAA and XeSS need their vendor DLLs in the folders named on the launcher's Graphics page.
+2. Choose the upscaler the engine and your GPU support. FSR 4.1.2/3.1, DLSS/DLAA and XeSS need their vendor DLLs in the folders named on the launcher's Graphics page. FSR 4.1.2 appears in the list only when the live FidelityFX provider offers it on the current GPU and driver; a saved FSR 4 choice stays selected, is not changed, and the page explains what runs instead.
 3. Check **Files found**. If a required DLL is missing, use the launcher's **Upscaler files** card, **Download**, or **Look for the files** to place it.
 4. Some changes take effect when the overlay closes; a resolution or display-mode change may need a restart. The exact behavior is shown by the control and the launcher's **What the game will start with** panel.
 
