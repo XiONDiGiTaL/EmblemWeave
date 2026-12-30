@@ -1,29 +1,34 @@
 # Dependency maintenance advisories
 
-Date checked: 2026-12-16
+Date checked: 2026-12-30
 
-Scope: the RustSec/OSV unmaintained-crate notices reported on `Cargo.lock`, and
-the dependency changes that removed them. This is a maintenance review, not a
-vulnerability report.
+Scope: the RustSec/OSV notices reported on `Cargo.lock`, and the dependency
+changes that resolved them.
 
 ## Summary
 
 No RustSec/OSV advisory remains open on `Cargo.lock`. Four informational
 `unmaintained` notices were found on 2026-12-16. None named a known
-vulnerability, and none had a patched standalone release.
+vulnerability, and none had a patched standalone release. Two `zbus`
+denial-of-service advisories, RUSTSEC-2026-0724 (published 2026-12-26) and
+RUSTSEC-2026-0740 (published 2026-12-29), are resolved by updating to `zbus`
+6.11.1.
 
 | Advisory | Crate | Was locked | Enters through | Resolution |
 | --- | --- | --- | --- | --- |
 | RUSTSEC-2026-0543 | `chrono` | 0.4.46 | `rars` 0.13.4 (Windows) | Replaced `rars` with `rar-reader` |
+| RUSTSEC-2026-0724 | `zbus` | 6.6.0 | Linux accessibility | Updated to `zbus` 6.11.1 |
+| RUSTSEC-2026-0740 | `zbus` | 6.6.0 | Linux accessibility | Updated to `zbus` 6.11.1 |
 | RUSTSEC-2026-0370 | `zvariant` | 5.15.1 | `zbus` 5.19.0 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
 | RUSTSEC-2026-0371 | `zbus_names` | 4.3.5 | `zbus` 5.19.0 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
 | RUSTSEC-2026-0372 | `zvariant_derive` | 5.15.1 | `zvariant` 5.15.1 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
 
 `Cargo.lock` no longer contains `chrono`, `rars`, `zvariant`,
-`zvariant_derive`, `zbus_names` or `zbus` 5. It resolves `zbus` 6.6.0,
-`zbus_xml` 6.1.0 and `zbus_macros` 6.6.0. `cargo audit --deny yanked` reports
-zero findings. No advisory is ignored in `.cargo/audit.toml`, and no alert was
-dismissed or suppressed.
+`zvariant_derive`, `zbus_names` or `zbus` 5. It resolves `zbus` 6.11.1,
+`zbus_xml` 6.1.0, `zbus_macros` 6.11.1 and `zbus_utils` 6.2.2, with `zocket`
+0.3.0 and `zruntime` 0.3.1. `cargo audit --deny yanked` reports zero findings.
+No advisory is ignored in `.cargo/audit.toml`, and no alert was dismissed or
+suppressed.
 
 ## Resolved: `chrono` through `rars` (Windows)
 
@@ -127,14 +132,15 @@ emblemweave
           -> accesskit_atspi_common 0.21.2 (vendor/)
           -> atspi 0.29.0 (vendor/)
             -> atspi-common 0.13.0 / atspi-proxies 0.13.0 (vendor/)
-              -> zbus 6.6.0
+              -> zbus 6.11.1
                 -> zbus_xml 6.1.0
-                -> zbus_macros 6.6.0
+                -> zbus_macros 6.11.1
+                -> zbus_utils 6.2.2
 ```
 
-`Cargo.lock` now lists 440 packages.
+`Cargo.lock` now lists 477 packages.
 
-### Validation
+### Validation of the vendor port
 
 - Windows: `cargo check -p emblemweave` passes.
 - Linux (`rust:1-bookworm`): `cargo check -p emblemweave --locked` passes.
@@ -146,6 +152,49 @@ emblemweave
   with `EMBLEMWEAVE_ISOLATED_A11Y_TEST=1`: registration embeds once, and the
   `Cache.AddAccessible` signal body has the single `CacheItem` structure
   signature.
+
+## Resolved: `zbus` 6.6.0 (RUSTSEC-2026-0724 and RUSTSEC-2026-0740)
+
+RUSTSEC-2026-0724 (also GHSA-pw6x-mf6v-82h4) affects `zbus` before 5.19.1
+and 6.x before 6.9.0. A D-Bus message whose header has a field code
+that `zbus` does not know makes `zbus` stop reading the connection. The D-Bus
+specification requires unknown fields to be ignored. A peer that can send a
+message to the program can therefore cut it off from the bus.
+
+RUSTSEC-2026-0740 (also GHSA-v9rf-3vmw-55xv) affects `zbus` before 5.19.2
+and 6.x before 6.10.0. One message can exhaust memory, end the program's
+connection to the bus, or cause a panic when a structure is converted to a
+type with more fields. A peer-to-peer peer can also end the connection with
+a message of an unknown type, cause panics in `zbus` itself, or use memory
+during the handshake. This advisory was published on 2026-12-29, after the
+first update to 6.9.0; updating to 6.11.1 covers both advisories.
+
+`Cargo.lock` now resolves `zbus` 6.11.1 with `zbus_macros` 6.11.1,
+`zbus_utils` 6.2.2, `zocket` 0.3.0 and `zruntime` 0.3.1.
+`apps/emblemweave/Cargo.toml` requires `zbus` 6.10 or newer for the Unix
+regression test, because 6.10.0 is the first release fixed for both
+advisories. The test `apps/emblemweave/tests/zbus_unknown_header.rs` parses
+D-Bus method calls with unknown header field codes, including repeated and
+complex-valued fields, and checks that the known header fields are read
+correctly. The test passes with `zbus` 6.11.1 and fails with `InvalidField` on
+`zbus` 6.6.0.
+
+### Validation for this update
+
+- Linux (Ubuntu 24.04, Rust 1.101.0): `cargo test -p emblemweave --test
+  zbus_unknown_header --locked` passes all 3 tests.
+- A standalone copy of the regression test built against `zbus` 6.6.0 fails
+  `unknown_header_fields_are_ignored` with `InvalidField` (2 pass, 1 fails).
+- Windows (Rust 1.98.1): `cargo check -p emblemweave --locked` and
+  `cargo check --tests -p emblemweave --locked` pass.
+- Vendored accessibility crate unit tests pass with `zbus` 6.11.1, including
+  both `accesskit_unix` private-bus tests under `dbus-run-session` with
+  `EMBLEMWEAVE_ISOLATED_A11Y_TEST=1`.
+- `cargo audit --deny yanked`: zero findings.
+- OSV-Scanner 2.8.1 (`scan --lockfile Cargo.lock`): "No issues found".
+- The GitHub Code Scanning alert remains open until the changed `Cargo.lock`
+  is pushed and the OSV-Scanner workflow analyses it; it was not dismissed or
+  suppressed locally.
 
 ## Re-check triggers
 
@@ -164,6 +213,8 @@ workflow.
 ## References
 
 - [RUSTSEC-2026-0543 (chrono, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0543)
+- [RUSTSEC-2026-0724 (zbus, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0724)
+- [RUSTSEC-2026-0740 (zbus, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0740)
 - [RUSTSEC-2026-0370 (zvariant, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0370)
 - [RUSTSEC-2026-0371 (zbus_names, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0371)
 - [RUSTSEC-2026-0372 (zvariant_derive, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0372)

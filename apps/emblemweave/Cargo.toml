@@ -69,6 +69,12 @@ serde_json = "1"
 [dev-dependencies]
 tempfile = "3.10"
 
+[target.'cfg(unix)'.dev-dependencies]
+# The Linux accessibility crates vendored in vendor/ use zbus for D-Bus.
+# The regression test for RUSTSEC-2026-0724 needs the fixed parser directly;
+# 6.10 is also the first release fixed for RUSTSEC-2026-0740.
+zbus = { version = "6.10", default-features = false, features = ["core"] }
+
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # 0.34 makes wgpu the default renderer; this launcher draws with glow and keeps
 # accesskit so the Linux accessibility stack (and its atspi tree) stays linked.
