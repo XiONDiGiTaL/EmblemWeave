@@ -140,7 +140,7 @@ name with `[Player]` and so on (`side_name`); the launcher shows the label per r
   clears a carried-over EXP +99 switch on any other side, and `write_level_and_exp` refuses level and EXP writes when
   the kept row for the record, or for a copy, is not on the player side ("experience and level changes apply only to
   player-controlled units"). Infinite HP has no side restriction. On the launcher the rule is a page rule: the EXP +99
-  switch is shown only on player-controlled rows; any other row shows `—` with the reason "EXP +99 applies only to
+  switch is shown only on player-controlled rows; any other row shows no EXP +99 control, with the reason "EXP +99 applies only to
   player-controlled units. Restore HP works for allied units." and the level and EXP buttons are greyed out with
   "Level and EXP actions apply to player-controlled units only; Restore HP is available for allied units." The Faster
   progression and Player advantage presets skip other rows; the turn-off preset still turns both switches off for
@@ -336,10 +336,10 @@ Run from the repository root:
 - `target/engine-build/nxrt-tests/nxrt_tests cheats` (1 test): state files are not loaded as cheat codes.
 - Native Linux (`engine/fefw-recomp/runtime/scripts/build_linux.sh --tests`, clang + CMake + Ninja): builds the runtime
   and runs the full ctest suite, including `nxrt_tests units` (17 tests) and `nxrt_tests cheats` (1 test).
-- `cargo test -p emblemweave --bin EmblemWeave -- cheats::tests::classify_side` — side classification from the team
+- `cargo test -p emblemweave --bin EmblemWeave -- cheats::tests::classify_side`: side classification from the team
   marker first (1 Player, 4 Enemy in any list) and then the list index (0 Player, 1-2 Enemy, 3 Ally, 4 and up
   Neutral), any other marker falling back to the index, plus the shared side numbers and labels.
-- `cargo test -p emblemweave --bin EmblemWeave -- cheats::tests::discover_units` — direct group-list discovery through a
+- `cargo test -p emblemweave --bin EmblemWeave -- cheats::tests::discover_units`: direct group-list discovery through a
   fake guest memory: lists 0, 1, 3 and 4 in link order with side, marker, group index, person id, HP, base plus gained
   maximum HP, level and EXP; skipped units with a wrong self pointer, nonzero padding, bad `PID_` string, EXP outside
   the level range, wrong list header, wrong table index or unaligned head; list 9 not walked; the error messages for a

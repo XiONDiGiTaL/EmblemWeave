@@ -254,7 +254,7 @@ per later save, listed and restorable on the Saves page.
   `write_level_and_exp` refuses level and EXP writes when the kept row for the record (or for a copy) is not on the
   player side ("experience and level changes apply only to player-controlled units"). Infinite HP has no side
   restriction. On the launcher the rule is a page rule: the EXP +99 switch appears only on those rows; any other row
-  shows `—` with the tooltip "EXP +99 applies only to player-controlled units. Restore HP works for allied units." The
+  shows no EXP +99 control, with the tooltip "EXP +99 applies only to player-controlled units. Restore HP works for allied units." The
   level and EXP buttons (Level +1, Set Level 10, Reset level & EXP, Set level, Set EXP) are disabled with the note
   "Level and EXP actions apply to player-controlled units only; Restore HP is available for allied units." The Faster
   progression and Player advantage presets skip other rows; the turn-off preset still turns both switches off for every
@@ -272,6 +272,13 @@ Select a unit by its name in the list, then use:
 | Level +1 | Reads the level byte at +6, refuses a record already at 99, then writes the next level and its running EXP total. Player-controlled units only. |
 | Set Level 10 | Validates the record, then writes level 10 and EXP 900 (the running total for 0 EXP into level 10). Player-controlled units only. |
 | Reset level & EXP | Requires a second **Confirm reset** click, then writes level 1 and EXP 0. It deliberately leaves current HP and stat gains alone. Player-controlled units only. |
+| Set HP | Writes the entered current HP (0 to 999) to every copy of the selected unit. Refused while Infinite HP is on. |
+| Set level | Validates the entered level (1 to 99), writes it, and sets the running EXP total to 100 × (level - 1). Player-controlled units only. |
+| Set EXP | Writes the entered EXP into the current level (0 to 99) as part of the running total. Refused while EXP +99 is on. Player-controlled units only. |
+
+Three presets apply to every named listed unit and need a second confirmation click: **Faster progression** turns on EXP +99, **Player advantage** turns on Infinite HP, and **Turn off listed unit cheats** turns every switch off. The first two keep other switches as they are and skip units that are not player-controlled.
+
+**Suspend cheats** keeps the selected settings and targets but stops all writes to the game until **Resume cheats** is pressed. The suspension is shared with the engine's F1 Cheats tab.
 
 Reset does **not** restore per-character base stats. The live record does not
 carry the character's base-stat table or a replayable level-up history, and

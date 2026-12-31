@@ -7,7 +7,7 @@ The Mods page installs a mod from a downloaded archive in three ways, all of whi
 - **Click the drop target** or press **From archive…** to choose a file.
 - **Press From folder…** for a mod already unzipped by hand.
 
-A drop is read once, by the Mods page that is on screen. Dropping a file on any other page does nothing.
+A drop is handled by one page at a time. Dropping a file on any page other than Setup or Mods opens Mods and starts the same review and install.
 
 ## Supported archive formats
 
@@ -58,7 +58,7 @@ installed as an empty folder.
 4. The mod is built in a `.partial-…` folder and renamed into place, so a failed install leaves nothing half copied.
    On an error, every folder that install had made is removed again.
 
-An installed mod is a folder under the mods folder, switched on unless its name starts with `_`. Nothing in the archive
+An installed mod is a folder under the mods folder, switched on unless its name starts with `_` or `-`. Re-importing under the same folder name replaces that installed copy. Nothing in the archive
 is executed: code libraries are only loaded by the game, at its next start.
 
 ## Dependencies and compatibility
@@ -85,8 +85,8 @@ is executed: code libraries are only loaded by the game, at its next start.
   whenever it is missing or different, so a clean install composes without building Trinity. A copy named by
   `EMBLEMWEAVE_MODWEAVE`, beside the launcher, or in its `tools` folder is used first; without any of them the page
   keeps the warning and says which place it looked.
-  Installing a second copy of a mod never overwrites the first: it comes in under its own folder, switched off while
-  the first is on.
+  Installing a second copy of a mod under a different folder name never overwrites the first: it comes in under its own
+  folder, switched off while the first is on.
 - **Updates**: GameBanana installs of the same page update in place: the previous copy is moved aside (its folder is
   reported), settings files are carried over, `.ini` files gain the sections and keys the new version added, and the
   new version's defaults for other settings are written beside the user's as `<name>.new`.

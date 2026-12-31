@@ -39,9 +39,9 @@ game runtime and NXP plugins do not use this network path.
 Bundled and manual mods do not have a GameBanana page. They show a neutral
 source line and only the metadata the launcher actually has. Trinity Core is a
 bundled first-party component and gets a dedicated card: the official
-`assets/brand/trinity.png`, the name Trinity Core, author XiØN, the description
+`apps/emblemweave/assets/trinity.png`, the name Trinity Core, author XiØN, the description
 "A unified code-mod plugin for EmblemWeave, fefw-recomp, and ObeliskChamber."
-and a link to https://github.com/XiONDiGiTaL. It is not presented as a
+and links to https://github.com/XiONDiGiTaL/Trinity and https://github.com/XiONDiGiTaL. It is not presented as a
 GameBanana download.
 
 ## Offline fallback

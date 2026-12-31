@@ -53,7 +53,7 @@ Chore-less file is in this repository.
 | --- | --- |
 | Battle map and unit action menu | Resumed battle map; Theodora (Soldier Lv 6, HP 34/34) selected; action menu: **Blaze Arts, Gambit, Items, Storage, Combat Arts (dimmed), Wait**. |
 | Items and Blaze Arts lists | Items screen (Mahadu's Spear 20/20, Bronze Spear 15/15, Unequip popup); Blaze Arts list (Earthen Throw, HP cost 4, Phys 35, Hit 87, Rng 1–5, Blaze 2); Battle Settings pane opens, adjusts and closes (earlier session, same build). |
-| Storage (Convoy) | `Storage — Rearrange your inventory.` opens from the unit menu: Theodora's items on the left (Mahadu's Spear 20/20, Bronze Spear 15/15), convoy panel `0/999` on the right; item popup **Store / Trade / Unequip**. After the test sequence, Theodora's item list showed Mahadu's Spear only. |
+| Storage (Convoy) | The Storage screen (subtitle "Rearrange your inventory.") opens from the unit menu: Theodora's items on the left (Mahadu's Spear 20/20, Bronze Spear 15/15), convoy panel `0/999` on the right; item popup **Store / Trade / Unequip**. After the test sequence, Theodora's item list showed Mahadu's Spear only. |
 | Battle resolution | The battle then resolved as in the baseline: EXP ticks, unit count 8 → 7 → 6 → 5 on the map, new enemy record level 1 HP 20, Theodora Lv 6 (34/34) → Lv 7 (35/35) on the map panel; `Begin Free Time` (Goal: Fight in the first qualifier, Left 24 turns) → tutorials → hub dialogue → `Gained funds Gold 3,000` → post-battle dialogue → Dagsion free-time hub (1449 3/1 Thu 16:00; "Fight in the first qualifier. Left: 24 turn(s). Location Dagsion. Deadline 3/7 Wed 12:00"). |
 | Autosave | At battle end the game rewrote `Auto`: 207,107 → 55,951 bytes (2026-12-26 04:24), the free-time state. |
 | **Dagsion Quick Menu (README check)** | **Opens on hold +**: `Quick Menu` with Main Quest, Shops, Facilities, Temples, Exploration; footer `Pin 5/5`, `R Toggle Info`, `C Base Menu`. The patch note's "how to see that it worked" test passes. |
@@ -86,13 +86,13 @@ The same installed Windows build (`fefw.exe` MD5 `619c6847…`), the same save a
 | Trade between units | **Works.** Theodora → Trade → partner list (E cycles the 5 deployed units; no convoy row) → Lilian → item pick Bronze Spear → target slot in Lilian's list. Result: Theodora had Mahadu's Spear only; Lilian had Bronze Bow 15/15 and Bronze Spear 15/15. The change was still there after leaving and reopening Inventory. |
 | X Store All | Pressed on Lilian's Items page with the cursor on the unit strip; no visible change. |
 | Quick Menu submenus | Quick Menu (hold +) opened with Main Quest, Shops, Facilities, Temples, Exploration. Facilities opened a scrollable list (Arena, Exam Proctor, City Inn, Theater, Thermae, Farmer, Fisherman, more below the scrollbar). Only opened; no facility was entered. |
-| **Boons of Salvation list** | **Opens.** Perch → Boons of Salvation: header "Boons of Salvation — Select a boon to receive.", columns Name, Karma Shards, Status; Karma Shards 99,999; every row shows `Received`; 44 rows: 6 boons, 22 banes, 9 rules, 7 cheats. R flips the selected row, a slider row shows `L / R choose the value` (no slider value was changed), and the mouse wheel scrolls one row per notch. |
+| **Boons of Salvation list** | **Opens.** Perch → Boons of Salvation: header "Boons of Salvation" with the prompt "Select a boon to receive.", columns Name, Karma Shards, Status; Karma Shards 99,999; every row shows `Received`; 44 rows: 6 boons, 22 banes, 9 rules, 7 cheats. R flips the selected row, a slider row shows `L / R choose the value` (no slider value was changed), and the mouse wheel scrolls one row per notch. |
 | List contents | Names are given without the repeated `Bane of`, `Rule:` and `Cheat:` prefixes. **Boons (6):** Increased Exp 50%, Increased Weapon Exp +3, Increased Skill Exp +3, Weapons Discount 30%, Items Discount 30%, Gifts Discount 30%. **Banes (22):** Thin Purse, Slow Learning, Empty Shelves, Obscurity, Dagsion Bankruptcy, Expensive Certifications, Amateur Gambler, Greedy Questgivers, Ungrateful Questgivers, Meager Supplies, No Salvation Guard, No Salvation Assist, Stronger Bosses, Competitive Clashes, Enemy Weapons +1, Afraid of Weakness, Afraid of Normalcy, Afraid of Excellence, Persistent Deaths, Lesser Blessings, Powercrept Enemies (+5% shown; slider), Skilled Enemies. **Rules (9):** Clash to Skirmishes, Divine classes unlocked, early Aswan and Tahonia, free Part 3 recruits, Klapka and Tahonia unlocked, Part 3 chapter deployments, Part 3 section deployments, route classes unlocked, undeploy guests. **Cheats (7):** All units available, Facilities open all day, Free blessings, Horselover, Mind over Matter, More class and weapon EXP (x2/x3/x5 slider), More EXP. The patch notes' **Bane of Skill Mayhem** and **Weightless Rings** cheat were not found among the 44 rows. |
 | Toggles and persistence | Rule: Clash to Skirmishes, Bane of Skilled Enemies, Rule: undeploy guests, Cheat: All units available (OFF then ON) and Cheat: Mind over Matter each changed between `OFF` and `ON` in the list. No confirmation dialog appeared when a Rule, a Cheat or the Bane were switched on. The states persisted through the game's autosave on the Obelisk Chamber warp and the hub reload: after the first reload the Clash rule, undeploy guests, All units available and Skilled Enemies were still on; after toggling the Clash rule off and enabling Mind over Matter, a second warp and reload kept undeploy guests, All units available and Mind over Matter on and the Clash rule off. The game rewrote `Auto` on each warp (35,375 bytes at 07:50; 57,195 bytes at 08:00, MD5 `b735a148…`). |
 | Rule: Clash to Skirmishes effect | **Visible in the hub.** Chapter tasks on the hub: **Clashes 3** with the rule off and **Clashes 4** with it on; toggled on → 4, off → 3, reload with it off → 3. The Skirmish battles themselves were not entered and the clash list was not opened. |
 | Cheat: Mind over Matter effect | **Not visible.** Bonaventure (Noble; Magic 14, Str 7) shows Bld 1 with the cheat off and still Bld 1 with it on, before and after a save/reload. No change was seen in the Inventory stat panel; the battle-time effect was not tested. |
 | Other toggles | Boons, the other banes (including the Powercrept Enemies slider), the other rules and cheats were only seen as OFF/ON states; their effects were not tested. |
-| **Obelisk Chamber** | Perch → Obelisk Chamber opens Fortuna's dialog ("Oh? Would you like to return to the Obelisk Chamber?" Yes/No). Yes → "Very well. Come with me." → the **Obelisk Chamber map loads**: the party stands at the Wolf Obelisk, Fortuna stands to the right, prompts `Wolf Obelisk A` and `Eagle Obelisk`. A at the Wolf Obelisk opens the route page "Wolf Obelisk — Theodora, Breaker of Armies — Resume Theodora's Path / Replay from Any Chapter". W/A/S/D holds did not move the character there. No separate Boons/Banes/Cheats/Rules list menu was seen in the chamber. Resume Theodora's Path → "Resume from Chapter 4?" → Yes reloads the Dagsion hub from the autosave, so the warp is reversible. The runtime's accepted prefix `obeliskchamber.ui.panel` is a TrinityCore panel prefix; no separate Obelisk Chamber host is installed. |
+| **Obelisk Chamber** | Perch → Obelisk Chamber opens Fortuna's dialog ("Oh? Would you like to return to the Obelisk Chamber?" Yes/No). Yes → "Very well. Come with me." → the **Obelisk Chamber map loads**: the party stands at the Wolf Obelisk, Fortuna stands to the right, prompts `Wolf Obelisk A` and `Eagle Obelisk`. A at the Wolf Obelisk opens the route page titled "Wolf Obelisk" and "Theodora, Breaker of Armies", with the options "Resume Theodora's Path" and "Replay from Any Chapter". W/A/S/D holds did not move the character there. No separate Boons/Banes/Cheats/Rules list menu was seen in the chamber. Resume Theodora's Path → "Resume from Chapter 4?" → Yes reloads the Dagsion hub from the autosave, so the warp is reversible. The runtime's accepted prefix `obeliskchamber.ui.panel` is a TrinityCore panel prefix; no separate Obelisk Chamber host is installed. |
 | Extended session (run 12) | 61 min 26 s (3,686 s), 16,901 log lines, **0 host exception lines**, no crash file written. `gfx: fps 60.0` in 3,560 of 3,647 fps lines (60.1 ×28, 59.9 ×17, 59.8/59.7/59.4 ×2 each); lower lines at start-up and the hub load (18.8 at t=4.2 s, 49.7 at t=26.5 s, 26.2–40.9 at t=114–117 s) and at the map changes (49.6 at t=2,842 s; 49.7 and 49.6 at t=3,397–3,398 s; 12.0 at t=3,534 s); 365 hitch lines: mean fps median 60.0 (lowest 48.7; 4 lines below 55, during start-up and loads), 1% low mean 53.5 fps (highest 57.6; one 6.2 at start-up), worst frame 650.5 ms at t=4.0 s during start-up. Memory at the last sample: footprint 4.66 GB, peak 5.14 GB; working set 7.4–8.8 GB (tasklist). Closed through the window close: `platform: the window was closed: ending the game` → `play: ending the process (pass): window closed` → `TrinityCore/Trinity.dll: nxmod_shutdown`, `shutdown`, `stopped`. |
 | Trinity startup in run 12 | `Trinity Core 0.4.0 on emblemweave (nxmod-api-7), host prefix emblemweave., capabilities 0x000077ff`; `nxp.notice available: host-rendered player notices enabled`; `prefix accepted: trinity.core.panel`, `nxp.ui`, `emblemweave.ui.panel`, `fefw-recomp.ui.panel`, `obeliskchamber.ui.panel`; `prefix rejected: other.ui.panel`; `published trinity.compat v1`; `panel registered`; `code mod started (0 hooks)`. `fefw.mods.json`: Chore-less `started` (midhook 68, entryhook 6, missing sites 0), TrinityCore `started` (panel 1, missing sites 0), api 7, 288 sites. |
 
@@ -113,7 +113,7 @@ crash file. `Auto` was not rewritten (still 57,195 bytes, MD5 `b735a148…`). Sc
 | Walk frame times | 6 min 49 s of walking (08:34:12–08:41:01, t = 492–901 s): 405 fps lines, 403 at 60.0, lowest 57.5 at 08:36:57. 41 hitch windows: mean fps 59.7–60.0, 1% low 48.1–54.9 (median 50.5), worst frame median 20.8 ms, and one 70.9 ms frame (t = 657.1 s, 08:36:57, in the leg along the west street): `pool_mirror_copied_kb +2816, write_faults +5, pipelines_created +4, pipeline_compiles_in_flight =3`, render thread replay 60.0 ms, page faults +891. No later leg had a frame over 40 ms. |
 | Memory | `memory: footprint` 4.50 GB while idle at the Perch (08:32–08:36), 4.62 GB from 08:37:01 (the west street, first visit), 4.64 GB from 08:39:31, 4.65 GB from 08:41:02 to the last sample at 08:45:32 (10 samples, 270 s); peak 4.74 GB throughout. The +150 MB step came with that first visit; footprint stayed flat through the next 7 areas and the menus. |
 | Audio | `xaudio2` queue average 41.9–42.3 ms in every 10 s line, **0 underruns, 0 dropped** for the whole session, including the load, the 6 min 49 s walk and the menus. |
-| Menu checks after walking | C opens the **Base Map** (areas Arena Plaza … Jurah's Temple; Arena Plaza facilities Arena, Dungeon Guide, Main Quest, Clashes; people strip; town map with the player marker) and Esc closes it. Tab opens the **Base Menu** (Inventory, Reclass, Information, Map, Navigate, Save, Tutorials, System; Divine Sand 100, Gold 9,999,999, Renown Lv 12★; card "Part I: Theodora's Path Chapter 4 — Unlikely Allegiances — Dagsion") and Esc closes it. R opens the **Adventure Guide** (tips such as "Get a discount on training!" and "Gambits are where battalions shine!"; Renown Lv 12★) and Esc closes it. Each screen was opened and closed once after the walk. |
+| Menu checks after walking | C opens the **Base Map** (areas Arena Plaza … Jurah's Temple; Arena Plaza facilities Arena, Dungeon Guide, Main Quest, Clashes; people strip; town map with the player marker) and Esc closes it. Tab opens the **Base Menu** (Inventory, Reclass, Information, Map, Navigate, Save, Tutorials, System; Divine Sand 100, Gold 9,999,999, Renown Lv 12★; card showing "Part I: Theodora's Path", "Chapter 4", "Unlikely Allegiances" and "Dagsion") and Esc closes it. R opens the **Adventure Guide** (tips such as "Get a discount on training!" and "Gambits are where battalions shine!"; Renown Lv 12★) and Esc closes it. Each screen was opened and closed once after the walk. |
 | Hub interaction not opened | The Saramis Guesthouse prompt was visible, but Enter (A), a mouse click on the prompt, d-pad up (`1`) and W into the door did not open it; its glyph is a round icon with an up arrow, not one of the keys tried. A mouse click on the window switches the prompts to mouse glyphs; key `1` switches them back. No dialogue or facility was entered. |
 | Not in run 13 | No battle, cutscene, dialogue, shop, facility, save write or chapter transition; menus other than the three above were not opened. |
 
@@ -122,8 +122,7 @@ crash file. `Auto` was not rewritten (still 57,195 bytes, MD5 `b735a148…`). Sc
 The same installed Windows build and the same two mods, with the battle save `save-keep/Auto.choreless-battle` (245,799
 bytes) copied to `Auto` for the run and the hub `Auto` (MD5 `b735a148…`) put back afterwards. Run 14 ran
 08:50:42–08:58:39 (478 s = 7 min 58 s). The title menu opened at t≈15 s (a mouse click at the title prompt before the
-attract reel starts; a later click at that prompt plays the class reel). Continue → card "Part I: Theodora's Path
-Chapter 4 — Unlikely Allegiances — 3/1/1449 Dagsion During Battle" → Yes → the battle map at t≈46.9 s. Closed through
+attract reel starts; a later click at that prompt plays the class reel). Continue → card titled "Part I: Theodora's Path", "Chapter 4", "Unlikely Allegiances", "3/1/1449" and "Dagsion During Battle" → Yes → the battle map at t≈46.9 s. Closed through
 the window close at t=478.3 s with the same shutdown lines as run 13; 0 error lines, no crash file. Log
 `play-choreless-run14-battle-f1.log`, `units-run14-20168.txt` (`cheats/units.txt` of this run), screenshots `la01`–`la10`,
 `lb*`, `lc*` in `drive/`.
@@ -247,7 +246,7 @@ mod features with the player build and the merged 5,439 sites; the run above had
 | --- | --- |
 | Source inspected | All published mod sources read earlier; inventory table below. |
 | Compiled | Trinity Linux core, examples, eight Linux ports; runtime tests/fixtures. Windows build not done here. |
-| Packaged | Both bundled Trinity 0.3.0 payloads are validated by package tests; Windows runtime execution was not tested here. |
+| Packaged | Both bundled Trinity 0.4.0 payloads are validated by package tests; Windows runtime execution was not tested here. |
 | Detected | Launcher scans and compatibility tool inspect installed/package folders. |
 | Loaded | Eight real Linux port `.so` files loaded by the runtime loader test; test fixtures loaded in runtime tests. |
 | Initialized | Notice fixture and test mods returned from `nxmod_init` in runtime tests; real ports loaded/waiting only (init not invoked by the loader test). |
@@ -333,7 +332,7 @@ Disabled folders (leading `-` or `_`) are excluded. This is still an
 install-time check: a manifest can be incomplete or wrong about its own code,
 so the runtime's F1 Mods page and mods report also show live load state,
 manifest errors, API range mismatches and compatibility problems from the
-loaded runtime (see [MOD_INTERFACES.md](engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md)).
+loaded runtime (see [MOD_INTERFACES.md](../engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md)).
 
 Runtime compatibility failures are enforced before code libraries load, not
 silently skipped: invalid manifests show `invalid manifest: <file>: <reason>`;
@@ -350,7 +349,7 @@ the labeled exefs fingerprint is shown as the unverified warning `game version
 requirement not checked by the runtime...`. Optional capabilities not provided
 and folders with no manifest (the explicit legacy policy) produce warnings and
 the mod stays eligible. The full policy is in
-[MOD_INTERFACES.md](engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md).
+[MOD_INTERFACES.md](../engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md).
 
 ## Status vocabulary
 
@@ -397,7 +396,7 @@ and recognizes an installed `lib/libTrinity.so` (Trinity's Linux payload). See `
 
 Consequences for this inventory:
 
-- **The twelve Windows code mods (#1–#3, #5–#10, #12, and the DLL in #11) still cannot run on a native Linux build as
+- **The eleven Windows code mods (#1–#3, #5–#10, #12, and the DLL in #11) still cannot run on a native Linux build as
   shipped.** Their install path works, but the game never loads a Windows DLL. A Linux build of the same mod (`.so`
   against `nxrt/mod_api.h`) loads through the new path; none of these packages ships one yet. Do not read a Linux run of
   EmblemWeave as evidence for any of them.
@@ -468,7 +467,7 @@ a defect. A third archive tried earlier, the Character Loader source set, behave
 
 ### Why the Trinity column is empty
 
-Trinity 0.3.0 serves `trinity.registry` v1 and the NXP host table, but **no mod in this inventory uses either at run
+Trinity 0.4.0 serves `trinity.registry` v1 and the NXP host table, but **no mod in this inventory uses either at run
 time**. Since 2026-12-06 the game runtime also answers `nxp.host` v1 through `get_interface` (it was documented as
 available but registered by nothing, so it returned NULL): a code mod can now name the host it runs in (a game build reports the launcher's product, `emblemweave`; the id is a build
 input, so the same runtime built for another host names that host),
@@ -485,7 +484,7 @@ two headers are the only files in `source/` that mention "registry".
 
 ## Canonical `trinity.registry` and the fork divergence
 
-**Trinity 0.3.0 as built from this repository is the canonical `trinity.registry`.** The published v1 is:
+**Trinity 0.4.0 as built from this repository is the canonical `trinity.registry`.** The published v1 is:
 
 ```c
 TrinityRegistryEntry:  size, version, provider, name, interface_version, table
@@ -501,7 +500,7 @@ grow only by appending. `tests/registry_test.cpp` pins this order, those two siz
 **Documented divergence, not supported.** Mikel's fork of Trinity (committed before upstream added its own registry)
 publishes a different layout under the *same* interface name and *same* version 1:
 
-| | Trinity 0.3.0 (canonical) | Mikel's fork |
+| | Trinity 0.4.0 (canonical) | Mikel's fork |
 |---|---|---|
 | Interface / version | `trinity.registry`, `1u` | `trinity.registry`, `1u` |
 | Entry fields | `size, version, provider, name, interface_version, table` | `size, version, name, provider, interface_version, order, table` |
@@ -525,7 +524,7 @@ mod in the inventory is affected today, because the only package that carries th
 |---|---|---|
 | EmblemWeave version | mod pages state 0.1.41–0.1.46 | Not enforced for local archives: no page metadata. GameBanana installs read the page. |
 | NxModApi version | DLLs check `api->version` themselves (`>= 2` or `>= 3`) | Runtime is **7**; members are appended only, so v2/v3 mods work. |
-| Trinity | Character Loader needs it if it used the registry (it does not) | Trinity 0.3.0 is bundled and updated by the launcher. |
+| Trinity | Character Loader needs it if it used the registry (it does not) | Trinity 0.4.0 is bundled and updated by the launcher. |
 | Hook sites | `exefs/*.sites` with `@nsobid` | A site for another build ID is ignored; a site outside `main`'s code stops the build with file and line. |
 | Game update / build ID | stated on most pages (131072) | Read from `game/dump/exefs/main`; mismatched `@nsobid` sites are filtered, not applied. |
 | Rebuild | mods with `.sites`, patches, or a runtime patcher | `needs_build` at install, then `fefw.sites` vs the merged list on the Mods and Overview pages. |

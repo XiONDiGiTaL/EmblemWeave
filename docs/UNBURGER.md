@@ -19,7 +19,7 @@ script. It is published in two variants:
 
 Both variants hold the same names, terminology, story content and character
 relationships. They replace the same game files and **must not be installed at
-the same time**. The release requires game version 1.0.
+the same time**. The release targets the supported game build (update 131072, shown as version 1.1.0 in current release notes; the mod page calls it 1.0).
 
 ## Support status
 
@@ -31,7 +31,7 @@ EmblemWeave 0.1.47 supports this release. The support covers:
 | Detection and variant record | Supported: the variant is read from the archive and kept in the mod's `emblemweave.json`. |
 | Both variants on | Supported: one warning names both copies and the shared files, with a button per variant. |
 | Switching variants | Supported: the page's button leaves one variant on and the other out of play. |
-| The ExeFS patch | Supported: applied to the build for game version 1.0 only; another build is refused with both IDs. |
+| The ExeFS patch | Supported: applied to the supported build (update 131072) only; another build is refused with both IDs. |
 | In-game text | Supported: the retranslation's text was seen in the running game with each variant (see [Verification](#verification)). |
 
 Not covered: a dialogue line, where the two variants differ in wording, was not
@@ -64,9 +64,9 @@ FEFW-UNBURGER-<variant>/
 
 ## Install
 
-1. Install game version 1.0 and let Set up finish, so `game/dump/exefs/main` is
-   the 1.0 build (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`).
-2. Open **Mods → Install mods** and pick one archive, or drop it on the page.
+1. Install the supported game build (update 131072) and complete game setup, so
+   `game/dump/exefs/main` is that build (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`).
+2. Open **Mods → From archive…** and pick one archive, or drop it on the page.
    The dialog shows one mod; install it. The launcher records which variant it
    installed in the mod's `emblemweave.json`, so a later rename of the folder
    or title does not lose it.
@@ -93,7 +93,7 @@ When it recognizes a copy, the Mods page's **Conflicts** section reports:
 | Both variants switched on | Both replace the same files (519 message tables, the layout and the voice table). The later folder wins, so the text is a mix. A button switches to either variant. No Trinity ModWeave composition starts for these files: they are the same paths with different text, so only a switch can decide them. |
 | The same variant installed twice | Both copies replace the same files; remove one. |
 | The release names neither variant | The launcher cannot tell which version it is, or warn when the other one is installed. |
-| The patch is for another game build | The release supports version 1.0 only. The code patch is not applied to another build. |
+| The patch is for another game build | The release supports update 131072 only. The code patch is not applied to another build. |
 | Message tables without the ExeFS patch | The release's code patch is missing; install the whole archive again. |
 
 The ExeFS patch is also checked at build time: `patches.rs` refuses an IPS file

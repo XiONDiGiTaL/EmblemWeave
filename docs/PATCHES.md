@@ -88,8 +88,8 @@ mods/
         └── 0123456789ABCDEF0123456789ABCDEF01234567.ips
 ```
 
-Install it from **Mods** with **Install archive** (`.zip`, `.7z`, `.rar`) or
-**Install folder**, exactly like a RomFS mod. A mod may contain both `romfs/`
+Install it from **Mods** with **From archive…** (`.zip`, `.7z`, `.rar`) or
+**From folder…**, exactly like a RomFS mod. A mod may contain both `romfs/`
 and `exefs/`; the launcher keeps them together. A folder whose name starts with
 `_` or `-` is switched off, so its patch is not active.
 

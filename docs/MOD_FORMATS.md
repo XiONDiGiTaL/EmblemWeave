@@ -45,7 +45,7 @@ or hook sites only is a **code mod**. A package with patches only is a **patch**
 package with more than one part is **RomFS + code**: the launcher installs all
 its parts into one mod folder, because they are meant to work together.
 
-Two other layouts are understood, because real downloads use them:
+Other layouts are understood, because real downloads use them:
 
 - A bare RomFS folder (`Msg/`, `Character/`, …) with no `romfs/` wrapper is
   treated as the overlay itself.
