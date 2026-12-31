@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds a debug APK for the EmblemWeave Android launcher shell.
+# Builds the EmblemWeave Android launcher shell APK.
 #
-#   scripts/android/build-apk.sh [extra Gradle arguments...]
+#   scripts/android/build-apk.sh [--release] [extra Gradle arguments...]
 #
-# Output: android/app/build/outputs/apk/debug/app-debug.apk
+# Output: android/app/build/outputs/apk/debug/app-debug.apk (or release/app-release.apk with --release)
+# Release signing must be configured (see docs/ANDROID.md); no key is stored in the repository.
 # The script first builds the native libraries with scripts/android/build-deps.sh,
 # then runs the Gradle wrapper (or $GRADLE) with the SDK path in android/local.properties.
 # Nothing here installs or launches the APK; use scripts/android/install-apk.sh for that.
@@ -26,6 +27,15 @@ fi
 export ANDROID_HOME="$sdk"
 export ANDROID_SDK_ROOT="$sdk"
 
+release=0
+extra_args=()
+for arg in "$@"; do
+    case "$arg" in
+        --release) release=1 ;;
+        *) extra_args+=("$arg") ;;
+    esac
+done
+
 "$here/build-deps.sh"
 
 if [ -n "${GRADLE:-}" ]; then
@@ -41,8 +51,13 @@ else
 fi
 
 cd "$root/android"
-run_gradle --no-daemon assembleDebug "$@"
-apk="$root/android/app/build/outputs/apk/debug/app-debug.apk"
+if [ "$release" -eq 1 ]; then
+    run_gradle --no-daemon assembleRelease "${extra_args[@]}"
+    apk="$root/android/app/build/outputs/apk/release/app-release.apk"
+else
+    run_gradle --no-daemon assembleDebug "${extra_args[@]}"
+    apk="$root/android/app/build/outputs/apk/debug/app-debug.apk"
+fi
 if [ ! -f "$apk" ]; then
     echo "build-apk.sh: Gradle finished without $apk" >&2
     exit 1

@@ -1,8 +1,10 @@
 # Android build and device workflow
 
-**Status (2026-12-27):** milestone B scaffolding, milestone E game-data import and the milestones C/D game runtime
-graphics-shell APK are built and packaged. Neither APK has been installed, launched or tested on a phone yet. See
-[ANDROID_FEASIBILITY.md](ANDROID_FEASIBILITY.md) for the audit and milestone plan.
+**Status (2026-12-31):** milestone B scaffolding, milestone E game-data import, the milestones C/D game runtime
+host and the PC-assisted lifted game build are built and packaged. Both APKs use the official EmblemWeave launcher
+icons; debug and signed release APK builds are wired. Neither APK has been installed, launched or tested on a
+phone yet: the S20 FE 5G is not visible to ADB in this workspace. See [ANDROID_FEASIBILITY.md](ANDROID_FEASIBILITY.md)
+for the audit and milestone plan.
 
 ## What the APK contains
 
@@ -13,55 +15,93 @@ graphics-shell APK are built and packaged. Neither APK has been installed, launc
 * `libfefw_rt.so` - the fefw-recomp POSIX platform layer compiled with the Android NDK, plus
   `fefw_android_platform_report`, the self-check the shell calls at start.
 
+Both APKs also carry the official EmblemWeave launcher icon: adaptive foreground/background layers in
+`mipmap-anydpi-v26` and density-specific legacy icons in `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}`, generated from
+`assets/branding/icon-source.png` by `tools/make_android_icons.py`. The source image is only read; the logo is not
+redrawn or cropped.
+
 The shell has four tabs: Home, Storage, Diagnostics and Settings. The Storage tab imports game data through the
-Storage Access Framework (`SafBridge.java` + `apps/emblemweave/src/android_saf.rs`). On-device build and the Vulkan
-game runtime are not present yet. The shared `config.json` lives in the app-private files folder; Android-only
+Storage Access Framework (`SafBridge.java` + `apps/emblemweave/src/android_saf.rs`). On-device building and the
+Vulkan game runtime are not part of this launcher shell. The shared `config.json` lives in the app-private files folder; Android-only
 settings (`compile_jobs`, `saved_source`) live in `android-settings.json` next to it. The APK requests no storage
 permissions: Android's document picker grants access to the chosen file or folder.
 
 Android outputs are separate from desktop outputs: `android/`, `build/android/` and the
 `target/aarch64-linux-android/` cargo target. No desktop build scripts were changed.
 
-## Game runtime host APK (milestones C and D)
+## Game runtime host APK (milestones C/D and PC-assisted game)
 
 Milestones C and D add a second, separate Android project: `engine/fefw-recomp/android-game/` (`com.emblemweave.game`,
 label `EmblemWeave Runtime`). It does not share the package, Activity, native library or Gradle files of the launcher
 shell in `android/`; only the Gradle wrapper files are copies. `scripts/android/build-game.sh` builds it without
 touching the launcher scripts.
 
-* **Native library:** `libmain.so` (about 18.2 MB) statically links SDL3 3.4.20, the full `nxrt` runtime,
-  `nxrt_gfx` + `nxrt_imgui` and `SDL_main`. `EmblemWeaveGameActivity` extends `org.libsdl.app.SDLActivity` (SDL3's
-  Java bridge, checked in under `android-game/app/src/main/java/org/libsdl/app/`) and loads only `main`.
-* **What runs:** the built-in `nxrt_gfx` test scene through `nxrt::gfx::run_scene` (FIFO, 1280x720 logical size,
-  real surface pixels) until quit. It is a runtime/graphics shell, not the lifted game: the six lifted fefw module
-  archives are absent for Android, so `fefw.exe` is not built. `nxrt_game_fefw` does compile as a static library.
+* **Native library:** `libmain.so` statically links SDL3 3.4.20, the full `nxrt` runtime, `nxrt_gfx` + `nxrt_imgui`,
+  `nxrt_game_fefw` and `SDL_main`. `EmblemWeaveGameActivity` extends `org.libsdl.app.SDLActivity` (SDL3's Java bridge,
+  checked in under `android-game/app/src/main/java/org/libsdl/app/`) and loads only `main`.
+* **PC-assisted lifted game:** when `engine/fefw-recomp/work/lift/fefw` (or the directory passed with `--lifted DIR`)
+  holds the six generated module folders from the PC lifter, CMake cross-compiles all 226 generated shards and six
+  module descriptor files for arm64-v8a with NDK clang and links them with `game-build/fefw/src/fefw_main.cpp` and
+  `nxrt_game_fefw` into
+  `libmain.so`. `main_android.cpp` then enters `fefw_android_main()` instead of the test scene. The generated sources
+  and archives are never committed. Without lifted sources the same APK builds the graphics-shell test scene
+  (`nxrt::gfx::run_scene`); `--scene` forces that fallback, and `--lifted DIR` requires the lifted sources.
+* **Data layout for the PC-assisted host:** `main_android.cpp` passes `--exefs`, `--romfs`, `--ini` and `--log` to
+  `fefw_run`. It searches the app-private internal files folder and the app-specific external files folder for
+  `EmblemWeave/source/game`, `EmblemWeave/game`, `EmblemWeave`, then the folder itself. The game folder must contain
+  `exefs/` and one of `romfs/` (directory), `romfs` (file) or `romfs.nup` (file). The runtime reads a `.nup` package
+  directly as the RomFS image. `exefs/main` must be the uncompressed NSO, not the dump's ZBIC-compressed copy. If no
+  data is found, the host logs every checked path to logcat and writes `files/EmblemWeave/nxrt_android_error.txt`.
+  The launcher and game APKs have different package names, so the launcher's SAF-staged `source/game` folder is not
+  yet visible to the game APK; staging for the game host is manual today.
 * **Android CMake branch:** the runtime defaults on Android are platform + graphics shell on, tests/demo executables
   off; SDL3 is built static with Android Java sources off and OpenGL ES off; volk loads `libvulkan.so.1` then
   `libvulkan.so`; `NXRT_DAV1D=OFF`, `NXRT_LIBVPX=OFF`, `NXRT_ASTC2BC7=OFF` (the C++ transcoder is x86-only).
   Bionic/arm64 fixes: no `<execinfo.h>` backtrace in `diag_posix.cpp`, non-SSE2 rounding in
   `FloatingPointHelper.h`, `__atomic_*` builtins instead of libc++ `std::atomic_ref` in `hid.cpp` and
-  `nvn/api_device.cpp`, and AArch64 `yield`/virtual-counter helpers in `nvn_cpu.h`.
+  `nvn/api_device.cpp`, and AArch64 `yield`/virtual-counter helpers in `nvn_cpu.h`. The lifted modules skip the
+  x86-only `-mcx16`/FMA/AVX flags and the x86 CPUID check (see `fefw_cpu.h`), and build for the AArch64 baseline.
 * **Lifecycle:** `SDL_HINT_ANDROID_BLOCK_ON_PAUSE=0` keeps the event loop running while paused. SDL3 sends the
   background/foreground/terminating events only to event watchers, so `platform.cpp` registers one with
   `SDL_AddEventWatch`. Background pauses SDL audio output, clears sinks, waits for the GPU, destroys the swapchain
   and then releases the `VkSurfaceKHR` through `Device::release_surface()`; foreground creates a new `VkSurfaceKHR`
   from SDL's current `ANativeWindow` and rebuilds the swapchain. Out-of-date/surface-lost results and
   resize/pixel-size events recreate the swapchain; a lost surface is released and recreated on the next frame.
-* **Outputs:** `engine/fefw-recomp/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so` and
-  `engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk` (debug-signed, about 18.3 MB,
-  arm64-v8a only, `libmain.so` stored uncompressed and 16 KB aligned). Logs go to logcat tag `EmblemWeaveGame` and
-  `files/nxrt_android.log` in the app's private files folder.
+* **Outputs (2026-12-31 PC-assisted build):** `engine/fefw-recomp/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so`
+  is 172,760,088 bytes (ELF64 AArch64, 16 KB `LOAD` alignment, exports `SDL_main`, `fefw_android_main`, all six
+  `nxmod_*` descriptors and `nx_hle_zstd_multiframe`). `app/build/outputs/apk/{debug,release}/` contain 173 MB (165 MiB) APKs
+  (`com.emblemweave.game`, versionCode 1, versionName `0.1.48-android.1`, arm64-v8a only, `libmain.so` stored
+  uncompressed and 16 KB aligned, official launcher icon). `zipalign -c -P 16 4` and `apksigner verify` pass for both
+  debug and release; the release APK was signed with a local development key (`CN=EmblemWeave Development`), not an
+  official release key. Release signing must be configured as described below. Logs go to logcat tag
+  `EmblemWeaveGame` and `files/EmblemWeave/nxrt_android.log` (test-scene builds use `files/nxrt_android.log`).
 
 ```bash
 export ANDROID_SDK_ROOT="$PWD/tmp/android-sdk"
-scripts/android/build-game.sh                # libmain.so + debug APK
-scripts/android/build-game.sh --native-only  # libmain.so only
-# on a connected device (not yet done):
-"$ANDROID_SDK_ROOT/platform-tools/adb" install -r engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk
-"$ANDROID_SDK_ROOT/platform-tools/adb" shell am start -n com.emblemweave.game/.EmblemWeaveGameActivity
-"$ANDROID_SDK_ROOT/platform-tools/adb" logcat -s EmblemWeaveGame SDL
+scripts/android/build-game.sh                    # native + debug APK (lifted when work/lift/fefw exists)
+scripts/android/build-game.sh --native-only      # libmain.so only
+scripts/android/build-game.sh --scene            # force the graphics-shell test scene
+scripts/android/build-game.sh --lifted DIR       # require generated sources in DIR
+scripts/android/build-game.sh --release          # signed release APK (needs release signing env/properties)
+
+# PC-assisted data staging (the dump is read in place; its ExeFS is only staged on the PC).
+# prepare_exefs.py needs the zbic and lz4 Python packages for the dump's compressed NSO segments.
+pip install zbic lz4
+python -I engine/fefw-recomp/tools/nso/prepare_exefs.py \
+    --exefs "X:/FEFW/FEFW ROM/131072/exefs" --out tmp/fefw-exefs --game fefw
+# Planned ADB staging for the separate debug game APK (not run: no device attached):
+ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
+"$ADB" shell mkdir -p /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game
+"$ADB" push tmp/fefw-exefs /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game/exefs
+# Either an extracted romfs folder or the .nup package (about 28.9 GB) as romfs.nup:
+"$ADB" push "X:/FEFW/Fire Emblem꞉ Fortune's Weave + Update 1.1.1.nup" \
+    /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game/romfs.nup
+"$ADB" install -r engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk
+"$ADB" shell am start -n com.emblemweave.game/.EmblemWeaveGameActivity
+"$ADB" logcat -s EmblemWeaveGame SDL
 ```
 
+The host does not yet have a SAF import screen or touch controls. The `.nup` file is never placed in an APK or Git.
 See `engine/fefw-recomp/android-game/README.md` for the verified build facts and the list of unverified behaviour.
 
 ## Prerequisites
@@ -71,7 +111,8 @@ See `engine/fefw-recomp/android-game/README.md` for the verified build facts and
   supports 16 KB alignment should work).
 * JDK 17 or newer (JDK 19 was used here).
 * Rust with the `aarch64-linux-android` target (`rustup target add aarch64-linux-android`), CMake 3.22+, Ninja,
-  Bash.
+  Bash, and (for PC staging of the dump's compressed `main`) the Python packages `zbic` and `lz4`
+  (`pip install zbic lz4`).
 * `android/local.properties` must name the SDK (`sdk.dir=...`, ignored by git) or the scripts read the environment.
 * The Gradle wrapper (`android/gradlew`, `gradlew.bat`, `gradle/wrapper/`) is committed; it uses Gradle 8.14 and AGP
   8.11.1. On first use it downloads Gradle/AGP and `androidx` dependencies from Google Maven.
@@ -79,11 +120,17 @@ See `engine/fefw-recomp/android-game/README.md` for the verified build facts and
 ## Build
 
 ```sh
+# Regenerate the official launcher icons (only needed after the branding source changes)
+python tools/make_android_icons.py
+
 # native libraries only: libfefw_rt.so + libemblemweave_android.so into jniLibs/arm64-v8a
 scripts/android/build-deps.sh
 
 # debug APK (runs build-deps.sh first)
 scripts/android/build-apk.sh
+
+# signed release APK (release signing must be configured, see below)
+scripts/android/build-apk.sh --release
 ```
 
 Outputs:
@@ -91,6 +138,8 @@ Outputs:
 * `android/app/src/main/jniLibs/arm64-v8a/libfefw_rt.so` (gitignored)
 * `android/app/src/main/jniLibs/arm64-v8a/libemblemweave_android.so` (gitignored)
 * `android/app/build/outputs/apk/debug/app-debug.apk` (gitignored)
+* `android/app/build/outputs/apk/release/app-release.apk` (signed; 31,263,645 bytes with the current 2026-12-31 build; gitignored)
+* `android/app/build/outputs/apk/debug/app-debug.apk` (32,916,001 bytes with the current build; gitignored)
 * native CMake build tree: `build/android/native/` (gitignored)
 * Rust output: `target/aarch64-linux-android/android-dev/` (gitignored)
 
@@ -103,10 +152,31 @@ choose a Gradle executable.
 The scripts expect a POSIX shell (Git Bash on Windows or any Linux/macOS shell). They select the NDK's
 `aarch64-linux-androidNN-clang(.cmd)` wrappers as `CC`/`CXX`/linker for Cargo.
 
+## Release signing and versioning
+
+Neither project stores a signing key or password in Git. Release builds read the keystore from environment
+variables (or from an ignored `keystore.properties` file in `android/` or `engine/fefw-recomp/android-game/` with
+keys `storeFile`, `storePassword`, `keyAlias`, `keyPassword`):
+
+```sh
+export EMBLEMWAVE_KEYSTORE=/absolute/path/to/emblemweave-release.jks
+export EMBLEMWAVE_KEYSTORE_PASSWORD='…'
+export EMBLEMWAVE_KEY_ALIAS='…'
+export EMBLEMWAVE_KEY_PASSWORD='…'
+scripts/android/build-apk.sh --release
+scripts/android/build-game.sh --release
+```
+
+A release task fails immediately with a clear message when this configuration is missing. Keep the keystore and
+passwords outside the repository and back them up: Android only accepts an update whose signing certificate matches
+the installed app. Both APKs use `versionCode 1` and `versionName 0.1.48-android.1`; increment `versionCode` for every
+published update. The keystore used for a local test build is a development key, not an official EmblemWeave release
+key. The game APK remains a separate package (`com.emblemweave.game`) until the launcher and game are unified.
+
 ## Install and launch over ADB
 
 ```sh
-# connect the S23 Ultra with USB debugging enabled, then check the device
+# connect the S20 FE 5G with USB debugging enabled, then check the device
 adb devices -l
 
 # installs the debug APK and starts com.emblemweave.android/.MainActivity
@@ -125,9 +195,28 @@ a device in this change.
 
 ### ADB measurement and transfer commands
 
-These cover the device workflow requested for the S23 Ultra. Use `adb shell getprop ro.product.model`, `ro.build.version.release` and `ro.build.version.sdk` to record the device before interpreting any result.
+These cover the S20 FE 5G workflow. Detect the actual model and chipset variant before interpreting any result; S20 FE
+5G units ship with either Snapdragon 865 (`kona`) or Exynos 990 (`universal990`/`exynos990`), and their Vulkan feature
+sets can differ.
 
 ```sh
+# device identity, Android version and ABI
+adb shell getprop ro.product.model
+adb shell getprop ro.product.board
+adb shell getprop ro.board.platform
+adb shell getprop ro.hardware
+adb shell getprop ro.soc.model 2>/dev/null || true
+adb shell getprop ro.build.version.release
+adb shell getprop ro.build.version.sdk
+adb shell getprop ro.product.cpu.abilist
+# RAM, storage, display refresh rate
+adb shell cat /proc/meminfo | head -5
+adb shell df -h /data /storage/emulated/0
+adb shell wm size
+adb shell dumpsys display | grep -i -E 'fps|mode|refresh|resolution'
+# controllers / input devices
+adb shell dumpsys input | grep -i -E 'gamepad|joystick|keyboard|Touchscreen' | head -20
+
 # process memory (PSS/RSS) and runtime
 adb shell dumpsys meminfo com.emblemweave.android
 adb shell ps -A | grep emblemweave
@@ -139,6 +228,7 @@ adb shell dumpsys thermalservice
 # GPU and Vulkan facts (device dependent; some OEMs restrict these)
 adb shell dumpsys SurfaceFlinger | grep -i -E 'GLES|Vulkan|GPU'
 adb shell getprop ro.hardware.vulkan
+# The runtime logs the Vulkan instance/device API version and the reason for any device rejection.
 
 # storage on the data and external volumes
 adb shell df -h /data /storage/emulated/0
@@ -239,12 +329,17 @@ duplicates the dump (about 27 GiB for the reference dump); a virtual document-tr
    `adb shell run-as com.emblemweave.android du -sh files/EmblemWeave files/EmblemWeave/source` for a small test
    folder only; never copy the full 27 GiB dump in a test unless the phone has space.
 
-9. **Game host APK (milestones C/D):** install `com.emblemweave.game`, start `EmblemWeaveGameActivity`, and
-   capture `adb logcat -s EmblemWeaveGame SDL`. Confirm `SDL_main starting`, a Vulkan GPU line, the test scene
-   presenting frames, and no validation errors. Press Home, open from recents, lock/unlock, rotate, and change
-   split-screen/multi-window state; check the log for swapchain creates/out-of-date counts and that the scene
-   redraws at the new size. Kill the process and check `adb shell run-as com.emblemweave.game cat files/nxrt_android.log`.
-   Installation, startup, rendering, lifecycle, audio and stability are all unverified until this is recorded.
+9. **Game host APK (PC-assisted lifted game):** stage the uncompressed ExeFS and a RomFS source as shown above,
+   install `com.emblemweave.game`, start `EmblemWeaveGameActivity`, and capture `adb logcat -s EmblemWeaveGame SDL`.
+   First check the device's Vulkan API version: the renderer currently requires Vulkan 1.3 (`[gfx]` device creation
+   rejects lower versions), so record whether the S20 FE variant passes that gate before diagnosing anything else.
+   A test-scene build logs `SDL_main starting` and presents the graphics-shell scene; a lifted game build logs
+   `PC-assisted lifted game starting: exefs=... romfs=...` and then the `boot` lines from `fefw_run`. If data is
+   missing, fix the paths named in `nxrt_android_error.txt`. Press Home, open from recents, lock/unlock, rotate, and
+   change split-screen/multi-window state; check the log for swapchain creates/out-of-date counts and that rendering
+   resumes at the new size. Kill the process and pull `files/EmblemWeave/nxrt_android.log` with `run-as` or
+   `adb shell run-as com.emblemweave.game`. Installation, startup, Vulkan device creation, game loading, audio,
+   lifecycle and stability are all unverified until this is recorded.
 
 Record the results as device evidence. Do not treat a successful install or shell start as validation of the game
 runtime, storage import, building or gameplay.
@@ -271,7 +366,12 @@ it with `dlopen("libfefw_rt.so")` in the app's linker namespace.
   implemented. A `.nup` is never copied for random access, but validation copies the ExeFS and unpacks add-on
   packs into the work folder. zstd-packed RomFS entries are reported as a build-time note and are not unpacked
   during validation; the on-device build is not implemented yet.
-* The milestones C/D game host runs only the graphics-shell test scene, not the lifted game; no game build, no
-  PC-assisted game build, no gameplay, no touch controls and no mods. It has not been run on a device.
+* The game host can now build as a PC-assisted lifted game (`scripts/android/build-game.sh` with `work/lift/fefw`),
+  but that build has only been compile/link checked on the PC. Gameplay, input, audio, saves, lifecycle, performance
+  and thermal behaviour on the S20 FE 5G are **not verified**. The separate game APK has no SAF import screen yet
+  and the launcher's SAF-staged data is in another package; staging is manual. There are no touch controls or mods
+  yet. The renderer still requires Vulkan 1.3, and the S20 FE 5G variant's Vulkan version has not been read over ADB.
+* `NXRT_ASTC2BC7=OFF`: ASTC textures are not transcoded to BC7 on Android yet; the full game may need that path
+  ported for correct textures.
 * Full desktop launcher pages are compiled into the shared library but not routed in the Android shell.
 * `rfd` dialogs are replaced by the picker shim; desktop builds are unaffected.

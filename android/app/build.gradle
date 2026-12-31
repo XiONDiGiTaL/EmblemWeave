@@ -1,5 +1,36 @@
+import java.util.Properties
+
 plugins {
     id 'com.android.application'
+}
+
+// Release signing is read from EMBLEMWAVE_KEYSTORE / EMBLEMWAVE_KEYSTORE_PASSWORD /
+// EMBLEMWAVE_KEY_ALIAS / EMBLEMWAVE_KEY_PASSWORD or from the ignored android/keystore.properties
+// file (keys: storeFile, storePassword, keyAlias, keyPassword). No key or password lives in Git.
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file('keystore.properties')
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def signingValue = { String envName, String propName ->
+    def value = System.getenv(envName) ?: signingProps.getProperty(propName)
+    value?.toString()?.trim()
+}
+def releaseStoreValue = signingValue('EMBLEMWAVE_KEYSTORE', 'storeFile')
+def releaseStoreFile = null
+if (releaseStoreValue) {
+    def f = new File(releaseStoreValue)
+    releaseStoreFile = f.isAbsolute() ? f : rootProject.file(releaseStoreValue)
+}
+def releaseStorePassword = signingValue('EMBLEMWAVE_KEYSTORE_PASSWORD', 'storePassword')
+def releaseKeyAlias = signingValue('EMBLEMWAVE_KEY_ALIAS', 'keyAlias')
+def releaseKeyPassword = signingValue('EMBLEMWAVE_KEY_PASSWORD', 'keyPassword')
+def hasReleaseSigning = releaseStoreFile?.isFile() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+def wantsRelease = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
+if (wantsRelease && !hasReleaseSigning) {
+    throw new GradleException('Release signing is not configured. Set EMBLEMWAVE_KEYSTORE, EMBLEMWAVE_KEYSTORE_PASSWORD, ' +
+        'EMBLEMWAVE_KEY_ALIAS and EMBLEMWAVE_KEY_PASSWORD, or create an ignored android/keystore.properties file.')
 }
 
 android {
@@ -38,14 +69,24 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             debuggable true
         }
         release {
             minifyEnabled false
-            // Signed with the debug key until a release keystore is configured.
-            signingConfig signingConfigs.debug
+            if (hasReleaseSigning) signingConfig signingConfigs.release
         }
     }
 }
