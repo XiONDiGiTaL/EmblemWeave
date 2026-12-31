@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Regression test for the real FidelityFX provider path: an SDK 2.4 upscaler DLL is installed, but ffxQuery lists only
 // FSR 3.1.6. The runtime probe must mark FSR 4.1.2 unavailable with the provider reason, and the replay fallback path
-// must put that reason in the live render status.
+// must put that reason in the live render status. A second child covers a folder with the loader DLL beside the upscaler
+// DLL, so ffx_find_upscaler must select the loader.
 #include <string>
 
+#include "extras/ffx_files.h"
 #include "extras/temporal.h"
 #include "nvn_dlss_status.h"
 #include "nxrt/config.h"
@@ -14,13 +16,26 @@
 
 NXTEST_GROUP(ffx_provider_runtime)
 
-#if defined(_WIN32) && NXRT_UPSCALER_FSR && defined(NXRT_TEST_FFX_SDK24_DLL)
+#if defined(_WIN32) && NXRT_UPSCALER_FSR && defined(NXRT_TEST_FFX_SDK24_DLL) && defined(NXRT_TEST_FFX_SDK24_LOADER_DLL)
 
-NXTEST_CHILD(ffx_provider_runtime_sdk24_only_fsr31) {
-    // The fixture DLL is named amd_fidelityfx_upscaler_vk.dll, so ffx_find_upscaler reports it as the SDK v2.4.0 files.
+namespace {
+
+int run_sdk24_provider_child(const std::string& expected_dll) {
     _putenv_s("NXRT_UPSCALE_FSR_DLL", "");
-    const std::string dll = NXRT_TEST_FFX_SDK24_DLL;
-    nxrt::config_set("upscale", "fsr_dll", dll.c_str());
+    nxrt::config_set("upscale", "fsr_dll", expected_dll.c_str());
+
+    bool ok = true;
+    const auto check = [&](bool condition, const std::string& what) {
+        if (condition) return;
+        std::printf("    check failed: %s\n", what.c_str());
+        ok = false;
+    };
+
+    const nxrt::extras::FfxFind found = nxrt::extras::ffx_find_upscaler();
+    const std::string found_dll = nxrt::extras::ffx_narrow(found.dll);
+    check(!found.dll.empty(), "no fixture FidelityFX DLL was selected");
+    check(found.version == "v2.4.0", "fixture version is not v2.4.0: " + found.version);
+    check(found_dll == expected_dll, "ffx_find_upscaler selected \"" + found_dll + "\", wanted \"" + expected_dll + "\"");
 
     nxrt::gfx::DeviceDesc desc;
     desc.validation = 0;
@@ -34,15 +49,9 @@ NXTEST_CHILD(ffx_provider_runtime_sdk24_only_fsr31) {
 
     nxrt::extras::temporal_ffx_probe_device(device.get());
     const nxrt::extras::Fsr4Capability cap = nxrt::extras::temporal_ffx_fsr4_capability();
-    const std::string gpu = !device->gpu().name.empty()       ? device->gpu().name
+    const std::string gpu = !device->gpu().name.empty()         ? device->gpu().name
                              : device->properties().deviceName[0] ? device->properties().deviceName
                                                                    : std::string("this GPU");
-    bool ok = true;
-    const auto check = [&](bool condition, const std::string& what) {
-        if (condition) return;
-        std::printf("    check failed: %s\n", what.c_str());
-        ok = false;
-    };
 
     check(nxrt::extras::temporal_ffx_available(), "the fixture SDK 2.4 DLL was not found");
     check(cap.checked, "the capability was not checked");
@@ -69,15 +78,37 @@ NXTEST_CHILD(ffx_provider_runtime_sdk24_only_fsr31) {
     return ok ? 0 : 1;
 }
 
+}  // namespace
+
+NXTEST_CHILD(ffx_provider_runtime_sdk24_only_fsr31) {
+    // The fixture folder holds only amd_fidelityfx_upscaler_vk.dll, so ffx_find_upscaler selects the upscaler.
+    return run_sdk24_provider_child(NXRT_TEST_FFX_SDK24_DLL);
+}
+
+NXTEST_CHILD(ffx_provider_runtime_sdk24_loader_and_upscaler) {
+    // The fixture folder holds amd_fidelityfx_loader_vk.dll beside amd_fidelityfx_upscaler_vk.dll, so
+    // ffx_find_upscaler selects the loader; the probe loads and queries it through that path.
+    return run_sdk24_provider_child(NXRT_TEST_FFX_SDK24_LOADER_DLL);
+}
+
 NXTEST(sdk24_provider_with_only_fsr31_records_render_status_fallback) {
     const int rc = nxtest::run_self_child("ffx_provider_runtime_sdk24_only_fsr31");
     CHECK_MSG(rc == 0, std::string("child ffx_provider_runtime_sdk24_only_fsr31 returned ") + std::to_string(rc));
 }
 
+NXTEST(sdk24_loader_and_upscaler_present_selects_loader) {
+    const int rc = nxtest::run_self_child("ffx_provider_runtime_sdk24_loader_and_upscaler");
+    CHECK_MSG(rc == 0, std::string("child ffx_provider_runtime_sdk24_loader_and_upscaler returned ") + std::to_string(rc));
+}
+
 #else
 
 NXTEST(sdk24_provider_with_only_fsr31_records_render_status_fallback) {
-    nxtest::skip("needs the Windows FidelityFX build and its SDK 2.4 provider fixture DLL");
+    nxtest::skip("needs the Windows FidelityFX build and its SDK 2.4 provider fixture DLLs");
+}
+
+NXTEST(sdk24_loader_and_upscaler_present_selects_loader) {
+    nxtest::skip("needs the Windows FidelityFX build and its SDK 2.4 provider fixture DLLs");
 }
 
 #endif

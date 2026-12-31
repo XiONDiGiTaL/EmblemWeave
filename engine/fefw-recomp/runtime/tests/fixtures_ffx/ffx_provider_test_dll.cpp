@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Stand-in FidelityFX SDK 2.4 upscaler DLL for the runtime probe regression test. It exports the query API and reports
-// the provider list of an older Radeon GPU: FSR 3.1.6 only, no FSR 4.1.2.
+// Stand-in FidelityFX SDK 2.4 DLL for the runtime probe regression tests. It exports the query API and reports the
+// provider list of an older Radeon GPU: FSR 3.1.6 only, no FSR 4.1.2. CMake builds it as the upscaler DLL and as the
+// loader-named DLL so the loader-selection path can be tested.
 #include "ffx_api.h"
 
 namespace {
