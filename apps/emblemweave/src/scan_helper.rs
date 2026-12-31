@@ -303,7 +303,17 @@ mod win {
                 None
             }
         };
-        let stdout = child.stdout.take()?;
+        let Some(stdout) = child.stdout.take() else {
+            if let Some(j) = job {
+                unsafe {
+                    TerminateJobObject(j, 1);
+                    CloseHandle(j);
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
@@ -347,14 +357,14 @@ mod win {
                 return;
             }
             self.finished = true;
-            if self.job.is_none() {
+            if let Some(job) = self.job.take() {
+                // KILL_ON_JOB_CLOSE: close the job first so a helper that still runs after its last line
+                // cannot hold wait() open. The job kills the child and any descendants when it closes.
+                unsafe { CloseHandle(job) };
+            } else {
                 let _ = self.child.kill();
             }
             let _ = self.child.wait();
-            if let Some(job) = self.job.take() {
-                // KILL_ON_JOB_CLOSE: closing the last handle also kills anything still running under it.
-                unsafe { CloseHandle(job) };
-            }
             if let Some(reader) = self.reader.take() {
                 let _ = reader.join();
             }
@@ -421,6 +431,40 @@ mod win {
                 r
             },
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::time::{Duration, Instant};
+
+        #[test]
+        fn finish_kills_a_live_helper_through_its_job_before_waiting() {
+            let child = Command::new("ping")
+                .args(["-n", "30", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start a helper-shaped child");
+            let job = unsafe { job_with_kill_on_close() };
+            let job = job.filter(|j| unsafe { assign(*j, &child) });
+            assert!(job.is_some(), "the child must belong to a kill-on-close job");
+            let (_tx, rx) = std::sync::mpsc::channel();
+            let mut run = Run {
+                child,
+                job,
+                lines: rx,
+                reader: None,
+                finished: false,
+            };
+            let start = Instant::now();
+            run.finish();
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "finish waited for a live job child instead of closing the job"
+            );
+        }
     }
 
     pub fn parse(line: &str) -> Option<Event> {
