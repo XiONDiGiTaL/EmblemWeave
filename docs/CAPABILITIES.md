@@ -1,6 +1,10 @@
 # Key capabilities
 
-The deeper technical capabilities behind the feature list.
+> **Scope:** This page describes the separate Rust research recompiler and runtime (interpreter, verification
+> layers, `ew-run`, `ew-native` and its own Win32 presenter). It is not the supported game path. The supported game
+> build uses fefw-recomp; see [ARCHITECTURE.md](ARCHITECTURE.md) and [STATUS.md](STATUS.md).
+
+Technical capabilities of the research stack.
 
 - **Static recompiler** for AArch64: integer, floating point, Advanced SIMD,
   atomics and exclusives, with an independent reference interpreter for every
@@ -23,6 +27,6 @@ The deeper technical capabilities behind the feature list.
   baseline engine.
 - **A complete launcher** with game-data detection, save profiles and editing,
   mod management and cheats, an in-game enhancements menu, a staged
-  recompilation pipeline, diagnostics with search and export, and six color
+  recompilation pipeline, diagnostics with search and export, and eight color
   schemes, all built from one set of liquid-glass controls that take their
   color and glow from the scheme.

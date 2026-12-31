@@ -1,16 +1,15 @@
-# Loading an old save in EmblemWeave 0.1.43
+# Loading an old save in EmblemWeave
 
-The launcher opens the save folder the game reads. If a playthrough was imported, copied or
-restored one folder away from that path, the launcher shows **no save** and the game starts a
-new profile even though the files are on disk. 0.1.43 finds those folders and installs them
-with one button.
+The launcher opens the save folder the game reads. If a playthrough was imported, copied or restored one folder away from that path, the launcher shows **no save** and the game starts a new profile even though the files are on disk. The Saves page finds those folders and installs them with one button.
 
 ## Where the game reads saves
 
 | Copy | Save folder |
 | --- | --- |
-| Installed | `%APPDATA%\EmblemWeave\save` |
-| Portable | `<folder with EmblemWeave.exe>\data\save` |
+| Windows profile install | `%APPDATA%\EmblemWeave\save` |
+| Portable install | `<folder with EmblemWeave.exe>\data\save` |
+| RecompLauncher-managed install | `{data}\save` |
+| Native Linux install | `$XDG_CONFIG_HOME/EmblemWeave/save` (default `~/.config/EmblemWeave/save`) |
 
 The game opens only the slot files directly inside
 `save\account\0100000000000000706d635257464546\000`. Profiles live in
@@ -113,8 +112,7 @@ from `backups\`.
 ## If the save still does not appear
 
 Open **Saves → Save data** and compare **Save folder** with the **Effective (fefw.ini)** line when the page shows one.
-That is the path the game actually opens, and **Open folder** beside Current save opens it in
-Explorer.
+That is the path the game actually opens, and **Open folder** beside Current save opens it in the system file manager.
 
 For a file-by-file inventory, open **Troubleshooter → Report An Issue**, put a line in the title
 or description, and press **Create diagnostic ZIP**. The ZIP is saved under the launcher's

@@ -105,8 +105,7 @@ engine limits apply: Windows code mods (DLLs) cannot load; RomFS mods and `.ips`
 
 ## Updating
 
-**Use the launcher's updater.** When a newer release is published, Overview shows **Update available** with an **Update now**
-button; **About > Updates** has the same action. The launcher downloads the release, writes the new launcher, docs and engine
+**Use the launcher's updater.** When a newer release is published, Overview shows **Update available**; **About > Updates** offers **Download and install**. The launcher downloads the release, writes the new launcher, docs and engine
 sources over this install, and restarts once. `data\` (saves, settings, decoded modules and logs), the built game in
 `engine\fefw-recomp\game-build`, the fetched build tools and the third-party sources are kept. The updater records the
 existing build as carried forward, so after an in-place update the restarted launcher opens ready to play: a launcher
@@ -189,9 +188,7 @@ player to install what the zip can carry:
 The launcher now does that itself (`apps/emblemweave/src/portable.rs`). `toolchain::tool_path` puts
 `engine/fefw-recomp/tools\bin` first on the PATH every probe and every build step uses, so a piece that lands there is
 found before anything installed on the PC, and the Requirements page reports it as **Carried** rather than installed.
-On first run it fetches **only the pieces the PC does not already have**: LLVM 23, CMake 3.25+, Ninja, NASM 2.14+ and a
-Python that can create a virtual environment are checked first, so a machine that already has usable copies downloads
-nothing. A Python is only accepted when it can actually import `venv`, `ensurepip` and `ssl`; a 3.12 whose version looks
+For a developer/source build, the toolchain fetch gets **only the pieces the PC does not already have**: LLVM 23, CMake 3.25+, Ninja, NASM 2.14+ and a Python that can create a virtual environment are checked first, so a machine that already has usable copies downloads nothing. The release player build does not fetch LLVM, CMake, Ninja or NASM; it fetches only the pinned Zig compiler and its managed Python. A Python is only accepted when it can actually import `venv`, `ensurepip` and `ssl`; a 3.12 whose version looks
 right but cannot build the environment is reported as **Incomplete** instead of **Ready**. `EmblemWeave.exe --fetch-tools`
 forces the pinned pieces into the foreground, which is what a build machine should run. Progress from the automatic fetch goes
 to `tools\fetch.log` and is shown in the setup guide and on Requirements while it runs.
@@ -204,8 +201,7 @@ to `tools\fetch.log` and is shown in the setup guide and on Requirements while i
 | Python 3.12.8 (full CPython) | `python.3.12.8.nupkg` (14 MB) | `406856be…faec049d` |
 | NASM 3.02 (win64) | `nasm-3.02-win64.zip` (0.6 MB) | `161d0bfa…a19aee7` |
 
-The first run downloads about **364 MB** when it needs every piece, including the six CMake sources, instead of the
-1 GB the old full LLVM `.tar.xz` cost. Each archive is checked against the hash pinned in the table before it is unpacked, so a truncated or substituted
+A developer/source first run downloads about **364 MB** when it needs every piece, including the six CMake sources, instead of the 1 GB the old full LLVM `.tar.xz` cost. Each archive is checked against the hash pinned in the table before it is unpacked, so a truncated or substituted
 download stops with a message instead of filling `tools\bin` with something that half works. Anything that fails the
 check is deleted and fetched again on the next run. The executables are linked into `tools\bin` (a hard link, which is
 instant and costs no extra space) with LLVM's `lib` and CMake's `share` beside it, because both look for their files next
@@ -228,11 +224,7 @@ missing tools in its own stages; the Requirements page shows **Retry download** 
 damaged carried tool is reported on Requirements and Overview with a **Repair build tools** button that downloads only the
 damaged pieces.
 
-The six CMake `FetchContent` archives (SDL3, zstd, ImGui, Vulkan-Headers, volk and VMA, 25 MB) are prepared by the
-first-run fetch and by `EmblemWeave.exe --fetch-tools`, and are also checked by the build before its CMake configure. They
-live in `tools\cache\deps`, which the build passes as `NXRT_DEPS_DIR`, so a configure verifies the pinned hashes and
-extracts local files instead of downloading from GitHub; a machine that ran `--fetch-tools` or completed the first-run
-fetch can build with the network disconnected. The texture build no longer fetches ISPC: the player build uses the
+For developer/source builds, the six CMake `FetchContent` archives (SDL3, zstd, ImGui, Vulkan-Headers, volk and VMA, 25 MB) are prepared by the toolchain fetch and by `EmblemWeave.exe --fetch-tools`, and are also checked by the build before its CMake configure. They live in `tools\cache\deps`, which the build passes as `NXRT_DEPS_DIR`, so a configure verifies the pinned hashes and extracts local files instead of downloading from GitHub; a machine that ran `--fetch-tools` or completed the toolchain fetch can build with the network disconnected. The release player build compiles with Zig and does not use these CMake archives. The texture build no longer fetches ISPC: the player build uses the
 translated C++ encoder (`A2B_BC7E=cpp`); ISPC (158 MB) is only fetched by `fetch_third_party.ps1 -Ispc` for the developer
 build.
 

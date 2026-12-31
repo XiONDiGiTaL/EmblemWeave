@@ -10,6 +10,15 @@ These are the task-first guides. The [Using EmblemWeave](USAGE.md) page remains 
 | [Install and play](INSTALL.md) | Download, portable storage, game-data formats and the build tools. |
 | [Using EmblemWeave](USAGE.md) | The rail, every page, the slot editor, display settings and upscaling. |
 | [Save recovery](SAVE_RECOVERY_GUIDE.md) | A save folder that is present but not read, profiles and stamped slots. |
+| [Save editor](SAVE_EDITOR.md) | Editable fields, validation, `.orig` restore and known limits. |
+| [Save states](SAVE_STATES.md) | The F6 Save State Manager, slot storage and what capture and restore can do today. |
+| [Mod installation](MOD_INSTALL.md) | Install RomFS mods from archives, folders and GameBanana, and switch them on or off. |
+| [Mod compatibility](MOD_COMPATIBILITY.md) | Which mod kinds and formats work on Windows and native Linux. |
+| [Code patches](PATCHES.md) | ExeFS `.ips`, `.ips32` and `.pchtxt` patches and when a rebuild is required. |
+| [Reweave](REWEAVER.md) | Reweaving game text and assets into a new RomFS. |
+| [Handheld and Steam Deck](STEAMDECK.md) | The controller-first handheld layout, Steam shortcut and Gamescope advice. |
+| [Portable installation](PORTABLE_INSTALLATION.md) | Folder layout, storage modes and what to keep across updates. |
+| [Upgrade and recovery](UPGRADE_AND_RECOVERY.md) | In-place updates, kept launcher versions and recovery from a mixed install. |
 | [Troubleshooting](TROUBLESHOOTING.md) | When the build, the game or a setting stops working. |
 | [0.1.47 release notes](changelog/0.1.47.md) | What changed in 0.1.47 and which limitations remain open. |
 | [0.1.48-beta.2 development notes](changelog/0.1.48-beta.2.md) | Historical Linux x86-64 development build notes. Not the planned release target. |
@@ -19,8 +28,8 @@ These are the task-first guides. The [Using EmblemWeave](USAGE.md) page remains 
 
 EmblemWeave has two overlays, and they do different jobs:
 
-- **F1** opens the **engine's settings overlay**. It is the fefw-recomp runtime's own menu: graphics, performance, upscaling, pacing, audio, controls, diagnostics and system information. Settings can apply live or at the next start, depending on the setting.
-- **F10**, or **Back + RB** on a controller, opens **EmblemWeave's in-game menu**. It pauses the game and offers a screenshot, restart at the title screen, stop and return to the launcher, quick cheats, cheat codes and tables, display settings and the controls in use.
+- **F1** opens the **engine's settings overlay**. It is the fefw-recomp runtime's own menu: Overview, Graphics, Performance, Upscaling, Pacing, Audio, Mods, Cheats, Advanced (Controls and Game), Diagnostics and System. Settings can apply live or at the next start, depending on the setting.
+- **F6** opens the Save State Manager; **F10**, or **Back + RB** on a controller, opens **EmblemWeave's in-game menu**. It pauses the game and offers a screenshot, restart at the title screen, stop and return to the launcher, quick cheats, cheat codes and tables, display settings, the controls in use and the Save states tab.
 
 The launcher and the F1 menu share the same `fefw.ini` and `controls.ini` keys. Change a setting in either place and the other reads it back where the engine supports it; see the [F1 menu guide](F1_MENU_GUIDE.md#how-f1-and-the-launcher-share-settings).
 

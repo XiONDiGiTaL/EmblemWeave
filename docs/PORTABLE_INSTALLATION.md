@@ -86,7 +86,7 @@ Do not move `data/` while the launcher is running.
 - `engine\fefw-recomp\tools\.venv`, `tools\bin`, `tools\download`, `tools\cache\deps`, `tools\textures\third_party`,
   `tools\shaders\third_party`, `tools\shaders\build`: fetched or generated tools and validated archives; expensive to
   recreate and used for offline repair.
-- `backups\`: the previous launcher and save/profile backups.
+- `Old versions\` (Linux: `Old versions/`): previous launcher executables kept by the updater. Save and profile backups live under the save folder's `backups\`.
 - `upscalers\` files the player supplied (DLSS/FSR/XeSS DLLs are not all shipped).
 - `portable.txt`: its presence or absence is the user's storage choice.
 
@@ -96,7 +96,7 @@ skips `data`, `portable.txt`, the executable and the generated engine paths. See
 
 ## Updating
 
-Use the launcher's **Update available / Update now** action on Overview or About > Updates. It downloads the release,
+Use the launcher's update action on Overview or **About > Updates > Download and install**. In-place updates are not available for mounted or unpacked AppImages or RecompLauncher-managed copies. It downloads the release,
 writes the new launcher, docs and engine sources over the install, keeps the built game and user data, and restarts once.
 A launcher version change alone does not force a rebuild; the existing build is recorded as carried forward.
 Quiver Launcher also installs by merging a release into the existing folder. It keeps the compiled game, and the

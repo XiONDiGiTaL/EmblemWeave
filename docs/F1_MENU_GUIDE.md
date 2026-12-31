@@ -13,7 +13,7 @@ F1 does not replace F10, and F10 does not replace F1. Use F1 to tune the runtime
 ## Opening and moving around
 
 1. While the game is running, press **F1**. The overlay opens on top of the game.
-2. Switch tabs with **L/R** on a controller or by clicking the tab strip. The 0.1.43 candidate fixes L/R tab switching so it no longer activates the first control.
+2. Switch tabs with **L/R** on a controller or by clicking the tab strip. L/R tab switching no longer activates the first control.
 3. Use the mouse, or the controller prompts shown by the panel, to move and change a value. The exact face-button glyphs follow the connected controller.
 4. Close the overlay with the on-screen close/back action when you are finished. If the overlay does not open, click the game window once to make sure it has focus, then press F1 again.
 
@@ -41,13 +41,13 @@ The page is themed with the XiØN palette and uses Sora for Latin text, with CJK
 
 The Game tab holds every Fortune's Weave setting, grouped in this order. Restart-only rows show a **restart** tag and, when changed, the value that is running now plus an entry in **Waiting for a restart**.
 
-1. **Language and localization** — game language and its reset to Automatic.
-2. **Graphics quality** — the Low/Medium/High/Ultra preset, Output size, Render scale, Fixed render size, Shadow resolution, Quality and Render-target pool room (0–3072 MiB, default 3072).
-3. **World detail** — Reflections, Ambient occlusion, Crowd detail, Scenery detail and NPC limit (1–4x, default 1x).
-4. **Display and aspect ratio** — Ultrawide, Ultrawide above 3840, Ultrawide images (fill/fit/stretch) and the separate **Windows display HDR** block.
-5. **Movies and cutscenes** — Movies (play/skip), Video decoder (dav1d or FFmpeg) and Video acceleration (D3D11VA on Windows, software elsewhere).
-6. **Advanced game configuration** — Cloth timing (`accel`/`match`), Asset cache budget (0 = off, otherwise 512–8192 MiB), Mouse cursor (`game`/`system`) and Cursor timing (game clock/real time).
-7. **Profiles and resets** — named profiles, export/import/duplicate/delete, per-setting and per-group resets, reset all, the list of settings changed from defaults, and the pending-restart list.
+1. **Language and localization**: game language and its reset to Automatic.
+2. **Graphics quality**: the Low/Medium/High/Ultra preset, Output size, Render scale, Fixed render size, Shadow resolution, Quality and Render-target pool room (0–3072 MiB, default 3072).
+3. **World detail**: Reflections, Ambient occlusion, Crowd detail, Scenery detail and NPC limit (1–4x, default 1x).
+4. **Display and aspect ratio**: Ultrawide, Ultrawide above 3840, Ultrawide images (fill/fit/stretch) and the separate **Windows display HDR** block.
+5. **Movies and cutscenes**: Movies (play/skip), Video decoder (dav1d or FFmpeg) and Video acceleration (D3D11VA on Windows, software elsewhere).
+6. **Advanced game configuration**: Cloth timing (`accel`/`match`), Asset cache budget (0 = off, otherwise 512–8192 MiB), Mouse cursor (`game`/`system`) and Cursor timing (game clock/real time).
+7. **Profiles and resets**: named profiles, export/import/duplicate/delete, per-setting and per-group resets, reset all, the list of settings changed from defaults, and the pending-restart list.
 
 ### Windows display HDR
 
@@ -113,7 +113,7 @@ The Game tab holds every Fortune's Weave setting, grouped in this order. Restart
 
 ## Configuration files and backup
 
-In a portable install the run folder is `data\play`; in a profile install it is `%APPDATA%\EmblemWeave\play`. The files are:
+In a portable install the run folder is `data\play`. A Windows profile install uses `%APPDATA%\EmblemWeave\play`, a RecompLauncher install uses `{data}\play`, and a Linux install uses `$XDG_CONFIG_HOME/EmblemWeave/play` (default `~/.config/EmblemWeave/play`). **About > Storage** shows the active location. The files are:
 
 - `fefw.ini`: engine/graphics/performance/mod keys.
 - `controls.ini`: display, audio and controller bindings.
@@ -122,7 +122,7 @@ Close the game before editing either file by hand. Copy the file to a backup fir
 
 ## Limits and known issues
 
-- Windows HDR restoration and the F1 Windows HDR controls are covered by mocked display-backend tests in this tree, but no real Windows HDR hardware end-to-end run has been recorded yet. Windows 11 24H2 or later is required to switch Windows HDR through the public API; older Windows can only report the state. Issue #78 therefore stays open until a live Windows test confirms the full enable/exit/restore cycle.
+- Windows HDR restoration and the F1 Windows HDR controls are covered by mocked display-backend tests in this tree, but no real Windows HDR hardware end-to-end run has been recorded yet. Windows 11 24H2 or later is required to switch Windows HDR through the public API; older Windows can only report the state. Issue #78 was closed on 2026-11-23, but a live Windows test of the full enable/exit/restore cycle is not recorded in this tree.
 - The F1 Game page grew into the groups listed above; game graphics moved there from Graphics to remove duplication. The launcher's Graphics page has the matching Windows HDR row ([display] windows_hdr) and adopts F1 changes back.
 - Opus decode/seek/pause and measured A/V drift remain unverified; AV1 playback is verified through dav1d and FFmpeg/D3D11VA.
 - The in-game character switch in the Obelisk Chamber was not visually confirmed in the release-candidate retest. The chamber freeze fix itself is recorded in the changelog.

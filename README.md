@@ -72,6 +72,10 @@ game code, no assets and no keys, and it only ever reads your files.
 > #37, #41, #75, #77, #78 and #79 remain documented in the changelog, and the #117 replay
 > chapter-select back-out is still untested. The 0.1.46 release material remains in
 > [docs/changelog/0.1.46.md](docs/changelog/0.1.46.md).
+>
+> **Android is in development and is not a supported release target.** The build workflow, APK layout,
+> PC-assisted lifted game build and current verification limits are in [docs/ANDROID.md](docs/ANDROID.md)
+> and [docs/PLATFORMS.md](docs/PLATFORMS.md#android-in-development).
 
 ## Documentation
 
@@ -87,20 +91,23 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | When the build or the game stops, and how to report it. |
 | [Save recovery](docs/SAVE_RECOVERY_GUIDE.md) | An old save the game does not read: use it, keep it as a profile, or recover a stamped slot. |
 | [Save editor](docs/SAVE_EDITOR.md) | Editable fields, checksum and native-frame validation, `.orig` restore and known limits. |
+| [Feature Center](docs/FEATURES.md) | The hardware-aware component catalog: compatibility rules, statuses, installers and the `--components` command line. |
+| [Save states](docs/SAVE_STATES.md) | The F6 Save State Manager, slot storage and what capture and restore can do today. |
 | [Mod information cards](docs/MOD_INFO_CARDS.md) | GameBanana hover cards, the local metadata cache, Trinity's bundled card and fallbacks. |
 | 🛠️ **Build and run** |  |
 | [System requirements](docs/REQUIREMENTS.md) | Hardware, Windows and Linux requirements, and the build tools the game needs. |
 | [Building from source](docs/BUILDING.md) | The launcher, the command-line tools and the engine build. |
 | [How the recompilation works](docs/ARCHITECTURE.md#how-the-recompilation-works) | The pipeline, the stages and what each piece owns. |
+| [Android (in development)](docs/PLATFORMS.md#android-in-development) | Build workflow, APK layout and verification limits. Not a supported release target. |
 | 📊 **Status** |  |
 | [Current status](docs/STATUS.md#current-status) | The game is playable, and this page covers what was measured and what is next. |
 | [Development snapshot](docs/DEVELOPMENT.md) | Historical playable-build measurements, engine integration and earlier limitations. |
 | [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
 | [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
 | [0.1.43 release notes](docs/changelog/0.1.43.md) | Historical release notes and the verification limits recorded at the time. |
-| [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, from the current source tree. |
+| [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, with notes on which captures predate later UI additions. |
 | 📚 **Reference** |  |
-| [Key capabilities](docs/CAPABILITIES.md) | The deeper technical capabilities behind the feature list. |
+| [Key capabilities](docs/CAPABILITIES.md) | Technical capabilities of the separate Rust research recompiler and runtime, not the shipping fefw-recomp path. |
 | [Trinity Core](docs/TRINITY.md) | The managed plugin layer, in-launcher updates, verification and runtime evidence. |
 | [GameBanana main-menu entry](docs/GAMEBANANA_MENU.md) | The opt-in main-menu entry, the DLC/eShop text and the browser action. |
 | [Engine](docs/ENGINE.md) | The engine research log and the supporting Rust crates. |

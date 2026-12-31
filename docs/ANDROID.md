@@ -115,7 +115,7 @@ launching the APK were not run because ADB listed no device.
   platform `android-35`, build-tools `35.0.0`, platform-tools, and NDK `28.2.13676358` (NDK r28c; any r28+ that
   supports 16 KB alignment should work).
 * JDK 17 or newer (JDK 19 was used here).
-* Rust with the `aarch64-linux-android` target (`rustup target add aarch64-linux-android`), CMake 3.22+, Ninja,
+* Rust with the `aarch64-linux-android` target (`rustup target add aarch64-linux-android`), CMake 3.25+ (the runtime and game host require 3.25; the launcher's native module accepts 3.22), Ninja,
   Bash, and (for PC staging of the dump's compressed `main`) the Python packages `zbic` and `lz4`
   (`pip install zbic lz4`).
 * `android/local.properties` must name the SDK (`sdk.dir=...`, ignored by git) or the scripts read the environment.

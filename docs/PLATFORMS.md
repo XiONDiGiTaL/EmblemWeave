@@ -71,30 +71,14 @@ Windows `winget` installer is not used on Linux.
 
 ## Android (in development)
 
-A native Android port is in early development for `arm64-v8a` (Android 8.0 / API 26 or newer); its initial target
-device is the Samsung Galaxy S23 Ultra. It is a separate execution path, not a wrapper around the Windows or Linux
-executable, and it is **not** a supported release target yet.
+A native Android port is in early development for `arm64-v8a` (Android 8.0 / API 26 or newer); its current reference device is the Samsung Galaxy S20 FE 5G (the 2026-12-27 feasibility audit used a Galaxy S23 Ultra). It is a separate execution path, not a wrapper around the Windows or Linux executable, and it is **not** a supported release target yet.
 
-* **Built and packaged:** a debug APK with the Rust/egui launcher shell (`libemblemweave_android.so`) and the
-  fefw-recomp POSIX platform layer compiled by the NDK into `libfefw_rt.so`, plus Gradle and script-based build
-  workflows under `android/` and `scripts/android/`.
-* **Game-data import (milestone E, source and packaging only):** the launcher shell has a Storage Access Framework
-  bridge for `.nup` packages (seekable descriptor, read in place, saved URI permission) and extracted folders
-  (document-tree scan, free-space preflight, staging in app-private storage, saved staging record), plus background
-  game-data validation. It is compiled and packaged, but not yet run on a device.
-* **Game runtime host (milestones C/D, source and packaging only):** a separate debug APK (`com.emblemweave.game`,
-  `engine/fefw-recomp/android-game/`, built by `scripts/android/build-game.sh`) statically links SDL3 3.4.20, the
-  full `nxrt` runtime and the `nxrt_gfx` graphics shell into `libmain.so` and runs the graphics-shell test scene.
-  It includes background/foreground surface + swapchain suspend/recreate, resize/out-of-date/surface-lost handling
-  and audio suspend/resume hooks. The lifted `fefw` game executable is not built for Android (the six lifted module
-  archives are absent), and ASTC-to-BC7, dav1d and libvpx are off.
-* **Not verified:** neither APK has been installed, started, backgrounded/resumed or tested on a device; Storage
-  Access Framework import and the game host's Vulkan rendering, swapchain recreation, lifecycle and audio have not
-  been exercised on a device. There is no on-device game build, no Android gameplay and no Android mod support yet.
-* **Feasibility:** the [Android feasibility audit](ANDROID_FEASIBILITY.md) records what can be reused, what needs an
-  Android-specific implementation, and why complete on-device building is blocked today by the missing
-  Android-hosted compiler, Python and .NET shader-translator toolchains. [Android workflow](ANDROID.md) has the
-  build, APK and ADB commands.
+* **Built and packaged:** debug and signed release launcher APKs (`com.emblemweave.android`, `versionName 0.1.48-android.1`) with the Rust/egui launcher shell (`libemblemweave_android.so`) and the fefw-recomp POSIX platform layer compiled by the NDK into `libfefw_rt.so`, plus Gradle and script-based build workflows under `android/` and `scripts/android/`.
+* **Game-data import (milestone E, source and packaging only):** the launcher shell has a Storage Access Framework bridge for `.nup` packages (seekable descriptor, read in place, saved URI permission) and extracted folders (document-tree scan, free-space preflight, staging in app-private storage, saved staging record), plus background game-data validation. It is compiled and packaged, but not yet run on a device.
+* **Game runtime host (milestones C/D and PC-assisted lifted build):** a separate APK (`com.emblemweave.game`, `engine/fefw-recomp/android-game/`, built by `scripts/android/build-game.sh`) statically links SDL3 3.4.20, the full `nxrt` runtime and the `nxrt_gfx` graphics shell into `libmain.so`. With PC-lifted module sources it cross-compiles and links all six lifted modules and runs `fefw_android_main()`; without them it builds the graphics-shell test scene. Debug and signed release APKs exist (`versionCode 1`). It includes background/foreground surface and swapchain suspend/recreate, resize/out-of-date/surface-lost handling and audio suspend/resume hooks. ASTC-to-BC7, dav1d and libvpx are off, and the runtime requires Vulkan 1.3.
+* **Packaging limit:** the launcher and game APKs are separate packages (`com.emblemweave.android` and `com.emblemweave.game`), so data staged by the launcher is not yet visible to the game APK; staging is manual today.
+* **Not verified:** no APK has been installed, launched, backgrounded/resumed or tested on a device; Storage Access Framework import and the game host's Vulkan rendering, swapchain recreation, lifecycle and audio have not been exercised on a device. There is no on-device game build, no Android gameplay, no touch controls and no Android mod support yet.
+* **Feasibility:** the [Android feasibility audit](ANDROID_FEASIBILITY.md) records what can be reused, what needs an Android-specific implementation, and why complete on-device building is blocked today by the missing Android-hosted compiler, Python and .NET shader-translator toolchains. [Android workflow](ANDROID.md) has the build, APK and ADB commands.
 
 ## Compatibility mode
 

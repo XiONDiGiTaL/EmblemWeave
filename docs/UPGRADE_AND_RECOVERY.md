@@ -1,16 +1,11 @@
 # Upgrade and recovery
 
-This page describes the Windows updater path in `apps/emblemweave/src/updater.rs` and what to do when a Windows
-update, manual overlay or interrupted download leaves a mixed install. Linux uses its native package and
-`release-manifest-linux.json` flow; do not apply the Windows zip and `curl.exe` steps below to a Linux install.
-The recovery approach is the same: diagnose first, preserve user data, and verify the matching platform manifest.
+This page describes the in-place updater in `apps/emblemweave/src/updater.rs` and what to do when an update, manual overlay or interrupted download leaves a mixed install. The updater handles Windows release zips and Linux tarballs or ordinary folder installs. Mounted or unpacked AppImages and RecompLauncher-managed copies do not self-update; replace the package or let RecompLauncher manage it. The commands and paths below show Windows; on Linux use the native package and `release-manifest-linux.json` flow. Diagnose first, preserve user data, and verify the matching platform manifest.
 
 ## What the updater does
 
-1. **Check and download.** The About/Overview update action reads the latest GitHub release, picks the
-   `*-windows-x64.zip` asset, downloads it with `curl.exe`, and unpacks it with `tar.exe` into a temporary cache
-   (`%TEMP%\emblemweave-update`). The download must be HTTPS.
-2. **Stage the launcher.** The new `EmblemWeave.exe` is copied beside the running launcher as `EmblemWeave.exe.new`.
+1. **Check and download.** On Windows, the About/Overview update action reads the latest GitHub release, picks the `*-windows-x64.zip` asset, downloads it with `curl.exe`, and unpacks it with `tar.exe` into a temporary cache (`%TEMP%\emblemweave-update`). Linux tarball and ordinary directory installs use the same flow with the native Linux package. The download must be HTTPS.
+2. **Stage the launcher.** The new `EmblemWeave.exe` is copied beside the running launcher as `EmblemWeave.exe.new` (`EmblemWeave.new` on Linux).
    The sources are written only after the staged executable exists; if that copy fails, the staged file is removed and
    the install is not changed.
 3. **Overlay the release.** The release's launcher-side files (README, docs, licenses, `upscalers`) are copied over the
@@ -35,9 +30,7 @@ The recovery approach is the same: diagnose first, preserve user data, and verif
    Quiver Launcher performs its own merge-based update and cannot write that key. On the first start after a Quiver
    update, `adopt_quiver_carried_build()` recognizes the matching `installed-build.txt` and `version.txt` and records
    the carry itself; a manual overlay has neither marker and still gets the mixed-folder warning.
-5. **Back up and swap.** The current executable is copied to `backups\EmblemWeave.exe.old` (one previous build is kept),
-   then a short script waits for the process to exit, retries `move /y` for up to about a minute, starts the new launcher,
-   and deletes itself. Failure details go to the launcher log folder's `update.log`; a failure marker is written where the
+5. **Back up and swap.** The current executable is copied into `Old versions\` as `EmblemWeave.exe.old` on Windows or `Old versions/EmblemWeave.old` on Linux. Each update keeps another numbered copy (`.old.1`, `.old.2`, and so on). The newest kept copy is the restore target. A short script then waits for the process to exit, retries `move /y` for up to about a minute, starts the new launcher, and deletes itself. Failure details go to the launcher log folder's `update.log`; a failure marker is written where the
    next launcher start can show it.
 
 The overlay is not a filesystem transaction. If the process loses power, the disk fills or a destination is locked partway
@@ -57,7 +50,8 @@ for that case.
 | `engine/fefw-recomp/game-build/fefw/build/` | Skipped; the compiled game survives in an independent install. |
 | `{data}\build\` and `{data}\cache\sccache` (RecompLauncher, 0.1.47 and later) | Not touched; the compiled game and build caches survive. |
 | `tools/.venv`, `tools/bin`, `tools/download`, fetched `third_party` | Skipped/preserved. |
-| `backups\` | Kept; the previous launcher is replaced only by the next successful update. |
+| `Old versions\` (Linux: `Old versions/`) | Kept; each update adds an incrementing `.old` launcher copy, and the newest is the restore target. |
+| Save folder `backups\` | Kept; holds save and profile backups, not launcher executables. |
 | User-supplied `upscalers\` DLLs | Preserved unless a file of the same name is in the release. |
 
 ## RecompLauncher-managed storage
@@ -94,12 +88,11 @@ Symptom: the launcher does not restart, or the next start shows an update failur
 
 1. Close any running `EmblemWeave.exe`.
 2. Read `logs\update.log` (in the portable `data\` or the profile config folder) and `update-failed.txt` if present.
-3. The previous launcher is `backups\EmblemWeave.exe.old`. Restore it with **About > Restore** if the launcher still
-   starts, or manually:
+3. The previous launcher is the newest copy in `Old versions\` (`EmblemWeave.exe.old`, then `.old.1`, `.old.2`, ...). Restore it with **Restore the previous launcher** on About if the launcher still starts, or manually:
    ```powershell
-   Copy-Item -LiteralPath .\backups\EmblemWeave.exe.old -Destination .\EmblemWeave.exe -Force
+   Copy-Item -LiteralPath .\Old versions\EmblemWeave.exe.old -Destination .\EmblemWeave.exe -Force
    ```
-4. Start the old launcher. Do not delete `data`, `engine`, `backups` or the built game.
+4. Start the old launcher. Do not delete `data`, `engine`, `Old versions` or the built game.
 5. If the update had already overlaid docs/engine sources, the old launcher can still run; use
    `verify_install.py` with the **new** release manifest to see which release files are present, then overlay the new
    release again when convenient. Never mix a manifest check with deleted user data.
@@ -116,7 +109,7 @@ Symptom: the launcher does not restart, or the next start shows an update failur
 
 ## Recover a mixed install
 
-1. Keep `data/`, the game dump, `work/`, the build folder, `tools/download`, fetched `third_party` and `backups/`.
+1. Keep `data/`, the game dump, `work/`, the build folder, `tools/download`, fetched `third_party`, `Old versions/` and the save folder's `backups/`.
 2. Obtain the exact release zip and `release-manifest.json` for the launcher version you want.
 3. Verify the zip with `verify_archive.py` and the manifest with `release_manifest.py`.
 4. Extract to a **new** staging folder. Do not extract over the live install first.
@@ -127,10 +120,9 @@ Symptom: the launcher does not restart, or the next start shows an update failur
 
 ## Roll back to the previous release
 
-The updater keeps one previous **executable**, not a full previous source tree. That is enough to recover a failed
-launcher swap, but not to downgrade the engine sources by itself.
+The updater keeps numbered previous **executables** in `Old versions\`, not a full previous source tree. That is enough to recover a failed launcher swap, but not to downgrade the engine sources by itself.
 
-- **Launcher-only rollback**: close the app, restore `backups\EmblemWeave.exe.old` as above. The docs/engine sources
+- **Launcher-only rollback**: close the app, restore the newest copy from `Old versions\` as above. The docs/engine sources
   remain at the newer release; this is a mixed install, so run `verify_install.py` and expect a report. Use it only to
   regain a working launcher, then overlay the matching release or update again.
 - **Full rollback**: keep the old release zip and its manifest; extract it to a new folder, preserve `data/` and the
@@ -157,7 +149,7 @@ all-file rollback there. Until then, this page's recovery procedure is the suppo
 
 ## Safety rules
 
-- Never delete `data/`, `backups/`, `game/`, `work/`, the build folder or `tools/download` to fix an update.
+- Never delete `data/`, `Old versions/`, the save folder's `backups/`, `game/`, `work/`, the build folder or `tools/download` to fix an update.
 - Never run a destructive test against a live personal installation. Use a temporary copy with a synthetic `data/`
   sentinel and a fake build folder; verify the sentinel is byte-identical after the test.
 - Check for a running `EmblemWeave.exe` and active builds before replacing files. A running executable cannot be
