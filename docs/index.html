@@ -86,7 +86,7 @@
       <div>
         <p><strong>fefw-recomp</strong> is the permanent primary engine, integrated at <code>engine/fefw-recomp</code> and built from source here. Its lifter decodes AArch64, emits C++, and its runtime serves the console SDK's services, NVN on Vulkan and XAudio2/SDL3 audio. EmblemWeave is the application around it: validation, toolchain, build orchestration, configuration, diagnostics.</p>
         <p>The lifted code is built for the processor it will run on. <code>fma</code> uses FMA3 and AVX where the CPU has them; <code>compat</code> needs only SSE4.2, POPCNT and CMPXCHG16B, which brings Sandy Bridge, Ivy Bridge and Xeon E5 v1/v2 in. The launcher probes the CPU, picks the target and records it in Diagnostics; anything older is refused with the missing instruction set named.</p>
-        <p class="note">Windows release downloads need no preinstalled compiler; building the engine from source needs Visual Studio 2022 C++ tools, the Windows SDK, LLVM, CMake, Ninja and Python. Release packages carry the shader translator, so no .NET SDK is needed. The Linux release is a native x86-64 build.</p>
+        <p class="note">Windows release downloads need no preinstalled compiler; building the engine from source needs Visual Studio 2022 C++ tools, the Windows SDK, LLVM, CMake, Ninja, NASM and Python. Release packages carry the shader translator, so no .NET SDK is needed. The Linux release is a native x86-64 build.</p>
       </div>
       <ul class="ticks">
         <li>Ahead-of-time recompilation, no JIT at play time</li>
