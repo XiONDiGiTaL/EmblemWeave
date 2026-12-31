@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SDL_main entry of the fefw-recomp Android game host (com.emblemweave.game). It runs the graphics shell's test scene
-// (nxrt::gfx::run_scene) on the full runtime and nxrt_gfx: SDL3 Android window/Vulkan surface, Vulkan 1.3 device, swapchain
-// creation and recreation, ImGui-free test scene. The Android lifecycle (background: swapchain/VkSurfaceKHR released and
-// audio paused; resume: new VkSurfaceKHR from the new ANativeWindow, swapchain rebuilt) is handled by platform.cpp,
-// vk_renderer.cpp and scene_runner.cpp.
+// SDL_main entry of the fefw-recomp Android game host (com.emblemweave.game).
 //
-// This is a runtime/graphics shell, not the lifted game: fefw.exe needs the six lifted game modules, which are built for the
-// host and are not part of this app.
+// PC-assisted game build (NXRT_ANDROID_GAME_LIFTED): the six lifted module archives are compiled for
+// arm64-v8a with the NDK and linked into libmain.so with fefw_main.cpp. This entry locates the
+// app-private game data (or a PC-staged dump), builds the fefw_run command line and enters the game.
+//
+// Without lifted sources the same host keeps the milestone C/D graphics-shell test scene
+// (nxrt::gfx::run_scene) so the runtime and swapchain path can still be built and checked.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
 #include <android/log.h>
 
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <string>
+#include <system_error>
+#include <vector>
 
 #include "nxrt/log.h"
 #include "nxrt/nvn.h"
 #include "nxrt/scene.h"
+
+#ifdef NXRT_ANDROID_GAME_LIFTED
+extern "C" int fefw_android_main(int argc, char** argv);
+#endif
 
 namespace {
 
@@ -32,12 +41,124 @@ void android_log_sink(nxrt::LogLevel level, const char* line, void*) {
     __android_log_write(prio, "EmblemWeaveGame", line);
 }
 
+#ifdef NXRT_ANDROID_GAME_LIFTED
+bool path_is_file(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(path, ec);
+}
+
+bool path_is_dir(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::is_directory(path, ec);
+}
+
+// The runtime accepts an extracted RomFS folder, a .nup package (read in place through its table), or
+// a symlink (the launcher's live/<name>.nup link) as the RomFS source.
+bool has_romfs(const std::string& game_dir) {
+    return path_is_dir(game_dir + "/romfs") || path_is_file(game_dir + "/romfs") || path_is_file(game_dir + "/romfs.nup");
+}
+
+bool has_game_data(const std::string& game_dir) {
+    return path_is_dir(game_dir + "/exefs") && has_romfs(game_dir);
+}
+
+// Look for the staged layout the launcher uses (EmblemWeave/source/game) first, then the shorter
+// layouts used by PC-staged dumps. The internal files folder is always writable; the external
+// app-specific folder is where `adb push` puts a dump for the separate game package.
+std::string find_game_dir(std::vector<std::string>* checked) {
+    if (const char* env = SDL_getenv("FEFW_ANDROID_GAME_DIR"); env && *env) {
+        std::string dir = env;
+        checked->push_back(dir);
+        if (has_game_data(dir)) return dir;
+    }
+    const char* roots[] = {SDL_GetAndroidInternalStoragePath(), SDL_GetAndroidExternalStoragePath()};
+    for (const char* base : roots) {
+        if (!base || !*base) continue;
+        const std::string suffixes[] = {"/EmblemWeave/source/game", "/EmblemWeave/game", "/EmblemWeave", ""};
+        for (const std::string& suffix : suffixes) {
+            std::string dir = std::string(base) + suffix;
+            checked->push_back(dir);
+            if (has_game_data(dir)) return dir;
+        }
+    }
+    return {};
+}
+
+// Build the fefw command line and enter the lifted game. Returns the process exit code.
+int run_lifted_game() {
+    std::string internal = SDL_GetAndroidInternalStoragePath() ? SDL_GetAndroidInternalStoragePath() : "";
+    std::string data_dir = internal.empty() ? "" : internal + "/EmblemWeave";
+    if (!data_dir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(data_dir, ec);
+    }
+
+    std::vector<std::string> checked;
+    const std::string game_dir = find_game_dir(&checked);
+    if (game_dir.empty()) {
+        std::string msg = "No game data found. Expected exefs/ and romfs/ (or a romfs .nup) under one of:";
+        for (const std::string& p : checked) msg += "\n  " + p;
+        msg += "\nStage the ExeFS (with an uncompressed main) and the .nup or extracted RomFS in the app's files folder.";
+        __android_log_print(ANDROID_LOG_ERROR, "EmblemWeaveGame", "%s", msg.c_str());
+        if (!data_dir.empty()) {
+            if (FILE* f = std::fopen((data_dir + "/nxrt_android_error.txt").c_str(), "w")) {
+                std::fputs(msg.c_str(), f);
+                std::fputc('\n', f);
+                std::fclose(f);
+            }
+        }
+        return 2;
+    }
+
+    // The ExeFS main must be the uncompressed NSO. The dump's copy is ZBIC-compressed; fefw_run
+    // reports that clearly if a compressed file was staged, so pass the folder through unchanged.
+    const std::string exefs = game_dir + "/exefs";
+    std::string romfs = game_dir + "/romfs";
+    if (!path_is_dir(romfs) && !path_is_file(romfs) && path_is_file(game_dir + "/romfs.nup")) romfs = game_dir + "/romfs.nup";
+
+    const std::string log_path = data_dir.empty() ? "" : data_dir + "/nxrt_android.log";
+    const std::string ini_path = data_dir.empty() ? "" : data_dir + "/fefw.ini";
+
+    std::vector<std::string> args = {"fefw", "--exefs", exefs, "--romfs", romfs};
+    if (!ini_path.empty()) {
+        args.push_back("--ini");
+        args.push_back(ini_path);
+    }
+    if (!log_path.empty()) {
+        args.push_back("--log");
+        args.push_back(log_path);
+    }
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+
+    __android_log_print(ANDROID_LOG_INFO, "EmblemWeaveGame",
+                        "PC-assisted lifted game starting: exefs=%s romfs=%s log=%s ini=%s", exefs.c_str(), romfs.c_str(), log_path.c_str(),
+                        ini_path.c_str());
+    const int code = fefw_android_main(static_cast<int>(args.size()), argv.data());
+    __android_log_print(ANDROID_LOG_INFO, "EmblemWeaveGame", "lifted game returned exit code %d", code);
+    return code;
+}
+#endif
+
 }  // namespace
+
+#ifdef NXRT_ANDROID_GAME_LIFTED
+// Called by fefw_run after nxrt::init(), which resets the log sink.
+extern "C" void fefw_android_log_hook() { nxrt::log_set_sink(&android_log_sink, nullptr); }
+#endif
 
 extern "C" int SDLCALL SDL_main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
 
+#ifdef NXRT_ANDROID_GAME_LIFTED
+    // fefw_run calls nxrt::init(), which opens the log file named by --log and installs the logcat
+    // sink once it returns. Nothing logs before that except a fatal init error, which is written to
+    // the same file by nxrt::init.
+    return run_lifted_game();
+#else
     // Log to logcat and to the app's private files folder so `adb logcat -s EmblemWeaveGame` and `run-as com.emblemweave.game`
     // both show the lifecycle and swapchain lines.
     std::string log_path;
@@ -77,4 +198,5 @@ extern "C" int SDLCALL SDL_main(int argc, char* argv[]) {
             static_cast<unsigned long long>(r.validation.errors));
     nxrt::log_shutdown();
     return r.validation.errors ? 3 : 0;
+#endif
 }

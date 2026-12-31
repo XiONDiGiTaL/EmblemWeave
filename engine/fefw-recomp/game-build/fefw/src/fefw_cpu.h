@@ -18,10 +18,18 @@
 // were absent.
 #pragma once
 
+// The CPU feature check describes the x86-64 variants of the lifted code. The Android
+// arm64 build compiles the same generated C++ for the AArch64 baseline, so it has no
+// CPUID leaves to read and its FEFW_CPU_NEEDS is 0.
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#define FEFW_CPU_X86 1
 #ifdef _WIN32
 #include <intrin.h>
 #else
 #include <cpuid.h>
+#endif
+#else
+#define FEFW_CPU_X86 0
 #endif
 
 #include <cstdint>
@@ -33,6 +41,7 @@
 
 namespace fefw_cpu {
 
+#if FEFW_CPU_X86
 inline void cpu_id(int* b, int leaf) {
 #ifdef _WIN32
     __cpuid(b, leaf);
@@ -58,6 +67,7 @@ inline void cpu_id_count(int* b, int leaf, int subleaf) {
     b[3] = static_cast<int>(edx);
 #endif
 }
+#endif
 
 struct Report {
     uint32_t have = 0;                              // FEFW_CPU_* present (AVX and FMA only when the OS saves the YMM state)
@@ -68,6 +78,11 @@ struct Report {
 
 inline Report probe() {
     Report r;
+#if !FEFW_CPU_X86
+    std::strcpy(r.brand, "ARM64");
+    r.have = 0xFFFFFFFFu;
+    return r;
+#else
     int b[4] = {};
     cpu_id(b, 0x80000000);
     if (static_cast<unsigned>(b[0]) >= 0x80000004u) {
@@ -111,6 +126,7 @@ inline Report probe() {
             if (s.find(n.name) != std::string::npos) r.have &= ~n.bit, r.forced = true;
     }
     return r;
+#endif
 }
 
 inline std::string feature_names(uint32_t bits) {
@@ -131,7 +147,8 @@ inline std::string feature_names(uint32_t bits) {
 }
 
 inline const char* build_name(uint32_t needs) {
-    return needs == FEFW_CPU_NEEDS_V3_BUILD ? "AVX2 (v3)" :
+    return needs == 0 ? "ARM64 native" :
+           needs == FEFW_CPU_NEEDS_V3_BUILD ? "AVX2 (v3)" :
            needs == FEFW_CPU_NEEDS_COMPAT_BUILD ? "compatible (no FMA3)" : needs == FEFW_CPU_NEEDS_FMA_BUILD ? "FMA3" : "unknown";
 }
 

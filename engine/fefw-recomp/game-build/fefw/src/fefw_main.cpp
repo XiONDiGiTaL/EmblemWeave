@@ -432,6 +432,21 @@ extern "C" int fefw_rt_main(int argc, char** argv, const FefwRtModules* m) {
     }
     return fefw_run(argc, argv);
 }
+#elif defined(FEFW_ANDROID_GAME)
+// libmain.so is loaded by SDLActivity; main_android.cpp sets up logging and the app-private data
+// paths and calls this entry instead of the desktop main(). The six lifted libraries are linked in.
+extern "C" void fefw_android_log_hook();   // main_android.cpp: route nxrt logs to logcat after nxrt::init
+
+extern "C" int fefw_android_main(int argc, char** argv) {
+    check_cpu_or_exit(FEFW_CPU_NEEDS);
+    const NxModule* nx[6] = {&nxmod_rtld, &nxmod_main, &nxmod_subsdk0, &nxmod_subsdk1, &nxmod_subsdk2, &nxmod_sdk};
+    const uint32_t* abi[6] = {&nxmod_rtld_abi, &nxmod_main_abi, &nxmod_subsdk0_abi, &nxmod_subsdk1_abi, &nxmod_subsdk2_abi, &nxmod_sdk_abi};
+    for (int i = 0; i < 6; i++) {
+        kModules[i].nx = nx[i];
+        kModules[i].abi = abi[i];
+    }
+    return fefw_run(argc, argv);
+}
 #else
 int main(int argc, char** argv) {
     check_cpu_or_exit(FEFW_CPU_NEEDS);     // FEFW_CPU_VARIANT selected the libraries' flags and this build's needs together
@@ -541,6 +556,9 @@ int fefw_run(int argc, char** argv) {
     opt.ini_path = ini;
     opt.log_path = logp;
     if (!nxrt::init(opt)) die("runtime start-up failed (address-space layout)");
+#ifdef FEFW_ANDROID_GAME
+    fefw_android_log_hook();   // nxrt::init reset the log sink; send every later line to logcat as well as the file
+#endif
     for (const auto& kv : boot_opts) nxrt::config_set("boot", kv.first.c_str(), kv.second.c_str());
     const std::string exefs = fs_path("exefs", exefs_arg, FEFW_EXEFS_DEFAULT);
     const std::string main_nso = fs_path("main", main_arg, FEFW_MAIN_DEFAULT);
