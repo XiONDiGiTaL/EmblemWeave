@@ -2738,7 +2738,9 @@ mod tests {
         let discrete = profile(0x1002, 0x744C, "AMD Radeon RX 7900 XT", "Discrete", AMD_EXTS);
         let mut config = Config::default();
         config.graphics.gpu = "Automatic".into();
-        let hw = from_profiles(&config, &[integrated.clone(), discrete.clone()]);
+        let mut hw = from_profiles(&config, &[integrated.clone(), discrete.clone()]);
+        // fsr-upscaling is Windows-only; set the OS so the GPU rule runs on every CI host.
+        hw.os = Os::Windows;
         assert_eq!(hw.active_gpu, Some(1));
         assert!(hw.gpus[1].active && !hw.gpus[0].active);
         let ev = Evidence::default();
@@ -2747,7 +2749,8 @@ mod tests {
 
         // Forcing the integrated adapter changes every verdict to that GPU.
         config.graphics.gpu = "Integrated".into();
-        let hw = from_profiles(&config, &[integrated, discrete]);
+        let mut hw = from_profiles(&config, &[integrated, discrete]);
+        hw.os = Os::Windows;
         assert_eq!(hw.active_gpu, Some(0));
         let fsr = status(&hw, &ev, "fsr-upscaling");
         assert!(fsr.requirement.contains("older or unidentified") || fsr.requirement.contains("FSR 3.1.6"));
