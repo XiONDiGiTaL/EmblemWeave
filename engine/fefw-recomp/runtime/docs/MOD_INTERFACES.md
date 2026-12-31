@@ -355,7 +355,7 @@ manifest identity fields for F1 without loading code.
   status (`all enabled`, `missing: ...`, `rejected: ...`), the game build check note and live runtime status from
   `runtime_status()`: rejected/waiting/declined/failed/started state and reason, load order, hook/panel/edit/frame
   counts and caught callback errors. Eligible data-only mods say `data-only; applies at start`; rejected data-only mods
-  show `RomFS overlay left out — rejected`; disabled mods say `disabled for the next start`. The page caches manifests until `Reload` is pressed; `runtime_status()` reflects the
+  show the label `RomFS overlay left out` with the state `rejected`; disabled mods say `disabled for the next start`. The page caches manifests until `Reload` is pressed; `runtime_status()` reflects the
   live loader state.
 - **Exception isolation.** C++ exceptions are caught and counted around `nxmod_early`, `nxmod_init`, `nxmod_shutdown`,
   inline/midhook/entry hook callbacks, frame callbacks, file-edit callbacks, mod functions, panel draw callbacks and

@@ -191,12 +191,7 @@ guest instead of corrupting state.
 
 `apps/emblemweave` is organized by responsibility: `config` (versioned, atomic
 settings), `theme` (palettes, type and spacing tokens), `widgets` (shared
-components), `gamedata` (detection and validation), `toolchain` (Visual Studio
-through `vswhere`, the MSVC toolset and Windows SDK read from `vcvars`, LLVM's
-`clang-cl` and `lld-link`, the CMake cache check, and the one-file probe that
-compiles and links with them), `jobs` (background work with staged progress and
-cancellation) and one module per page under `pages/`. Long operations never run
-on the interface thread.
+components), `gamedata` (detection and validation), `toolchain` (the developer toolchain probe: Visual Studio through `vswhere`, the MSVC toolset and Windows SDK read from `vcvars`, LLVM's `clang-cl` and `lld-link`, the CMake cache check, and the one-file compile/link probe), `player_build` (the release-player path: bundled prebuilt runtime, managed Zig 0.17.0 and Python), `jobs` (background work with staged progress and cancellation) and one module per page under `pages/`. Long operations never run on the interface thread.
 
 ## Shipping platform layer
 
@@ -218,6 +213,8 @@ crates/ew-format    containers, romfs, probes
 crates/ew-lift      decoder, interpreter, C emitter, ew-lift CLI
 crates/ew-boot      dispatcher, module image, import naming, host services
 crates/ew-runtime   guest memory, HLE registry, readiness
+crates/ew-gfx       Vulkan presenter and graphics helpers
+crates/ew-cheats-shared  shared cheat data and helpers
 tools/              zbic_extract.py, verification scripts, assembler probes
 docs/               feasibility, architecture, status, legal
 ```
@@ -233,12 +230,16 @@ The pipeline below is fefw-recomp's, and the launcher orchestrates it:
   ExeFS ──► unpack main (ZBIC) ──► fefw-recomp lifter (recomp/)
         │                              decode AArch64, recover functions, emit C++
         ▼
-  generated C++ per module ──► clang-cl + lld-link ──► fefw.exe (six modules, runtime, hook sites)
+  generated C++ per module ──► compiler + linker ──► fefw.exe or fefw (six modules, runtime, hook sites)
         │
         ▼
-  fefw.exe: module mapping, console SDK start-up, kernel and service HLE,
+  fefw.exe / fefw: module mapping, console SDK start-up, kernel and service HLE,
             NVN on Vulkan, XAudio2/SDL3 audio, RomFS and save data ──► the game runs
 ```
+
+Windows player builds compile the generated code with the managed Zig compiler against the prebuilt runtime.
+Developer builds on Windows use clang-cl and lld-link; native Linux builds use clang/clang++ and
+`recomp/scripts/build_game.sh`. All three paths run the same lifted modules and runtime sources.
 
 | Piece | Responsibility |
 | --- | --- |

@@ -168,7 +168,7 @@ preferences and the plain-text comparison output remain English source text.
   flag semantics and a generic global-variable editor are not implemented.
 - The comparison output is English text. Its values and field names are not
   translated.
-- 112 older UI key gaps (Android, handheld, appearance, setup and
-  troubleshooting pages) remain; none are Save Editor keys. The new Save
-  Editor keys are present in all nine catalogs (checked with
+- Run `python tools/check_i18n.py` for the current UI key gap count (140 keys were
+  missing from at least one catalog at the time of this audit); none are Save
+  Editor keys. The Save Editor keys are present in all nine catalogs (checked with
   `python tools/check_i18n.py`).

@@ -23,9 +23,9 @@ small runtime standing in for the console's system software and draws with Vulka
 ## Requirements
 
 - Windows 10 or 11, 64-bit, or Linux x86-64 (see the [Linux guide](../../docs/LINUX.md))
-- A 64-bit CPU with SSE4.2 and POPCNT: an Intel Core i3 / i5 / i7 (2008) or newer, or an AMD FX (2011) / Ryzen or newer. The build targets your processor: CPUs with FMA3 (Intel Haswell 2013, AMD Piledriver 2012 and newer) get the faster build, older ones such as Sandy Bridge, Ivy Bridge and Xeon E5 v1 / v2 a compatible build that plays the same, a little slower. Older processors (Core 2, AMD Phenom) are not supported; EmblemWeave and `fefw.exe` say so instead of crashing
+- A 64-bit CPU with SSE4.2, POPCNT and CMPXCHG16B: an Intel Core i3 / i5 / i7 (2008) or newer, or an AMD FX (2011) / Ryzen or newer. The build targets your processor: CPUs with FMA3 (Intel Haswell 2013, AMD Piledriver 2012 and newer) get the faster build, older ones such as Sandy Bridge, Ivy Bridge and Xeon E5 v1 / v2 a compatible build that plays the same, a little slower. Older processors (Core 2, AMD Phenom) are not supported; EmblemWeave and `fefw.exe` say so instead of crashing
 - A GPU with Vulkan 1.3 and an up-to-date driver
-- 16 GB of RAM and about 30 GB of free disk space
+- 8 GB of RAM minimum (16 GB recommended) and about 30 GB of free disk space
 - Your own decrypted dump of the game at update **131072**, in one of these forms:
   - a folder with `exefs\` and `romfs\`
   - a dump folder with `base\` and `updates\<version>\`
@@ -37,7 +37,7 @@ Use EmblemWeave, the launcher at this repository's root. It checks your dump, bu
 the first setup takes a while, and you can pause it and continue later. The engine's old standalone launcher has been removed. For a
 direct source build, see [docs/BUILDING.md](docs/BUILDING.md).
 
-Your saves are in the `save\` folder in EmblemWeave's run folder.
+Your saves are in the `save\` folder in EmblemWeave's data folder, beside the run folder.
 
 ### Settings
 
@@ -46,7 +46,7 @@ the overlay. Every option is described in [runtime/docs/CONFIG.md](runtime/docs/
 
 ### Game language
 
-**Settings > Language** (or **F1 > Game**) picks the language of the game's text and voices: Japanese, English (US or UK), French,
+**Game Setup > Region > Language** (or **F1 > Advanced > Game > Language and localization**) picks the language of the game's text and voices: Japanese, English (US or UK), French,
 German, Italian, Spanish, Korean and Chinese (Simplified or Traditional). *Automatic*, the default, follows your Windows display
 language and uses English when the game has no translation for it. The change applies the next time the game starts.
 
@@ -62,8 +62,7 @@ put these four files in a folder named `upscalers\streamline` next to `fefw.exe`
 sl.interposer.dll   sl.common.dll   sl.dlss.dll   nvngx_dlss.dll
 ```
 
-Then choose **DLSS** (or **Automatic**, which picks DLSS when the files and an RTX GPU are there) as the Upscaler in **Settings**, and
-restart the game. `fefw.log` says `Streamline ... started` and `DLSS (Streamline)` when it works. The folder can be somewhere else:
+Then choose **DLSS** (or **Automatic**, which picks DLSS when the files and an RTX GPU are there) in **Graphics > Upscaling**, and restart the game. `fefw.log` says `Streamline ... started` and `DLSS (Streamline)` when it works. The folder can be somewhere else:
 set `[upscale] dlss_dll` in `fefw.ini` (or `NXRT_UPSCALE_DLSS_DLL`); the launcher's **Graphics** page finds the files and writes the key.
 
 For DLSS frame generation (RTX 40 or newer, with Windows' hardware-accelerated GPU scheduling on) add five more files from the same
@@ -88,8 +87,7 @@ amd_fidelityfx_upscaler_vk.dll   amd_fidelityfx_loader_vk.dll   FSR 4.1.2 / 3.1 
 amd_fidelityfx_vk.dll                                            FSR 3.1 alone or FSR 3 frame generation (PrebuiltSignedDLL of tag v1.1.4)
 ```
 
-Choose the AMD FSR upscaler and/or **AMD FSR 3 frame generation** under **Settings > Frame rate**, then restart
-the game. Frame generation adds one generated frame between two real ones; the HUD and text are taken from the real frames, so they
+Choose the AMD FSR upscaler and/or **AMD FSR 3 frame generation** in **Graphics > Frame generation** (Advanced mode), then restart the game. Frame generation adds one generated frame between two real ones; the HUD and text are taken from the real frames, so they
 stay sharp. It works best with VSync off on a 120 Hz or faster display: with VSync on the game renders at most half the refresh
 rate, and on a display slower than twice the game's frame rate generation pauses. EmblemWeave's **Graphics > Upscaler files** panel
 shows whether the files are found; `[upscale] fsr_dll` in `fefw.ini` (or `NXRT_UPSCALE_FSR_DLL`) can point to another folder. If a file is missing, `fefw.log` names it and the game carries on with TAAU (or without frame generation).
@@ -100,8 +98,7 @@ XeSS needs Intel's `libxess.dll`. In EmblemWeave, open **Graphics > Upscaler fil
 fetches the official file from the [XeSS SDK 3.0.2](https://github.com/intel/xess/releases/tag/v3.0.2) release over HTTPS and verifies
 it. For a direct source build, put `libxess.dll` from `bin/` of that release in `upscalers\xess` next to
 `fefw.exe` in the run folder (create the folder). It also needs the
-[Microsoft Visual C++ 2015-2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe). Then choose **Intel XeSS** as the
-Upscaler in **Settings** and restart the game. If the file or the runtime is missing, `fefw.log` says so and the game uses TAAU.
+[Microsoft Visual C++ 2015-2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe). Then choose **Intel XeSS** in **Graphics > Upscaling** and restart the game. If the file or the runtime is missing, `fefw.log` says so and the game uses TAAU.
 
 ### Keyboard and controller
 
@@ -142,7 +139,7 @@ Left side: a key name (`Return`, `Space`, `Left Shift`, `Up`, `Keypad 8` ...). R
 `btn_b`, `btn_x`, `btn_y`, `btn_l`, `btn_r`, `btn_zl`, `btn_zr`, `btn_plus`, `btn_minus`, `btn_lstick`, `btn_rstick`, or `none` to
 switch a key off. An older `controls.ini` gets the keys above added at the next start (only keys you have not bound yourself; the
 old file is kept as `controls.ini.bak`). To go back to the default keys, delete the `[bindings.*]` sections. Controller options (stick dead zones,
-button mapping, prompts) are under **Settings** and **F1 > Controls**.
+button mapping, prompts) are under **Controls** and **F1 > Advanced > Controls**.
 
 ### Mouse
 
@@ -168,27 +165,24 @@ On battle maps, hold **Y** (keyboard **F**) to move the cursor faster with the s
 ### DLC
 
 DLC is used when you dump it from your own copy, like the game. Put each add-on in `dlc\<title id>\romfs` of your dump folder (next
-to `exefs\` and `romfs\`, or next to `base\` and `updates\`). A `.nup` with add-ons is unpacked that way on its own. The **Play**
-page lists the DLC it found.
+to `exefs\` and `romfs\`, or next to `base\` and `updates\`). A `.nup` with add-ons is unpacked that way on its own. **Overview** lists the DLC it found.
 
 ### Mods
 
-RomFS mods go in the `mods\` folder in EmblemWeave's run folder (**Play** > **Open mods folder**), in the layout emulators use:
+RomFS mods go in the `mods\` folder in EmblemWeave's run folder, in the layout emulators use:
 `mods\<mod name>\romfs\...`. Files in a mod replace the game's files at the same path. If two mods change the same file, the mod
 whose name sorts last wins, so you can name them `01-...` and `02-...`. Rename a mod to start with `-` or `_` to turn it off. Code
-mods (a DLL and its `.sites` file) are loaded by the runtime. The engine does not apply `exefs/` `.ips` / `.pchtxt` patches at run time, because the game code is compiled ahead of time; EmblemWeave's launcher can instead apply supported patches to its uncompressed copy of `main` before the lift. That launcher support is not in the released 0.1.36 build.
+mods (a DLL and its `.sites` file) are loaded by the runtime. The engine does not apply `exefs/` `.ips` / `.pchtxt` patches at run time, because the game code is compiled ahead of time; EmblemWeave's launcher can instead apply supported patches to its uncompressed copy of `main` before the lift. Patch support has shipped since 0.1.37; the game version 1.1.1 is not verified.
 
 ### Updating to a new release
 
-Use EmblemWeave's updater or install a newer release into the same folder; your `save\` and `mods\` folders stay in place. Run
-**Set up** again only if the engine sources changed.
+Use EmblemWeave's updater or install a newer release into the same folder; your `save\` and `mods\` folders stay in place. Press **Build the game** (or **Rebuild**) on **Overview** only if the engine sources changed; a valid build is reused.
 
 ## Troubleshooting
 
 - **"These game files are a different version"**: only update 131072 is supported. Check that you dumped the update, not only the
   base game.
-- **Setup stopped or failed**: press **Set up** again to continue where it stopped. **Open full log** on the Setup page shows what
-  went wrong.
+- **Build stopped or failed**: press **Build the game** again to continue where it stopped. The status bar, **Diagnostics** (activity log and last task log) and **Troubleshooter** show what went wrong.
 - **The game closes or freezes**: look at `fefw.log` in EmblemWeave's run folder, and update your GPU driver.
 
 ## Reporting problems

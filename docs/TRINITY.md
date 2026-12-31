@@ -13,8 +13,8 @@ EmblemWeave is the NxModApi 7 host. fefw-recomp and ObeliskChamber remain on
 NxModApi 6 and do not need to upgrade. Trinity Core's compatibility adapter
 accepts runtime API tables from NxModApi 3 through 7. It checks the runtime's
 reported version and declared table size before reading appended members, and
-exposes only the interfaces that host actually provides. `nxp.notice` — through
-the NxModApi 7 `notice` callback or a validated native `nxp.notice` table — is
+exposes only the interfaces that host actually provides. `nxp.notice` (through
+the NxModApi 7 `notice` callback or a validated native `nxp.notice` table) is
 optional: when a host has neither, Trinity advertises no notice capability and
 falls back to the host log. Panel, settings, files and frame support likewise
 depend on the host's table and interfaces.

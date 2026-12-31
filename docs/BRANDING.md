@@ -69,9 +69,9 @@ Every hex value is an existing `Palette` token in
 
 ## Theme selection and fallback behaviour
 
-- `Scheme::default()` is `Xion`. The seven schemes are `Xion`, `Arcade`, `Fe`
-  (also accepts the older saved name `emblem`), `Ember`, `Verdant`, `Frost`
-  and `Light`.
+- `Scheme::default()` is `Xion`. The eight schemes are `Xion`, `Arcade`, `Fe`
+  (also accepts the older saved name `emblem`), `Ember`, `Verdant`, `Frost`,
+  `RecompLauncher` and `Light`.
 - `Light` is the white theme. Its palette's `logo` is `LOGO_XION` (the primary
   `logo-xion.png` artwork, unchanged); the launcher draws it on the porcelain
   surfaces of Overview, About, the Appearance preview card and the rail. There
@@ -89,7 +89,7 @@ Every hex value is an existing `Palette` token in
 - Switching scheme in Appearance immediately uses that scheme's compiled-in
   `palette().logo` and the square `ICON`; the selection persists in
   `config.json` and is restored at the next launch.
-- The six dark schemes use dark interface surfaces and their own colourways;
+- The seven dark schemes use dark interface surfaces and their own colourways;
   `Light` uses porcelain surfaces and the primary wordmark. The transparent
   logos are checked on their own theme backgrounds for clean edges.
 

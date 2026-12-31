@@ -97,10 +97,9 @@ instead of the `rumble` and `rumble_scale` keys nothing reads, the build copies
 `renhdrum.dll` beside `fefw.exe` where the runtime looks for it, and the shader
 step relies on the harness's per-block journal instead of `--only-missing`.
 
-The one thing that did not carry over is this repository's `.nx` archive reader
-(`runtime/src/loader/nx.cpp` and `nxrt/nx.h`), because the later tree reads
-`.nup` only. It is kept in `target/engine-keep` for a port if `.nx` support is
-wanted back.
+This repository's `.nx` archive reader (`runtime/src/loader/nx.cpp` and
+`nxrt/nx.h`) now runs alongside the `.nup` reader in the current runtime. A copy
+is also kept in `target/engine-keep` for reference.
 
 ## The FE3H Recomp, inspected
 

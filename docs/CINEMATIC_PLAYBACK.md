@@ -92,7 +92,7 @@ Fire Emblem: Fortune's Weave uses **WebM container with AV1 video** for cinemati
 
 **Location**: `engine/fefw-recomp/runtime/src/services/misc.cpp` (lines 36-400, 590-680)
 
-**Implementation**: FFmpeg libavcodec (libopus) via dynamic DLL loading
+**Implementation**: FFmpeg libavcodec (libopus) via dynamic library loading (`avcodec-62.dll` on Windows, `libavcodec.so.62` on native Linux)
 
 **Opus Packet Format**:
 ```
@@ -101,7 +101,7 @@ Opus packet: [TOC][frame(s)...]
 ```
 
 **Features**:
-- Dynamic FFmpeg DLL loading (avcodec-62.dll, avutil-60.dll, swresample-6.dll) following movie_ffmpeg.cpp pattern
+- Dynamic FFmpeg library loading (`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll` on Windows; the matching `libavcodec.so.62`, `libavutil.so.60` and `libswresample.so.6` on Linux) following the movie_ffmpeg.cpp pattern
 - OpusDecoder struct with AVCodecContext, AVFrame, SwrContext
 - Nintendo 8-byte header parsing (u32 BE payload size, u32 BE final range)
 - Planar float (FLTP) output converted to interleaved int16 PCM
