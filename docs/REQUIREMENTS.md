@@ -53,7 +53,7 @@ needed; `EmblemWeave --provision-status` and `logs/dependencies.log` show the st
 | Shader translator | Shaders | any | Turns the game's shaders into SPIR-V. The release zip carries it, published with its own .NET runtime. |
 | Python | Decode, Build the game | 3.9 | `The launcher downloads and installs its own Python 3.12 automatically when needed; no separate Python install is required.` |
 | zbic (Python package) | Decode, Build the game | 1.0.1 | `The launcher downloads and installs zbic automatically into its managed Python environment, verifies the wheel's SHA-256, and tests a compress/decompress roundtrip.` |
-| C compiler | Recompilation (optional) | any | `Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build compiles with clang-cl. Install zig or clang only to run that pipeline.` |
+| C compiler | Recompilation (optional) | any | `Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build uses managed Zig in release-player builds or clang-cl in developer source builds. Install zig or clang only to run the experimental pipeline.` |
 <!-- requirements:end -->
 
 The .NET 10 SDK is **not** needed for normal packaged use: release packages carry the shader translator published

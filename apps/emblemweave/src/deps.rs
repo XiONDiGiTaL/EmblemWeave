@@ -336,7 +336,7 @@ pub static DEPS: &[Dep] = &[
         min_parts: &[],
         detect: Detect::CCompiler,
         install: Some(Install::Manual(
-            "Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build compiles with clang-cl. Install zig or clang only to run that pipeline.",
+            "Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build uses managed Zig in release-player builds or clang-cl in developer source builds. Install zig or clang only to run the experimental pipeline.",
         )),
         need: Need::Optional,
         stages: &[Stage::Recompile],

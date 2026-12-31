@@ -23,7 +23,7 @@ were **not** run on a phone because no Android device was connected during this 
 | Android data root hook | `apps/emblemweave/src/platform.rs` | `Config` and saves resolve under the app-private data folder |
 | Native runtime platform layer | `android/native/`, `engine/fefw-recomp/runtime/src/platform/posix/platform_posix.cpp` | NDK r28c build of the POSIX platform layer into `libfefw_rt.so`, exporting `fefw_android_platform_report` |
 | Gradle project | `android/` | AGP 8.11.1, Gradle 8.14 wrapper, `com.emblemweave.android`, minSdk 26, targetSdk 35, `arm64-v8a` only |
-| Build scripts | `scripts/android/build-deps.sh`, `build-apk.sh`, `install-apk.sh` | Reproducible native build, debug APK build, ADB install/launch workflow (install untested: no device) |
+| Build scripts | `scripts/android/build-deps.sh`, `build-apk.sh`, `build-game.sh`, `install-apk.sh` | Reproducible native build, launcher and game APK builds, ADB install/launch workflow (install untested: no device) |
 | Built debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` | Debug-signed (APK Signature Scheme v2), 16 KB page-aligned, arm64-v8a libraries only; size recorded under section 9 after the clean milestone E build |
 | Game runtime host (milestones C/D + PC-assisted game) | `engine/fefw-recomp/android-game/` (`com.emblemweave.game`), `scripts/android/build-game.sh` | Separate Gradle project + APK: SDL3 3.4.20 static, full `nxrt` + `nxrt_gfx` + `nxrt_game_fefw` and `libmain.so` (`SDL_main`) for `arm64-v8a`, minSdk 26, targetSdk 35. With PC-lifted sources it cross-compiles and links the six lifted modules and runs `fefw_android_main`; without them it builds the `nxrt_gfx` test scene. Source/APK/ELF verified, no device run |
 
@@ -415,7 +415,7 @@ not satisfy G.
 
 ## 9. Evidence levels and non-claims
 
-Verified in this workspace (2026-12-27):
+Verified for the milestone E snapshot (2026-12-27); later Android work through 2026-12-31 is recorded in [ANDROID.md](ANDROID.md):
 
 * Android-target Rust compilation (`cargo check` for `aarch64-linux-android`, launcher + Android crate) and the
   `android-dev` build of `libemblemweave_android.so` (42.8 MB).
@@ -427,7 +427,7 @@ Verified in this workspace (2026-12-27):
   the picker, provider calls, folder copy or validation.
 * NDK r28c build of the POSIX platform layer and bridge into `libfefw_rt.so` (6.56 MB); ELF inspection confirms
   AArch64, exported `android_main` and `fefw_android_platform_report`, 16 KB segment alignment.
-* Debug APK packaging after the milestone E clean Gradle build: 32,538,018 bytes (about 31.0 MiB), arm64-v8a
+* Debug APK packaging after the milestone E clean Gradle build: 32,538,018 bytes (about 31.0 MiB; current debug APK size is 32,916,001 bytes in [ANDROID.md](ANDROID.md)), arm64-v8a
   libraries only (`libemblemweave_android.so` 43.6 MB, `libfefw_rt.so` 6.6 MB), `classes.dex` + `classes2.dex` +
   `classes3.dex`; the third dex holds the compiled `SafBridge`/`MainActivity` JNI methods; signed with the debug key
   (v2 scheme), `zipalign -P 16` pass, `aapt2` badging shows `com.emblemweave.android`, minSdk 26, targetSdk 35,

@@ -43,22 +43,22 @@ described below.
 
 ## tools.lock Manifest
 
-The `tools.lock` file is the single source of truth for all toolchain components. It lives at `engine/fefw-recomp/tools.lock` and contains:
+The `tools.lock` file is the single source of truth for the developer/source build toolchain. It lives at `engine/fefw-recomp/tools.lock` and contains the pinned versions, sources and hashes for that path. Release player builds use the prebuilt runtime and managed Zig and Python, and do not verify `tools.lock`.
 
 ### Schema (Version 1)
 
 ```json
 {
   "version": 1,
-  "generated_at": "2026-11-20T00:00:00Z",
-  "git_commit": null,
+  "generated_at": "2026-11-21T04:50:00Z",
+  "git_commit": "phase-b-validation",
   "platform": "windows",
   "tools": [
     {
       "name": "clang_cl",
       "display_name": "LLVM clang-cl",
       "category": "required",
-      "version": "23.1.0",
+      "version": "23.1.5",
       "min_version": "23.0.0",
       "platform": "windows",
       "source": {
@@ -254,10 +254,10 @@ All build events are emitted as JSON Lines (one JSON object per line) to stdout.
 
 ```bash
 # From command line
-cargo run -- build 2>&1 | jq -c 'select(.event == "stage_completed")'
+EmblemWeave.exe --build-engine 2>&1 | jq -c 'select(.event == "stage_completed")'
 
 # From PowerShell
-$events = & cargo run -- build 2>&1 | ConvertFrom-Json
+$events = & EmblemWeave.exe --build-engine 2>&1 | ConvertFrom-Json
 $events | Where-Object { $_.event -eq "stage_completed" }
 
 # From Python
@@ -269,68 +269,11 @@ for line in proc.stdout:
         print(f"Stage {event['stage_id']} completed in {event['duration_ms']}ms")
 ```
 
-## Adaptive Memory-Aware Concurrency
+## Adaptive memory-aware concurrency
 
-### Algorithm
+`ConcurrencyCalculator` in `toolchain_manager.rs` computes a memory-aware job count. Its defaults are 1500 MB per job, 2048 MB reserved for the system, 1 job minimum, `cpu_cores * 2` maximum and an optional user limit. `ToolchainManager::calculate_jobs(limit)` uses 1500 MB per job. The supported game build uses its own calculation in `engine.rs` (`build_jobs` and `choose_jobs`): 1.5 GiB per compiler, 2 GiB reserved, `logical CPUs - 2` capped at 32, and an `NX_JOBS` override from 1 to 64. See [BUILD_CONCURRENCY.md](BUILD_CONCURRENCY.md) for the formulas, worked examples and standalone script modes.
 
-The `ConcurrencyCalculator` computes optimal job count based on:
-
-```
-jobs = min(
-    cores - headroom_cores,
-    floor((total_ram_gb - headroom_gb) / mem_per_job_gb)
-)
-```
-
-### Modes
-
-| Mode | Core Headroom | RAM Headroom | Use Case |
-|------|---------------|--------------|----------|
-| `conservative` | 2 cores | 4 GB | Default, safe for all machines |
-| `aggressive` | 0 cores | 2 GB | High-RAM machines, CI |
-| `max` | 0 cores | 0 GB | Maximum throughput, may OOM |
-
-### Configuration
-
-```rust
-let config = ConcurrencyConfig {
-    mode: "conservative".to_string(),
-    manual_override: None,
-    memory_per_job_mb: Some(1536),  // 1.5 GB per clang-cl job
-    memory_headroom_mb: Some(4096), // 4 GB for system
-    min_jobs: 1,
-    max_jobs: Some(32),
-};
-
-let calc = ConcurrencyCalculator::new(config);
-let result = calc.calculate();
-// result.calculated_jobs
-// result.available_memory_mb
-// result.mode
-```
-
-### In engine.rs
-
-```rust
-// Uses conservative mode by default
-let concurrency = toolchain_mgr.calculate_jobs(None);
-let jobs = concurrency.calculated_jobs;
-
-// Can be overridden via NX_JOBS env var or --jobs flag
-```
-
-### In build.ps1
-
-```powershell
-# Conservative (default)
-$jobs = Get-AdaptiveJobCount -Mode conservative
-
-# Aggressive
-$jobs = Get-AdaptiveJobCount -Mode aggressive
-
-# Manual override
-$jobs = 16
-```
+There is no `--jobs` command-line flag for the launcher. Set `NX_JOBS` in the environment before starting a launcher build, or use `-Jobs` or `-ConcurrencyMode` with `runtime/scripts/build.ps1` for a direct runtime developer build.
 
 ## sccache Integration
 
@@ -454,11 +397,10 @@ Tool 'clang_cl': CHECKSUM MISMATCH - expected abc123..., got different
 Build concurrency: 1 jobs (mode: conservative, cores: 4, RAM: 8 GB)
 ```
 
-**Fix**: Increase RAM or use `--jobs` override:
+**Fix**: Increase RAM or set `NX_JOBS` (1 to 64):
 ```cmd
 set NX_JOBS=4
-# or
-cargo run -- build -- --jobs 4
+EmblemWeave.exe --build-engine
 ```
 
 ## Future Enhancements

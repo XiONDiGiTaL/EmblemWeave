@@ -279,23 +279,23 @@ Emitted when build is explicitly canceled.
 
 ```bash
 # Pretty print all events
-cargo run -- build 2>&1 | jq .
+EmblemWeave.exe --build-engine 2>&1 | jq .
 
 # Filter stage completions
-cargo run -- build 2>&1 | jq 'select(.event == "stage_completed")'
+EmblemWeave.exe --build-engine 2>&1 | jq 'select(.event == "stage_completed")'
 
 # Build summary only
-cargo run -- build 2>&1 | jq 'select(.event == "build_completed")'
+EmblemWeave.exe --build-engine 2>&1 | jq 'select(.event == "build_completed")'
 
 # Progress bar for specific stage
-cargo run -- build 2>&1 | jq -r 'select(.event == "stage_progress" and .stage_id == "recompile") | "\(.progress * 100 | floor)% \(.message)"'
+EmblemWeave.exe --build-engine 2>&1 | jq -r 'select(.event == "stage_progress" and .stage_id == "recompile") | "\(.progress * 100 | floor)% \(.message)"'
 ```
 
 ### PowerShell
 
 ```powershell
 # Parse all events
-$events = & cargo run -- build 2>&1 | ConvertFrom-Json
+$events = & EmblemWeave.exe --build-engine 2>&1 | ConvertFrom-Json
 
 # Show stage timeline
 $events | Where-Object { $_.event -in @('stage_started','stage_completed','stage_failed') } |
@@ -316,7 +316,7 @@ if ($failures) { $failures | Format-Table timestamp, stage_id, error }
 import json, subprocess, sys
 
 proc = subprocess.Popen(
-    ["cargo", "run", "--", "build"],
+    ["EmblemWeave.exe", "--build-engine"],
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
     text=True,
@@ -437,7 +437,7 @@ fn monitor_build() -> Result<(), Box<dyn std::error::Error>> {
 ```yaml
 - name: Build EmblemWeave
   run: |
-    cargo run -- build 2>&1 | tee build.log
+    EmblemWeave.exe --build-engine 2>&1 | tee build.log
     # Parse structured events for annotations
     python3 -c "
 import json, sys
@@ -456,7 +456,7 @@ for line in open('build.log'):
 
 ```yaml
 - script: |
-    cargo run -- build 2>&1 | tee build.log
+    EmblemWeave.exe --build-engine 2>&1 | tee build.log
     python3 -c "
 import json, sys
 for line in open('build.log'):

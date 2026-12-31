@@ -71,8 +71,7 @@ The runtime uses Microsoft C++ and Win32 toolchain assumptions directly:
 
 ### 4. Launcher and dependency management assumptions
 
-- `apps/emblemweave/src/toolchain.rs` probes `vswhere`, MSVC toolsets and the Windows SDK, and requires them before a
-  Windows build. `apps/emblemweave/src/deps.rs` registers Visual Studio and the Windows SDK as required rows.
+- `apps/emblemweave/src/toolchain.rs` probes `vswhere`, MSVC toolsets and the Windows SDK, and requires them before a developer/source build. `apps/emblemweave/src/deps.rs` registers Visual Studio and the Windows SDK as source-build-only rows; release player builds use the prebuilt runtime and Zig.
 - `apps/emblemweave/src/portable.rs` downloads LLVM's `x86_64-pc-windows-msvc` archive and `clang-cl.cmake` is wired to
   `NX_LLVM`/`clang-cl.exe`. A MinGW path would need a second pinned toolchain family, a different CMake toolchain file,
   and a separate detection and repair path.

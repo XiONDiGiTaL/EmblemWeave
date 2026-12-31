@@ -41,7 +41,7 @@ the first is swallowed by the dialog animation and the dialog stays open (seen i
 
 ## Save-state library
 
-Copies only, in `D:/EmblemWeave-dev/tmp/qa/saves/<id>/Auto` on the test machine; the original `Auto` slot was copied to
+Copies only, under `<qa-work>/saves/<id>/Auto` on the test machine; the original `Auto` slot was copied to
 `saves/_account_snapshot/` first. Twelve of the thirteen copies loaded into the state shown (probe case: Continue, two
 screenshots at loaded + 2.5 s and + 8.5 s, clean window close); `S12` did not pass the title and is not validated.
 
@@ -67,7 +67,7 @@ not used for the library: it edits existing rows in place only and cannot create
 
 ## Cases and results (2026-12-26)
 
-Build: installed `EmblemWeave-v0.1.48-beta.2` (`Z:/EW-Accept/r2-34f9c701`, `fefw.exe` MD5 `619c6847…`), test commit
+Build: local development package `EmblemWeave-v0.1.48-beta.2` (not a published release; `<accept-root>/r2-34f9c701`, `fefw.exe` MD5 `619c6847…`), test commit
 `bba2dc18` plus this tool change (no runtime code changed). 1.1.0 dump, Chore-less and TrinityCore mods on, AMD Radeon
 RX 7900 XT (19.2 GB budget), 16 cores, 32 GB RAM, Windows. Every case ended with `ok=True`, `closed_by_window=True`,
 `0` error lines and the shutdown lines (`the window was closed`, `ending the process (pass)`, `Trinity ... stopped`).

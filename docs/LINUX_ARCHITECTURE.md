@@ -18,7 +18,7 @@ runtime validation.
               +-----------------------+-----------------------+
               |                                               |
    NATIVE LINUX PATH                                  PROTON PATH (optional)
-   launcher: cargo build --target linux               launcher: EmblemWeave.exe
+   launcher: cargo build --target x86_64-unknown-linux-gnu               launcher: EmblemWeave.exe
    engine:   clang + CMake + Ninja                    engine:   fefw.exe
    host:     nxrt::platform POSIX backend             host:     Steam Proton / umu-run / Wine + Win32 + Vulkan
    graphics: libvulkan.so.1 + SDL3                    graphics: libvulkan.so.1 (passthrough)

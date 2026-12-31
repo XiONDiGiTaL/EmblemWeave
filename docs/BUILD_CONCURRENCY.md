@@ -1,319 +1,149 @@
-# EmblemWeave Build Concurrency System
+# Build concurrency
 
 ## Overview
 
-The EmblemWeave build system uses **adaptive, memory-aware concurrency calculation** to determine the optimal number of parallel build jobs (`-j N`). This prevents out-of-memory (OOM) crashes on low-RAM machines while maximizing throughput on high-end systems.
+EmblemWeave uses memory-aware job counts for compiled output so a large module does not exhaust RAM on an 8 GB
+machine. Two separate decisions exist, plus the standalone developer scripts:
 
-## Problem
+| Path | Code | Used by |
+| --- | --- | --- |
+| Supported game build | `apps/emblemweave/src/engine.rs` (`build_jobs`, `choose_jobs`) | A player or developer build started from the launcher or with `--build-engine` on Windows; `NX_JOBS` overrides it |
+| Launcher toolchain helper | `apps/emblemweave/src/toolchain_manager.rs` (`ConcurrencyCalculator`) | General adaptive job-count helper used by the launcher's tooling |
+| Runtime and game scripts | `engine/fefw-recomp/runtime/scripts/build.ps1`, `recomp/scripts/build_game.cmd`, `recomp/scripts/build_game.sh` | Developer/source builds run directly from a checkout |
 
-Traditional approaches use fixed formulas:
-- `N = CPU cores` (ignores memory)
-- `N = CPU cores - 1` (still ignores memory)
-- `N = 16` (arbitrary cap)
+The release player build compiles lifted code with Zig. The memory limits below describe compiler processes in general
+(roughly 1.5 GiB per compiler); they apply to the held-in-memory translation units of the game build.
 
-These fail because:
-- **clang-cl with debug info** uses 1-2 GB per process
-- **lld-link** can use 4-8 GB for large links
-- **16 jobs × 2 GB = 32 GB** - exceeds most systems
-- **OOM kills** leave corrupted build state
+## Supported game build (`engine.rs`)
 
-## Solution: ConcurrencyCalculator
+`build_jobs()` reads the logical processor count and the memory available at the start of the build, then calls
+`choose_jobs(logical, available_bytes, override_jobs)`:
 
-### Algorithm
-
-```rust
-// Available memory for builds
-available_mb = total_physical_mb - headroom_mb
-
-// Jobs limited by RAM
-jobs_by_mem = floor(available_mb / mem_per_job_mb)
-
-// Jobs limited by CPU
-jobs_by_cpu = logical_cores - core_headroom
-
-// Final result
-jobs = min(jobs_by_cpu, jobs_by_mem)
-jobs = clamp(jobs, min_jobs, max_jobs)
+```text
+cpu_limit    = min(max(logical - 2, 1), 32)
+usable       = max(available - 2 GiB, 0)
+memory_limit = min(max(floor(usable / 1.5 GiB), 1), 32)
+jobs         = max(min(cpu_limit, memory_limit), 1)
 ```
 
-### Parameters
+* **2 GiB** is left for Windows and the rest of the machine.
+* **1.5 GiB** is budgeted per compiler process.
+* The CPU cap is `logical - 2`, never above 32 and never below 1.
+* If available memory cannot be read, the CPU limit is used.
+* `NX_JOBS` is the only override. A value from 1 to 64 is used as written. Any other value is logged and ignored; the
+  automatic result stays in force. There is no `--jobs` flag.
 
-| Parameter | Conservative | Aggressive | Max | Description |
-|-----------|-------------|------------|-----|-------------|
-| `mem_per_job_mb` | 1536 | 1536 | 1536 | Memory per clang-cl job |
-| `memory_headroom_mb` | 4096 | 2048 | 0 | System reserve |
-| `core_headroom` | 2 | 0 | 0 | Cores left for OS |
-| `min_jobs` | 1 | 1 | 1 | Minimum jobs |
-| `max_jobs` | 32 | 32 | 32 | Maximum jobs |
+Examples below assume available memory roughly equals total RAM:
 
-### Mode Comparison
+| Logical CPUs | Available RAM | CPU limit | Memory limit | Jobs |
+| --- | --- | --- | --- | --- |
+| 8 | 16 GiB | 6 | 9 | 6 |
+| 16 | 32 GiB | 14 | 20 | 14 |
+| 32 | 64 GiB | 30 | 41, capped at 32 | 30 |
+| 8 | 8 GiB | 6 | 4 | 4 |
+| 4 | 8 GiB | 2 | 4 | 2 |
 
-| System Specs | Conservative | Aggressive | Max |
-|--------------|--------------|------------|-----|
-| 8 cores, 16 GB RAM | 4 | 6 | 8 |
-| 16 cores, 32 GB RAM | 8 | 14 | 16 |
-| 32 cores, 64 GB RAM | 14 | 30 | 32 (capped) |
-| 8 cores, 8 GB RAM | 2 | 3 | 8 |
-| 4 cores, 8 GB RAM | 1 | 2 | 4 |
+The decision and its inputs are logged with the build. A typical line reads
+`16 logical CPUs, 32.0 GiB available; 1.5 GiB per compiler, 2 GiB left for Windows`.
 
-## Implementation
+## Launcher calculator (`toolchain_manager.rs`)
 
-### Rust (toolchain_manager.rs)
+`ConcurrencyCalculator::new()` reads total and available memory and logical CPUs. Its defaults are:
 
-```rust
-use crate::toolchain_manager::{ConcurrencyCalculator, ConcurrencyConfig, ConcurrencyResult};
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `estimated_per_job_mb` | 1500 | Memory budget per job |
+| `reserved_memory_mb` | 2048 | Reserve for the system |
+| `min_jobs` | 1 | Floor |
+| `max_jobs` | `cpu_cores * 2` | Initial ceiling |
+| `user_limit` | `None` | Optional manual cap |
 
-// Default conservative config
-let config = ConcurrencyConfig::default();
-// ConcurrencyConfig {
-//     mode: "conservative",
-//     manual_override: None,
-//     memory_per_job_mb: Some(1536),
-//     memory_headroom_mb: Some(4096),
-//     min_jobs: 1,
-//     max_jobs: Some(32),
-// }
+Builder methods `with_estimated_per_job(mb)`, `with_reserved_memory(mb)` and `with_user_limit(limit)` change those
+values. `calculate()` returns a `usize`:
 
-let calc = ConcurrencyCalculator::new(config);
-let result: ConcurrencyResult = calc.calculate();
-
-println!("Jobs: {}", result.calculated_jobs);
-println!("Available RAM: {} MB", result.available_memory_mb);
-println!("Mode: {}", result.mode);
-
-// With manual override
-let result = calc.calculate_with_override(Some(16));
-// result.calculated_jobs == 16
+```text
+usable         = max(available_memory_mb - reserved_memory_mb, 0)
+memory_based   = usable / estimated_per_job_mb   (or max_jobs when estimated_per_job_mb is 0)
+jobs           = clamp(memory_based, min_jobs, max_jobs)
+if user_limit: jobs = min(jobs, user_limit)
+jobs           = min(jobs, cpu_cores * 2)
+jobs           = max(jobs, 1)
 ```
 
-**Result Structure:**
-```rust
-pub struct ConcurrencyResult {
-    pub calculated_jobs: u32,
-    pub available_memory_mb: u64,
-    pub memory_per_job_mb: u32,
-    pub memory_headroom_mb: u32,
-    pub logical_cores: u32,
-    pub core_headroom: u32,
-    pub mode: String,
-    pub limited_by: String,  // "memory" | "cpu" | "manual" | "min" | "max"
-}
-```
+`get_info()` returns a `ConcurrencyInfo` with `total_memory_mb`, `available_memory_mb`, `cpu_cores`,
+`estimated_per_job_mb`, `reserved_memory_mb` and `calculated_jobs`. There are no `conservative`, `aggressive` or `max`
+modes in this type.
 
-### PowerShell (build.ps1)
+## Standalone developer scripts
+
+The scripts have their own defaults. The launcher always supplies its own `NX_JOBS` when it starts a game build, so
+these defaults apply only to a direct developer invocation.
+
+`engine/fefw-recomp/runtime/scripts/build.ps1` accepts `-Jobs N`, `-ConcurrencyMode conservative|aggressive|max`, and
+falls back to the `NX_JOBS` environment variable when `-Jobs` is 0:
 
 ```powershell
-# Conservative (default)
-$jobs = Get-AdaptiveJobCount -Mode conservative
-
-# Aggressive
-$jobs = Get-AdaptiveJobCount -Mode aggressive
-
-# Max (no RAM limit)
-$jobs = Get-AdaptiveJobCount -Mode max
-
-# Manual override
-$jobs = Get-AdaptiveJobCount -Mode conservative -ManualOverride 12
+# Resolve order: explicit -Jobs > NX_JOBS env > mode calculation
+.\scripts\build.ps1 -ConcurrencyMode conservative
+.\scripts\build.ps1 -ConcurrencyMode aggressive
+.\scripts\build.ps1 -Jobs 8
 ```
 
-**Output:**
-```
-Build concurrency: 8 jobs (mode: conservative, cores: 16, RAM: 32 GB)
-```
+`Get-AdaptiveJobCount` reads total physical RAM in whole GiB and logical CPUs, and budgets 1.5 GiB per job:
 
-### Command Line Override
+| Mode | CPU term | Memory term |
+| --- | --- | --- |
+| `conservative` (default) | `max(cores - 2, 1)` | `max(floor((total_gb - 4) / 1.5), 1)` |
+| `aggressive` | `cores` | `max(floor((total_gb - 2) / 1.5), 1)` |
+| `max` | `cores` | none |
+
+The result is the minimum of the two terms (`max` returns all logical CPUs). For example, 8 logical CPUs and 16 GB
+gives 6 jobs in conservative mode, 8 in aggressive mode and 8 in max mode.
+
+`recomp/scripts/build_game.cmd` and `build_game.sh` default `NX_JOBS` to the logical CPU count minus two (command
+script) or the online CPU count (shell script), capped at 16. The shell script also accepts `FEFW_LIFT_JOBS` for lift
+parallelism. When the launcher runs the build, its `engine.rs` value replaces these script defaults.
+
+## Overriding
+
+```powershell
+# Applies to the next game build started from this console, or to build_game.cmd.
+$env:NX_JOBS = 4
+.\EmblemWeave.exe --build-engine
+```
 
 ```bash
-# Via environment variable
-export NX_JOBS=12
-cargo run -- build
-
-# Via CLI flag (if implemented)
-cargo run -- build -- --jobs 12
+# Native developer script.
+NX_JOBS=4 ./engine/fefw-recomp/recomp/scripts/build_game.sh fefw
 ```
 
-## Memory Estimation
+`NX_JOBS` must be between 1 and 64 for the launcher's game build; the launcher logs and ignores other values. The
+runtime `build.ps1` also accepts `-Jobs` and `-ConcurrencyMode`.
 
-### Per-Job Memory Usage
+## Monitoring and troubleshooting
+
+* **Out of memory or an unresponsive system:** close other memory-heavy applications and set `NX_JOBS=4` (or lower).
+  A lower value is always safe; a higher value trades memory for speed.
+* **CPU underused:** check available memory before raising `NX_JOBS`. One lifted translation unit can need well over a
+  gigabyte, and the build deliberately favors stability over the shortest possible build time.
+* **Different job count between runs:** available memory at build start changes the result, and an `NX_JOBS` value in
+  the environment overrides it. Check `Get-ChildItem Env:NX_JOBS` on Windows or `echo "$NX_JOBS"` on Linux.
+* **Standalone `build.ps1`:** `-Jobs` wins over `NX_JOBS`, which wins over the selected mode. Pass `-Jobs 4` to pin a
+  value for that invocation.
+
+## Memory estimates
 
 | Component | Typical | Peak | Notes |
-|-----------|---------|------|-------|
-| clang-cl (compile) | 800 MB | 2 GB | With debug info |
-| lld-link (link) | 2 GB | 8 GB | Large executables |
-| rustc (compile) | 1 GB | 3 GB | With incremental |
-| ninja (overhead) | 50 MB | 100 MB | Per job |
+| --- | --- | --- | --- |
+| clang-cl or Zig compile | 800 MB | 2 GB | Larger translation units with debug information |
+| lld-link or Zig link | 2 GB | 8 GB | Large executables |
+| rustc | 1 GB | 3 GB | Incremental launcher builds |
+| ninja overhead | 50 MB | 100 MB | Per active job |
 
-### Conservative Defaults
+## CI and developer practice
 
-- **mem_per_job_mb = 1536** (1.5 GB) - covers clang-cl + overhead
-- **memory_headroom_mb = 4096** (4 GB) - OS, browser, IDE, etc.
-
-### Tuning for Your Machine
-
-```rust
-// High-memory workstation (64 GB+)
-let config = ConcurrencyConfig {
-    mode: "aggressive".to_string(),
-    memory_headroom_mb: Some(8192),  // 8 GB headroom
-    memory_per_job_mb: Some(2048),   // 2 GB per job
-    max_jobs: Some(48),
-    ..Default::default()
-};
-
-// Low-memory laptop (8 GB)
-let config = ConcurrencyConfig {
-    mode: "conservative".to_string(),
-    memory_headroom_mb: Some(3072),  // 3 GB headroom
-    memory_per_job_mb: Some(1024),   // 1 GB per job
-    max_jobs: Some(4),
-    ..Default::default()
-};
-```
-
-## Integration Points
-
-### engine.rs (Rust Build Pipeline)
-
-```rust
-// Get adaptive concurrency from ToolchainManager
-let concurrency = toolchain_mgr.calculate_jobs(None);
-let jobs = concurrency.calculated_jobs;
-
-// Pass to build_game.cmd via NX_JOBS
-let mut envs: Vec<(&str, &str)> = vec![("NX_JOBS", &jobs.to_string())];
-run_env(ctx, &build_view.path, "cmd", &["/C", "recomp\\scripts\\build_game.cmd", "fefw"], &envs);
-```
-
-### build_game.cmd (Game Module Build)
-
-```cmd
-rem Uses NX_JOBS from environment, falls back to adaptive
-if not defined NX_JOBS set /a NX_JOBS=%NUMBER_OF_PROCESSORS%-2
-if %NX_JOBS% GTR 16 set "NX_JOBS=16"
-
-call "%HERE%nx_env.cmd" cmake --build "%NX_BUILD%" --target %GAME%_modules -- -j %NX_JOBS%
-```
-
-### build.ps1 (C++ Runtime Build)
-
-```powershell
-# Resolve job count: explicit -Jobs > NX_JOBS env > adaptive
-if ($Jobs -le 0) {
-    $Jobs = if ($env:NX_JOBS) { [int]$env:NX_JOBS } else { Get-AdaptiveJobCount -Mode $ConcurrencyMode }
-}
-
-$bld = "cmake --build `"$bd`" -j $Jobs"
-```
-
-## Monitoring & Debugging
-
-### Log Output
-
-```
-toolchain fingerprint: <engine-root>|a1b2c3d4
-build jobs: 8 (conservative: 8 jobs, 16 cores, 32 GB RAM)
-```
-
-### Structured Events
-
-```json
-{
-  "event": "build_started",
-  "config": {
-    "jobs": 8,
-    "memory_limit_mb": 28672,
-    "sccache_enabled": true,
-    "incremental": true,
-    "target": "Release"
-  }
-}
-```
-
-### Manual Verification
-
-```powershell
-# Check calculated values
-$cores = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
-$memGB = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
-$byCores = [math]::Max(1, $cores - 2)
-$byMem = [math]::Max(1, [math]::Floor(($memGB - 4) / 1.5))
-$jobs = [math]::Min($byCores, $byMem)
-Write-Host "Cores: $cores, RAM: $memGB GB, Jobs: $jobs (by cores: $byCores, by mem: $byMem)"
-```
-
-## Troubleshooting
-
-### OOM During Build
-
-**Symptoms**: Build crashes with "out of memory", system becomes unresponsive
-
-**Solutions**:
-1. Use conservative mode (default)
-2. Reduce `NX_JOBS` manually: `set NX_JOBS=4`
-3. Increase swap/page file
-4. Close other applications
-5. Disable debug info: `CMAKE_BUILD_TYPE=Release` (default)
-
-### Too Few Jobs (Slow Build)
-
-**Symptoms**: Build takes longer than expected, CPU underutilized
-
-**Solutions**:
-1. Check RAM: `Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory`
-2. Use aggressive mode: `-ConcurrencyMode aggressive`
-3. Increase `NX_JOBS` manually
-4. Verify `mem_per_job_mb` isn't overestimated
-
-### Inconsistent Job Count
-
-**Symptoms**: Different job counts between builds
-
-**Causes**:
-- `NX_JOBS` env var set
-- Different mode selected
-- Memory pressure from other processes
-
-**Debug**:
-```powershell
-# Check current env
-Get-ChildItem Env:NX_JOBS
-
-# Run with verbose
-.\build.ps1 -Verbose -ConcurrencyMode conservative
-```
-
-## Best Practices
-
-### For Users
-
-1. **Default is safe**: Conservative mode works on all machines
-2. **Override if needed**: `set NX_JOBS=12` for known-good configs
-3. **Monitor first build**: Watch memory usage in Task Manager
-4. **Use aggressive on CI**: Known hardware, no other workloads
-
-### For Developers
-
-1. **Test on low-RAM**: Verify 8 GB machines work
-2. **Profile memory**: Use `/usr/bin/time -v` or Windows Performance Analyzer
-3. **Document assumptions**: `mem_per_job_mb = 1536` based on measurements
-4. **Add telemetry**: Track `limited_by` field in build events
-
-### For CI/CD
-
-```yaml
-# GitHub Actions - use aggressive on hosted runners
-- name: Build
-  run: |
-    .\build.ps1 -ConcurrencyMode aggressive
-  env:
-    NX_JOBS: 16  # Override for known runner specs
-```
-
-## Future Enhancements
-
-- [ ] Dynamic adjustment during build (reduce jobs on memory pressure)
-- [ ] Per-stage concurrency (link stage needs more memory)
-- [ ] sccache-aware scheduling (cache hits need less memory)
-- [ ] NUMA-aware scheduling (multi-socket systems)
-- [ ] Container-aware limits (cgroups memory limits)
-- [ ] Build-time telemetry collection
+* Use the default automatic calculation for routine builds.
+* Use a fixed `NX_JOBS` on CI runners with known memory.
+* Test low-memory machines (8 GB) without an override before changing the formulas.
+* Do not assume a fixed 16-job cap for the launcher's game build; the 32-job cap and CPU/memory terms above are the
+  current rule.

@@ -19,7 +19,7 @@ cargo build --release -p emblemweave
 The Windows launcher is `target\release\EmblemWeave.exe`. The command-line tools are
 built alongside it:
 
-For a native Linux launcher build, use the target and system dependencies in [Linux build](LINUX_BUILD.md). That guide also covers the native ELF game engine and its separate `build_game.sh` workflow. The PowerShell commands below are Windows-only.
+For a native Linux launcher build, use the target and system dependencies in [Linux build](LINUX_BUILD.md). That guide also covers the native ELF game engine and its separate `build_game.sh` workflow. The PowerShell commands below are Windows-only. The manual `build_fefw.ps1` flow below is the developer/source build; the release player build compiles lifted code with its managed Zig compiler against the prebuilt runtime and does not need Visual Studio, the Windows SDK, LLVM, CMake or Ninja.
 
 ### The engine build without the extra flags
 

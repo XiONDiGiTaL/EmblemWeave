@@ -36,7 +36,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 `vulkan-radeon` is the open driver for AMD cards (RADV); `spirv-tools` provides `spirv-val`, which the shader-cache
 validation step requires. The header package is `vulkan-headers` (there is no `libvulkan-dev`).
 
-Two Arch details matter when you build in a checkout that was copied from Windows:
+One Arch detail matters when you build in a checkout that was copied from Windows:
 
 Keep generated files outside the source tree where practical. If an existing checkout contains build-directory symlinks, inspect them before building and set the build output variables explicitly.
 

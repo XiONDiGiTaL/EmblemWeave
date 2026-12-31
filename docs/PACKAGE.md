@@ -134,13 +134,10 @@ Ubuntu runner by `.github/workflows/release.yml`, so the executable bit is recor
 
 ## Linux packages
 
-There are two different Linux artifacts:
+There are three Linux artifacts:
 
-- **Native game package:** `EmblemWeave-vX.Y.Z-linux-x64.tar.gz` includes the native Linux launcher and the built
-  `fefw` ELF engine, shader tools and runtime assets. This is the playable Linux package. Stable 0.1.47 and the
-  historical 0.1.48-beta.1 prerelease were published in this form (that prerelease also introduced the AppImage
-  path). EmblemWeave 0.1.48 is the next planned full release; its official Linux x86-64 distribution target is the
-  AppImage.
+- **Native game package:** `EmblemWeave-vX.Y.Z-linux-x64.tar.gz` includes the native Linux launcher and the built `fefw` ELF engine, shader tools and runtime assets. This is the playable Linux tarball package. Stable 0.1.47 was published in this form; the tarball remains the backup and non-AppImage install.
+- **Linux AppImage:** `EmblemWeave-vX.Y.Z-x86_64.AppImage` with a `.zsync` sidecar is the official Linux x86-64 distribution target for EmblemWeave 0.1.48 and was introduced by the historical 0.1.48-beta.1 prerelease. It bundles the launcher and native engine and is built by `tools/package_appimage.py`. It does not self-update in place: replace it, use an AppImageUpdate-compatible tool with the sidecar, or let RecompLauncher manage a copy.
 - **Launcher-only CI artifact:** `EmblemWeave-vX.Y.Z-linux-x64-launcher.tar.gz` contains the launcher, docs and
   presets, but no game engine. It is a CI/package-verification artifact, not the published Linux game download. It
   carries no `recomplauncher.json`, so RecompLauncher cannot treat it as an installable backup.
@@ -233,8 +230,7 @@ python3 -c "import zipfile;print(zipfile.ZipFile('EmblemWeave-vX.Y.Z-windows-x64
 
 Before it publishes, `tools/package_release.ps1` also extracts the zip and runs the engine's own CMake configure
 from the extracted tree: the first step a missing source folder kills, and the one that caught the release without
-`runtime/third_party`. It needs the same Visual Studio C++ tools and LLVM the game build needs, and fetches the
-graphics dependencies a build fetches (into `%LOCALAPPDATA%\nxrt\deps`, so only the first run needs
+`runtime/third_party`. It needs the developer Visual Studio C++ tools and LLVM (the release player game build uses Zig against the prebuilt runtime), and fetches the graphics dependencies a build fetches (into `%LOCALAPPDATA%\nxrt\deps`, so only the first run needs
 the network). It skips, with that reason, when those tools are absent, and `-SkipConfigureCheck` turns it off.
 
 Both print names like `EmblemWeave-vX.Y.Z/docs/PACKAGE.md` with `/`.

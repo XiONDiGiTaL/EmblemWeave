@@ -1,6 +1,6 @@
 # Dependency and licensing audit
 
-Date: 2026-12-16
+Date: 2026-12-31
 
 Scope: the launcher, Rust workspace, engine/runtime, shader translator, build tools and the Windows release package. This
 is an inventory and distribution-compliance review, not legal advice. It does not change engine dependencies.
@@ -8,7 +8,7 @@ is an inventory and distribution-compliance review, not legal advice. It does no
 ## Method
 
 - Read every `Cargo.toml` in the workspace and the direct dependency list in `Cargo.lock`.
-- Ran `cargo metadata --locked --format-version 1` against the locked tree: 440 packages, all with a declared license
+- Ran `cargo metadata --locked --format-version 1` against the locked tree: 477 packages, all with a declared license
   expression or license file.
 - Read the license files under `engine/fefw-recomp/runtime/third_party/`, `upscalers/ffmpeg/`, the root `LICENSE`, and
   `docs/LEGAL.md`, `docs/THIRD_PARTY.md`, and the translator notices under
@@ -49,13 +49,11 @@ Direct dependencies (workspace and launcher):
 | `accesskit_unix`, `accesskit_atspi_common` (vendored, Linux) | MIT OR Apache-2.0 | Linux accessibility adapter | statically linked; license files kept in `vendor/` |
 | `atspi`, `atspi-common`, `atspi-proxies` (vendored, Linux) | Apache-2.0 OR MIT | Linux AT-SPI bindings | statically linked; license files kept in `vendor/` |
 | `zbus-lockstep`, `zbus-lockstep-macros` (vendored, Linux) | MIT | Linux AT-SPI test support | statically linked; license files kept in `vendor/` |
-| `zbus` 6.6.0, `zbus_xml` 6.1.0, `zbus_macros` 6.6.0 (Linux) | MIT | Linux D-Bus transport | statically linked |
+| `zbus` 6.11.1, `zbus_xml` 6.1.0, `zbus_macros` 6.11.1 (Linux) | MIT | Linux D-Bus transport | statically linked |
 
-`cargo metadata` counts for the locked tree: 440 packages. The most common expressions are 202 `MIT OR Apache-2.0`,
-96 `MIT`, 41 `Apache-2.0 OR MIT`, 13 `Apache-2.0`, 13 `MIT/Apache-2.0`, 10 `Unlicense OR MIT`, 9
-`Zlib OR Apache-2.0 OR MIT`, 6 `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`, 6
-`MIT OR Apache-2.0 OR Zlib`, 4 `Unicode-3.0`, and 6 workspace crates under `GPL-3.0-only`. No package had an empty
-license field and no `license_file` fallback was needed. `Unlicense OR MIT` packages (`aho-corasick`,
+`cargo metadata` counts for the locked tree: 477 packages. The most common license expressions are
+`MIT OR Apache-2.0`, `MIT` and `Apache-2.0 OR MIT`; the workspace crates are under `GPL-3.0-only`. No package had an
+empty license field and no `license_file` fallback was needed. `Unlicense OR MIT` packages (`aho-corasick`,
 `byteorder-lite`, `jiff`, `jiff-core`, `jiff-static`, `jiff-tzdb`, `jiff-tzdb-platform`, `memchr`, `walkdir`,
 `winapi-util`) can be used under MIT. The `r-efi` expression offers a permissive option; retain the chosen option in
 any future notice file. The seven vendored Linux accessibility crates are local `zbus` 6 ports with their upstream
@@ -73,7 +71,7 @@ by the public repository and the release zip's engine sources. Keep the root `LI
 | fefw-recomp engine | vendored source, GPL-3.0 | GPL-3.0 | yes, full source | Engine `LICENSE`, `LEGAL.md` and notices must stay. |
 | zstd | 1.5.7, fetched by `runtime/cmake/zstd_deps.cmake` | BSD-3-Clause | compiled into runtime | Upstream license; no separate notice currently packaged. |
 | dav1d | vendored `runtime/third_party/dav1d` | BSD-2-Clause | source + `COPYING` | Keep `COPYING`. |
-| SDL3 | fetched 3.4.18 | Zlib | compiled into runtime | Upstream license. |
+| SDL3 | fetched 3.4.20 | Zlib | compiled into runtime | Upstream license. |
 | Vulkan-Headers / volk / VMA | fetched | Apache-2.0 / MIT / MIT | compiled/source | Notices in upstream. |
 | Dear ImGui | fetched | MIT | compiled into runtime | Upstream license. |
 | AMD FidelityFX SDK (`amd_ffx_api`, `amd_ffx_api_fg`, `ffx_fsr1`) | vendored headers | MIT-style FidelityFX license | source + `LICENSE.txt` | MIT-like; keep the AMD copyright and permission notice. |

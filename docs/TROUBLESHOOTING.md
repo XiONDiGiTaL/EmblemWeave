@@ -7,17 +7,14 @@ What EmblemWeave needs, and what the launcher means when it stops.
 | Need | When | Where it comes from |
 | --- | --- | --- |
 | Your game files | Game Setup, always | Your own copy of *Fire Emblem: Fortune's Weave*: the base game and its update, a plaintext `.nup`, `.nx`, `.nsp` or `.xci` package, or a folder holding the extracted ExeFS and RomFS |
-| A decoded `main` module | Recompilation, always, even when `main` is already uncompressed | **Game Setup > Decode main module**: the launcher writes `text.bin`, `rodata.bin` and `data.bin` to its work folder (`%APPDATA%\EmblemWeave\work\decoded\main` on Windows; `$XDG_CONFIG_HOME/EmblemWeave/work/decoded/main`, or `~/.config/EmblemWeave/work/decoded/main`, on Linux). It uses its managed Python environment and the `zbic` package; the dump is only read |
+| A decoded `main` module | Recompilation, always, even when `main` is already uncompressed | **Game Setup > Decode main module**: the launcher writes `text.bin`, `rodata.bin` and `data.bin` to its work folder (`<data>/work/decoded/main`; see the data-root note under [Where the evidence is](#where-the-evidence-is)). It uses its managed Python environment and the `zbic` package; the dump is only read |
 | A C compiler | Recompilation only, for the verification stage | `ziglang` (`pip install ziglang`, used as `zig cc`) or LLVM's `clang`, found on `PATH` or in its usual install folder (`C:\Program Files\LLVM\bin`, or the clang Visual Studio installs). Without one the pipeline still lifts the game; it skips the native check |
 | A Vulkan 1.3 driver | Play | Your graphics driver. The engine presents through Vulkan and has no other renderer |
 | Disk space | Everywhere | About 30 GB for the decoded data, plus build output in the engine checkout |
 
 ## Tools for building the game
 
-Only **Game Setup > Build the game** needs these. Each row is one entry of the launcher's dependency registry: the
-Requirements page, this table and the pre-build check read the same definition, so they cannot disagree. A bundled
-translator is not a dependency: the release carries it with its own runtime, and the .NET SDK row applies only to a build
-that compiles the translator from source.
+Only **Overview > Build the game** needs these. A release package player build needs just the prebuilt runtime, the managed Python environment and Zig; the rows marked **source builds only** apply to a developer checkout. Each row is one entry of the launcher's dependency registry: the Requirements page, this table and the pre-build check read the same definition, so they cannot disagree. A bundled translator is not a dependency: the release carries it with its own runtime, and the .NET SDK row applies only to a build that compiles the translator from source.
 
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
@@ -38,7 +35,7 @@ that compiles the translator from source.
 | Shader translator | Shaders | any | Turns the game's shaders into SPIR-V. The release zip carries it, published with its own .NET runtime. |
 | Python | Decode, Build the game | 3.9 | `The launcher downloads and installs its own Python 3.12 automatically when needed; no separate Python install is required.` |
 | zbic (Python package) | Decode, Build the game | 1.0.1 | `The launcher downloads and installs zbic automatically into its managed Python environment, verifies the wheel's SHA-256, and tests a compress/decompress roundtrip.` |
-| C compiler | Recompilation (optional) | any | `Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build compiles with clang-cl. Install zig or clang only to run that pipeline.` |
+| C compiler | Recompilation (optional) | any | `Only the launcher's experimental recompiler (ew-lift) uses a C compiler; the game build uses managed Zig in release-player builds or clang-cl in developer source builds. Install zig or clang only to run the experimental pipeline.` |
 <!-- requirements:end -->
 
 `EmblemWeave.exe --check-toolchain` runs the same checks in a console (exit 0 ready, 1 missing something, 2 the check
@@ -87,12 +84,9 @@ system `PATH` from Windows, so a folder an installer added while the launcher wa
 `PATH` set only inside another console window is private to that window; set `NXRT_NASM` and press **Check again**, or
 change the PATH where Windows stores it.
 
-### The setup stops at 8 of 9 tools
+### A source build stops at 8 of 9 tools
 
-The nine required entries are Visual Studio C++ tools, the Windows 10/11 SDK, LLVM, CMake, Ninja, Python, `zbic`, a C
-compiler, and the shader translator. The launcher can install seven downloadable tools automatically: Visual Studio's C++
-tools, LLVM, CMake, Ninja, Python, `zbic` and the C compiler. The release ships the translator bundled, so it is carried
-rather than installed. That leaves the Windows 10/11 SDK as the one entry the launcher cannot add by itself.
+For a developer/source build, the required entries are Visual Studio C++ tools, the Windows 10/11 SDK, LLVM, CMake, Ninja, NASM, Python, `zbic` and the shader translator; a C compiler is optional and only the experimental ew-lift recompiler uses it. A release package player build does not need these; it uses the prebuilt runtime, managed Python and Zig. The launcher can install seven downloadable developer tools automatically: Visual Studio's C++ tools, LLVM, CMake, Ninja, Python, `zbic` and the C compiler. The release ships the translator bundled, so it is carried rather than installed. That leaves the Windows 10/11 SDK as the one entry the launcher cannot add by itself for a source build.
 
 **A fresh Visual Studio install includes the SDK.** The launcher's Build Tools command installs the C++ workload with
 its recommended components, and the Windows 11 SDK is one of them. Let that install finish, restart the launcher, and
@@ -120,7 +114,7 @@ A package may store its files as they are or pack each one as a zstd frame. Stor
 
 ## Running straight from a `.nsp`
 
-**Game Setup > Choose package…** takes a plaintext `.nsp` too: the unsigned program, control and meta NCAs of a plaintext repack. Nothing in one is encrypted, so the launcher unpacks it itself with no keys and no outside tool - the program NCA's ExeFS and RomFS, and `control.nacp` from the control NCA - into `%APPDATA%\EmblemWeave\work\nsp\<title>-<bytes>`. It records what it wrote in `dump.txt` and then treats that folder exactly like an extracted dump, so the game boots from it and the recompiler reads it. Game Setup shows the unpack while it runs: a bar, the bytes copied of the total, and `Unpacking the package: 8.3 GB of 27.1 GB copied` in the job's line. **Cancel** beside **Detect again** stops it at the next file and deletes the half-written copy, so a partial unpack can never be mistaken for a complete one; nothing else is touched. The unpack is repeated only when the package's size or modification time changes, and the folder can be deleted to reclaim the space.
+**Game Setup > Choose package…** takes a plaintext `.nsp` too: the unsigned program, control and meta NCAs of a plaintext repack. Nothing in one is encrypted, so the launcher unpacks it itself with no keys and no outside tool - the program NCA's ExeFS and RomFS, and `control.nacp` from the control NCA - into `<data>\work\nsp\<title>-<bytes>`. It records what it wrote in `dump.txt` and then treats that folder exactly like an extracted dump, so the game boots from it and the recompiler reads it. Game Setup shows the unpack while it runs: a bar, the bytes copied of the total, and `Unpacking the package: 8.3 GB of 27.1 GB copied` in the job's line. **Cancel** beside **Detect again** stops it at the next file and deletes the half-written copy, so a partial unpack can never be mistaken for a complete one; nothing else is touched. The unpack is repeated only when the package's size or modification time changes, and the folder can be deleted to reclaim the space.
 
 A retail NSP stays encrypted: its NCAs are sealed with the console's own keys, which this project neither ships nor asks for. The Game Setup check names the first NCA it cannot read. Convert the package to a plaintext one (a plaintext repack is written without keys) or point EmblemWeave at an extracted folder instead.
 
@@ -132,7 +126,9 @@ A retail cartridge stays encrypted: its NCAs are sealed with console keys, which
 
 ## Where the evidence is
 
-Every task writes its own file to `%APPDATA%\EmblemWeave\logs`: the launcher's build stamp, the folders it ran from, each stage, and the whole output of every tool it called. **Diagnostics > Activity log > Log files** names the folder and opens it. The game keeps its own log at `%APPDATA%\EmblemWeave\play\fefw.log`.
+Fresh release installs are portable, so `<data>` is `data` beside the launcher. A Windows profile install uses `%APPDATA%\EmblemWeave`, a RecompLauncher install uses its `{data}` folder, and a native Linux install uses `$XDG_CONFIG_HOME/EmblemWeave` (default `~/.config/EmblemWeave`).
+
+Every task writes its own file to `<data>\logs`: the launcher's build stamp, the folders it ran from, each stage, and the whole output of every tool it called. **Diagnostics > Activity log > Log files** names the folder and opens it. The game keeps its own log at `<data>\play\fefw.log`.
 
 A bug report with the failing task's log attached is worth more than any description of the window.
 
@@ -192,7 +188,7 @@ A bug report with the failing task's log attached is worth more than any descrip
 | `CMake 3.x is too old: the engine's projects need 3.25 or newer` | CMake is installed but older than the engine's projects ask for. CMake reports that as a generate failure, not as a version problem | `winget upgrade Kitware.CMake` (or `winget install Kitware.CMake`), restart the launcher, press Build the game again |
 | `the Python at … cannot create tools\.venv: No module named venv` or Requirements shows **Incomplete** for Python | The carried Python is the old embeddable 3.12 package, which has no `venv` or `ensurepip`; its version looks correct, so an older launcher reused it. The Python stage now probes the capabilities and names this error instead of starting `venv` and failing with a bare traceback | Run `EmblemWeave.exe --fetch-tools` (or **Repair** on Overview) to replace the carried Python with the full 3.12 distribution, then press Build the game again. Do not install a separate Python for this: the carried copy is the one the build uses |
 | `Python environment: … failed the probe: …` / `tools\.venv was created but does not pass the Python probe` | A `tools\.venv` left by an older release or another Python install still has a `python.exe`, but that interpreter cannot start (for example `Module use of python311.dll conflicts with this version of Python`), is not the interpreter the launcher started, or its packages are incomplete. The log names the interpreter path, version, the probe result and the recovery | Nothing: the launcher removes **only** the generated engine `tools\.venv` and creates it again before the next step. Do not uninstall other Python versions; they are not used by that environment. If recreation itself fails, run `EmblemWeave.exe --fetch-tools` to restore the carried Python 3.12, then press Build the game again; no separate Python install is needed |
-| `Files found` shows `missing` for DLSS, FSR 3 or XeSS (the game's F1 menu, Graphics tab) | The vendor DLLs AMD, NVIDIA and Intel do not let us ship are not in a folder the engine looks in, so it falls back to its own temporal upscaler (#26) | **Graphics > Upscaler files > Download** fetches the official vendor files over HTTPS and verifies every pinned SHA-256 before installing them into `%APPDATA%\EmblemWeave\play\upscalers`; **Look for the files** copies what it finds in Downloads, the Desktop, the launcher folder and the engine folder there; or put them there by hand in `fsr`, `streamline` and `xess`. The runtime also searches `upscalers` or `upscaler` folders beside `fefw.exe` and in every folder above it, up through the engine checkout, so a copy left in `engine/fefw-recomp/upscaler/fsr` is found too. Restart the game after adding them. A DLL built for another architecture (for example ARM64) is ignored and named under **Graphics > Upscaler files**; replace it with the Windows x64 build |
+| `Files found` shows `missing` for DLSS, FSR 3 or XeSS (the game's F1 menu, Graphics tab) | The vendor DLLs AMD, NVIDIA and Intel do not let us ship are not in a folder the engine looks in, so it falls back to its own temporal upscaler (#26) | **Graphics > Upscaler files > Download** fetches the official vendor files over HTTPS and verifies every pinned SHA-256 before installing them into `<data>\play\upscalers`; **Look for the files** copies what it finds in Downloads, the Desktop, the launcher folder and the engine folder there; or put them there by hand in `fsr`, `streamline` and `xess`. The runtime also searches `upscalers` or `upscaler` folders beside `fefw.exe` and in every folder above it, up through the engine checkout, so a copy left in `engine/fefw-recomp/upscaler/fsr` is found too. Restart the game after adding them. A DLL built for another architecture (for example ARM64) is ignored and named under **Graphics > Upscaler files**; replace it with the Windows x64 build |
 | `This game folder was built by an earlier release; press Rebuild to update its engine to …` | The engine is compiled from the sources in your copy, so a new launcher next to an old build keeps the old engine | Press **Rebuild** once. The line disappears when the build records the version it was made with |
 | `clang++: error: unknown argument: '-clang:-fmacro-prefix-map=…'` or `clang++: error: no such file or directory: '/W3'` | The build folder was configured by an older release for the clang++ driver, and the engine handed it the flags it writes for clang-cl. Its own check for which driver is running was true for both on Windows, which is why this reached clang++ (#25) | Update to 0.1.23 and press Build the game again: the script starts such a folder over, and the flag now goes by the frontend variant. If it repeats, delete `engine\fefw-recomp\game-build\fefw\build` |
 | `the build folder holds a cache CMake cannot reuse` (log line) | An earlier attempt left a CMake cache from another compiler or an older CMake | Nothing to do: the launcher clears that cache and configures once more by itself |
@@ -205,7 +201,7 @@ A bug report with the failing task's log attached is worth more than any descrip
 | `another EmblemWeave build is already running (process N)` | Two builds would compile into the same folders and unpack the same sources | Wait for the other one. If no build is open, end that process, or delete `engine\fefw-recomp\work\build\.build.lock` |
 | A build stops with the compiler killed, or Windows becomes unresponsive while it runs | Too many compiler processes for the memory actually free; one lifted translation unit can need well over a gigabyte | The launcher now budgets 1.5 GiB per compiler and leaves 2 GiB for Windows, so a normal build chooses fewer jobs on a small machine. If it still happens, close other memory-heavy programs and set `NX_JOBS` to a lower number before starting the launcher (for example `$env:NX_JOBS = 4`). The job log's `build jobs:` line says what was chosen and why |
 | `could not download … after 4 attempts` or `… is incomplete (no CMakeLists.txt); discarding it and fetching again` | A dependency fetch failed or was interrupted; the fetcher never keeps anything it could not verify | Nothing: press Build the game again. The message names the URL and the last error, and the half-written folder was already removed |
-| The window closes at once | Usually the Vulkan driver | The launcher now watches the first minute of every launch: a run that exits early, or that has played sound for 90 s without presenting one frame, is reported in the window with the GPU it picked. Read `%APPDATA%\EmblemWeave\play\fefw.log`; update the graphics driver, try Windowed or Borderless, and a Vulkan 1.3 device is required |
+| The window closes at once | Usually the Vulkan driver | The launcher now watches the first minute of every launch: a run that exits early, or that has played sound for 90 s without presenting one frame, is reported in the window with the GPU it picked. Read `<data>\play\fefw.log`; update the graphics driver, try Windowed or Borderless, and a Vulkan 1.3 device is required |
 | `GPU DEVICE LOST` in the first seconds on Intel graphics, with `present mode immediate` or `fifo` in the same report | Two Intel driver paths can reset the device: immediate present, and a shader that uses 64-bit floats on a GPU without `shaderFloat64` (issue #72). The second one hangs the GPU and Windows resets it; changing the present mode does not help. It is not a missing game file | The engine guards the present mode automatically (mailbox, else FIFO, on Intel GPUs that are not discrete) and lowers cached 64-bit-float shaders to 32-bit when the device has no `shaderFloat64`. Install the newest Intel graphics driver and rebuild the game; see [The graphics device was lost on Intel graphics](#the-graphics-device-was-lost-on-intel-graphics-72) for the log lines and the remaining fallback |
 | Some cinematics drop frames and the voices cut out, while effects keep playing | The usual cause is an incomplete merged RomFS: the base dump or a partial update has the movie and voice files the specific scene reads, but not all of them (issue #70). A `.nup` build derives both halves from one package; a folder build does not | Rebuild from a `.nup` (**Game Setup > Choose .nup…**) if you have one. To compare an extracted folder with a `.nup` without building or playing, run `EmblemWeave.exe --compare-data <game.nup> <folder> report.json`; exit 0 means every ExeFS and RomFS path, size and SHA-256 matches, and exit 2 lists what differs. A complete merged folder has 252,686 files, 82 `Movie/Product/*.webm` files and a populated `Sound/stream` folder. If those counts match and a scene still fails, attach `report.json` and the `movie`/`audio` lines around it to #70 |
 | The picture stays black while the sound plays | The shader cache is incomplete, so no draw is recorded and the present pass copies an untouched (black) texture. It ran at 60 fps and the audio worked, which is why this read as a driver problem (issues #12 and #15). Since 0.1.16 the log says so instead of leaving it to be guessed: `nvnProgramSetShaders: no translated shader for block …` for the first few blocks, then one `more programs than this log lists have no translated shader` naming the shader folder | Press **Build the game**: it reports the blocks the corpus expects and the cache holds (`shader_report`), translates only the missing ones (`--only-missing`), and stops with the counts and the first hashes if it still cannot. A cache holding a few files and no `results.tsv` is a translation that was interrupted, not one that finished |
@@ -229,7 +225,7 @@ A bug report with the failing task's log attached is worth more than any descrip
 
 ## An emulator save is not offered
 
-The **Save data** section scans the yuzu NAND layout used by yuzu, suyu, sudachi, Citron, Eden, Fritchii and torzu:
+The **Save data** section scans the yuzu NAND layout used by yuzu, suyu, sudachi, Citron, Eden, torzu, Ryujinx-yuzu, lichii and fritchii:
 
     %APPDATA%\<emulator>\nand\user\save\<save id>\<profile>\<title id>
 
@@ -240,7 +236,7 @@ It looks in both `%APPDATA%` and `%LOCALAPPDATA%`, at `<save id>\<title id>` and
 - **Ryujinx.** Ryujinx keeps numbered save folders and resolves them through its own index. EmblemWeave does not read that index, so Ryujinx folders are not scanned. Export or back up the save from Ryujinx, then use **Import from folder** on the exported folder.
 - **A save from a console or another PC.** Point **Import from folder** at the folder that directly contains the save files (`000`, `Global`, `Route_*`, or a single `.sav`), or at a ZIP of that folder.
 
-Import copies into EmblemWeave's own save folder (`%APPDATA%\EmblemWeave\save\account\0100000000000000706d635257464546\000` by default) and moves any existing save to `backups` first. It never changes or deletes the emulator's copy.
+Import copies into EmblemWeave's own save folder (`<data>\save\account\0100000000000000706d635257464546\000` by default) and moves any existing save to `backups` first. It never changes or deletes the emulator's copy.
 
 A save moved back out of `backups\` by hand keeps the launcher's timestamp in its
 name (`1795325701-Auto`), and the game opens only `Auto`. That file mounts but the
@@ -250,7 +246,7 @@ Saves page shows **Recover** beside it, and
 original stamped file is left in place. The folder the game reads is
 `<save folder>\account\0100000000000000706d635257464546\000`.
 
-- **The game crashes at start or cannot reach the title screen.** A damaged autosave (`000\Auto`) makes the game fail every start. Before Play, the launcher decodes every slot file with the game's zstd decoder and checks its container. A damaged slot is moved unchanged to `backups\` with a `.why.txt` reason beside it, Play stops once and names the files, and the next Play starts without them. Restore older progress from **Saves** if you need it.
+- **The game crashes at start or cannot reach the title screen.** A damaged autosave (`000\Auto`) makes the game fail every start. Before Play, the launcher decodes every slot file with the game's zstd decoder and checks its container. A damaged slot is moved unchanged to `backups\` with a `.why.txt` reason beside it. The game then starts without that slot in the same Play, and a notice names the slot, the reason and the backup path once every later check has passed. Play stops only if the file cannot be moved or another Play check fails. Restore older progress from **Saves** if you need it.
 
 ## A graphics change crashes or leaves a black screen
 
@@ -319,7 +315,7 @@ If it still resets after the rebuild:
 3. If the report is on the immediate-present path, choose **Graphics > Display > Present mode safeguard > Always on**.
    This asks for the guard on every GPU, which also covers an Intel Arc (whose driver reports it as discrete) or a
    driver that names the wrong type. **Automatic** is the engine's own rule; **Off** lets immediate back in. You can also
-   set `[gfx] present_guard = on` in `%APPDATA%\EmblemWeave\play\fefw.ini` (portable installs: `data\play\fefw.ini`),
+   set `[gfx] present_guard = on` in `<data>\play\fefw.ini` (portable installs: `data\play\fefw.ini`),
    or `present_mode = mailbox`. A hand-written `present_mode = immediate` still wins over the guard.
 
 If it still resets, attach `fefw.log` and the crash report from the run folder to the issue.
@@ -346,12 +342,12 @@ the decoded modules and the build are all still there.
 
 | Keep | Why |
 | --- | --- |
-| `data\` | Saves, settings, logs and the decoded modules (portable installs; a profile install keeps them in `%APPDATA%\EmblemWeave`) |
+| `data\` | Saves, settings, logs and the decoded modules (portable installs; a profile install keeps them in `<data>`) |
 | `engine\` | The engine checkout, its fetched tools and `game-build\fefw\build\release\fefw.exe` |
 
 For the engine specifically, nothing has to be moved: **Game Setup > Engine folder > Use another engine folder…** takes the
 old copy's `engine\fefw-recomp` (or the old copy itself), records it, and uses the build already there. The choice is written
-to `engine.txt` in this copy's settings folder (`data\engine.txt` portably, otherwise `%APPDATA%\EmblemWeave\engine.txt`), and
+to `engine.txt` in this copy's settings folder (`data\engine.txt` portably, otherwise `<data>\engine.txt`), and
 every later start uses it. Only the engine is shared: if you did not copy `data\`, choose your game data on Game Setup again,
 and the old copy keeps its own saves.
 
@@ -450,9 +446,7 @@ none. They are compiler processes: the launcher's log names the compiler, its ve
 
 There is no PHP in this project (no `.php` file, no PHP runtime, no PHP install step), no shell is started to run
 anything, nothing in the pipeline touches the network, and the launcher uploads nothing: the only connections it makes are
-the ones listed in the README's network table, for an update check, mods you ask for, a `git` clone of the shader
-sources and `uv` installing the pinned packages. `%APPDATA%\EmblemWeave\logs` holds every command each stage ran, with
-its whole output, which is what to read instead of the process list.
+the ones listed in [SECURITY.md](SECURITY.md), for update checks, mods you ask for, upscaler and tool downloads, and Linux dependency installation. `<data>\logs` holds every command each stage ran, with its whole output, which is what to read instead of the process list.
 
 ## Can this PC build the game at all
 
@@ -485,4 +479,4 @@ launcher would try - `_deps` fetched half written, or a build folder whose CMake
 code 0 means an error was found, 3 means the log has no error line (the step was stopped before it printed one), 2 means
 the file could not be read.
 
-Send the newest log from `%APPDATA%\EmblemWeave\logs`, together with the stage the recompilation page showed. **Diagnostics > Export report** writes the page's measurements to a file next to it.
+Send the newest log from `<data>\logs`, together with the failed stage shown in the status bar and **Diagnostics**. **Diagnostics > Export report** writes the page's measurements to a file next to it.
