@@ -156,6 +156,8 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertFalse(any("\\" in n for n in names), names)
             self.assertTrue(all(not n.startswith("/") for n in names), names)
             self.assertTrue(modes["EmblemWeave-v9.9.9-linux-x64/EmblemWeave"] & 0o111)
+            engine_exe = "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw.exe"
+            self.assertTrue(modes[engine_exe] & 0o111, oct(modes[engine_exe]))
             # RecompLauncher reads the release root of the archive: it must carry the checked-in manifest byte for byte.
             with tarfile.open(archive) as tar:
                 manifest = tar.extractfile(
@@ -476,7 +478,7 @@ class PackageLinuxTests(unittest.TestCase):
             )
             fallback = engine / "recomp" / "games" / "fefw" / "main.sites"
             fallback.parent.mkdir(parents=True)
-            fallback.write_text("fallback-site 0x1000 0x0\n", encoding="utf-8")
+            fallback.write_text("fallback-site 0x1000 0x0\n", encoding="utf-8", newline="\n")
             out = base / "fallback-out"
             result = pack(out)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -487,7 +489,9 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertIn("data/ beside the launcher", readme)
 
             # A release folder that already carries fefw.sites is the source the build produced.
-            (release / "fefw.sites").write_text("release-site 0x2000 0x0\n", encoding="utf-8")
+            (release / "fefw.sites").write_text(
+                "release-site 0x2000 0x0\n", encoding="utf-8", newline="\n"
+            )
             out2 = base / "release-out"
             result2 = pack(out2)
             self.assertEqual(result2.returncode, 0, result2.stdout + result2.stderr)

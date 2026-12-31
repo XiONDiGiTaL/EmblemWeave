@@ -222,6 +222,17 @@ def fail(message: str):
 
 
 NATIVE_ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
+# Programs staged with mode 0o755. On Windows, NTFS ignores chmod's execute
+# bits and reports 0o666, so the archive sets these modes explicitly.
+EXECUTABLE_ARCHIVE_PATHS = (
+    "EmblemWeave",
+    "tools/install_linux_desktop.py",
+    "tools/proton_validation.sh",
+    "engine/fefw-recomp/game-build/fefw/build/release/fefw.exe",
+    NATIVE_ENGINE_REL,
+    "engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness",
+    "engine/fefw-recomp/tools/shaders/scripts/setup_ryujinx.sh",
+)
 
 
 def head_bytes(path: Path, n: int) -> bytes:
@@ -437,10 +448,10 @@ def pack(stage: Path, version: str, out: Path) -> None:
             info.mtime = epoch
             # The archive's modes must not depend on the filesystem that built
             # it: a Windows NTFS copy reports 0o666, and the launcher then
-            # extracts without its executable bit. Programs the archive ships
-            # are listed here, and any other entry that is executable on the
-            # staging disk (the native engine) keeps that bit too.
-            if rel in ("EmblemWeave", "tools/proton_validation.sh", NATIVE_ENGINE_REL):
+            # extracts without its executable bit. Programs staged as
+            # executable are listed in EXECUTABLE_ARCHIVE_PATHS, and any other
+            # entry that is executable on the staging disk keeps that bit too.
+            if rel in EXECUTABLE_ARCHIVE_PATHS:
                 info.mode = 0o755
             elif request_exec(path):
                 info.mode = 0o755
