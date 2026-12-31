@@ -20,10 +20,14 @@ The launcher makes a connection only for an action you ask for:
 
 | Destination | When | What is sent |
 | --- | --- | --- |
-| `api.github.com`, `github.com`, GitHub's release CDN | update check and update download | a release-list request or the zip; no account token and nothing about your game |
-| `gamebanana.com` | browsing or installing a mod you chose | the page or file id you asked for |
+| `api.github.com`, `github.com`, `raw.githubusercontent.com`, GitHub release downloads | update checks, downloads, managed tools and engine dependencies | requests for metadata or pinned archives; no account token and nothing about your game |
+| `globalcdn.nuget.org` | Windows managed Python 3.12.8 download | the pinned package; no user data |
+| `ziglang.org`, `www.nasm.us` | managed build-tool downloads | pinned archives; no user data |
+| `gamebanana.com`, `images.gamebanana.com` | browsing or installing a mod you chose | the page, image or file you asked for |
 | `git.ryujinx.app` | building the shader translator | a filtered clone at the pinned revision; no credentials |
-| `pypi.org` through `uv` | the engine's Python build step | package downloads pinned in the engine's requirements |
+| `pypi.org`, `files.pythonhosted.org` | Python environment setup | package downloads pinned in the engine's requirements; no user data |
+| `reshade.me` | **Graphics > Download & install ReShade** on Windows | downloads the official setup; no user data |
+| `archlinux.org`, `geo.mirror.pkgbuild.com` | Linux tool provisioning | package metadata and the `spirv-tools` package download |
 
 No telemetry is attached to those requests. The site at
 `xiondigital.net/EmblemWeave` is a static page and does not include analytics or

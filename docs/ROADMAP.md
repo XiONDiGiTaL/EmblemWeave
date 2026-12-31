@@ -17,7 +17,7 @@ how interesting the work is. P0 is a release gate.
 Windows release reliability and real-hardware validation are a major part of the 0.1.48 work. Crash diagnostics,
 save health checks, mod safe mode and the packaged Windows release check need a clean non-administrator Windows 11
 run before release. Linux x86-64 AppImage validation proceeds alongside it as a parallel release target. Runtime
-soak work (#37, #76), mod compatibility/dependency declarations and build pipeline items (#128, #115) remain open.
+Runtime soak work (#37, #76) remains open. Mod compatibility/dependency declarations and build pipeline items (#128, #115), Windows startup crash triage (#160), the 1.1.1 report (#41) and Windows HDR lifecycle (#78) are closed; their notes remain below as history.
 The older roadmap entries below are kept as historical context.
 
 ## Cross-platform native runtime and parity (current phase, 2026-12-21)
@@ -59,7 +59,7 @@ Implemented in source and covered at the level stated by the evidence:
 | P1 | Audio and long-session stability (#37, #29) | Measure callback underruns, decoder stalls, memory growth, voice lifetime and frame pacing through dialogue, cutscenes and heavy scene transitions; run repeatable long-session soaks on Windows and native Linux. Do not attribute audio glitches to a 30 FPS cap without timing evidence. |
 | P1 | Native Linux mod gameplay | Build at least one source-available mod as an ELF `.so`, merge its required `.sites`, launch the native game and verify its behavior, shutdown behavior and save safety. Keep Windows DLL behavior independently tested. |
 | P1 | Trinity runtime selection verification | Payload selection now follows `engine::native_engine()`; Linux builds embed both payloads, install the active backend, remove the other owned binary and preserve checksums, rollback, settings and user files. Unit tests cover selection and layout on Windows; verify mixed native/Proton switching and a real Trinity update on a Linux desktop. |
-| P1 | Windows startup crash triage (#160) | Obtain the incident and current `fefw.log` sections, resolve GPU enumeration and architecture mismatches, and reproduce with optional upscalers and overlays disabled before changing runtime code. |
+| P1 | Windows startup crash triage (#160, closed 2026-12-26) | Keep regression checks for GPU enumeration and architecture mismatches, optional upscalers and overlays; the original triage issue is closed. |
 | P2 | Graphics compatibility and performance | Evaluate MAKO and compatible Vulkan-layer features as optional, reversible integrations; distinguish spatial scaling, shader effects and genuine frame generation. Never label a feature working without backend-specific runtime evidence. |
 | P2 | Trinity player notices and API lifecycle | Add a versioned, thread-safe, host-rendered notice service and tests for queueing, expiration, shutdown and ABI compatibility. Keep existing NxModApi 3–6 plugins working and validate all supported hosts before changing the shared contract. |
 | P2 | Unicode, fonts and accessibility | Cached system-font discovery (DirectWrite/Fontconfig), persisted `system:<family>` selection for the interface and Unicode fallback, missing-font fallback and real glyph rendering tests are implemented and passed on Windows; verify Fontconfig discovery and rendering on a real Linux desktop and keep optional CJK/emoji packages documented. |
@@ -76,13 +76,13 @@ architecture mismatch. Each needs its own reproduction and evidence.
 | Priority | Area | Why now | Effort |
 | --- | --- | --- | --- |
 | P0 | Real-hardware release validation | The tree contains memory and patch changes that have only synthetic tests; 1.1.1 is still unverified | M |
-| P1 | Game 1.1.1 compatibility | Issue #41 is running 1.1.1 and cannot be answered with a supported build ID yet | L |
+| P1 | Game 1.1.1 compatibility | Issue #41 reported a 1.1.1 run and is closed (2026-12-02); the compatibility gate below remains unverified in this tree | L |
 | P1 | Controller trigger verification and diagnostics | ZL/ZR and vibration could not be exercised in current validation; a report must be actionable on a user's PC | M |
 | P2 | Low Memory profile validation | The profile exists, but only emulated hardware and log fixtures test it | M |
 | P2 | ExeFS patch system hardening | `.ips`, `.ips32` and `.pchtxt` support has shipped since 0.1.37; wider game-version validation remains | M |
 | P3 | Save profile compatibility and recovery | Save failures are high-impact and hard for users to diagnose | M |
 | P3 | Upscaler discovery and failure messages | Issue #29 still needs a reliable answer about missing files and SDK layouts | S |
-| P3 | Build diagnostics and report bundles | Issues #37 and #41 need measurements that separate game, driver and launcher faults | S |
+| P3 | Build diagnostics and report bundles | Diagnostics need measurements that separate game, driver and launcher faults (#37 is open; #41 is closed) | S |
 | P4 | Shader-compile resource controls | The CPU spike is improved, but not proven across CPUs and driver versions | M |
 | P4 | Linux / Steam Deck validation | Broader distribution, GPU-driver and handheld validation remains open beyond the confirmed 0.1.47 desktop and Steam Deck reports | M |
 | P5 | Long-session soak and performance matrix | Memory pressure on shared-memory handhelds needs evidence over time | M |
@@ -125,7 +125,7 @@ manifest and run a full lift, compile, boot and save-load test. If it is not,
 report the unsupported build clearly at Game Setup instead of failing an hour
 into a build.
 
-**Why.** Issue #41 is a 1.1.1 run. The reply cannot promise compatibility, and
+**Why.** Issue #41 was a 1.1.1 run (closed 2026-12-02). Compatibility still cannot be promised, and
 the launcher currently cannot distinguish "wrong update" from "bad dump"
 early enough for a useful answer.
 

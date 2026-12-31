@@ -8,7 +8,7 @@ data through its issue tracker or contributions.
 ## Where the project is hosted
 
 The canonical repository and releases are hosted on GitHub. Source mirrors are
-hosted on GitLab, GitGud, SourceCraft and GitFlic, and the project site has a static
+hosted on GitLab, GitGud, SourceCraft, GitFlic and Disroot, and the project site has a static
 fallback page.
 Those providers control their own hosting and publish their own copyright and
 abuse processes.
@@ -19,8 +19,8 @@ If you own or control a copyright and believe material in a repository, release
 or project page infringes it:
 
 1. **Use the hosting provider's process first.** For GitHub, use
-   [GitHub's DMCA process](https://github.com/contact/dmca). For GitLab, GitGud
-   SourceCraft or GitFlic, use the copyright or abuse process published by that host. The host
+   [GitHub's DMCA process](https://github.com/contact/dmca). For GitLab, GitGud,
+   SourceCraft, GitFlic or Disroot, use the copyright or abuse process published by that host. The host
    can remove or disable access to material it stores, and it is the correct
    recipient for a formal DMCA notice about hosted content.
 2. **Notify the maintainer as well**, through the repository's **Security** tab

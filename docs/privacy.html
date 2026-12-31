@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="site.css?v=0.1.40">
+<link rel="stylesheet" href="site.css?v=0.1.47">
 <style>
   .legal-page { max-width: 860px; margin: 0 auto; padding: 56px 24px 96px; }
   .legal-page .eyebrow { font: 500 11px/1.4 var(--font-mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--blue-hi); margin: 0 0 14px; }
@@ -55,7 +55,7 @@
 <main class="legal-page">
   <p class="eyebrow">Legal / Privacy Policy</p>
   <h1>Privacy Policy</h1>
-  <p class="updated">Last updated: 19 November 2026</p>
+  <p class="updated">Last updated: 31 December 2026</p>
 
   <p>EmblemWeave is a local desktop launcher. It has no account system, no telemetry, no analytics, no advertising identifier, and no automatic crash upload.</p>
 
@@ -70,10 +70,14 @@
       <tr><th>Destination</th><th>When</th><th>What is sent</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>api.github.com</code>, <code>github.com</code>, GitHub's release CDN</td><td>update check and update download</td><td>a release-list request or the zip; no account token and nothing about your game</td></tr>
-      <tr><td><code>gamebanana.com</code></td><td>browsing or installing a mod you chose</td><td>the page or file id you asked for</td></tr>
+      <tr><td><code>api.github.com</code>, <code>github.com</code>, <code>raw.githubusercontent.com</code>, GitHub release downloads</td><td>update checks, downloads, managed tools and engine dependencies</td><td>requests for metadata or pinned archives; no account token and nothing about your game</td></tr>
+      <tr><td><code>globalcdn.nuget.org</code></td><td>Windows managed Python 3.12.8 download</td><td>the pinned package; no user data</td></tr>
+      <tr><td><code>ziglang.org</code>, <code>www.nasm.us</code></td><td>managed build-tool downloads</td><td>pinned archives; no user data</td></tr>
+      <tr><td><code>gamebanana.com</code>, <code>images.gamebanana.com</code></td><td>browsing or installing a mod you chose</td><td>the page, image or file you asked for</td></tr>
       <tr><td><code>git.ryujinx.app</code></td><td>building the shader translator</td><td>a filtered clone at the pinned revision; no credentials</td></tr>
-      <tr><td><code>pypi.org</code> through <code>uv</code></td><td>the engine's Python build step</td><td>package downloads pinned in the engine's requirements</td></tr>
+      <tr><td><code>pypi.org</code>, <code>files.pythonhosted.org</code></td><td>Python environment setup</td><td>package downloads pinned in the engine's requirements; no user data</td></tr>
+      <tr><td><code>reshade.me</code></td><td>Graphics &gt; Download &amp; install ReShade on Windows</td><td>downloads the official setup; no user data</td></tr>
+      <tr><td><code>archlinux.org</code>, <code>geo.mirror.pkgbuild.com</code></td><td>Linux tool provisioning</td><td>package metadata and the <code>spirv-tools</code> package download</td></tr>
     </tbody>
   </table>
   <p>No telemetry is attached to those requests. The site at <code>xiondigital.net/EmblemWeave</code> is a static page and does not include analytics or advertising scripts from this project.</p>

@@ -23,11 +23,11 @@ session was run; issue #37 stays open.
   inputs (`tools/cache/deps`, `tools/textures/third_party`) were copied beside it. The `units.cpp` MD5 of the
   export (`780da9d3b0d9818b6b98ef14d1f1b6df`) equals the commit's file.
 * Runtime, from the export: `game-build/scripts/build_fefw.ps1 -Config Release -BuildDir <out>/build/rtdll -Target
-  fefw_rt -CMakeArgs '-DFEFW_RT_DLL=ON' -Jobs 16` — exit 0 after 671 build steps; the ASTC transcoder was built
+  fefw_rt -CMakeArgs '-DFEFW_RT_DLL=ON' -Jobs 16`: exit 0 after 671 build steps; the ASTC transcoder was built
   from source.
 * Player, from the export: `fefw_build.py --emblemweave --exefs <install>/engine/fefw-recomp/game/dump/exefs
   --sites <merged main.sites> --plain <main.plain> --out <out>/fefw.exe --work <out> --zig <install>/engine/fefw-recomp/tools/bin/zig.exe
-  --cpu v3 --jobs 16 --keep` — exit 0 after 850 s (lift 232.8 s, compile 500.9 s, link 116.5 s), with the Python
+  --cpu v3 --jobs 16 --keep`: exit 0 after 850 s (lift 232.8 s, compile 500.9 s, link 116.5 s), with the Python
   3.13.17 embeddable and the `requirements-player.txt` wheels, and the install's Zig 0.17.0.
 * The hook-site files were prepared the way the launcher prepares them for this modded install: `main.sites` is
   the commit's `games/fefw/main.sites` plus the 158 hook-site lines of the Chore-less `Customizer.sites`, with

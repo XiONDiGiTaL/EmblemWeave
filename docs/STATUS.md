@@ -77,7 +77,7 @@ matrix below is experimental research and is not the runtime used by the support
 | `nn::os` fibers | Blocked | not reached yet |
 | `nn::mem::StandardAllocator`, `NumberLineAllocator` | Implemented | one heap per allocator object with a coalescing free list (the title creates three); number lines for pool offsets |
 | `nn::lmem` frame heaps | Implemented | head and tail allocation, `ZeroClear` |
-| `nn::fs` | Implemented | RomFS read-only, save data in `%APPDATA%\EmblemWeave\save`, real result codes |
+| `nn::fs` | Implemented | RomFS read-only, save data in the data folder's `save` directory (`data\save` portable, `%APPDATA%\EmblemWeave\save` profile), real result codes |
 | `nn::fs` add-on content | Implemented in fefw-recomp; blocked in this Rust path | `[aoc] dir` serves `<title id>/romfs` packs through `aoc:u` and `OpenDataStorageByDataId`; the Rust research runtime still has no DLC mount. |
 | `nn::oe`, `nn::account`, `nn::time`, `nn::aoc` | Implemented | language and profile from the launcher, version from `control.nacp`, time in UTC |
 | musl C runtime | Implemented | printf/scanf family, `strto*`, stdio, pthreads, `rand`, `errno`, fenv (round to nearest, with the flush-to-zero mode bits the game asks for) |
@@ -108,10 +108,10 @@ matrix below is experimental research and is not the runtime used by the support
 
 | Area | State |
 | --- | --- |
-| Liquid-glass controls; schemes: XiØN's own palette exactly (xiondigital.net), a retro arcade palette with a neon grid (Arcade), gold, silver and blue (FE); the logo render in a colourway per scheme | Implemented |
-| Navigation, theme system ([XiØN](https://github.com/XiONDiGiTaL), Emblem, Arcade), wordmark and crest | Implemented |
+| Liquid-glass controls; eight schemes: XiØN (xiondigital.net palette), Arcade (retro neon grid), FE, Ember, Verdant, Frost, RecompLauncher and Light (seven dark, one light); each dark scheme carries its own logo colourway | Implemented |
+| Navigation, theme system (eight schemes; `emblem` is the legacy saved name for FE), wordmark and crest | Implemented |
 | Persistent settings (atomic writes, recovery from a damaged file) | Implemented |
-| Game data detection and validation (plain dumps and NSP extractions) | Implemented, checked on the retail data |
+| Game data detection and validation (folders, `.nsp`, `.nx`, packed `.nup` and plaintext `.xci`) | Implemented, checked on the retail data |
 | Main module decoding through the bridge | Implemented |
 | Recompilation pipeline with staged progress and cancellation | Implemented, run on the retail data |
 | Boot test with live progress, cancellation and a full report | Implemented, run on the retail data |
@@ -122,11 +122,11 @@ matrix below is experimental research and is not the runtime used by the support
 | GPU choice | Implemented: **Graphics > GPU** enumerates the machine's Vulkan 1.3 physical devices and shows each by name, type and video memory, plus Automatic/Discrete/Integrated. A selected adapter's full name is written to `[gfx] gpu`; the engine matches a case-insensitive part of the name, so the exact adapter is chosen regardless of enumeration order. Checked on one desktop GPU; hybrid multi-GPU laptop behavior remains unverified |
 | Audio master volume | Implemented: 0–200% in the launcher and the F1 menu, written to `[audio] volume`; above 100% is a limited boost that applies immediately, and the engine's peak limiter prevents digital clipping |
 | Audio equalizer | Implemented: a ten-band software EQ on the final mix (31 Hz–16 kHz, ±12 dB, preamp, automatic headroom, limiter), with eight presets (Flat, Bass, Treble, Vocal, Warm, V-Shape, Night, Headphones Boost); live in the F1 menu's glass **Audio Enhancements** panel and written to `[audio] eq*` for the next start |
-| Settings only when changed | Implemented: a start writes only values that differ from the ones it wrote last (kept in `%APPDATA%\EmblemWeave\applied.json`), so settings changed in the game's F1 menu are not reset by the next launch |
+| Settings only when changed | Implemented: a start writes only values that differ from the ones it wrote last (kept in `applied.json` in the data folder, `%APPDATA%\EmblemWeave\applied.json` by default), so settings changed in the game's F1 menu are not reset by the next launch |
 | Settings read back | Implemented: **Graphics** and **Audio** re-read `fefw.ini` and `controls.ini` (once a second, `engine::live`), show what the game will start with, name the settings still waiting for the next start, and take back the values the game's F1 menu changed (`engine::adopt`) so the pages agree with it, the render size too (pixels in the file, a ratio on the page) |
 | Quality and shader precompiling | Saved only; the page says so |
 | Taskbar icon | Implemented: the launcher puts its own icon into `fefw.exe` at startup, after a build and before a start (`exe_icon::brand` via `engine::brand_game`); a copy already running keeps the engine's icon until it closes |
-| Log files | Implemented: every job writes `%APPDATA%\EmblemWeave\logs\<task>-<date>.log` with the build stamp, paths, arguments, each stage and the full output of the tools it ran (the C compiler's whole message, not a summary); **Diagnostics > Log** shows the folder and opens it |
+| Log files | Implemented: every job writes `<task>-<date>.log` in the data folder's `logs` directory (`%APPDATA%\EmblemWeave\logs` by default) with the build stamp, paths, arguments, each stage and the full output of the tools it ran (the C compiler's whole message, not a summary); **Diagnostics > Log** shows the folder and opens it |
 | Compiler preflight | Implemented: one short file is built before the shards, so a compiler that cannot run says so once instead of failing every shard |
 | Command line: `--page`, `--boot-test` | Implemented |
 

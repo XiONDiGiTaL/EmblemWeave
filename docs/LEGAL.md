@@ -17,7 +17,7 @@ EmblemWeave ships no Nintendo content. It contains:
 * no encryption keys, tickets, certificates or firmware,
 * no links to download any of the above.
 
-The application consumes an extracted dump that the user has produced from a copy they legally own. Every tool in this repository is read-only with respect to that dump: `ew-inspect`, `ew-lift` and the runtime never modify game files. Decoded output (`work/decoded/…`, `build/lift/…`) is derived from the user's own data and must not be redistributed; `work/` and `build/` are excluded from version control.
+The application consumes game data from a folder or supported container (`.nsp`, `.nx`, packed `.nup` or plaintext `.xci`) that the user has produced from a copy they legally own. Every tool in this repository is read-only with respect to that dump: `ew-inspect`, `ew-lift` and the runtime never modify game files. Decoded output (`work/decoded/…`, `build/lift/…`) is derived from the user's own data and must not be redistributed; `work/` and `build/` are excluded from version control.
 
 ## Copyright and takedown
 
