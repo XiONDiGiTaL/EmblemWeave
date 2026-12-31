@@ -113,8 +113,9 @@ pub fn scan_units_supervised(
             break;
         }
         if run.exited() {
-            // The child can exit between its final line and this poll; give the pipe a moment to deliver it.
-            std::thread::sleep(Duration::from_millis(50));
+            // The child can exit between its final line and this poll. Wait for the reader to reach EOF
+            // instead of sleeping a fixed time, so a slow pipe cannot lose the final Done line.
+            run.drain_output();
             while let Some(line) = run.next_line() {
                 if let Some(win::Event::Done(units, p)) = win::parse(&line) {
                     prog = p;
@@ -341,6 +342,14 @@ mod win {
             matches!(self.child.try_wait(), Ok(Some(_)))
         }
 
+        /// The child has exited: join the stdout reader so every line it read is in the channel before
+        /// the caller drains it. Call only after `exited()` is true so the pipe is closed and join ends.
+        pub fn drain_output(&mut self) {
+            if let Some(reader) = self.reader.take() {
+                let _ = reader.join();
+            }
+        }
+
         /// Terminate the whole job (or the child when no Job Object could be created) and reap it. Safe to call more
         /// than once and on a child stuck in a kernel read.
         pub fn terminate(&mut self) {
@@ -464,6 +473,48 @@ mod win {
                 start.elapsed() < Duration::from_secs(5),
                 "finish waited for a live job child instead of closing the job"
             );
+        }
+
+        #[test]
+        fn drain_output_keeps_the_final_line_after_the_child_exits() {
+            let mut child = Command::new("cmd.exe")
+                .args(["/C", "echo final-line"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start a helper-shaped child");
+            let stdout = child.stdout.take().expect("piped stdout");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut run = Run {
+                child,
+                job: None,
+                lines: rx,
+                reader: Some(reader),
+                finished: false,
+            };
+            for _ in 0..200 {
+                if run.exited() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(run.exited(), "the child exited");
+            run.drain_output();
+            assert_eq!(
+                run.next_line().as_deref(),
+                Some("final-line"),
+                "the reader kept the final line"
+            );
+            run.finish();
         }
     }
 
