@@ -88,6 +88,13 @@ struct Fsr4Capability {
     std::string reason;     // why it is unavailable, written for the F1 page
 };
 Fsr4Capability temporal_ffx_fsr4_capability();
+// Which surface asks for the FSR 4.1.2 wording: a saved FSR 4 selection, a mode listing that leaves FSR 4 out, or the
+// live render status after the runtime fell back.
+enum class Fsr4Note { Selected, NotOffered, RuntimeStatus };
+// The FSR 4.1.2 unavailable and fallback wording, shared by the F1 menu, the Display page and the live render status.
+// Returns an empty string when there is no note to show for `where` (FSR 4.1.2 is available, or an unselected mode has
+// no fallback provider to name).
+std::string fsr4_unavailable_note(const Fsr4Capability& capability, Fsr4Note where);
 // Ask the installed FidelityFX SDK 2.4 provider which upscaler versions it offers for this live Vulkan device. Safe to call
 // repeatedly: the answer is cached for the device. Missing DLLs, a v1.1.4 DLL or no FSR 4 in the provider list marks it unavailable.
 void temporal_ffx_probe_device(void* gfx_device);

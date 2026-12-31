@@ -333,6 +333,23 @@ void temporal_ffx_note_fsr4_unavailable(const std::string& reason, const std::st
     g_fsr4_cap = cap;
 }
 
+std::string fsr4_unavailable_note(const Fsr4Capability& capability, Fsr4Note where) {
+    if (where != Fsr4Note::RuntimeStatus && capability.checked && capability.available) return {};
+    const std::string why = capability.reason.empty() ? "the runtime did not give a reason." : capability.reason;
+    if (where == Fsr4Note::NotOffered) {
+        if (!capability.checked || capability.available || capability.fallback.empty()) return {};
+        return "FSR 4.1.2 is not offered on this GPU/driver: " + why + " " + capability.fallback +
+               " is used instead when the FidelityFX upscaler runs.";
+    }
+    if (where == Fsr4Note::Selected && !capability.checked)
+        return "FSR 4.1.2 is not offered: the runtime has not checked the FidelityFX provider yet. Your FSR 4 selection is kept.";
+    if (capability.fallback.empty())
+        return "FSR 4.1.2 is unavailable: " + why +
+               " Your FSR 4 selection is kept, but FSR 4 does not run, and no FSR 3.1 fallback is available.";
+    return "FSR 4.1.2 is unavailable: " + why + " Your FSR 4 selection is kept, but FSR 4 does not run. The FidelityFX path falls back to " +
+           capability.fallback + ".";
+}
+
 namespace {
 double radical_inverse(uint32_t i, uint32_t base) {
     double f = 1.0, r = 0.0;

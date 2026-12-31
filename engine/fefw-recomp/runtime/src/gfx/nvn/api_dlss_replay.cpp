@@ -28,6 +28,7 @@
 #include "nvn_framegen.h"
 #include "extras/taau.h"
 #include "extras/temporal.h"
+#include "nvn_dlss_status.h"
 #include "nvn_format.h"
 #include "nvn_gpu_internal.h"
 #include "nxrt/config.h"
@@ -643,24 +644,10 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
             g_in_use.store(static_cast<int>(u), std::memory_order_relaxed);
             // For FidelityFX, the provider that ran decides the name (FSR 4.1.2 or 3.1); the Upscaling mode says which one was asked for.
             // Before the first context the same query says FSR 3.1, so read it only here, after run_sdk made the context.
-            const render_status::Backend ran = status_backend(u);
-            render_status::Backend asked = ran;
-            if (u == Upscaler::Fsr3) {
-                const extras::UpscaleMode m = extras::upscale_mode();
-                asked = m == extras::UpscaleMode::Fsr4 ? render_status::Backend::Fsr4
-                      : m == extras::UpscaleMode::Fsr3 ? render_status::Backend::Fsr3 : ran;
-            }
-            if (s.upscaler == Upscaler::Auto) asked = render_status::Backend::Auto;
-            render_status::set_upscaler(asked, ran, static_cast<int>(in_img.width), static_cast<int>(in_img.height),
-                                        static_cast<int>(out_img.width), static_cast<int>(out_img.height));
-            if (asked == render_status::Backend::Fsr4 && ran != render_status::Backend::Fsr4) {
-                const extras::Fsr4Capability cap = extras::temporal_ffx_fsr4_capability();
-                std::string why = cap.reason;
-                if (why.empty())
-                    why = cap.fallback.empty() ? "FSR 4.1.2 is unavailable on this GPU/driver; the built-in upscaler runs instead."
-                                               : "FSR 4.1.2 is unavailable on this GPU/driver; " + cap.fallback + " runs instead.";
-                render_status::set_fallback(true, why.c_str());
-            }
+            const bool fsr_backend = u == Upscaler::Fsr3;
+            dlss_status::publish(status_backend(u), fsr_backend, fsr_backend ? extras::upscale_mode() : extras::UpscaleMode::Off,
+                                 s.upscaler == Upscaler::Auto, static_cast<int>(in_img.width), static_cast<int>(in_img.height),
+                                 static_cast<int>(out_img.width), static_cast<int>(out_img.height));
             maybe_dump(f, n, *e, c, rm, n.sdk[3].img);
             feed_framegen(f, n, prep, in_img, out_img, tf.jitter, sdk_reset, tf.depth_inverted, true);   // FSR 3, DLSS, XeSS: out_img is the evaluated picture
             return;

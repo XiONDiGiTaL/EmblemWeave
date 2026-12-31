@@ -309,8 +309,7 @@ private:
             if (is_fsr4) {
                 note_fsr4_available(version_.empty() ? "FSR 4" : version_);
             } else if (refused_code) {
-                temporal_ffx_note_fsr4_unavailable("The FidelityFX provider refused the FSR 4.1.2 context (code " + std::to_string(refused_code) + "); " +
-                                                       (version_.empty() ? std::string("FSR 3.1") : fsr_label(version_)) + " runs instead.",
+                temporal_ffx_note_fsr4_unavailable("The FidelityFX provider refused the FSR 4.1.2 context (code " + std::to_string(refused_code) + ").",
                                                    fsr_label(version_));
             } else {
                 temporal_ffx_note_fsr4_unavailable("The FidelityFX provider returned " + (version_.empty() ? std::string("no named version") : fsr_label(version_)) +

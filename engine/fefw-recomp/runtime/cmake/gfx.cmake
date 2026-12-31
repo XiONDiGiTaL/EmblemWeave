@@ -175,10 +175,26 @@ if(NXRT_BUILD_TESTS AND NOT ANDROID)
         file(GLOB NXRT_GAME_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/games/${NXRT_TEST_GAME}/tests/*.cpp")
         list(APPEND NXRT_GFX_TEST_SOURCES ${NXRT_GAME_TEST_SOURCES})
     endif()
+    # A stand-in FidelityFX SDK 2.4 upscaler DLL for the runtime provider probe test: it exports ffxQuery and lists only
+    # FSR 3.1.6, as on an older Radeon GPU with the SDK 2.4 files installed. Kept out of the default DLL search folders
+    # so other test groups still see no FidelityFX provider installed.
+    if(WIN32 AND NXRT_UPSCALER_FSR)
+        add_library(nxrt_test_ffx_provider SHARED "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures_ffx/ffx_provider_test_dll.cpp")
+        target_include_directories(nxrt_test_ffx_provider PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/amd_ffx_api/api/include")
+        set_target_properties(nxrt_test_ffx_provider PROPERTIES
+            OUTPUT_NAME "amd_fidelityfx_upscaler_vk"
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test_ffx_provider"
+            ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test_ffx_provider"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test_ffx_provider")
+    endif()
     add_executable(nxrt_gfx_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main.cpp" ${NXRT_GFX_TEST_SOURCES})
     target_include_directories(nxrt_gfx_tests PRIVATE tests src/gfx src/gfx/nvn)
     target_link_libraries(nxrt_gfx_tests PRIVATE nxrt_gfx)
     target_compile_definitions(nxrt_gfx_tests PRIVATE NXRT_GFX_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/gfx")
+    if(TARGET nxrt_test_ffx_provider)
+        add_dependencies(nxrt_gfx_tests nxrt_test_ffx_provider)
+        target_compile_definitions(nxrt_gfx_tests PRIVATE NXRT_TEST_FFX_SDK24_DLL="$<TARGET_FILE:nxrt_test_ffx_provider>")
+    endif()
     # The BC7 reference decoder of bc7enc_rdo (public domain; the same file the setup tool checks its texture cache with): the ASTC texture scene
     # works out its expected picture from the current encoder instead of a stored image (tests/gfx/test_nvn_scene_texture.cpp).
     set(NXRT_BC7_REF_DIR "${NXRT_TOOLS_DIR}/textures/third_party/bc7enc_rdo")

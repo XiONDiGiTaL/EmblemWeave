@@ -1015,29 +1015,13 @@ void upscaling_row(Menu& m) {
         ImGui::TextColored(kOrange,
                            tr("%s is not available: its files are not next to the game, so the picture stays as Off (see Files found below)."),
                            tr(kUpscaleModeNames[idx]));
-    if (fsr4_selected && !fsr4.available && !fsr4.checked) {
+    const std::string fsr4_note = extras::fsr4_unavailable_note(fsr4, fsr4_selected ? extras::Fsr4Note::Selected : extras::Fsr4Note::NotOffered);
+    if (!fsr4_note.empty()) {
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(kOrange,
-                           tr("FSR 4.1.2 is not offered: the runtime has not checked the FidelityFX provider yet. Your FSR 4 selection is kept."));
-        ImGui::PopTextWrapPos();
-    } else if (fsr4.checked && !fsr4.available && (fsr4_selected || !fsr4.fallback.empty())) {
-        const std::string why = fsr4.reason.empty() ? "the runtime did not give a reason." : fsr4.reason;
-        ImGui::PushTextWrapPos(0.0f);
-        if (fsr4_selected) {
-            if (!fsr4.fallback.empty())
-                ImGui::TextColored(kOrange,
-                                   tr("FSR 4.1.2 is unavailable: %s Your FSR 4 selection is kept, but FSR 4 does not run. The FidelityFX path "
-                                      "falls back to %s."),
-                                   why.c_str(), fsr4.fallback.c_str());
-            else
-                ImGui::TextColored(kOrange,
-                                   tr("FSR 4.1.2 is unavailable: %s Your FSR 4 selection is kept, but FSR 4 does not run, and no FSR 3.1 fallback "
-                                      "is available."),
-                                   why.c_str());
-        } else {
-            ImGui::TextDisabled(tr("FSR 4.1.2 is not offered on this GPU/driver: %s %s is used instead when the FidelityFX upscaler runs."),
-                                 why.c_str(), fsr4.fallback.c_str());
-        }
+        if (fsr4_selected)
+            ImGui::TextColored(kOrange, "%s", fsr4_note.c_str());
+        else
+            ImGui::TextDisabled("%s", fsr4_note.c_str());
         ImGui::PopTextWrapPos();
     }
 }

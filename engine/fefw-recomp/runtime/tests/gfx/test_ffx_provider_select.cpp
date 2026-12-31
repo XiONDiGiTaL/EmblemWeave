@@ -7,6 +7,8 @@
 #include "test_framework.h"
 
 #include "extras/ffx_provider_select.h"
+#include "extras/temporal.h"
+#include "nxrt/render_status.h"
 
 NXTEST_GROUP(ffx_provider_select)
 
@@ -67,4 +69,57 @@ NXTEST(empty_or_unknown_list_leaves_the_provider_default) {
     CHECK(nxrt::extras::ffx_select::major_is("4.1.2", '4'));
     CHECK(!nxrt::extras::ffx_select::major_is("FSR 40.0", '4'));
     CHECK(!nxrt::extras::ffx_select::major_is("40.0", '4'));
+}
+
+// One wording for the F1 menu, the Display page and the live render status: the reason and fallback cannot drift apart.
+NXTEST(fsr4_unavailable_note_names_reason_and_fallback) {
+    using nxrt::extras::Fsr4Note;
+    nxrt::extras::Fsr4Capability cap;
+    cap.checked = true;
+    cap.available = false;
+    cap.reason = "The FidelityFX provider on Test GPU offers FSR 3.1.6, not FSR 4.1.2.";
+    cap.fallback = "FSR 3.1.6";
+    CHECK_EQ(nxrt::extras::fsr4_unavailable_note(cap, Fsr4Note::Selected),
+             std::string("FSR 4.1.2 is unavailable: The FidelityFX provider on Test GPU offers FSR 3.1.6, not FSR 4.1.2. Your FSR 4 "
+                         "selection is kept, but FSR 4 does not run. The FidelityFX path falls back to FSR 3.1.6."));
+    CHECK_EQ(nxrt::extras::fsr4_unavailable_note(cap, Fsr4Note::NotOffered),
+             std::string("FSR 4.1.2 is not offered on this GPU/driver: The FidelityFX provider on Test GPU offers FSR 3.1.6, not FSR "
+                         "4.1.2. FSR 3.1.6 is used instead when the FidelityFX upscaler runs."));
+    CHECK_EQ(nxrt::extras::fsr4_unavailable_note(cap, Fsr4Note::RuntimeStatus),
+             std::string("FSR 4.1.2 is unavailable: The FidelityFX provider on Test GPU offers FSR 3.1.6, not FSR 4.1.2. Your FSR 4 "
+                         "selection is kept, but FSR 4 does not run. The FidelityFX path falls back to FSR 3.1.6."));
+}
+
+NXTEST(fsr4_unavailable_note_handles_missing_reason_fallback_and_unchecked) {
+    using nxrt::extras::Fsr4Note;
+    nxrt::extras::Fsr4Capability cap;
+    cap.checked = true;
+    cap.available = false;
+    CHECK_EQ(nxrt::extras::fsr4_unavailable_note(cap, Fsr4Note::Selected),
+             std::string("FSR 4.1.2 is unavailable: the runtime did not give a reason. Your FSR 4 selection is kept, but FSR 4 does "
+                         "not run, and no FSR 3.1 fallback is available."));
+    CHECK(nxrt::extras::fsr4_unavailable_note(cap, Fsr4Note::NotOffered).empty());
+
+    cap.available = true;
+    CHECK(nxrt::extras::fsr4_unavailable_note(cap, Fsr4Note::Selected).empty());
+    CHECK(nxrt::extras::fsr4_unavailable_note(cap, Fsr4Note::NotOffered).empty());
+
+    nxrt::extras::Fsr4Capability unchecked;
+    CHECK_EQ(nxrt::extras::fsr4_unavailable_note(unchecked, Fsr4Note::Selected),
+             std::string("FSR 4.1.2 is not offered: the runtime has not checked the FidelityFX provider yet. Your FSR 4 selection is "
+                         "kept."));
+    CHECK(nxrt::extras::fsr4_unavailable_note(unchecked, Fsr4Note::NotOffered).empty());
+}
+
+NXTEST(fsr4_unavailable_note_fits_the_live_render_status) {
+    nxrt::extras::Fsr4Capability cap;
+    cap.checked = true;
+    cap.reason = "The FidelityFX provider on Test GPU offers FSR 3.1.6, not FSR 4.1.2.";
+    cap.fallback = "FSR 3.1.6";
+    const std::string note = nxrt::extras::fsr4_unavailable_note(cap, nxrt::extras::Fsr4Note::RuntimeStatus);
+    nxrt::render_status::set_fallback(true, note.c_str());
+    const nxrt::render_status::Snapshot snapshot = nxrt::render_status::snapshot();
+    CHECK_EQ(std::string(snapshot.reason), note);
+    CHECK(snapshot.reason[sizeof(snapshot.reason) - 1] == '\0');
+    nxrt::render_status::set_fallback(false, "");
 }

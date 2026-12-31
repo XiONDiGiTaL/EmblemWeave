@@ -40,7 +40,7 @@ struct Snapshot {
     Backend configured = Backend::Unknown;
     Backend actual = Backend::Unknown;
     bool fallback = false;           // configured did not run, actual did
-    char reason[128] = {};           // why it fell back, in the words the log used; empty when it did not
+    char reason[512] = {};           // why it fell back, in the words the log used; empty when it did not
     int render_w = 0, render_h = 0;  // the evaluation's input extent
     int output_w = 0, output_h = 0;  // the evaluation's output extent
     int screen_w = 0, screen_h = 0;  // the backbuffer the picture is presented to
