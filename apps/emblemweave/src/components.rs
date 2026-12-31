@@ -316,34 +316,43 @@ pub fn parse_adrenalin(text: &str) -> Option<(u32, u32, u32)> {
 /// adapter name when the machine has more than one AMD entry. The result is
 /// read once per adapter name: adapter names are matched against separate
 /// registry entries, so one cached answer must not stand for another GPU.
+#[cfg(windows)]
 fn read_adrenalin(gpu_name: &str) -> Option<(u32, u32, u32)> {
-    #[cfg(windows)]
+    read_adrenalin_cached(gpu_name, || read_adrenalin_uncached(gpu_name))
+}
+
+#[cfg(not(windows))]
+fn read_adrenalin(gpu_name: &str) -> Option<(u32, u32, u32)> {
+    let _ = gpu_name;
+    None
+}
+
+/// Cache one registry answer per normalized adapter name. The fetch runs
+/// outside the lock so a slow `reg.exe` query cannot block another adapter.
+#[cfg(any(windows, test))]
+fn read_adrenalin_cached(
+    gpu_name: &str,
+    fetch: impl FnOnce() -> Option<(u32, u32, u32)>,
+) -> Option<(u32, u32, u32)> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<(u32, u32, u32)>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = gpu_name.trim().to_ascii_lowercase();
+    if let Some(hit) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .copied()
     {
-        use std::collections::HashMap;
-        use std::sync::{Mutex, OnceLock};
-        static CACHE: OnceLock<Mutex<HashMap<String, Option<(u32, u32, u32)>>>> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        let key = gpu_name.trim().to_ascii_lowercase();
-        if let Some(hit) = cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .copied()
-        {
-            return hit;
-        }
-        let value = read_adrenalin_uncached(gpu_name);
-        cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, value);
-        value
+        return hit;
     }
-    #[cfg(not(windows))]
-    {
-        let _ = gpu_name;
-        None
-    }
+    let value = fetch();
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, value);
+    value
 }
 
 #[cfg(windows)]
@@ -2244,6 +2253,35 @@ mod tests {
         assert_eq!(fsr.status, Status::Compatible);
         assert!(fsr.requirement.contains("26.10.1"));
         assert!(fsr.requirement.contains("FSR 3.1.6"));
+    }
+
+    #[test]
+    fn adrenalin_cache_keeps_one_answer_per_adapter() {
+        use std::cell::Cell;
+        let token = format!("test-{}", std::process::id());
+        let a = format!("Test Adapter A {token}");
+        let b = format!("Test Adapter B {token}");
+        let calls = Cell::new(0);
+        let fetch = |value| {
+            calls.set(calls.get() + 1);
+            Some(value)
+        };
+        assert_eq!(
+            read_adrenalin_cached(&a, || fetch((26, 10, 1))),
+            Some((26, 10, 1))
+        );
+        assert_eq!(
+            read_adrenalin_cached(&b, || fetch((25, 12, 2))),
+            Some((25, 12, 2)),
+            "a second adapter asks for its own answer"
+        );
+        let same_a = format!("  {}  ", a.to_uppercase());
+        assert_eq!(
+            read_adrenalin_cached(&same_a, || fetch((99, 1, 1))),
+            Some((26, 10, 1)),
+            "the same adapter (normalized) reuses its cached answer"
+        );
+        assert_eq!(calls.get(), 2, "each distinct adapter is queried once");
     }
 
     #[test]
