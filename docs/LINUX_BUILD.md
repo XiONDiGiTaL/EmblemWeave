@@ -349,7 +349,9 @@ also carries the Proton Play test at
 `tools/proton_validation.sh` (mode `0755`, and `verify_archive.py` requires it).
 
 The launcher-only archive's name ends in `-launcher` on purpose: a package built here without `--engine` is not a
-game, and the artifact is named so nobody downloads it expecting one. Verified for 0.1.43 with `--engine`: 213 files in 29
+game, and the artifact is named so nobody downloads it expecting one. It also carries no `recomplauncher.json`:
+without an engine it cannot run, so RecompLauncher must not treat it as an installable backup. Only the engine-backed
+form of this archive carries the RecompLauncher manifest. Verified for 0.1.43 with `--engine`: 213 files in 29
 folders, 110 MB; `ldd` lists only `libc`, `libm` and `libgcc_s` with no
 unresolved entries; the launcher extracts with mode `0755`; two independent runs produced the identical SHA-256
 `976ae8cbeb552f0dc59f8a4567d2e9891e565c406dfd5e42e4a6e66bb108bf1c`, because the tar is written with a fixed

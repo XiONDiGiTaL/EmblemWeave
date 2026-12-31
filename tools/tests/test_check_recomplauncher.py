@@ -208,6 +208,68 @@ class RecompLauncherPackageTests(unittest.TestCase):
             self.validator.check_tar(bad, "linux", "EmblemWeave")
         self.assertIn("not executable", str(caught.exception))
 
+    def test_launcher_only_packages_must_not_carry_a_manifest(self):
+        clean_dir = self.root / "launcher-only-dir"
+        clean_dir.mkdir()
+        (clean_dir / "EmblemWeave").write_bytes(b"ELF")
+        self.validator.check_directory_has_no_manifest(clean_dir)
+
+        staged = self.root / "launcher-only-with-manifest"
+        staged.mkdir()
+        (staged / "recomplauncher.json").write_bytes(manifest())
+        with self.assertRaises(self.validator.ManifestError) as caught:
+            self.validator.check_directory_has_no_manifest(staged)
+        self.assertIn("installable backup", str(caught.exception))
+
+        nested = self.root / "nested-manifest"
+        (nested / "share").mkdir(parents=True)
+        (nested / "share" / "recomplauncher.json").write_bytes(manifest())
+        with self.assertRaises(self.validator.ManifestError):
+            self.validator.check_directory_has_no_manifest(nested)
+
+        clean_zip = self.root / "clean.zip"
+        with zipfile.ZipFile(clean_zip, "w") as z:
+            z.writestr("EmblemWeave-v0.1.48-linux-x64/EmblemWeave", b"ELF")
+        self.validator.check_archive_has_no_manifest(clean_zip)
+        with zipfile.ZipFile(clean_zip, "a") as z:
+            z.writestr("EmblemWeave-v0.1.48-linux-x64/recomplauncher.json", manifest())
+        with self.assertRaises(self.validator.ManifestError) as caught:
+            self.validator.check_archive_has_no_manifest(clean_zip)
+        self.assertIn("installable backup", str(caught.exception))
+
+        clean_tar = self.root / "clean-launcher.tar.gz"
+        with tarfile.open(clean_tar, "w:gz") as tar:
+            exe = tarfile.TarInfo("EmblemWeave-v0.1.48-linux-x64/EmblemWeave")
+            exe.size = 3
+            exe.mode = 0o755
+            tar.addfile(exe, io.BytesIO(b"ELF"))
+        self.validator.check_archive_has_no_manifest(clean_tar)
+        with_manifest_tar = self.root / "with-manifest.tar.gz"
+        with tarfile.open(with_manifest_tar, "w:gz") as tar:
+            data = manifest()
+            info = tarfile.TarInfo("EmblemWeave-v0.1.48-linux-x64/recomplauncher.json")
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+        with self.assertRaises(self.validator.ManifestError):
+            self.validator.check_archive_has_no_manifest(with_manifest_tar)
+
+    def test_cli_forbid_manifest_accepts_only_a_package_without_the_manifest(self):
+        clean = self.root / "launcher-only"
+        clean.mkdir()
+        (clean / "EmblemWeave").write_bytes(b"ELF")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.validator.main(["--dir", str(clean), "--forbid-manifest"]), 0)
+        self.assertIn("cannot install", out.getvalue())
+
+        with_manifest = self.stage("forbidden-cli")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                self.validator.main(["--dir", str(with_manifest), "--forbid-manifest"]),
+                1,
+            )
+
     def test_cli_returns_nonzero_for_a_bad_package(self):
         path = self.stage("cli", program=["EmblemWeave.exe"])
         (path / "EmblemWeave.exe").write_bytes(b"MZ")

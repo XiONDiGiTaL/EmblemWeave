@@ -322,14 +322,15 @@ jobs:
             --archive "dist/EmblemWeave-v${VERSION}-windows-x64.zip" \
             --manifest dist/release-manifest.json
           python tools/verify_archive.py "dist/EmblemWeave-v${VERSION}-shader-translator-linux-x64.tar.gz" --require linux-x64/spirv_harness
+          # The launcher-only archive has no engine and cannot run, so it carries no
+          # recomplauncher.json: RecompLauncher must not offer it as an installable backup.
           python tools/verify_archive.py "dist/EmblemWeave-v${VERSION}-linux-x64-launcher.tar.gz" \
             --require "EmblemWeave-v${VERSION}-linux-x64/EmblemWeave" \
             --require "EmblemWeave-v${VERSION}-linux-x64/README-LINUX.txt" \
-            --require "EmblemWeave-v${VERSION}-linux-x64/LICENSE" \
-            --require "EmblemWeave-v${VERSION}-linux-x64/recomplauncher.json"
+            --require "EmblemWeave-v${VERSION}-linux-x64/LICENSE"
           python tools/check_recomplauncher.py \
             --tar "dist/EmblemWeave-v${VERSION}-linux-x64-launcher.tar.gz" \
-            --platform linux --expect-program EmblemWeave
+            --forbid-manifest
           (cd dist && python ../tools/release_sums.py finalize \
             --sums SHA256SUMS \
             --artifact "EmblemWeave-v${VERSION}-windows-x64.zip" \

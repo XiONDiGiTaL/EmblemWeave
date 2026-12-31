@@ -142,7 +142,8 @@ There are two different Linux artifacts:
   path). EmblemWeave 0.1.48 is the next planned full release; its official Linux x86-64 distribution target is the
   AppImage.
 - **Launcher-only CI artifact:** `EmblemWeave-vX.Y.Z-linux-x64-launcher.tar.gz` contains the launcher, docs and
-  presets, but no game engine. It is a CI/package-verification artifact, not the published Linux game download.
+  presets, but no game engine. It is a CI/package-verification artifact, not the published Linux game download. It
+  carries no `recomplauncher.json`, so RecompLauncher cannot treat it as an installable backup.
 
 The public CI runner cannot build the native game engine because it has no user-supplied game dump, lifted modules or
 translated shader cache. A machine with those inputs creates the playable package with
@@ -162,7 +163,7 @@ CI cannot build this one either: the native engine needs the game's own files. A
 `tools/package_linux.py --native --engine …`, which writes
 `EmblemWeave-vX.Y.Z-linux-x64.tar.gz` **and** `release-manifest-linux.json` beside it. The manifest names the archive,
 its SHA-256, its size, the source commit and the commit its launcher was built from. A launcher-only archive gets no
-manifest, because no update can install it.
+release manifest, because no update can install it.
 
 The Linux launcher reads that manifest first (`release-manifest.json` is the Windows one). It downloads the archive,
 checks the SHA-256 and size the manifest pins, unpacks it, and reads the `ew-build-commit` stamp from the launcher

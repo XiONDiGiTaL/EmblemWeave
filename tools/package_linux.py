@@ -50,7 +50,8 @@ in its README that the engine has to be built separately (on Windows in the
 default mode, or with `build_game.sh fefw` in `--native` mode), because the
 public CI runner cannot build the engine. That package is a CI and
 package-verification artifact, not a complete game package and not the official
-Linux release.
+Linux release. It carries no `recomplauncher.json`, so RecompLauncher cannot
+treat an archive that cannot run as an installable backup.
 """
 
 from __future__ import annotations
@@ -795,11 +796,14 @@ def main(argv: list[str] | None = None) -> int:
     if license_file.is_file():
         stage_file(license_file, stage / "LICENSE")
     # RecompLauncher reads recomplauncher.json from the release root (and the AppImage carries
-    # its own embedded copy); every archive ships the same checked-in file at its top.
-    recomplauncher = ROOT / "recomplauncher.json"
-    if not recomplauncher.is_file():
-        fail(f"{recomplauncher} is missing")
-    stage_file(recomplauncher, stage / "recomplauncher.json")
+    # its own embedded copy) and can install any archive that carries it. Only an archive with an
+    # engine can play, so the launcher-only archive leaves the manifest out: without it
+    # RecompLauncher cannot treat an archive that cannot run as an installable backup.
+    if engine is not None:
+        recomplauncher = ROOT / "recomplauncher.json"
+        if not recomplauncher.is_file():
+            fail(f"{recomplauncher} is missing")
+        stage_file(recomplauncher, stage / "recomplauncher.json")
     if args.native:
         # `engine_note` is empty once the engine is staged: an empty note must stay
         # empty, or the README would say both that the engine is here and that it is not.
@@ -824,9 +828,17 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     try:
-        check_recomplauncher.check_directory(stage, "linux", expected_program="EmblemWeave")
+        if engine is not None:
+            check_recomplauncher.check_directory(stage, "linux", expected_program="EmblemWeave")
+        else:
+            check_recomplauncher.check_directory_has_no_manifest(stage)
     except check_recomplauncher.ManifestError as error:
-        fail(f"staged Linux package failed RecompLauncher validation: {error}")
+        problem = (
+            f"staged Linux package failed RecompLauncher validation: {error}"
+            if engine is not None
+            else f"staged launcher-only Linux package failed RecompLauncher exclusion check: {error}"
+        )
+        fail(problem)
 
     if args.stage_only:
         print(stage)
@@ -834,9 +846,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # The Proton name says "launcher", because that archive only carries the
     # Linux launcher: its engine is the Windows build. The native archive does
-    # carry a playable native engine, so it drops the suffix and takes the plain
-    # platform name the Windows zip already uses for its own target.
-    suffix = "linux-x64" if args.native else "linux-x64-launcher"
+    # carry a playable native engine when --engine is given, so it drops the
+    # suffix and takes the plain platform name the Windows zip already uses for
+    # its own target. An engine-less native archive cannot play, so it also
+    # keeps the -launcher suffix.
+    suffix = "linux-x64" if args.native and engine is not None else "linux-x64-launcher"
     archive = out_dir / f"EmblemWeave-v{args.version}-{suffix}.tar.gz"
     pack(stage, args.version, archive)
     top = f"EmblemWeave-v{args.version}-linux-x64"
@@ -849,11 +863,11 @@ def main(argv: list[str] | None = None) -> int:
         f"{top}/TrinityCore/lib/libTrinity.so",
         f"{top}/TrinityCore/plugin.json",
         f"{top}/TrinityCore/emblemweave.json",
-        f"{top}/recomplauncher.json",
     ]
     if args.native and wheel_names:
         required.append(f"{top}/engine/fefw-recomp/wheels/SHA256SUMS")
     if engine is not None:
+        required.append(f"{top}/recomplauncher.json")
         required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{exe_name}")
         if not args.native:
             required.append(f"{top}/tools/proton_validation.sh")
@@ -870,9 +884,17 @@ def main(argv: list[str] | None = None) -> int:
     if result.returncode != 0:
         fail(f"archive verification failed for {archive}")
     try:
-        check_recomplauncher.check_tar(archive, "linux", expected_program="EmblemWeave")
+        if engine is not None:
+            check_recomplauncher.check_tar(archive, "linux", expected_program="EmblemWeave")
+        else:
+            check_recomplauncher.check_archive_has_no_manifest(archive)
     except check_recomplauncher.ManifestError as error:
-        fail(f"packed Linux archive failed RecompLauncher validation: {error}")
+        problem = (
+            f"packed Linux archive failed RecompLauncher validation: {error}"
+            if engine is not None
+            else f"packed launcher-only Linux archive failed RecompLauncher exclusion check: {error}"
+        )
+        fail(problem)
 
     # The manifest the Linux updater cross-checks the download against. It names
     # this archive, its SHA-256 and size, and the commit the launcher inside it

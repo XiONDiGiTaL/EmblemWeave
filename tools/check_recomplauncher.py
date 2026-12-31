@@ -19,6 +19,10 @@ package directory, release zip or release tar, validates the SDK manifest contra
 `start.program` the way RecompLauncher does, and fails when the selected startup target is missing,
 wrong for the platform, or not executable.
 
+For a launcher-only package, which has no engine and cannot run, pass `--forbid-manifest`: the
+manifest must be absent, because RecompLauncher would otherwise offer the package as an
+installable backup.
+
   python tools/check_recomplauncher.py --dir target/pkg/EmblemWeave-v0.1.48 \\
       --platform windows --expect-program EmblemWeave.exe
   python tools/check_recomplauncher.py --dir target/pkg/EmblemWeave-v0.1.48.AppDir \\
@@ -27,6 +31,8 @@ wrong for the platform, or not executable.
       --platform linux --expect-program EmblemWeave
   python tools/check_recomplauncher.py --zip EmblemWeave-v0.1.48-windows-x64.zip \\
       --platform windows --expect-program EmblemWeave.exe
+  python tools/check_recomplauncher.py --tar EmblemWeave-v0.1.48-linux-x64-launcher.tar.gz \\
+      --forbid-manifest
 """
 
 from __future__ import annotations
@@ -349,6 +355,36 @@ class _DirectoryContents:
             return None
 
 
+def _scan_archive(archive: Path, visit) -> None:
+    """Call visit(name, mode, read) for each file entry in a zip or tar archive."""
+    if archive.name.lower().endswith(".zip"):
+        try:
+            with zipfile.ZipFile(archive) as z:
+                for info in z.infolist():
+                    if info.is_dir():
+                        continue
+                    mode_bits = (info.external_attr >> 16) & 0o777
+                    visit(info.filename, mode_bits or None, lambda i=info: z.read(i))
+        except (zipfile.BadZipFile, OSError) as error:
+            raise ManifestError(f"{archive}: not a readable zip archive: {error}") from error
+    else:
+        try:
+            with tarfile.open(archive, "r:*") as tar:
+                for member in tar.getmembers():
+                    if not member.isfile():
+                        continue
+
+                    def read(m=member) -> bytes:
+                        stream = tar.extractfile(m)
+                        if stream is None:
+                            raise OSError("archive entry cannot be read")
+                        return stream.read()
+
+                    visit(member.name, member.mode & 0o777, read)
+        except (tarfile.TarError, OSError) as error:
+            raise ManifestError(f"{archive}: not a readable tar archive: {error}") from error
+
+
 class _ArchiveContents:
     def __init__(self, archive: Path):
         self.archive = archive
@@ -356,10 +392,10 @@ class _ArchiveContents:
             raise ManifestError(f"{archive}: release archive does not exist")
         candidates: list[tuple[str, bytes]] = []
         files: dict[str, int | None] = {}
-        if archive.name.lower().endswith(".zip"):
-            self._read_zip(files, candidates)
-        else:
-            self._read_tar(files, candidates)
+        _scan_archive(
+            archive,
+            lambda name, mode, read: self._note_file(files, candidates, name, mode, read),
+        )
         if not candidates:
             raise ManifestError(
                 f"{archive}: release archive has no {MANIFEST_NAME} at its root or inside one top folder"
@@ -388,32 +424,6 @@ class _ArchiveContents:
                 candidates.append((name, data_reader()))
             except (OSError, RuntimeError, tarfile.TarError, zipfile.BadZipFile) as error:
                 raise ManifestError(f"{self.archive}: cannot read {name}: {error}") from error
-
-    def _read_zip(self, files, candidates) -> None:
-        try:
-            with zipfile.ZipFile(self.archive) as z:
-                for info in z.infolist():
-                    if info.is_dir():
-                        continue
-                    mode_bits = (info.external_attr >> 16) & 0o777
-                    self._note_file(files, candidates, info.filename, mode_bits or None, lambda i=info: z.read(i))
-        except zipfile.BadZipFile as error:
-            raise ManifestError(f"{self.archive}: not a readable zip: {error}") from error
-
-    def _read_tar(self, files, candidates) -> None:
-        try:
-            with tarfile.open(self.archive, "r:*") as tar:
-                for member in tar.getmembers():
-                    if not member.isfile():
-                        continue
-                    def read(m=member) -> bytes:
-                        stream = tar.extractfile(m)
-                        if stream is None:
-                            raise OSError("archive entry cannot be read")
-                        return stream.read()
-                    self._note_file(files, candidates, member.name, member.mode & 0o777, read)
-        except (tarfile.TarError, OSError) as error:
-            raise ManifestError(f"{self.archive}: not a readable tar archive: {error}") from error
 
     def manifest_name(self) -> str:
         return self._manifest_name
@@ -510,16 +520,82 @@ def check_tar(path: Path, platform: str = "linux", expected_program: str = "") -
     return _validate_contents(_ArchiveContents(archive), platform, expected_program)
 
 
+def check_directory_has_no_manifest(directory: Path) -> None:
+    """Refuse a launcher-only package directory that carries recomplauncher.json.
+
+    RecompLauncher treats a package that carries recomplauncher.json as an installable
+    backup. A package without an engine cannot run, so it must not carry the manifest.
+    """
+    root = Path(directory)
+    if not root.is_dir():
+        raise ManifestError(f"{root}: package directory does not exist")
+    found = sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.name.lower() == MANIFEST_NAME and (path.is_file() or path.is_symlink())
+    )
+    if found:
+        raise ManifestError(
+            f"{root}: a package without an engine must not carry {MANIFEST_NAME} "
+            f"(found {', '.join(found)}); RecompLauncher would treat it as an installable backup"
+        )
+
+
+def check_archive_has_no_manifest(archive: Path) -> None:
+    """Refuse a launcher-only zip or tar archive that carries recomplauncher.json."""
+    path = Path(archive)
+    if not path.is_file():
+        raise ManifestError(f"{path}: release archive does not exist")
+    found: list[str] = []
+
+    def note(name: str, _mode: int | None, _read) -> None:
+        if name.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower() == MANIFEST_NAME:
+            found.append(name)
+
+    _scan_archive(path, note)
+    if found:
+        raise ManifestError(
+            f"{path}: a package without an engine must not carry {MANIFEST_NAME} "
+            f"(found {', '.join(sorted(found))}); RecompLauncher would treat it as an installable backup"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--dir", type=Path, help="staged package directory (release root or AppDir)")
     source.add_argument("--zip", type=Path, help="release zip archive")
     source.add_argument("--tar", type=Path, help="release tar or tar.gz archive")
-    parser.add_argument("--platform", required=True, choices=(*PLATFORMS, "appimage"))
+    parser.add_argument(
+        "--platform",
+        choices=(*PLATFORMS, "appimage"),
+        help="package platform; required unless --forbid-manifest is given",
+    )
     parser.add_argument("--expect-program", default="", help="startup program the package must select")
+    parser.add_argument(
+        "--forbid-manifest",
+        action="store_true",
+        help="fail when the package carries recomplauncher.json (use it for a launcher-only archive)",
+    )
     args = parser.parse_args(argv)
+    if args.forbid_manifest:
+        if args.expect_program:
+            parser.error("--expect-program cannot be used with --forbid-manifest")
+    elif not args.platform:
+        parser.error("--platform is required unless --forbid-manifest is used")
     try:
+        if args.forbid_manifest:
+            if args.dir is not None:
+                check_directory_has_no_manifest(args.dir)
+                source_name = str(args.dir)
+            elif args.zip is not None:
+                check_archive_has_no_manifest(args.zip)
+                source_name = str(args.zip)
+            else:
+                check_archive_has_no_manifest(args.tar)
+                source_name = str(args.tar)
+            print(f"check_recomplauncher: {source_name} has no {MANIFEST_NAME}; RecompLauncher cannot install it")
+            return 0
         if args.dir is not None:
             target = check_directory(args.dir, args.platform, args.expect_program)
             source_name = str(args.dir / MANIFEST_NAME)

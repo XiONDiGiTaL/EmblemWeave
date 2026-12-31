@@ -12,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -532,6 +532,10 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertFalse(any("fefw.exe" in n for n in names), names)
             # No engine, so no Play test: the harness is only useful where the game can start.
             self.assertFalse(any("proton_validation.sh" in n for n in names), names)
+            # RecompLauncher reads recomplauncher.json as an installable backup; this archive
+            # cannot run, so the manifest must be absent.
+            self.assertFalse(any(n.rsplit("/", 1)[-1] == "recomplauncher.json" for n in names), names)
+            self.assertFalse((out / "release-manifest-linux.json").exists())
             self.assertIn("The Windows engine is not in this archive", readme)
             # The checksum file must name the artefact and its real digest.
             digest, name = sums.read_text(encoding="utf-8").split()
@@ -539,6 +543,42 @@ class PackageLinuxTests(unittest.TestCase):
             import hashlib
 
             self.assertEqual(digest, hashlib.sha256(archive.read_bytes()).hexdigest())
+
+    def test_native_launcher_only_archive_keeps_launcher_name_and_omits_manifest(self):
+        """--native without --engine is also engine-less, so it must not look installable."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            out = base / "out"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--version",
+                    "9.9.9",
+                    "--native",
+                    "--launcher",
+                    str(launcher),
+                    "--out-dir",
+                    str(out),
+                    "--source-tree",
+                    str(source),
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            archive = out / "EmblemWeave-v9.9.9-linux-x64-launcher.tar.gz"
+            self.assertTrue(archive.is_file())
+            with tarfile.open(archive) as tar:
+                names = tar.getnames()
+            self.assertIn("EmblemWeave-v9.9.9-linux-x64/EmblemWeave", names)
+            self.assertFalse(any(n.rsplit("/", 1)[-1] == "recomplauncher.json" for n in names), names)
+            self.assertFalse((out / "release-manifest-linux.json").exists())
 
 
 @unittest.skipUnless(shutil.which("git"), "the stamp check reads commit history")
@@ -624,28 +664,35 @@ class LauncherStampTests(unittest.TestCase):
 
 
 class RecompLauncherGateTests(unittest.TestCase):
+    @staticmethod
+    def fake_repo(base: Path, manifest: dict) -> Path:
+        fake_repo = base / "repo"
+        for rel in ("assets/trinity", "packaging/linux"):
+            shutil.copytree(ROOT / rel, fake_repo / rel)
+        (fake_repo / "tools").mkdir(parents=True)
+        for name in ("install_linux_desktop.py", "proton_validation.sh"):
+            shutil.copyfile(ROOT / "tools" / name, fake_repo / "tools" / name)
+        shutil.copyfile(ROOT / "LICENSE", fake_repo / "LICENSE")
+        (fake_repo / "recomplauncher.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+        return fake_repo
+
     def test_stage_aborts_on_a_schema_invalid_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             source, stamp = clean_source_tree(base)
             launcher = base / "EmblemWeave"
             fake_launcher(launcher, stamp)
-            fake_repo = base / "repo"
-            for rel in ("assets/trinity", "packaging/linux"):
-                shutil.copytree(ROOT / rel, fake_repo / rel)
-            (fake_repo / "tools").mkdir(parents=True)
-            shutil.copyfile(
-                ROOT / "tools" / "install_linux_desktop.py",
-                fake_repo / "tools" / "install_linux_desktop.py",
-            )
-            shutil.copyfile(ROOT / "LICENSE", fake_repo / "LICENSE")
             bad = {
                 "format": 1,
                 "name": "EmblemWeave",
                 "start": {"program": ["EmblemWeave"]},
                 "inputs": [{}],
             }
-            (fake_repo / "recomplauncher.json").write_text(json.dumps(bad) + "\n", encoding="utf-8")
+            fake_repo = self.fake_repo(base, bad)
+            engine = base / "engine"
+            release = engine / "game-build" / "fefw" / "build" / "release"
+            release.mkdir(parents=True)
+            (release / "fefw.exe").write_bytes(b"MZ fake engine")
             packager = load_packager()
             saved_root = packager.ROOT
             packager.ROOT = fake_repo
@@ -654,6 +701,7 @@ class RecompLauncherGateTests(unittest.TestCase):
                     packager.main([
                         "--version", "9.9.9",
                         "--launcher", str(launcher),
+                        "--engine", str(engine),
                         "--out-dir", str(base / "out"),
                         "--source-tree", str(source),
                         "--stage-only",
@@ -664,6 +712,39 @@ class RecompLauncherGateTests(unittest.TestCase):
             said = err.getvalue()
             self.assertIn("RecompLauncher", said)
             self.assertIn("inputs", said)
+
+    def test_launcher_only_stage_ignores_and_omits_the_manifest(self):
+        """Without an engine the package cannot run, so its manifest must not be staged."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source, stamp = clean_source_tree(base)
+            launcher = base / "EmblemWeave"
+            fake_launcher(launcher, stamp)
+            bad = {
+                "format": 1,
+                "name": "EmblemWeave",
+                "start": {"program": ["EmblemWeave"]},
+                "inputs": [{}],
+            }
+            fake_repo = self.fake_repo(base, bad)
+            packager = load_packager()
+            saved_root = packager.ROOT
+            packager.ROOT = fake_repo
+            out = io.StringIO()
+            try:
+                with redirect_stdout(out):
+                    packager.main([
+                        "--version", "9.9.9",
+                        "--launcher", str(launcher),
+                        "--out-dir", str(base / "out"),
+                        "--source-tree", str(source),
+                        "--stage-only",
+                    ])
+            finally:
+                packager.ROOT = saved_root
+            stage = Path(out.getvalue().strip())
+            self.assertTrue((stage / "EmblemWeave").is_file())
+            self.assertFalse((stage / "recomplauncher.json").exists())
 
 
 if __name__ == "__main__":
