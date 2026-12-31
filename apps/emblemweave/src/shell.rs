@@ -114,6 +114,14 @@ fn rail_toggle(ui: &mut egui::Ui, p: &theme::Palette, compact: bool) -> egui::Re
                 alpha(Color32::WHITE, (8.0 * hover) as u8),
             );
         }
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(7),
+                Stroke::new(1.5_f32, p.electric),
+                StrokeKind::Inside,
+            );
+        }
         let ink = lerp(p.muted, p.ink, hover);
         let s = Stroke::new(1.25_f32, ink);
         let c = rect.center();
@@ -501,11 +509,13 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
     } else {
         theme::NAV_WIDTH
     };
-    if app.nav_last != Some(app.page) {
+    let page_changed = app.nav_last != Some(app.page);
+    if page_changed {
         app.nav_last = Some(app.page);
         let key = app.page.group().key().to_string();
         app.config.nav.collapsed.retain(|k| k != &key);
     }
+
     egui::Panel::left("nav")
         .exact_size(width)
         .resizable(false)
@@ -592,9 +602,15 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
                                 false,
                             );
                             for page in &pages {
-                                if widgets::nav_item_page(ui, &p, *page, app.page == *page, true)
-                                    .clicked()
-                                {
+                                let item =
+                                    widgets::nav_item_page(ui, &p, *page, app.page == *page, true);
+                                if page_changed && app.page == *page {
+                                    // Scroll the selected row into view once, so a
+                                    // short window never hides the current page
+                                    // below the fold.
+                                    item.scroll_to_me(Some(egui::Align::Center));
+                                }
+                                if item.clicked() {
                                     app.open(*page);
                                 }
                             }
@@ -618,16 +634,21 @@ pub fn nav(app: &mut App, ui: &mut egui::Ui) {
                                     } else {
                                         label
                                     };
-                                    if widgets::nav_item_page(
+                                    let item = widgets::nav_item_page(
                                         ui,
                                         &p,
                                         *page,
                                         app.page == *page,
                                         false,
                                     )
-                                    .on_hover_text(tip)
-                                    .clicked()
-                                    {
+                                    .on_hover_text(tip);
+                                    if page_changed && app.page == *page {
+                                        // Scroll the selected row into view once, so
+                                        // a short window never hides the current
+                                        // page below the fold.
+                                        item.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if item.clicked() {
                                         app.open(*page);
                                     }
                                 }
@@ -697,14 +718,25 @@ pub fn handheld_nav(app: &mut App, ui: &mut egui::Ui) {
                         .animate_bool(response.id.with("hh-hover"), response.hovered());
                     if ui.is_rect_visible(rect) {
                         let painter = ui.painter();
-                        let fill = if selected {
-                            theme::alpha(p.accent, 38)
-                        } else if hover > 0.0 {
-                            theme::alpha(p.accent, (14.0 * hover) as u8)
+                        let selected_gradient = if selected { p.primary_gradient() } else { None };
+                        if let Some((top, bottom)) = selected_gradient {
+                            widgets::gradient_fill(
+                                painter,
+                                rect,
+                                12.0,
+                                theme::alpha(top, 48),
+                                theme::alpha(bottom, 48),
+                            );
                         } else {
-                            theme::alpha(p.panel_hi, 110)
-                        };
-                        painter.rect_filled(rect, CornerRadius::same(12), fill);
+                            let fill = if selected {
+                                theme::alpha(p.accent, 38)
+                            } else if hover > 0.0 {
+                                theme::alpha(p.accent, (14.0 * hover) as u8)
+                            } else {
+                                theme::alpha(p.panel_hi, 110)
+                            };
+                            painter.rect_filled(rect, CornerRadius::same(12), fill);
+                        }
                         painter.rect_stroke(
                             rect,
                             CornerRadius::same(12),
@@ -1046,6 +1078,14 @@ pub fn activity_hub(
         ),
         StrokeKind::Inside,
     );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(9),
+            Stroke::new(1.5_f32, p.electric),
+            StrokeKind::Inside,
+        );
+    }
     let c = Pos2::new(rect.left() + 9.0, rect.center().y);
     painter.circle_filled(
         c,

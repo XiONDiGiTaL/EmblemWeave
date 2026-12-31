@@ -26,16 +26,6 @@ use winit::platform::android::activity::AndroidApp;
 
 const SETTINGS_FILE: &str = "android-settings.json";
 
-const SCHEMES: [theme::Scheme; 7] = [
-    theme::Scheme::Xion,
-    theme::Scheme::Arcade,
-    theme::Scheme::Fe,
-    theme::Scheme::Ember,
-    theme::Scheme::Verdant,
-    theme::Scheme::Frost,
-    theme::Scheme::Light,
-];
-
 fn default_jobs() -> u32 {
     2
 }
@@ -2146,11 +2136,11 @@ impl AndroidShell {
             }
         });
         if change_theme {
-            let current = SCHEMES
+            let current = theme::Scheme::ALL
                 .iter()
                 .position(|s| *s == self.config.theme)
                 .unwrap_or(0);
-            self.config.theme = SCHEMES[(current + 1) % SCHEMES.len()];
+            self.config.theme = theme::Scheme::ALL[(current + 1) % theme::Scheme::ALL.len()];
             self.config.theme_follows_system = false;
             theme::apply(ui.ctx(), self.config.theme);
             self.save_config();

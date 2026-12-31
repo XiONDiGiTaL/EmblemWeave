@@ -1708,6 +1708,18 @@ mod tests {
     }
 
     #[test]
+    fn recomplauncher_theme_persists_across_config_round_trip() {
+        let mut cfg = Config::fresh();
+        cfg.theme = Scheme::RecompLauncher;
+        cfg.theme_follows_system = false;
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.theme, Scheme::RecompLauncher);
+        assert!(!back.theme_follows_system);
+        assert_eq!(Scheme::RecompLauncher.label(), "RecompLauncher");
+    }
+
+    #[test]
     fn an_unknown_theme_falls_back_to_xion_without_discarding_settings() {
         let cfg: Config =
             serde_json::from_str(r#"{"theme":"neon_future","performance":{"target_fps":90}}"#)

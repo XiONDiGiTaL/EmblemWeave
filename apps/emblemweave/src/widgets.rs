@@ -361,6 +361,56 @@ pub fn header_chip(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The primary fill's gradient stops after hover or pressed adjustment, or
+/// `None` for schemes that paint primary fills with a flat accent.
+fn primary_gradient_colors(p: &Palette, hover: f32, pressed: bool) -> Option<(Color32, Color32)> {
+    let (top, bottom) = p.primary_gradient()?;
+    let h = hover.clamp(0.0, 1.0);
+    if pressed {
+        Some((
+            lerp(top, p.accent_deep, 0.18),
+            lerp(bottom, p.accent_deep, 0.18),
+        ))
+    } else {
+        Some((
+            lerp(top, p.accent_hover, h),
+            lerp(bottom, p.accent_hover, h * 0.35),
+        ))
+    }
+}
+
+/// Paint a primary control's face: the scheme's two-stop gradient, or its flat
+/// accent with the soft top light used by the other schemes.
+fn paint_primary_fill(
+    painter: &egui::Painter,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    hover: f32,
+    pressed: bool,
+    flat_sheen: u8,
+) {
+    if let Some((top, bottom)) = primary_gradient_colors(p, hover, pressed) {
+        gradient_fill(painter, rect, radius, top, bottom);
+        return;
+    }
+    let base = if pressed {
+        p.accent_deep
+    } else if hover > 0.0 {
+        lerp(p.accent, p.accent_hover, hover)
+    } else {
+        p.accent
+    };
+    painter.rect_filled(rect, CornerRadius::same(radius as u8), base);
+    gradient_fill(
+        painter,
+        Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y)),
+        radius,
+        alpha(Color32::WHITE, flat_sheen),
+        Color32::TRANSPARENT,
+    );
+}
+
 /// The primary game action: a wide, softly rounded key that reads from across
 /// the room without a halo or a sheen loop. The sub-label always says what the
 /// press will do.
@@ -386,35 +436,22 @@ pub fn large_action(
             .animate_bool(response.id.with("h"), enabled && response.hovered());
         let pressed = enabled && response.is_pointer_button_down_on();
         let painter = ui.painter();
-        let base = if !enabled {
-            p.panel_hi
-        } else if pressed {
-            p.accent_deep
-        } else {
-            lerp(p.accent, p.accent_hover, hover)
-        };
         let lift = if enabled { 1.5 * hover } else { 0.0 };
         let face = rect.translate(Vec2::new(0.0, -lift));
-        painter.rect_filled(face, CornerRadius::same(16), base);
-        if enabled {
-            gradient_fill(
-                painter,
-                Rect::from_min_max(face.min, Pos2::new(face.max.x, face.center().y)),
-                16.0,
-                alpha(Color32::WHITE, 34),
-                Color32::TRANSPARENT,
-            );
-            painter.rect_stroke(
-                face,
-                CornerRadius::same(16),
-                Stroke::new(1.0_f32, alpha(Color32::WHITE, 48)),
-                StrokeKind::Inside,
-            );
-        } else {
+        if !enabled {
+            painter.rect_filled(face, CornerRadius::same(16), p.panel_hi);
             painter.rect_stroke(
                 face,
                 CornerRadius::same(16),
                 Stroke::new(1.0_f32, p.line_strong),
+                StrokeKind::Inside,
+            );
+        } else {
+            paint_primary_fill(painter, p, face, 16.0, hover, pressed, 34);
+            painter.rect_stroke(
+                face,
+                CornerRadius::same(16),
+                Stroke::new(1.0_f32, alpha(Color32::WHITE, 48)),
                 StrokeKind::Inside,
             );
         }
@@ -689,7 +726,6 @@ pub fn gradient_fill(
 }
 
 /// [`gradient_fill`] as a shape, for painting behind content laid out later.
-/// [`gradient_fill`] as a shape, for painting behind content laid out later.
 ///
 /// The mesh is built column by column: each column runs from the rectangle's top
 /// edge to its bottom edge at that x, shortened by the corner arc, with the
@@ -771,25 +807,19 @@ fn button_core(
             painter.galley_with_override_text_color(
                 rect.center() - galley.size() / 2.0,
                 galley,
-                alpha(p.muted, 200),
+                p.muted,
             );
             return response;
         }
         if primary {
-            let base = if pressed {
-                p.accent_deep
-            } else if hover > 0.0 {
-                lerp(p.accent, p.accent_hover, hover)
-            } else {
-                p.accent
-            };
-            painter.rect_filled(rect, CornerRadius::same(radius), base);
-            gradient_fill(
+            paint_primary_fill(
                 painter,
-                Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y)),
+                p,
+                rect,
                 radius as f32,
-                alpha(Color32::WHITE, (18.0 + 12.0 * hover) as u8),
-                Color32::TRANSPARENT,
+                hover,
+                pressed,
+                (18.0 + 12.0 * hover) as u8,
             );
             painter.rect_stroke(
                 rect,
@@ -874,24 +904,18 @@ pub fn large_button(
             painter.galley_with_override_text_color(
                 rect.center() - galley.size() / 2.0,
                 galley,
-                alpha(p.muted, 200),
+                p.muted,
             );
         } else {
             if primary {
-                let base = if pressed {
-                    p.accent_deep
-                } else if hover > 0.0 {
-                    lerp(p.accent, p.accent_hover, hover)
-                } else {
-                    p.accent
-                };
-                painter.rect_filled(rect, CornerRadius::same(radius), base);
-                gradient_fill(
+                paint_primary_fill(
                     painter,
-                    Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y)),
+                    p,
+                    rect,
                     radius as f32,
-                    alpha(Color32::WHITE, (18.0 + 12.0 * hover) as u8),
-                    Color32::TRANSPARENT,
+                    hover,
+                    pressed,
+                    (18.0 + 12.0 * hover) as u8,
                 );
                 painter.rect_stroke(
                     rect,
@@ -1215,11 +1239,27 @@ fn close_button_paint(
             [c + Vec2::new(4.0, -4.0), c + Vec2::new(-4.0, 4.0)],
             Stroke::new(1.35_f32, ink),
         );
+        if response.has_focus() {
+            // Dialogs give this control the first focus, so it needs both a
+            // visible ring and the usual Enter/Space activation below.
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(7),
+                Stroke::new(1.5_f32, p.electric),
+                StrokeKind::Inside,
+            );
+        }
     }
-    response
+    let keyboard = response.has_focus()
+        && ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::Space)
+        });
+    let clicked = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(crate::i18n::tr("Close"))
-        .clicked()
+        .clicked();
+    clicked || keyboard
 }
 
 /// A consistent inline error for fields and failed dialog actions.
@@ -1375,14 +1415,18 @@ impl<'a> Slider<'a> {
                         alpha(p.accent, a),
                     );
                 }
-                painter.rect_filled(fill, CornerRadius::same(4), p.accent);
-                gradient_fill(
-                    painter,
-                    Rect::from_min_max(fill.min, Pos2::new(fill.max.x, fill.center().y)),
-                    4.0,
-                    alpha(Color32::WHITE, 70),
-                    Color32::TRANSPARENT,
-                );
+                if let Some((top, bottom)) = p.primary_gradient() {
+                    gradient_fill(painter, fill, 4.0, top, bottom);
+                } else {
+                    painter.rect_filled(fill, CornerRadius::same(4), p.accent);
+                    gradient_fill(
+                        painter,
+                        Rect::from_min_max(fill.min, Pos2::new(fill.max.x, fill.center().y)),
+                        4.0,
+                        alpha(Color32::WHITE, 70),
+                        Color32::TRANSPARENT,
+                    );
+                }
             }
             // The handle: a glass bead with a lit rim and its own glow.
             let hx = track.left() + track.width() * t;
@@ -1545,19 +1589,30 @@ pub fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let t = ui.ctx().animate_bool(response.id, *on);
         let painter = ui.painter();
-        let track = lerp(p.panel_hi, p.accent, t);
-        painter.rect_filled(rect, CornerRadius::same(11), track);
+        let gradient_track = p.primary_gradient().is_some();
+        // An off switch sits on a card of a similar value, so its track is
+        // lifted toward the muted ink and its outline stays visible instead of
+        // dissolving into the card.
+        let off_track = lerp(p.panel_hi, p.muted, 0.16);
+        let track_top = lerp(off_track, p.accent, t);
+        let track_bottom = p
+            .primary_gradient()
+            .map_or(track_top, |(_, end)| lerp(off_track, end, t));
+        if track_top == track_bottom {
+            painter.rect_filled(rect, CornerRadius::same(11), track_top);
+        } else {
+            gradient_fill(painter, rect, 11.0, track_top, track_bottom);
+        }
+        let idle_border = lerp(p.line, p.muted, 0.68);
+        let border = if response.hovered() {
+            p.accent_hi
+        } else {
+            lerp(idle_border, p.line, t)
+        };
         painter.rect_stroke(
             rect,
             CornerRadius::same(11),
-            Stroke::new(
-                1.0_f32,
-                if response.hovered() {
-                    p.accent_hi
-                } else {
-                    p.line
-                },
-            ),
+            Stroke::new(1.0_f32, border),
             StrokeKind::Inside,
         );
         // The same glass as the buttons: a lit strip across the track and a
@@ -1569,13 +1624,35 @@ pub fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
         painter.rect_filled(strip, CornerRadius::same(3), alpha(Color32::WHITE, 26));
         let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
         let knob = Pos2::new(x, rect.center().y);
-        painter.circle_filled(knob, 8.0, if *on { Color32::WHITE } else { p.body });
+        // A dark knob keeps more than 4.5:1 contrast on the bright gradient
+        // track; flat schemes keep their white glass knob.
+        let knob_fill = if *on {
+            if gradient_track {
+                p.on_accent
+            } else {
+                Color32::WHITE
+            }
+        } else {
+            p.body
+        };
+        painter.circle_filled(knob, 8.0, knob_fill);
         painter.circle_filled(
             knob + Vec2::new(-2.2, -2.4),
             2.6,
-            alpha(Color32::WHITE, if *on { 90 } else { 40 }),
+            alpha(Color32::WHITE, if *on && !gradient_track { 90 } else { 40 }),
         );
-        painter.circle_stroke(knob, 8.0, Stroke::new(1.0_f32, alpha(Color32::BLACK, 26)));
+        painter.circle_stroke(
+            knob,
+            8.0,
+            Stroke::new(
+                1.0_f32,
+                if *on && gradient_track {
+                    alpha(p.ink, 90)
+                } else {
+                    alpha(Color32::BLACK, 26)
+                },
+            ),
+        );
         if response.has_focus() {
             painter.rect_stroke(
                 rect.expand(3.0),
@@ -1732,7 +1809,18 @@ pub fn nav_item_page(
             rect.shrink2(Vec2::new(6.0, 1.0))
         };
         let painter = ui.painter();
-        if sel > 0.0 {
+        let gradient = p.primary_gradient();
+        if selected && gradient.is_some() {
+            if let Some((top, bottom)) = gradient {
+                gradient_fill(painter, bg, 8.0, top, bottom);
+            }
+            painter.rect_stroke(
+                bg,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, alpha(Color32::WHITE, 80)),
+                StrokeKind::Inside,
+            );
+        } else if sel > 0.0 {
             painter.rect_filled(
                 bg,
                 CornerRadius::same(8),
@@ -1752,20 +1840,44 @@ pub fn nav_item_page(
             );
         }
         if response.has_focus() {
-            painter.rect_stroke(
-                bg,
-                CornerRadius::same(8),
-                Stroke::new(1.0_f32, p.electric),
-                StrokeKind::Inside,
-            );
+            if selected && gradient.is_some() {
+                // On the bright RecompLauncher gradient an electric ring inside
+                // the pill nearly vanishes (about 1.1:1 on the turquoise stop).
+                // Use a dark inset ring against the fill and an electric outer
+                // ring against the rail, so focus reads in both places.
+                painter.rect_stroke(
+                    bg,
+                    CornerRadius::same(8),
+                    Stroke::new(2.0_f32, p.on_accent),
+                    StrokeKind::Inside,
+                );
+                painter.rect_stroke(
+                    bg.expand(1.5),
+                    CornerRadius::same(9),
+                    Stroke::new(1.0_f32, p.electric),
+                    StrokeKind::Outside,
+                );
+            } else {
+                painter.rect_stroke(
+                    bg,
+                    CornerRadius::same(8),
+                    Stroke::new(1.5_f32, p.electric),
+                    StrokeKind::Inside,
+                );
+            }
         }
-        let ink = if selected {
+        let selected_ink = if gradient.is_some() {
+            p.on_accent
+        } else {
             Color32::WHITE
+        };
+        let ink = if selected {
+            selected_ink
         } else {
             lerp(p.body, p.ink, hover)
         };
         let icon_colour = if selected {
-            Color32::WHITE
+            selected_ink
         } else {
             lerp(p.muted, p.accent_hi, hover)
         };

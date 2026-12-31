@@ -446,7 +446,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            for c in [sp.accent, sp.electric, sp.gold] {
+                                            let dots = if sp.primary_gradient().is_some() {
+                                                [sp.accent, sp.accent_end, sp.electric]
+                                            } else {
+                                                [sp.accent, sp.electric, sp.gold]
+                                            };
+                                            for c in dots {
                                                 let (r, _) = ui.allocate_exact_size(
                                                     Vec2::new(10.0, 10.0),
                                                     egui::Sense::hover(),
@@ -469,13 +474,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 );
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
-                                    for (name, c) in [
-                                        ("Background", sp.bg),
-                                        ("Surface", sp.surface),
-                                        ("Text", sp.ink),
-                                        ("Accent", sp.accent),
-                                        ("Highlight", sp.electric),
+                                    let gradient = sp.primary_gradient().is_some();
+                                    for (name, c, show) in [
+                                        ("Background", sp.bg, true),
+                                        ("Surface", sp.surface, true),
+                                        ("Text", sp.ink, true),
+                                        ("Accent", sp.accent, true),
+                                        ("Highlight", sp.electric, true),
+                                        ("Blue", sp.accent_end, gradient),
                                     ] {
+                                        if !show {
+                                            continue;
+                                        }
                                         let (rect, resp) = ui.allocate_exact_size(
                                             Vec2::new(18.0, 12.0),
                                             egui::Sense::hover(),

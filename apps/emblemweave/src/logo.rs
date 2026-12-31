@@ -6,8 +6,9 @@
 //! `assets/branding/icon-source.png` is the emblem master. `tools/recolor_logo.py`
 //! trims the wordmark master to an 855x265 transparent PNG and builds every
 //! theme derivative from it: `logo-xion.png` keeps the master pixels, and
-//! `logo-fe.png`, `logo-ember.png`, `logo-verdant.png`, `logo-frost.png` and
-//! `logo-arcade.png` recolour the light-metal, accent and outline layers
+//! `logo-fe.png`, `logo-ember.png`, `logo-verdant.png`, `logo-frost.png`,
+//! `logo-arcade.png` and `logo-recomplauncher.png` recolour the light-metal,
+//! accent and outline layers
 //! separately. The XiØN and Light schemes both draw `logo-xion.png`.
 //! Each is decoded and uploaded to the GPU once, the first time it is
 //! drawn, with trilinear mipmaps so the artwork stays readable when it is
@@ -29,6 +30,8 @@ pub const LOGO_FE: &[u8] = include_bytes!("../../../assets/branding/logo-fe.png"
 pub const LOGO_EMBER: &[u8] = include_bytes!("../../../assets/branding/logo-ember.png");
 pub const LOGO_VERDANT: &[u8] = include_bytes!("../../../assets/branding/logo-verdant.png");
 pub const LOGO_FROST: &[u8] = include_bytes!("../../../assets/branding/logo-frost.png");
+pub const LOGO_RECOMPLAUNCHER: &[u8] =
+    include_bytes!("../../../assets/branding/logo-recomplauncher.png");
 
 /// Height relative to width of the rendered artwork (FE and XiØN); the
 /// fallback when a scheme's texture cannot be loaded.
@@ -170,6 +173,7 @@ mod tests {
             LOGO_VERDANT,
             LOGO_FROST,
             LOGO_ARCADE,
+            LOGO_RECOMPLAUNCHER,
         ] {
             let img = image::load_from_memory(png).unwrap();
             assert_eq!((img.width(), img.height()), (855, 265));
@@ -199,6 +203,7 @@ mod tests {
             LOGO_VERDANT,
             LOGO_FROST,
             LOGO_ARCADE,
+            LOGO_RECOMPLAUNCHER,
         ];
         for (i, a) in all.iter().enumerate() {
             for b in all.iter().skip(i + 1) {

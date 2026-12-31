@@ -10,7 +10,7 @@ hue, saturation and brightness and recolours each material separately:
 
 * dark pixels -> the colourway's deep outline;
 * blue pixels above the outline brightness -> the colourway's accent (blue,
-  royal blue, ember orange, emerald, ice blue or hot pink);
+  royal blue, ember orange, emerald, ice blue, hot pink or turquoise);
 * the remaining low-saturation pixels -> the colourway's light metal.
 
 Only hue and saturation move to the target material; brightness stays relative
@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MASTER = "assets/branding/masters/EmblemWeave2.png"
 DEFAULT_OUT = "assets/branding"
 MARGIN = 8
-THEME_ORDER = ("xion", "fe", "ember", "verdant", "frost", "arcade")
+THEME_ORDER = ("xion", "fe", "ember", "verdant", "frost", "arcade", "recomplauncher")
 
 # Target materials per theme, using the exact Palette tokens from
 # apps/emblemweave/src/theme.rs: `gold` for the light metal, `accent` for the
@@ -52,6 +52,7 @@ THEMES = {
     "verdant": {"light": "#d9c56a", "accent": "#10b981", "outline": "#081a12"},
     "frost": {"light": "#cfe3f2", "accent": "#38bdf8", "outline": "#0a1724"},
     "arcade": {"light": "#ffd23f", "accent": "#ff2e97", "outline": "#150d2b"},
+    "recomplauncher": {"light": "#dcebf5", "accent": "#28d9d1", "outline": "#0b1929"},
 }
 
 

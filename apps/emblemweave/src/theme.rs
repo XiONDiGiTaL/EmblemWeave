@@ -14,6 +14,8 @@
 //! * **Ember**: forge fire, ember orange and molten gold over oxblood steel.
 //! * **Verdant**: deep forest, emerald and pale gold over moss-black.
 //! * **Frost**: cold steel, glacier blue and ice silver over midnight.
+//! * **RecompLauncher**: deep midnight navy surfaces, turquoise and cyan
+//!   accents, and a restrained turquoise-to-blue gradient on primary actions.
 //! * **Light**: daylight porcelain surfaces, signature blue and the primary
 //!   EmblemWeave wordmark, used when the desktop prefers a light appearance or
 //!   reports none.
@@ -86,6 +88,9 @@ pub struct Palette {
     pub muted: Color32,
     /// Signature accent.
     pub accent: Color32,
+    /// End stop of a vertical gradient for primary fills. Equal to `accent`
+    /// in flat schemes; RecompLauncher runs turquoise to blue.
+    pub accent_end: Color32,
     /// The accent a primary button takes on hover.
     pub accent_hover: Color32,
     /// Brighter accent for links and focus.
@@ -124,17 +129,19 @@ pub enum Scheme {
     Ember,
     Verdant,
     Frost,
+    RecompLauncher,
     Light,
 }
 
 impl Scheme {
-    pub const ALL: [Scheme; 7] = [
+    pub const ALL: [Scheme; 8] = [
         Scheme::Xion,
         Scheme::Arcade,
         Scheme::Fe,
         Scheme::Ember,
         Scheme::Verdant,
         Scheme::Frost,
+        Scheme::RecompLauncher,
         Scheme::Light,
     ];
 
@@ -146,6 +153,7 @@ impl Scheme {
             Scheme::Ember => "Ember",
             Scheme::Verdant => "Verdant",
             Scheme::Frost => "Frost",
+            Scheme::RecompLauncher => "RecompLauncher",
             Scheme::Light => "Light",
         }
     }
@@ -158,6 +166,7 @@ impl Scheme {
             Scheme::Ember => "Forge fire: ember orange and molten gold over oxblood steel",
             Scheme::Verdant => "Deep forest: emerald and pale gold over moss-black",
             Scheme::Frost => "Cold steel: glacier blue and ice silver over midnight",
+            Scheme::RecompLauncher => "Deep midnight navy, turquoise and cyan accents, and a turquoise-to-blue gradient",
             Scheme::Light => "Daylight: porcelain surfaces, signature blue and the primary wordmark",
         }
     }
@@ -176,6 +185,7 @@ impl Scheme {
             body: rgb(0xBD, 0xC3, 0xCC),
             muted: rgb(0x8B, 0x90, 0x99),
             accent: rgb(0x3F, 0x80, 0xFF),
+            accent_end: rgb(0x3F, 0x80, 0xFF),
             accent_hover: rgb(0x4D, 0x8A, 0xFF),
             accent_hi: rgb(0x79, 0xA8, 0xFF),
             electric: rgb(0x79, 0xA8, 0xFF),
@@ -206,6 +216,7 @@ impl Scheme {
                 body: rgb(0xD3, 0xC8, 0xF0),
                 muted: rgb(0x8F, 0x82, 0xB3),
                 accent: rgb(0xFF, 0x2E, 0x97),
+                accent_end: rgb(0xFF, 0x2E, 0x97),
                 accent_hover: rgb(0xFF, 0x52, 0xAA),
                 accent_hi: rgb(0x29, 0xE3, 0xFF),
                 electric: rgb(0x29, 0xE3, 0xFF),
@@ -234,6 +245,7 @@ impl Scheme {
                 body: rgb(0xC5, 0xCF, 0xE8),
                 muted: rgb(0x86, 0x93, 0xB6),
                 accent: rgb(0x2E, 0x5F, 0xD8),
+                accent_end: rgb(0x2E, 0x5F, 0xD8),
                 accent_hover: rgb(0x3F, 0x74, 0xF2),
                 accent_hi: rgb(0xEA, 0xCF, 0x77),
                 electric: rgb(0x7F, 0xA8, 0xFF),
@@ -260,6 +272,7 @@ impl Scheme {
                 body: rgb(0xD9, 0xB3, 0xA8),
                 muted: rgb(0x9C, 0x74, 0x69),
                 accent: rgb(0xF9, 0x73, 0x16),
+                accent_end: rgb(0xF9, 0x73, 0x16),
                 accent_hover: rgb(0xFB, 0x8A, 0x33),
                 accent_hi: rgb(0xFD, 0xBA, 0x74),
                 electric: rgb(0xFB, 0x92, 0x3C),
@@ -286,6 +299,7 @@ impl Scheme {
                 body: rgb(0xB4, 0xD9, 0xC6),
                 muted: rgb(0x7C, 0x99, 0x89),
                 accent: rgb(0x10, 0xB9, 0x81),
+                accent_end: rgb(0x10, 0xB9, 0x81),
                 accent_hover: rgb(0x22, 0xC7, 0x93),
                 accent_hi: rgb(0x6E, 0xE7, 0xB7),
                 electric: rgb(0x34, 0xD3, 0x99),
@@ -312,6 +326,7 @@ impl Scheme {
                 body: rgb(0xB5, 0xCC, 0xDD),
                 muted: rgb(0x7E, 0x97, 0xAC),
                 accent: rgb(0x38, 0xBD, 0xF8),
+                accent_end: rgb(0x38, 0xBD, 0xF8),
                 accent_hover: rgb(0x56, 0xCB, 0xFB),
                 accent_hi: rgb(0xA5, 0xE4, 0xFF),
                 electric: rgb(0x7D, 0xD3, 0xFC),
@@ -325,6 +340,34 @@ impl Scheme {
                 ok: rgb(0x5B, 0xD3, 0xA6),
                 warn: rgb(0xE6, 0xC0, 0x5A),
                 bad: rgb(0xE4, 0x77, 0x7F),
+                grid: false,
+            },
+            Scheme::RecompLauncher => Palette {
+                bg: rgb(0x07, 0x11, 0x1F),
+                bg_deep: rgb(0x04, 0x0B, 0x14),
+                panel: rgb(0x0B, 0x19, 0x29),
+                panel_hi: rgb(0x15, 0x31, 0x49),
+                surface: rgb(0x10, 0x24, 0x38),
+                line: rgb(0x1B, 0x34, 0x4A),
+                line_strong: rgb(0x2A, 0x4E, 0x68),
+                ink: rgb(0xF1, 0xF6, 0xFA),
+                body: rgb(0xB4, 0xC8, 0xD8),
+                muted: rgb(0x90, 0xA8, 0xBB),
+                accent: rgb(0x28, 0xD9, 0xD1),
+                accent_end: rgb(0x31, 0x8F, 0xCB),
+                accent_hover: rgb(0x38, 0xE5, 0xE0),
+                accent_hi: rgb(0x6F, 0xED, 0xEA),
+                electric: rgb(0x39, 0xDD, 0xE0),
+                accent_deep: rgb(0x1B, 0x62, 0x87),
+                // Both gradient stops are light enough for dark navy button text.
+                on_accent: rgb(0x05, 0x13, 0x1F),
+                glow: rgba(0x28, 0xD9, 0xD1, 36),
+                nav_glow: rgba(0x2C, 0xBF, 0xD4, 44),
+                gold: rgb(0xDC, 0xEB, 0xF5),
+                logo: crate::logo::LOGO_RECOMPLAUNCHER,
+                ok: rgb(0x4F, 0xD6, 0x8C),
+                warn: rgb(0xF2, 0xBE, 0x62),
+                bad: rgb(0xF0, 0x71, 0x7E),
                 grid: false,
             },
             // Daylight: porcelain surfaces, dark ink text and the same
@@ -344,6 +387,7 @@ impl Scheme {
                 body: rgb(0x34, 0x40, 0x51),
                 muted: rgb(0x62, 0x6D, 0x80),
                 accent: rgb(0x25, 0x63, 0xEB),
+                accent_end: rgb(0x25, 0x63, 0xEB),
                 accent_hover: rgb(0x1D, 0x4E, 0xD8),
                 accent_hi: rgb(0x1E, 0x40, 0xAF),
                 electric: rgb(0x25, 0x63, 0xEB),
@@ -368,6 +412,12 @@ impl Palette {
     pub fn is_light(self) -> bool {
         let [r, g, b, _] = self.bg.to_array();
         (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000 > 127
+    }
+
+    /// The two stops of the primary-action gradient, or `None` when the scheme
+    /// paints primary fills with its flat accent.
+    pub fn primary_gradient(self) -> Option<(Color32, Color32)> {
+        (self.accent_end != self.accent).then_some((self.accent, self.accent_end))
     }
 }
 
@@ -522,6 +572,9 @@ pub fn apply(ctx: &egui::Context, scheme: Scheme) {
     }
     v.selection.bg_fill = alpha(p.accent, 110);
     v.selection.stroke = egui::Stroke::new(1.0_f32, p.ink);
+    // Show the filled part of egui sliders (the font size and UI scale rows)
+    // from the left edge to the handle, so their range is visible on the card.
+    v.slider_trailing_fill = true;
 
     style.spacing.item_spacing = egui::vec2(SPACE_S + 2.0, SPACE_S);
     style.spacing.button_padding = egui::vec2(14.0, 7.0);
@@ -1235,6 +1288,59 @@ mod tests {
         assert_eq!(x.nav_glow.a(), 0, "XiØN's rail stays plain");
         assert_ne!(fe.bg, x.bg);
         assert_ne!(fe.panel, x.panel);
+    }
+
+    fn relative_luminance(c: Color32) -> f64 {
+        let channel = |v: u8| {
+            let s = f64::from(v) / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let (la, lb) = (relative_luminance(a), relative_luminance(b));
+        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn recomplauncher_is_navy_turquoise_and_blue_with_readable_controls() {
+        let p = Scheme::RecompLauncher.palette();
+        assert_eq!(Scheme::RecompLauncher.label(), "RecompLauncher");
+        assert!(!p.is_light(), "RecompLauncher is a dark scheme");
+        assert!(p.bg.b() > p.bg.r() && p.bg.b() > p.bg.g());
+        assert!(p.accent.g() > p.accent.r() && p.accent.b() > p.accent.r());
+        assert!(p.accent_end.b() > p.accent_end.r());
+        let (top, bottom) = p
+            .primary_gradient()
+            .expect("primary actions use the turquoise-to-blue gradient");
+        assert_eq!((top, bottom), (p.accent, p.accent_end));
+        for bg in [p.bg, p.panel, p.surface, p.panel_hi] {
+            assert!(contrast(p.ink, bg) >= 7.0, "ink contrast on {bg:?}");
+            assert!(contrast(p.body, bg) >= 4.5, "body contrast on {bg:?}");
+        }
+        for bg in [p.bg, p.surface, p.panel_hi] {
+            assert!(contrast(p.muted, bg) >= 4.5, "muted contrast on {bg:?}");
+        }
+        assert!(contrast(p.on_accent, top) >= 4.5);
+        assert!(contrast(p.on_accent, bottom) >= 4.5);
+        for status in [p.ok, p.warn, p.bad] {
+            assert!(contrast(status, p.surface) >= 4.5);
+        }
+        assert_ne!(p.ok, p.warn);
+        assert_ne!(p.warn, p.bad);
+        for s in Scheme::ALL.iter().filter(|s| **s != Scheme::RecompLauncher) {
+            assert!(
+                s.palette().primary_gradient().is_none(),
+                "{} keeps its flat primary fill",
+                s.label()
+            );
+        }
     }
 
     #[test]
