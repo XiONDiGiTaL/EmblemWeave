@@ -314,13 +314,30 @@ pub fn parse_adrenalin(text: &str) -> Option<(u32, u32, u32)> {
 /// string does not carry the Adrenalin release, so Windows reads it from the
 /// display driver's registry entry (`RadeonSoftwareVersion`), matched to the
 /// adapter name when the machine has more than one AMD entry. The result is
-/// read once per process.
+/// read once per adapter name: adapter names are matched against separate
+/// registry entries, so one cached answer must not stand for another GPU.
 fn read_adrenalin(gpu_name: &str) -> Option<(u32, u32, u32)> {
     #[cfg(windows)]
     {
-        use std::sync::OnceLock;
-        static CACHE: OnceLock<Option<(u32, u32, u32)>> = OnceLock::new();
-        *CACHE.get_or_init(|| read_adrenalin_uncached(gpu_name))
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        static CACHE: OnceLock<Mutex<HashMap<String, Option<(u32, u32, u32)>>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let key = gpu_name.trim().to_ascii_lowercase();
+        if let Some(hit) = cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .copied()
+        {
+            return hit;
+        }
+        let value = read_adrenalin_uncached(gpu_name);
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, value);
+        value
     }
     #[cfg(not(windows))]
     {
@@ -354,8 +371,20 @@ fn read_adrenalin_uncached(gpu_name: &str) -> Option<(u32, u32, u32)> {
         return None;
     }
     let descs = reg_values(DISPLAY_CLASS_KEY, "DriverDesc").unwrap_or_default();
+    pick_adrenalin(&versions, &descs, gpu_name)
+}
+
+/// Pick the Adrenalin release for one adapter from the display-class registry
+/// values. `versions` and `descs` are (subkey, value) lists from
+/// `RadeonSoftwareVersion` and `DriverDesc`.
+#[cfg(any(windows, test))]
+fn pick_adrenalin(
+    versions: &[(String, String)],
+    descs: &[(String, String)],
+    gpu_name: &str,
+) -> Option<(u32, u32, u32)> {
     let wanted = gpu_name.trim().to_ascii_lowercase();
-    for (key, value) in &versions {
+    for (key, value) in versions {
         let Some(version) = parse_adrenalin(value) else {
             continue;
         };
@@ -2215,6 +2244,38 @@ mod tests {
         assert_eq!(fsr.status, Status::Compatible);
         assert!(fsr.requirement.contains("26.10.1"));
         assert!(fsr.requirement.contains("FSR 3.1.6"));
+    }
+
+    #[test]
+    fn adrenalin_lookup_picks_the_entry_for_the_named_adapter() {
+        let versions = vec![
+            ("HKLM\\...\\0000".to_string(), "26.10.1".to_string()),
+            ("HKLM\\...\\0001".to_string(), "25.12.2".to_string()),
+        ];
+        let descs = vec![
+            ("hklm\\...\\0000".to_string(), "AMD Radeon RX 7900 XT".to_string()),
+            ("HKLM\\...\\0001".to_string(), "AMD Radeon(TM) Graphics".to_string()),
+        ];
+        assert_eq!(
+            pick_adrenalin(&versions, &descs, " AMD Radeon RX 7900 XT "),
+            Some((26, 10, 1))
+        );
+        assert_eq!(
+            pick_adrenalin(&versions, &descs, "AMD Radeon(TM) Graphics"),
+            Some((25, 12, 2)),
+            "the second adapter must get its own driver entry, not the first adapter's"
+        );
+        assert_eq!(
+            pick_adrenalin(&versions, &descs, "AMD Radeon RX 9070 XT"),
+            None,
+            "an unmatched adapter must not borrow another driver entry when versions differ"
+        );
+        let single = vec![(versions[0].0.clone(), "26.10.1".to_string())];
+        assert_eq!(
+            pick_adrenalin(&single, &descs, "AMD Radeon RX 9070 XT"),
+            Some((26, 10, 1)),
+            "one installed version is unambiguous"
+        );
     }
 
     #[test]
