@@ -2,7 +2,10 @@
 //! ReShade Vulkan layer. Values are written into the engine's ini files before
 //! every start; ReShade itself stays an external, user-installed tool.
 
-use crate::config::{eq_preset_bands, eq_preset_label, Graphics, InterfaceMode, EQ_PRESETS};
+use crate::config::{
+    eq_preset_bands, eq_preset_label, Graphics, InterfaceMode, AUDIO_BUFFER_MAX_MS,
+    AUDIO_BUFFER_MIN_MS, EQ_PRESETS,
+};
 use crate::theme;
 use crate::widgets::{self, Tone};
 use crate::App;
@@ -3022,10 +3025,13 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
             "Larger buffers resist crackling; smaller ones reduce latency.",
             |ui| {
                 let mut ms = app.config.audio.buffer_ms as f32;
-                if widgets::Slider::new(&mut ms, 10.0..=200.0)
-                    .suffix(" ms")
-                    .show(ui, &p)
-                    .changed()
+                if widgets::Slider::new(
+                    &mut ms,
+                    AUDIO_BUFFER_MIN_MS as f32..=AUDIO_BUFFER_MAX_MS as f32,
+                )
+                .suffix(" ms")
+                .show(ui, &p)
+                .changed()
                 {
                     app.config.audio.buffer_ms = ms.round() as u32;
                 }
@@ -3049,36 +3055,6 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
                 }
             },
         );
-        for (label, help) in [
-            (
-                "Music",
-                "The music bus. The engine's mixer consumes it once the three buses are wired.",
-            ),
-            (
-                "Effects",
-                "The effects bus. The engine's mixer consumes it once the three buses are wired.",
-            ),
-            (
-                "Voice",
-                "The voice bus. The engine's mixer consumes it once the three buses are wired.",
-            ),
-        ] {
-            widgets::setting_row(ui, &p, label, help, |ui| {
-                let value = match label {
-                    "Music" => &mut app.config.audio.music,
-                    "Effects" => &mut app.config.audio.effects,
-                    _ => &mut app.config.audio.voice,
-                };
-                let mut pct = (*value * 100.0).round();
-                if widgets::Slider::new(&mut pct, 0.0..=100.0)
-                    .suffix(" %")
-                    .show(ui, &p)
-                    .changed()
-                {
-                    *value = pct / 100.0;
-                }
-            });
-        }
     });
 
     widgets::section(ui, &p, "Equalizer", |ui| {
@@ -3115,29 +3091,7 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
 
     if let Some(l) = crate::engine::live() {
         let a = &app.config.audio;
-        let bands = a
-            .eq_bands
-            .iter()
-            .map(|v| format!("{v:.1}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut desired: std::collections::BTreeMap<String, String> = [
-            (
-                "audio.volume".to_string(),
-                format!("{:.2}", a.master.clamp(0.0, 2.0)),
-            ),
-            (
-                "audio.eq".to_string(),
-                if a.eq { "1" } else { "0" }.to_string(),
-            ),
-            ("audio.eq_preset".to_string(), a.eq_preset.clone()),
-            ("audio.eq_bands".to_string(), bands),
-        ]
-        .into_iter()
-        .collect();
-        if let Some(preamp) = a.eq_preamp {
-            desired.insert("audio.eq_preamp".to_string(), format!("{preamp:.1}"));
-        }
+        let desired = crate::engine::audio_desired_values(a);
         let (pending, kept) = waiting(&desired, &l.values);
         let summary = crate::i18n::tr_args(
             "Master {level} %  ·  EQ {state}",
@@ -3160,6 +3114,7 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
                     "Master volume",
                     &format!("{:.0} %", l.volume * 100.0),
                 );
+                widgets::kv(ui, &p, "Buffer", &format!("{} ms", l.latency_ms));
                 widgets::kv(
                     ui,
                     &p,
@@ -3198,6 +3153,7 @@ fn waiting(
                 "render scale"
             }
             "audio.volume" => "master volume",
+            "audio.out_latency_ms" => "buffer latency",
             "audio.eq" => "equalizer",
             "audio.eq_preset" | "audio.eq_bands" => "equalizer preset",
             // The DLL paths are found, not chosen.

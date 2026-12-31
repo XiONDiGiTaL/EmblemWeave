@@ -28,7 +28,7 @@ The overlay is not a second launcher. It reads and writes the same `fefw.ini` an
 | **Performance** | The adaptive performance controller: operating mode, frame-time percentiles (average, 1% and 0.1% lows, P50/P95/P99), pressure classification and the event list. |
 | **Upscaling** | The selected spatial or temporal upscaler, sharpening and the `Files found` report for FSR, DLSS/DLAA and XeSS. |
 | **Pacing** | Presentation timing: frame-rate cap, VSync and the frame-generation/pacing controls that are available. |
-| **Audio** | Master volume (0–200%), the ten-band equalizer, presets and **Audio Enhancements**. The launcher's Audio page reads the same master value back. |
+| **Audio** | Master volume (0–200%), the ten-band equalizer, presets and **Audio Enhancements**. The launcher's Audio page reads the same master value back and sets the output buffer latency. |
 | **Mods** | Installed mod switches and their pages. |
 | **Cheats** | Cheat codes and unit cheats; the unit list is shared with the launcher's Cheats page. |
 | **Advanced** | **Controls** and **Game** tabs: controller/keyboard bindings, and all Fortune's Weave game configuration grouped by topic. |

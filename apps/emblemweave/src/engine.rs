@@ -8703,6 +8703,8 @@ pub struct Live {
     /// The size the 3D picture is rendered at.
     pub picture: (u32, u32),
     pub volume: f32,
+    /// `[audio] out_latency_ms`, or the runtime's 30 ms default when absent.
+    pub latency_ms: u32,
     /// Every key the two files carry, by `section.key` (fefw.ini wins where
     /// both have one, as play mode's merge does).
     pub values: std::collections::BTreeMap<String, String>,
@@ -8793,6 +8795,10 @@ pub fn live_in(dir: &Path) -> Option<Live> {
         volume: get("audio.volume")
             .and_then(|v| v.parse().ok())
             .unwrap_or(1.0),
+        latency_ms: get("audio.out_latency_ms")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .map(|v| v.clamp(0, crate::config::AUDIO_BUFFER_MAX_MS as i64) as u32)
+            .unwrap_or(30),
         values,
     })
 }
@@ -9116,10 +9122,18 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         "nvn.compile_eco".into(),
         if g.compile_eco { "1" } else { "0" }.into(),
     );
-    d.insert(
-        "audio.volume".into(),
-        format!("{:.2}", a.master.clamp(0.0, 2.0)),
-    );
+    d.extend(audio_desired_values(a));
+    d
+}
+
+/// The values the Audio page owns, by `section.key`, normalized so a
+/// hand-edited page value can never write a key the engine rejects.
+pub fn audio_desired_values(a: &crate::config::Audio) -> Values {
+    let mut a = a.clone();
+    a.normalize();
+    let mut d = Values::new();
+    d.insert("audio.volume".into(), format!("{:.2}", a.master));
+    d.insert("audio.out_latency_ms".into(), a.buffer_ms.to_string());
     d.insert("audio.eq".into(), if a.eq { "1" } else { "0" }.into());
     d.insert("audio.eq_preset".into(), a.eq_preset.clone());
     let bands = (0..crate::config::EQ_BAND_COUNT)
@@ -9128,10 +9142,7 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
         .join(", ");
     d.insert("audio.eq_bands".into(), bands);
     if let Some(preamp) = a.eq_preamp {
-        d.insert(
-            "audio.eq_preamp".into(),
-            format!("{:.1}", preamp.clamp(-12.0, 12.0)),
-        );
+        d.insert("audio.eq_preamp".into(), format!("{:.1}", preamp));
     }
     d
 }
@@ -9553,6 +9564,15 @@ fn adopt_from(
     if let Some(v) = take_back(desired, applied, on_file, "audio.volume") {
         if let Ok(vol) = v.parse::<f32>() {
             changed |= put(&mut a.master, vol.clamp(0.0, 2.0));
+        }
+    }
+    if let Some(v) = take_back(desired, applied, on_file, "audio.out_latency_ms") {
+        if let Ok(ms) = v.trim().parse::<i64>() {
+            let ms = ms.clamp(
+                crate::config::AUDIO_BUFFER_MIN_MS as i64,
+                crate::config::AUDIO_BUFFER_MAX_MS as i64,
+            ) as u32;
+            changed |= put(&mut a.buffer_ms, ms);
         }
     }
     if let Some(v) = take_back(desired, applied, on_file, "audio.eq") {
@@ -14828,6 +14848,10 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             Some("2")
         );
         assert_eq!(d.get("audio.eq").map(String::as_str), Some("0"));
+        assert_eq!(
+            d.get("audio.out_latency_ms").map(String::as_str),
+            Some("40")
+        );
         assert_eq!(d.get("audio.eq_preset").map(String::as_str), Some("flat"));
         assert_eq!(
             d.get("audio.eq_bands").map(String::as_str),
@@ -16570,6 +16594,106 @@ exit /b 0
             (adopt_a.master - 2.0).abs() < 0.001,
             "the engine's 200% is adopted, not clamped away"
         );
+    }
+
+    #[test]
+    fn audio_buffer_writes_out_latency_and_is_read_back() {
+        let dir = std::env::temp_dir().join(format!("ew-audio-latency-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("fefw.ini"), "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(dir.join("controls.ini"), "[meta]\ndefaults_rev = 1\n").unwrap();
+
+        let g = crate::config::Graphics::default();
+        let a = crate::config::Audio {
+            buffer_ms: 55,
+            ..crate::config::Audio::default()
+        };
+        let mut applied = Values::new();
+        assert!(write_settings(
+            &dir,
+            &g,
+            &a,
+            &crate::config::Performance::default(),
+            "en-US",
+            false,
+            &mut applied
+        )
+        .unwrap());
+        let controls = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
+        assert_eq!(
+            ini_parse(&controls)
+                .get("audio.out_latency_ms")
+                .map(String::as_str),
+            Some("55"),
+            "{controls}"
+        );
+        assert_eq!(live_in(&dir).unwrap().latency_ms, 55);
+
+        // The page range is enforced even when the struct was not normalized first.
+        let mut dirty = crate::config::Audio::default();
+        dirty.master = f32::NAN;
+        dirty.buffer_ms = 500;
+        dirty.eq_bands.clear();
+        let values = desired_values(&g, &dirty);
+        assert_eq!(values.get("audio.volume").map(String::as_str), Some("1.00"));
+        assert_eq!(
+            values.get("audio.out_latency_ms").map(String::as_str),
+            Some("200")
+        );
+        assert_eq!(
+            values.get("audio.eq_bands").map(String::as_str),
+            Some("0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0")
+        );
+        let low = crate::config::Audio {
+            buffer_ms: 0,
+            ..crate::config::Audio::default()
+        };
+        assert_eq!(
+            desired_values(&g, &low)
+                .get("audio.out_latency_ms")
+                .map(String::as_str),
+            Some("10")
+        );
+
+        // A hand edit to the key comes back to the page, clamped to the same range.
+        let desired = desired_values(&g, &a);
+        let applied = desired.clone();
+        let mut on_file = desired.clone();
+        on_file.insert("audio.out_latency_ms".into(), "90".into());
+        let mut adopt_g = g.clone();
+        let mut adopt_a = a.clone();
+        assert!(adopt_from(
+            &mut adopt_g,
+            &mut adopt_a,
+            &desired,
+            &applied,
+            &on_file
+        ));
+        assert_eq!(adopt_a.buffer_ms, 90);
+        on_file.insert("audio.out_latency_ms".into(), "-5".into());
+        assert!(adopt_from(
+            &mut adopt_g,
+            &mut adopt_a,
+            &desired,
+            &applied,
+            &on_file
+        ));
+        assert_eq!(adopt_a.buffer_ms, 10);
+        on_file.insert("audio.out_latency_ms".into(), "500".into());
+        assert!(adopt_from(
+            &mut adopt_g,
+            &mut adopt_a,
+            &desired,
+            &applied,
+            &on_file
+        ));
+        assert_eq!(adopt_a.buffer_ms, 200);
+
+        // Without the key the runtime uses 30 ms, which the live panel must show.
+        std::fs::write(dir.join("controls.ini"), "[meta]\ndefaults_rev = 1\n").unwrap();
+        assert_eq!(live_in(&dir).unwrap().latency_ms, 30);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

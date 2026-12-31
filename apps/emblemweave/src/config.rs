@@ -832,6 +832,10 @@ impl Performance {
     }
 }
 
+/// The output latency range the Audio page offers and `[audio] out_latency_ms` accepts.
+pub const AUDIO_BUFFER_MIN_MS: u32 = 10;
+pub const AUDIO_BUFFER_MAX_MS: u32 = 200;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Audio {
@@ -840,6 +844,7 @@ pub struct Audio {
     pub music: f32,
     pub effects: f32,
     pub voice: f32,
+    /// Output latency margin written as `[audio] out_latency_ms`, in ms.
     pub buffer_ms: u32,
     /// The engine's software EQ on the final mix (`[audio] eq`). The F1 menu can
     /// change it live; this is the value written before the next start.
@@ -875,13 +880,32 @@ impl Default for Audio {
 impl Audio {
     /// Keep an older `config.json` (or a hand-edited one) from writing a key the
     /// engine would reject: always a known preset key or `custom`, always ten
-    /// finite band gains, and a master volume inside 0..200%.
+    /// finite band gains, a master volume inside 0..200%, mix buses inside
+    /// 0..100% and an output buffer inside the page's 10..200 ms range.
     pub fn normalize(&mut self) {
         self.master = if self.master.is_finite() {
             self.master.clamp(0.0, 2.0)
         } else {
             1.0
         };
+        self.music = if self.music.is_finite() {
+            self.music.clamp(0.0, 1.0)
+        } else {
+            0.85
+        };
+        self.effects = if self.effects.is_finite() {
+            self.effects.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.voice = if self.voice.is_finite() {
+            self.voice.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.buffer_ms = self
+            .buffer_ms
+            .clamp(AUDIO_BUFFER_MIN_MS, AUDIO_BUFFER_MAX_MS);
         let key = self
             .eq_preset
             .trim()
@@ -1748,6 +1772,45 @@ mod tests {
         a.normalize();
         assert_eq!(a.eq_preset, "custom");
         assert!(a.eq_bands.iter().all(|db| *db == 12.0));
+    }
+
+    #[test]
+    fn audio_values_normalize_clamped_and_finite() {
+        let defaults = Audio::default();
+        let mut a = Audio {
+            master: f32::NAN,
+            music: f32::INFINITY,
+            effects: -0.5,
+            voice: 1.5,
+            buffer_ms: 0,
+            eq_preamp: Some(f32::NAN),
+            ..Audio::default()
+        };
+        a.normalize();
+        assert_eq!(a.master, 1.0);
+        assert_eq!(a.music, defaults.music);
+        assert_eq!(a.effects, 0.0);
+        assert_eq!(a.voice, 1.0);
+        assert_eq!(a.buffer_ms, AUDIO_BUFFER_MIN_MS);
+        assert_eq!(a.eq_preamp, Some(0.0));
+
+        a.master = -1.0;
+        a.music = -0.5;
+        a.effects = f32::NAN;
+        a.voice = f32::NEG_INFINITY;
+        a.buffer_ms = 1000;
+        a.eq_preamp = Some(99.0);
+        a.normalize();
+        assert_eq!(a.master, 0.0);
+        assert_eq!(a.music, 0.0);
+        assert_eq!(a.effects, defaults.effects);
+        assert_eq!(a.voice, defaults.voice);
+        assert_eq!(a.buffer_ms, AUDIO_BUFFER_MAX_MS);
+        assert_eq!(a.eq_preamp, Some(12.0));
+
+        a.buffer_ms = 75;
+        a.normalize();
+        assert_eq!(a.buffer_ms, 75);
     }
 
     #[test]
