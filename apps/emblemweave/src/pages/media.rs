@@ -3006,7 +3006,7 @@ pub fn audio(app: &mut App, ui: &mut egui::Ui) {
     widgets::pending_note(
         ui,
         &p,
-        "Audio settings are written to the engine's controls.ini before every start. The F1 menu changes the master volume and the equalizer live; this page is where you set their next-start values.",
+        "Audio settings are written to the engine's ini files before every start. The F1 menu changes the master volume and the equalizer live; this page is where you set their next-start values.",
     );
     widgets::section(ui, &p, "Output", |ui| {
         widgets::setting_row(
@@ -3156,6 +3156,7 @@ fn waiting(
             "audio.out_latency_ms" => "buffer latency",
             "audio.eq" => "equalizer",
             "audio.eq_preset" | "audio.eq_bands" => "equalizer preset",
+            "audio.eq_preamp" => "equalizer preamp",
             // The DLL paths are found, not chosen.
             _ => continue,
         };

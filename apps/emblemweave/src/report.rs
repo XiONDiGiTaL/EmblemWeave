@@ -328,14 +328,15 @@ fn runtime_summary(app: &App) -> String {
 fn audio_performance_summary(app: &App) -> String {
     let a = &app.config.audio;
     let mut s = format!(
-        "audio config: master {:.0}% · music {:.0}% · effects {:.0}% · voice {:.0}% · buffer {} ms · device {} · EQ {}\n",
+        "audio config: master {:.0}% · buffer {} ms · device {} · EQ {}\n",
         a.master * 100.0,
-        a.music * 100.0,
-        a.effects * 100.0,
-        a.voice * 100.0,
         a.buffer_ms,
         a.device,
-        if a.eq { format!("on ({})", a.eq_preset) } else { "off".to_string() }
+        if a.eq {
+            format!("on ({})", a.eq_preset)
+        } else {
+            "off".to_string()
+        }
     );
     let live = crate::performance::runtime_status();
     let st = live

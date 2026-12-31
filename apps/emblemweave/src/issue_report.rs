@@ -1131,14 +1131,15 @@ impl Facts {
             ));
             let a = &app.config.audio;
             r.push_str(&format!(
-                "Audio: master {:.0}% · music {:.0}% · effects {:.0}% · voice {:.0}% · buffer {} ms · device {} · EQ {}\n",
+                "Audio: master {:.0}% · buffer {} ms · device {} · EQ {}\n",
                 a.master * 100.0,
-                a.music * 100.0,
-                a.effects * 100.0,
-                a.voice * 100.0,
                 a.buffer_ms,
                 a.device,
-                if a.eq { format!("on ({})", a.eq_preset) } else { "off".to_string() }
+                if a.eq {
+                    format!("on ({})", a.eq_preset)
+                } else {
+                    "off".to_string()
+                }
             ));
             r.push_str(&format!(
                 "Runtime limits: {} guest steps, {} MiB heap\n",

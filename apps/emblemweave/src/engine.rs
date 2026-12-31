@@ -8746,6 +8746,36 @@ fn ini_map(path: &Path) -> std::collections::HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// Parse `[audio] out_latency_ms` like the runtime's `config_get_int`: optional
+/// minus, decimal or 0x hex, clamped to the runtime's 0..200 ms range.
+fn parse_latency_ms(text: &str) -> Option<u32> {
+    let s = text.trim();
+    let (neg, rest) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s),
+    };
+    let (digits, radix) = match rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
+        Some(digits) => (digits, 16),
+        None => (rest, 10),
+    };
+    if digits.is_empty() || digits.starts_with('+') {
+        return None;
+    }
+    let magnitude = u64::from_str_radix(digits, radix).ok()?;
+    if magnitude > i64::MAX as u64 + u64::from(neg) {
+        return None;
+    }
+    let value = if neg {
+        -(magnitude as i128)
+    } else {
+        magnitude as i128
+    };
+    Some(value.clamp(
+        crate::config::AUDIO_BUFFER_MIN_MS as i128,
+        crate::config::AUDIO_BUFFER_MAX_MS as i128,
+    ) as u32)
+}
+
 /// Read the two files in `dir`; `None` when neither of them is there yet.
 pub fn live_in(dir: &Path) -> Option<Live> {
     let game = ini_map(&dir.join("fefw.ini"));
@@ -8772,6 +8802,11 @@ pub fn live_in(dir: &Path) -> Option<Live> {
     let mut values: std::collections::BTreeMap<String, String> =
         controls.clone().into_iter().collect();
     values.extend(game.clone());
+    // `audio.out_latency_ms` is read by nxrt from its --ini file (fefw.ini) only;
+    // a stale copy in controls.ini must not look live.
+    if !game.contains_key("audio.out_latency_ms") {
+        values.remove("audio.out_latency_ms");
+    }
     Some(Live {
         output: game
             .get("fefw.output")
@@ -8795,10 +8830,10 @@ pub fn live_in(dir: &Path) -> Option<Live> {
         volume: get("audio.volume")
             .and_then(|v| v.parse().ok())
             .unwrap_or(1.0),
-        latency_ms: get("audio.out_latency_ms")
-            .and_then(|v| v.trim().parse::<i64>().ok())
-            .map(|v| v.clamp(0, crate::config::AUDIO_BUFFER_MAX_MS as i64) as u32)
-            .unwrap_or(30),
+        latency_ms: game
+            .get("audio.out_latency_ms")
+            .and_then(|v| parse_latency_ms(v))
+            .unwrap_or(crate::config::AUDIO_BUFFER_DEFAULT_MS),
         values,
     })
 }
@@ -9567,11 +9602,7 @@ fn adopt_from(
         }
     }
     if let Some(v) = take_back(desired, applied, on_file, "audio.out_latency_ms") {
-        if let Ok(ms) = v.trim().parse::<i64>() {
-            let ms = ms.clamp(
-                crate::config::AUDIO_BUFFER_MIN_MS as i64,
-                crate::config::AUDIO_BUFFER_MAX_MS as i64,
-            ) as u32;
+        if let Some(ms) = parse_latency_ms(v) {
             changed |= put(&mut a.buffer_ms, ms);
         }
     }
@@ -9734,8 +9765,9 @@ pub fn adopt(
 /// Write the settings the game can act on, but only the ones
 /// that changed since the launcher last wrote them.
 ///
-/// The picture size and the upscaler go into `fefw.ini`: play mode merges that
-/// file's `[upscale]` keys over its own, and `[fefw] output` is the game's
+/// The picture size, the upscaler and the output buffer latency (`audio.out_latency_ms`,
+/// which nxrt reads from its `--ini` file) go into `fefw.ini`: play mode merges
+/// that file's `[upscale]` keys over its own, and `[fefw] output` is the game's
 /// picture size. The window mode, aspect, vsync, frame cap, render size and
 /// volume go into `controls.ini`, along with the game language under `[tweaks]`.
 /// A key the game's own menu has changed since the last
@@ -9766,6 +9798,13 @@ fn write_settings(
     let original_ctl = ctl.clone();
 
     let mut touched = false;
+    // The runtime reads `audio.out_latency_ms` from fefw.ini through nxrt's
+    // --ini file. An older launcher build put it in controls.ini, where nxrt
+    // never sees it; remove that copy on the next start.
+    if ini_parse(&ctl).contains_key("audio.out_latency_ms") {
+        ctl = remove_ini_key(&ctl, "audio", "out_latency_ms");
+        touched = true;
+    }
     // A folder built before the launcher wrote an absolute mods path still says `mods = mods`. Rewrite it at Play so an update
     // fixes an existing game folder too, not only one built from now on (#39).
     let mods_path = dir.join("mods");
@@ -9880,6 +9919,7 @@ fn apply_desired(
     for (id, value) in desired {
         let (section, key) = id.split_once('.').unwrap_or(("", ""));
         let (in_fefw, in_ctl) = match section {
+            "audio" if key == "out_latency_ms" => (true, false),
             "fefw" => (true, false),
             "display" | "audio" | "tweaks" => (false, true),
             "nvn" | "dlss" | "gfx" | "media" | "perf" | "memory" => (true, false),
@@ -14850,7 +14890,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         assert_eq!(d.get("audio.eq").map(String::as_str), Some("0"));
         assert_eq!(
             d.get("audio.out_latency_ms").map(String::as_str),
-            Some("40")
+            Some("30")
         );
         assert_eq!(d.get("audio.eq_preset").map(String::as_str), Some("flat"));
         assert_eq!(
@@ -16620,15 +16660,53 @@ exit /b 0
             &mut applied
         )
         .unwrap());
-        let controls = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
+        let game = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
         assert_eq!(
-            ini_parse(&controls)
+            ini_parse(&game)
                 .get("audio.out_latency_ms")
                 .map(String::as_str),
             Some("55"),
+            "{game}"
+        );
+        let controls = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
+        assert_eq!(
+            ini_parse(&controls).get("audio.out_latency_ms"),
+            None,
+            "the runtime reads the key from fefw.ini, not controls.ini: {controls}"
+        );
+        let live = live_in(&dir).unwrap();
+        assert_eq!(live.latency_ms, 55);
+        assert_eq!(
+            live.values
+                .get("audio.out_latency_ms")
+                .map(String::as_str),
+            Some("55")
+        );
+
+        // A key left in controls.ini by an earlier build is removed, and the
+        // stale copy is ignored by the live panel until then.
+        std::fs::write(
+            dir.join("controls.ini"),
+            "[meta]\ndefaults_rev = 1\n[audio]\nout_latency_ms = 120\n",
+        )
+        .unwrap();
+        assert_eq!(live_in(&dir).unwrap().latency_ms, 55);
+        assert!(write_settings(
+            &dir,
+            &g,
+            &a,
+            &crate::config::Performance::default(),
+            "en-US",
+            false,
+            &mut applied
+        )
+        .unwrap());
+        let controls = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
+        assert_eq!(
+            ini_parse(&controls).get("audio.out_latency_ms"),
+            None,
             "{controls}"
         );
-        assert_eq!(live_in(&dir).unwrap().latency_ms, 55);
 
         // The page range is enforced even when the struct was not normalized first.
         let mut dirty = crate::config::Audio::default();
@@ -16653,7 +16731,7 @@ exit /b 0
             desired_values(&g, &low)
                 .get("audio.out_latency_ms")
                 .map(String::as_str),
-            Some("10")
+            Some("0")
         );
 
         // A hand edit to the key comes back to the page, clamped to the same range.
@@ -16679,7 +16757,7 @@ exit /b 0
             &applied,
             &on_file
         ));
-        assert_eq!(adopt_a.buffer_ms, 10);
+        assert_eq!(adopt_a.buffer_ms, 0);
         on_file.insert("audio.out_latency_ms".into(), "500".into());
         assert!(adopt_from(
             &mut adopt_g,
@@ -16689,10 +16767,39 @@ exit /b 0
             &on_file
         ));
         assert_eq!(adopt_a.buffer_ms, 200);
+        on_file.insert("audio.out_latency_ms".into(), "0x64".into());
+        assert!(adopt_from(
+            &mut adopt_g,
+            &mut adopt_a,
+            &desired,
+            &applied,
+            &on_file
+        ));
+        assert_eq!(adopt_a.buffer_ms, 100);
 
-        // Without the key the runtime uses 30 ms, which the live panel must show.
-        std::fs::write(dir.join("controls.ini"), "[meta]\ndefaults_rev = 1\n").unwrap();
+        // Without the key in fefw.ini the runtime uses 30 ms; a stale copy in
+        // controls.ini does not count.
+        std::fs::write(dir.join("fefw.ini"), "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(
+            dir.join("controls.ini"),
+            "[meta]\ndefaults_rev = 1\n[audio]\nout_latency_ms = 120\n",
+        )
+        .unwrap();
         assert_eq!(live_in(&dir).unwrap().latency_ms, 30);
+
+        // Hex and out-of-range values parse the way the runtime's config_get_int does.
+        std::fs::write(
+            dir.join("fefw.ini"),
+            "[log]\npath = fefw.log\n[audio]\nout_latency_ms = 0x64\n",
+        )
+        .unwrap();
+        assert_eq!(live_in(&dir).unwrap().latency_ms, 100);
+        std::fs::write(
+            dir.join("fefw.ini"),
+            "[log]\npath = fefw.log\n[audio]\nout_latency_ms = 500\n",
+        )
+        .unwrap();
+        assert_eq!(live_in(&dir).unwrap().latency_ms, 200);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
