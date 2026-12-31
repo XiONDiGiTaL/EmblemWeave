@@ -221,19 +221,6 @@ def fail(message: str):
     raise SystemExit(1)
 
 
-NATIVE_ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
-# Programs staged with mode 0o755. On Windows, NTFS ignores chmod's execute
-# bits and reports 0o666, so the archive sets these modes explicitly.
-EXECUTABLE_ARCHIVE_PATHS = (
-    "EmblemWeave",
-    "tools/install_linux_desktop.py",
-    "tools/proton_validation.sh",
-    "engine/fefw-recomp/game-build/fefw/build/release/fefw.exe",
-    NATIVE_ENGINE_REL,
-    "engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness",
-    "engine/fefw-recomp/tools/shaders/scripts/setup_ryujinx.sh",
-)
-
 
 def head_bytes(path: Path, n: int) -> bytes:
     """The first n bytes, without reading a 200 MB engine into memory."""
@@ -415,6 +402,11 @@ def stage_file(src: Path, dst: Path, mode: int | None = None) -> None:
         dst.chmod(mode)
 
 
+# `main` shadows stage_file with a recorder for explicit modes; copy_tree still
+# calls this original through the module namespace.
+_stage_file_impl = stage_file
+
+
 def copy_tree(src: Path, dst: Path, skip=None) -> None:
     if not src.is_dir():
         return
@@ -432,7 +424,9 @@ def is_local_only(rel: Path) -> bool:
     return "local-only" in rel.parts
 
 
-def pack(stage: Path, version: str, out: Path) -> None:
+def pack(
+    stage: Path, version: str, out: Path, staged_modes: dict[str, int] | None = None
+) -> None:
     """Write a deterministic tar.gz with POSIX names and preserved executable bits."""
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "1704067200"))
     top = f"EmblemWeave-v{version}-linux-x64"
@@ -448,11 +442,12 @@ def pack(stage: Path, version: str, out: Path) -> None:
             info.mtime = epoch
             # The archive's modes must not depend on the filesystem that built
             # it: a Windows NTFS copy reports 0o666, and the launcher then
-            # extracts without its executable bit. Programs staged as
-            # executable are listed in EXECUTABLE_ARCHIVE_PATHS, and any other
+            # extracts without its executable bit. A file staged with an
+            # explicit mode keeps that mode from the staging map; any other
             # entry that is executable on the staging disk keeps that bit too.
-            if rel in EXECUTABLE_ARCHIVE_PATHS:
-                info.mode = 0o755
+            explicit = staged_modes.get(path.resolve().as_posix()) if staged_modes else None
+            if explicit is not None:
+                info.mode = explicit
             elif request_exec(path):
                 info.mode = 0o755
             if info.isfile():
@@ -610,6 +605,15 @@ def main(argv: list[str] | None = None) -> int:
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
+
+    # Modes given to stage_file are the source of truth for the archive, so an
+    # explicit 0o755 survives an NTFS staging disk and a future executable
+    # cannot be forgotten in a separate packing list.
+    staged_modes: dict[str, int] = {}
+    def stage_file(src: Path, dst: Path, mode: int | None = None) -> None:
+        _stage_file_impl(src, dst, mode)
+        if mode is not None:
+            staged_modes[dst.resolve().as_posix()] = mode
 
     stage_file(launcher, stage / "EmblemWeave", 0o755)
     # The bundled native Linux Trinity Core: the same verified payload build.rs
@@ -863,7 +867,7 @@ def main(argv: list[str] | None = None) -> int:
     # keeps the -launcher suffix.
     suffix = "linux-x64" if args.native and engine is not None else "linux-x64-launcher"
     archive = out_dir / f"EmblemWeave-v{args.version}-{suffix}.tar.gz"
-    pack(stage, args.version, archive)
+    pack(stage, args.version, archive, staged_modes)
     top = f"EmblemWeave-v{args.version}-linux-x64"
     required = [
         f"{top}/EmblemWeave",

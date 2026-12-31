@@ -158,6 +158,8 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertTrue(modes["EmblemWeave-v9.9.9-linux-x64/EmblemWeave"] & 0o111)
             engine_exe = "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw.exe"
             self.assertTrue(modes[engine_exe] & 0o111, oct(modes[engine_exe]))
+            desktop_installer = "EmblemWeave-v9.9.9-linux-x64/tools/install_linux_desktop.py"
+            self.assertTrue(modes[desktop_installer] & 0o111, oct(modes[desktop_installer]))
             # RecompLauncher reads the release root of the archive: it must carry the checked-in manifest byte for byte.
             with tarfile.open(archive) as tar:
                 manifest = tar.extractfile(
@@ -485,6 +487,16 @@ class PackageLinuxTests(unittest.TestCase):
             with tarfile.open(out / "EmblemWeave-v9.9.9-linux-x64.tar.gz") as tar:
                 self.assertEqual(tar.extractfile(site_path).read(), fallback.read_bytes())
                 readme = tar.extractfile("EmblemWeave-v9.9.9-linux-x64/README-LINUX.txt").read().decode()
+                modes = {m.name: m.mode for m in tar.getmembers()}
+            top = "EmblemWeave-v9.9.9-linux-x64"
+            for rel in (
+                "EmblemWeave",
+                "tools/install_linux_desktop.py",
+                "engine/fefw-recomp/game-build/fefw/build/release/fefw",
+                "engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness",
+                "engine/fefw-recomp/tools/shaders/scripts/setup_ryujinx.sh",
+            ):
+                self.assertTrue(modes[f"{top}/{rel}"] & 0o111, f"{rel}: {oct(modes[f'{top}/{rel}'])}")
             self.assertIn("RECOMPLAUNCHER_DATA", readme)
             self.assertIn("data/ beside the launcher", readme)
 
