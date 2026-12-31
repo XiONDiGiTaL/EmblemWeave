@@ -121,6 +121,11 @@ scripts/android/install-apk.sh --game
   all 12 adaptive/legacy launcher resources. `aapt2` reports the manifest icon and the `arm64-v8a` native code.
 * The release build fails with a clear Gradle error when release signing is not configured. The launcher project also
   builds debug and signed release APKs with the same icon resource set and signing logic.
+* PC ExeFS staging (2026-12-31): `prepare_exefs.py --exefs "X:/FEFW/FEFW ROM/131072/exefs" --out tmp/fefw-exefs
+  --game fefw` with Python 3.14, `zbic 1.0.1.post1` and `lz4 4.4.5` exited 0, reported build
+  `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` (version 131072), and wrote an uncompressed `main` of 35,345,176 bytes
+  starting with `NSO0` (the source `main` is 12,025,628 bytes). Device transfer and launch remain unverified: ADB lists
+  no device.
 * The lifted-game host has **not** been executed, on a device or otherwise; only compilation, linking and APK
   inspection are verified.
 

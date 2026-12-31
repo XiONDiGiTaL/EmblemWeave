@@ -104,6 +104,11 @@ ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
 The host does not yet have a SAF import screen or touch controls. The `.nup` file is never placed in an APK or Git.
 See `engine/fefw-recomp/android-game/README.md` for the verified build facts and the list of unverified behaviour.
 
+PC ExeFS staging was verified on 2026-12-31 with Python 3.14, `zbic 1.0.1.post1` and `lz4 4.4.5`: the command above
+reported build `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` (version 131072) and wrote `tmp/fefw-exefs/main` as an
+uncompressed 35,345,176-byte NSO (`NSO0` header) from the dump's 12,025,628-byte `main`. Pushing data to the device and
+launching the APK were not run because ADB listed no device.
+
 ## Prerequisites
 
 * Android SDK at `ANDROID_SDK_ROOT` or `ANDROID_HOME` (or `sdk.dir` in `android/local.properties`):
