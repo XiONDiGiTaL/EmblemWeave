@@ -16,16 +16,17 @@ if (signingPropsFile.exists()) {
 }
 def signingValue = { String envName, String propName ->
     def value = System.getenv(envName) ?: signingProps.getProperty(propName)
-    value?.toString()?.trim()
+    value == null ? null : value.toString()
 }
-def releaseStoreValue = signingValue('EMBLEMWAVE_KEYSTORE', 'storeFile')
+// Trim only the store path and alias; passwords are used exactly as supplied.
+def releaseStoreValue = signingValue('EMBLEMWAVE_KEYSTORE', 'storeFile')?.trim()
 def releaseStoreFile = null
 if (releaseStoreValue) {
     def f = new File(releaseStoreValue)
     releaseStoreFile = f.isAbsolute() ? f : rootProject.file(releaseStoreValue)
 }
 def releaseStorePassword = signingValue('EMBLEMWAVE_KEYSTORE_PASSWORD', 'storePassword')
-def releaseKeyAlias = signingValue('EMBLEMWAVE_KEY_ALIAS', 'keyAlias')
+def releaseKeyAlias = signingValue('EMBLEMWAVE_KEY_ALIAS', 'keyAlias')?.trim()
 def releaseKeyPassword = signingValue('EMBLEMWAVE_KEY_PASSWORD', 'keyPassword')
 def hasReleaseSigning = releaseStoreFile?.isFile() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 

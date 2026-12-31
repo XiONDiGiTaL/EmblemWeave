@@ -38,8 +38,9 @@ external files folder. It checks `EmblemWeave/source/game`, `EmblemWeave/game`, 
 `exefs/main` must be the uncompressed NSO, not the dump's ZBIC-compressed copy.
 
 `SDL_main` builds the command line `fefw --exefs <dir>/exefs --romfs <dir>/romfs[.nup] --ini <app files>/EmblemWeave/fefw.ini
---log <app files>/EmblemWeave/nxrt_android.log` and calls `fefw_android_main()`. After `nxrt::init()` resets the log,
-`fefw_android_log_hook()` routes the runtime log to logcat tag `EmblemWeaveGame` as well as the file. If no data is
+--log <app files>/EmblemWeave/nxrt_android.log` and installs the logcat sink before calling `fefw_android_main()`;
+`fefw_android_log_hook()` reapplies it after `nxrt::init()` opens the log file, so init and fatal-boot lines reach
+logcat tag `EmblemWeaveGame` as well as the file. If no data is
 found, the host logs every checked path and writes `files/EmblemWeave/nxrt_android_error.txt`; it does not run the
 test scene as a silent fallback.
 
@@ -72,13 +73,15 @@ game.
   recreate the swapchain at the new size (rotation, multi-window). Minimize/restore and quit go through the SDL
   event queue and `platform::translate()`.
 * Audio focus and call interruptions are not handled separately; background/foreground suspension is the only audio
-  pause path in this host.
+  pause path in this host. The lifted game loop keeps running while backgrounded (presentation and audio writes are
+  suspended); guest execution is not paused.
 
 ## Official launcher icon
 
 Both this project and the launcher use `tools/make_android_icons.py` output generated from
 `assets/branding/icon-source.png`: adaptive foreground/background layers (`mipmap-anydpi-v26`, background `#081838`,
-artwork fitted inside the 66 dp safe zone) and density-specific legacy icons (`mipmap-*`). The manifests declare
+60 dp artwork: about 0.16% of opaque pixels fall outside the 72 dp circular mask and about 2% outside the 66 dp
+safe circle at the outer wing tips) and density-specific legacy icons (`mipmap-*`). The manifests declare
 `android:icon="@mipmap/ic_launcher"` and `android:roundIcon="@mipmap/ic_launcher_round"`. The source logo is only read.
 
 ## Commands
@@ -104,12 +107,12 @@ scripts/android/install-apk.sh --game
 
 * PC-assisted lifted build (2026-12-31, NDK r28c, `JOBS=10`): all six lifted modules (226 shards + 6 module
   descriptors) compile for `arm64-v8a` and link with `fefw_main.cpp`/`nxrt_game_fefw` into `libmain.so`
-  (172,760,088 bytes). It is ELF64 AArch64 `DYN`, every `LOAD` segment is 0x4000 (16 KB) aligned, and it exports
+  (172,762,168 bytes). It is ELF64 AArch64 `DYN`, every `LOAD` segment is 0x4000 (16 KB) aligned, and it exports
   `SDL_main`, `fefw_android_main`, `fefw_android_log_hook`, `nx_hle_zstd_multiframe` and all six `nxmod_*`
   descriptors and `nxmod_*_abi` values. NEEDED: `libm.so`, `libOpenSLES.so`, `liblog.so`, `libandroid.so`, `libdl.so`,
   `libc.so` (Vulkan is loaded at run time). The build log ends with `[471/472] Linking CXX shared library` and
   `native library ready`.
-* `app-debug.apk` (173,166,292 bytes) and `app-release.apk` (173,148,490 bytes) (`com.emblemweave.game`,
+* `app-debug.apk` (173,168,372 bytes) and `app-release.apk` (173,150,570 bytes) (`com.emblemweave.game`,
   versionCode 1, versionName `0.1.48-android.1`): only `arm64-v8a`, `lib/arm64-v8a/libmain.so` stored uncompressed
   and 16 KB aligned,
   `zipalign -c -P 16 4` passes, and both verify with APK Signature Scheme v2 (debug key for debug; the local

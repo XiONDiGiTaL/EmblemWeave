@@ -68,7 +68,7 @@ touching the launcher scripts.
   from SDL's current `ANativeWindow` and rebuilds the swapchain. Out-of-date/surface-lost results and
   resize/pixel-size events recreate the swapchain; a lost surface is released and recreated on the next frame.
 * **Outputs (2026-12-31 PC-assisted build):** `engine/fefw-recomp/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so`
-  is 172,760,088 bytes (ELF64 AArch64, 16 KB `LOAD` alignment, exports `SDL_main`, `fefw_android_main`, all six
+  is 172,762,168 bytes (ELF64 AArch64, 16 KB `LOAD` alignment, exports `SDL_main`, `fefw_android_main`, all six
   `nxmod_*` descriptors and `nx_hle_zstd_multiframe`). `app/build/outputs/apk/{debug,release}/` contain 173 MB (165 MiB) APKs
   (`com.emblemweave.game`, versionCode 1, versionName `0.1.48-android.1`, arm64-v8a only, `libmain.so` stored
   uncompressed and 16 KB aligned, official launcher icon). `zipalign -c -P 16 4` and `apksigner verify` pass for both
@@ -137,9 +137,8 @@ Outputs:
 
 * `android/app/src/main/jniLibs/arm64-v8a/libfefw_rt.so` (gitignored)
 * `android/app/src/main/jniLibs/arm64-v8a/libemblemweave_android.so` (gitignored)
-* `android/app/build/outputs/apk/debug/app-debug.apk` (gitignored)
+* `android/app/build/outputs/apk/debug/app-debug.apk` (32,916,001 bytes with the current 2026-12-31 build; gitignored)
 * `android/app/build/outputs/apk/release/app-release.apk` (signed; 31,263,645 bytes with the current 2026-12-31 build; gitignored)
-* `android/app/build/outputs/apk/debug/app-debug.apk` (32,916,001 bytes with the current build; gitignored)
 * native CMake build tree: `build/android/native/` (gitignored)
 * Rust output: `target/aarch64-linux-android/android-dev/` (gitignored)
 
@@ -370,7 +369,9 @@ it with `dlopen("libfefw_rt.so")` in the app's linker namespace.
   but that build has only been compile/link checked on the PC. Gameplay, input, audio, saves, lifecycle, performance
   and thermal behaviour on the S20 FE 5G are **not verified**. The separate game APK has no SAF import screen yet
   and the launcher's SAF-staged data is in another package; staging is manual. There are no touch controls or mods
-  yet. The renderer still requires Vulkan 1.3, and the S20 FE 5G variant's Vulkan version has not been read over ADB.
+  yet. Backgrounding suspends presentation and audio writes, but the lifted game loop keeps running; guest execution
+  is not paused. The renderer still requires Vulkan 1.3, and the S20 FE 5G variant's Vulkan version has not been read
+  over ADB.
 * `NXRT_ASTC2BC7=OFF`: ASTC textures are not transcoded to BC7 on Android yet; the full game may need that path
   ported for correct textures.
 * Full desktop launcher pages are compiled into the shared library but not routed in the Android shell.

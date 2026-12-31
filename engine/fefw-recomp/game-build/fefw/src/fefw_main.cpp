@@ -435,7 +435,7 @@ extern "C" int fefw_rt_main(int argc, char** argv, const FefwRtModules* m) {
 #elif defined(FEFW_ANDROID_GAME)
 // libmain.so is loaded by SDLActivity; main_android.cpp sets up logging and the app-private data
 // paths and calls this entry instead of the desktop main(). The six lifted libraries are linked in.
-extern "C" void fefw_android_log_hook();   // main_android.cpp: route nxrt logs to logcat after nxrt::init
+extern "C" void fefw_android_log_hook();   // main_android.cpp: keep nxrt logs on logcat after init
 
 extern "C" int fefw_android_main(int argc, char** argv) {
     check_cpu_or_exit(FEFW_CPU_NEEDS);
@@ -557,7 +557,7 @@ int fefw_run(int argc, char** argv) {
     opt.log_path = logp;
     if (!nxrt::init(opt)) die("runtime start-up failed (address-space layout)");
 #ifdef FEFW_ANDROID_GAME
-    fefw_android_log_hook();   // nxrt::init reset the log sink; send every later line to logcat as well as the file
+    fefw_android_log_hook();   // reapply the logcat sink after nxrt::init opened the --log file
 #endif
     for (const auto& kv : boot_opts) nxrt::config_set("boot", kv.first.c_str(), kv.second.c_str());
     const std::string exefs = fs_path("exefs", exefs_arg, FEFW_EXEFS_DEFAULT);

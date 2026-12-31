@@ -52,10 +52,10 @@ fi
 
 cd "$root/android"
 if [ "$release" -eq 1 ]; then
-    run_gradle --no-daemon assembleRelease "${extra_args[@]}"
+    run_gradle --no-daemon assembleRelease ${extra_args[@]+"${extra_args[@]}"}
     apk="$root/android/app/build/outputs/apk/release/app-release.apk"
 else
-    run_gradle --no-daemon assembleDebug "${extra_args[@]}"
+    run_gradle --no-daemon assembleDebug ${extra_args[@]+"${extra_args[@]}"}
     apk="$root/android/app/build/outputs/apk/debug/app-debug.apk"
 fi
 if [ ! -f "$apk" ]; then

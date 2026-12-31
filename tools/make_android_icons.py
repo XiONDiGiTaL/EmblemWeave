@@ -4,9 +4,10 @@
 
 Both Android projects read their launcher identity from `assets/branding/icon-source.png`:
 the launcher shell and the game runtime.  The original transparent emblem is kept intact:
-the adaptive foreground layer centers the trimmed artwork inside the 66 dp safe zone on an
-opaque brand-navy background, and the legacy icons composite the same artwork on that navy.
-Nothing is redrawn or cropped; the source image is only read.
+the adaptive foreground layer centers the trimmed artwork (60 dp wide) on an opaque brand-navy
+background, and the legacy icons composite the same artwork on that navy.  About 0.16% of opaque
+pixels fall outside the 72 dp circular mask and about 2% outside the 66 dp safe circle at the outer
+wing tips.  Nothing is redrawn or cropped; the source image is only read.
 
   python tools/make_android_icons.py
 """
@@ -28,8 +29,8 @@ RES_DIRS = (
 # The dominant dark navy of the emblem (shield interior).  A solid layer keeps the
 # logo's white and blue edges legible under every launcher mask.
 BACKGROUND = "#081838"
-# 108 dp adaptive layer; 60 dp of visible artwork stays inside the 66 dp safe zone and
-# clips less than 0.2% of the emblem under a 72 dp circular mask.
+# 108 dp adaptive layer; 60 dp of visible artwork clips about 0.16% of opaque pixels under a
+# 72 dp circular mask, with about 2% outside the 66 dp safe circle at the outer wing tips.
 ADAPTIVE_LAYER_DP = 108.0
 ADAPTIVE_ART_DP = 60.0
 LEGACY_ART_FRACTION = 0.82
@@ -68,7 +69,7 @@ def compose_on_navy(art: Image.Image, fraction: float) -> Image.Image:
 
 
 def compose_adaptive_foreground(art: Image.Image) -> Image.Image:
-    """Transparent 108 dp layer with the artwork centered inside the safe zone."""
+    """Transparent 108 dp layer with the 60 dp artwork centered on it."""
     side = 432  # xxxhdpi
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     width = max(1, round(side * ADAPTIVE_ART_DP / ADAPTIVE_LAYER_DP))

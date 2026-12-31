@@ -41,7 +41,7 @@ while [ "$#" -gt 0 ]; do
             lift_dir=$2
             shift ;;
         --help|-h)
-            sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+            awk 'NR == 1 { next } /^set -euo pipefail$/ { exit } { sub(/^# ?/, ""); print }' "$0"
             exit 0 ;;
         *) echo "build-game.sh: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -102,6 +102,10 @@ elif [ "$lift_mode" = auto ] && [ ! -f "$lift_dir/main/module_main.cpp" ]; then
     lift_dir=""
 fi
 
+lift_required=OFF
+if [ "$lift_mode" = lifted ]; then
+    lift_required=ON
+fi
 if [ -n "$lift_dir" ]; then
     echo "== fefw-recomp Android game (PC-assisted lifted modules, arm64-v8a, API $api) =="
     echo "lifted sources: $lift_dir"
@@ -115,7 +119,8 @@ cmake -S "$game/native" -B "$native_build" -G Ninja \
     -DANDROID_ABI="$abi" \
     -DANDROID_PLATFORM="android-$api" \
     -DANDROID_STL=c++_static \
-    -DFEFW_LIFT_DIR="$lift_dir"
+    -DFEFW_LIFT_DIR="$lift_dir" \
+    -DFEFW_LIFT_REQUIRED="$lift_required"
 # Builds nxrt, nxrt_gfx, nxrt_game_fefw and libmain.so (the demo/tests executables are skipped on Android).
 cmake --build "$native_build" -j "$jobs"
 

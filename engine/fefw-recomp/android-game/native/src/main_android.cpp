@@ -136,6 +136,9 @@ int run_lifted_game() {
     __android_log_print(ANDROID_LOG_INFO, "EmblemWeaveGame",
                         "PC-assisted lifted game starting: exefs=%s romfs=%s log=%s ini=%s", exefs.c_str(), romfs.c_str(), log_path.c_str(),
                         ini_path.c_str());
+    // Install the logcat sink before nxrt::init() opens the log file so init and fatal-boot lines reach
+    // logcat too; fefw_run reapplies it after init in case a future log setup replaces the sink.
+    nxrt::log_set_sink(&android_log_sink, nullptr);
     const int code = fefw_android_main(static_cast<int>(args.size()), argv.data());
     __android_log_print(ANDROID_LOG_INFO, "EmblemWeaveGame", "lifted game returned exit code %d", code);
     return code;
@@ -145,7 +148,7 @@ int run_lifted_game() {
 }  // namespace
 
 #ifdef NXRT_ANDROID_GAME_LIFTED
-// Called by fefw_run after nxrt::init(), which resets the log sink.
+// Reapplied by fefw_run after nxrt::init(); the same sink is also installed before entry so init logs reach logcat.
 extern "C" void fefw_android_log_hook() { nxrt::log_set_sink(&android_log_sink, nullptr); }
 #endif
 
@@ -154,9 +157,8 @@ extern "C" int SDLCALL SDL_main(int argc, char* argv[]) {
     (void)argv;
 
 #ifdef NXRT_ANDROID_GAME_LIFTED
-    // fefw_run calls nxrt::init(), which opens the log file named by --log and installs the logcat
-    // sink once it returns. Nothing logs before that except a fatal init error, which is written to
-    // the same file by nxrt::init.
+    // run_lifted_game installs the logcat sink, then fefw_run calls nxrt::init() to open the log file
+    // named by --log and enter the lifted game.
     return run_lifted_game();
 #else
     // Log to logcat and to the app's private files folder so `adb logcat -s EmblemWeaveGame` and `run-as com.emblemweave.game`
