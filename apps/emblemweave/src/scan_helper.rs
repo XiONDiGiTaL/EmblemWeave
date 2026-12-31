@@ -84,20 +84,23 @@ pub fn scan_units_supervised(
     let mut canceled = false;
     let mut timed_out = false;
     let mut lost = false;
+    let apply_line = |line: &str, prog: &mut ScanProgress, final_units: &mut Option<Vec<u64>>| {
+        match win::parse(line) {
+            Some(win::Event::Progress(p)) => {
+                *prog = p;
+                publish(progress, prog);
+            }
+            Some(win::Event::Done(units, p)) => {
+                *prog = p;
+                *final_units = Some(units);
+            }
+            None => {}
+        }
+    };
 
     loop {
         while let Some(line) = run.next_line() {
-            match win::parse(&line) {
-                Some(win::Event::Progress(p)) => {
-                    prog = p;
-                    publish(progress, &prog);
-                }
-                Some(win::Event::Done(units, p)) => {
-                    prog = p;
-                    final_units = Some(units);
-                }
-                None => {}
-            }
+            apply_line(&line, &mut prog, &mut final_units);
         }
         if let Some(units) = final_units.take() {
             break;
@@ -113,14 +116,12 @@ pub fn scan_units_supervised(
             break;
         }
         if run.exited() {
-            // The child can exit between its final line and this poll. Wait for the reader to reach EOF
-            // instead of sleeping a fixed time, so a slow pipe cannot lose the final Done line.
-            run.drain_output();
+            // The child can exit between its final line and this poll. Finish the job and join the
+            // reader before draining: closing the job also stops any descendant that inherited the
+            // stdout pipe, so the join reaches EOF even if the helper left a process behind.
+            run.finish();
             while let Some(line) = run.next_line() {
-                if let Some(win::Event::Done(units, p)) = win::parse(&line) {
-                    prog = p;
-                    final_units = Some(units);
-                }
+                apply_line(&line, &mut prog, &mut final_units);
             }
             if final_units.is_none() {
                 lost = !canceled && !timed_out;
@@ -342,14 +343,6 @@ mod win {
             matches!(self.child.try_wait(), Ok(Some(_)))
         }
 
-        /// The child has exited: join the stdout reader so every line it read is in the channel before
-        /// the caller drains it. Call only after `exited()` is true so the pipe is closed and join ends.
-        pub fn drain_output(&mut self) {
-            if let Some(reader) = self.reader.take() {
-                let _ = reader.join();
-            }
-        }
-
         /// Terminate the whole job (or the child when no Job Object could be created) and reap it. Safe to call more
         /// than once and on a child stuck in a kernel read.
         pub fn terminate(&mut self) {
@@ -476,7 +469,7 @@ mod win {
         }
 
         #[test]
-        fn drain_output_keeps_the_final_line_after_the_child_exits() {
+        fn finish_keeps_the_final_line_after_the_child_exits() {
             let mut child = Command::new("cmd.exe")
                 .args(["/C", "echo final-line"])
                 .stdin(Stdio::null())
@@ -508,13 +501,12 @@ mod win {
                 std::thread::sleep(Duration::from_millis(10));
             }
             assert!(run.exited(), "the child exited");
-            run.drain_output();
+            run.finish();
             assert_eq!(
                 run.next_line().as_deref(),
                 Some("final-line"),
-                "the reader kept the final line"
+                "finish kept the reader's final line"
             );
-            run.finish();
         }
     }
 
