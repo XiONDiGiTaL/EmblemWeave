@@ -1,13 +1,14 @@
 # Screenshots
 
 The screenshots are the launcher's own rendering, saved with
-`EmblemWeave.exe --page <page> --screenshot <file.png>`. They were captured from a
-December 2026 development build; later additions such as Feature Center, Performance
-Lab and the RecompLauncher and Light schemes are not yet in these images. The Graphics
-page shows the upscaler check, FSR 3 frame generation and the ReShade status card;
-the AMD preset and the display/rendering controls sit below the visible area. The
-Low Memory card and ExeFS patch support on the Mods page are also in that build.
-Local filesystem paths in the captures are shown as placeholders such as `<data-folder>` and `<game-dump>`.
+`EmblemWeave.exe --page <page> --screenshot <file.png>` from the 0.1.48-beta.2
+build. They show the current navigation and pages, including Feature Center and
+Performance Lab. The Appearance capture shows all eight schemes: XiØN, Arcade,
+FE, Ember, Verdant, Frost, RecompLauncher and Light. The Graphics capture shows
+the rendering, FSR 3 frame generation, DLSS replacement and post-processing
+controls. The Controls capture shows the connected controller and the pad map.
+The captures use a clean capture profile with no user folder or personal path;
+the Game Setup path is a local game dump at `H:/FEFW`.
 
 A layout check can pin the conditions a row has to survive: `--size 1280x720
 --scale 2` renders at 200 % scaling, `--scroll 900` opens the page further down,
@@ -21,14 +22,14 @@ saved.
 | | |
 | --- | --- |
 | ![Overview](screenshots/overview.png) | ![Saves](screenshots/saves.png) |
-| **Overview**: Play and Rebuild, save profiles and shortcuts, with the status column beside it | **Saves**: profiles, the slots in your save and the editor, imports from emulators |
+| **Overview**: Play and Rebuild, readiness cards, save and mod shortcuts, and next steps | **Saves**: profiles, the current save and its actions, imports from emulators |
 | ![Mods](screenshots/mods.png) | ![Cheats](screenshots/cheats.png) |
-| **Mods**: installed mods with on/off switches, archives, folders and GameBanana | **Cheats**: Atmosphere codes and Cheat Engine tables |
+| **Mods**: installed mods with on/off switches, compatibility notes and actions | **Cheats**: Atmosphere codes and Cheat Engine tables |
 | ![Game Setup](screenshots/setup.png) | ![Appearance](screenshots/appearance.png) |
-| **Game Setup**: your dump detected and validated | **Appearance**: six of the eight schemes (XiØN, Arcade, FE, Ember, Verdant and Frost) |
+| **Game Setup**: your dump detected and validated | **Appearance**: all eight schemes: XiØN, Arcade, FE, Ember, Verdant, Frost, RecompLauncher and Light |
 | ![Recompilation](screenshots/recompilation.png) | ![Diagnostics](screenshots/diagnostics.png) |
-| **Recompilation**: the research pipeline | **Diagnostics**: what the runtime did and where it stopped |
+| **Recompilation**: the research pipeline | **Diagnostics**: system details, frame times, settings snapshots and export |
 | ![Graphics](screenshots/graphics.png) | ![Audio](screenshots/audio.png) |
-| **Graphics**: display, upscalers, FSR 3 frame generation and optional ReShade | **Audio**: output, mix and what the game will start with |
+| **Graphics**: rendering, FSR 3 frame generation, DLSS replacement and post-processing | **Audio**: output, mix and what the game will start with |
 | ![Controls](screenshots/controls.png) | |
-| **Controls**: the pad map, bindings, trigger travel and tuning | |
+| **Controls**: the connected controller, trigger travel and the pad map | |
