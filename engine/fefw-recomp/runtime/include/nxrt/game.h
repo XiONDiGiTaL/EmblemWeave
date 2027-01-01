@@ -80,10 +80,12 @@ struct Info {
     const play::PromptGame* prompts = nullptr;
 
     // ---- save data guard ----
-    // When a read-capable open of this path in an account save is about to reach the guest, read the file and call the
-    // validator first. false makes OpenFile answer "not found" instead: the game already handles an absent autosave,
-    // while it does not handle a decoder error from a damaged one (#77). Null path or validator turns the guard off.
+    // When a read-capable open of a guarded path in an account save is about to reach the guest, read the file and call the
+    // validator first. false makes OpenFile answer "not found" instead: the game already handles an absent slot, while it
+    // does not handle a decoder error from a damaged one (#77). Null validator turns the guard off. A game with more than
+    // one save slot name sets save_guard_match instead of listing every path in save_guard_path.
     const char* save_guard_path = nullptr;
+    bool (*save_guard_match)(const char* save_label, const char* path) = nullptr;
     bool (*save_file_readable)(const char* save_label, const char* path, const unsigned char* data, size_t size) = nullptr;
 };
 
