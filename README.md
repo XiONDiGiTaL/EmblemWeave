@@ -47,20 +47,30 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
+**Quick start:** download the [current release](https://github.com/XiONDiGiTaL/EmblemWeave/releases),
+unzip it into a folder of its own, run EmblemWeave, choose your dump, build
+once, then play. Prefer a managed install? EmblemWeave is also available
+through [RecompLauncher](https://recomplauncher.com/game/emblemweave) and
+[Quiver Launcher](https://quiverlauncher.com/apps/fire-emblem-fortune-s-weave-emblemweave).
+Full steps: [Install and play](docs/INSTALL.md).
+
+<p align="center">
+  <img src="docs/screenshots/overview.png" alt="EmblemWeave launcher Overview page" width="860">
+</p>
+
 ## 📊 Status
 
 | | |
 | --- | --- |
 | 🚧 **In development** |  |
 | EmblemWeave 0.1.48 | Next planned full release. Two official distribution targets: Windows x86-64 and Linux x86-64 through an AppImage. Release verification is not complete. See [Linux dependencies](docs/LINUX_DEPENDENCIES.md) and the [roadmap](docs/ROADMAP.md). |
-| 0.1.48-beta.1 | Historical prerelease that introduced Linux AppImage support (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup tarball), now part of the ongoing cross-platform release. Not a stable release. [Changelog](docs/changelog/0.1.48-beta.1.md) |
-| 0.1.48-beta.2 | Later development build, not the planned release target. Not a stable release. [Changelog](docs/changelog/0.1.48-beta.2.md) |
+| 0.1.48 betas | beta.1 introduced Linux AppImage support, beta.2 was a later development build. Neither is a stable release. [beta.1 changelog](docs/changelog/0.1.48-beta.1.md) · [beta.2 changelog](docs/changelog/0.1.48-beta.2.md) |
 | ✅ **Current release: 0.1.47** | Windows and native Linux packages together: [`EmblemWeave-v0.1.47-windows-x64.zip`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-windows-x64.zip) · [`EmblemWeave-v0.1.47-linux-x64.tar.gz`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-linux-x64.tar.gz) |
-| Highlights | RecompLauncher build output in `{data}`, the hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476), `nxp.host`, and a defined order for two mods at one hook site. [Changelog](docs/changelog/0.1.47.md) |
+| 🎲 **Game version** | Tested with Fortune's Weave 1.1.0. Compatibility with update 1.2.0 and Wave 2 is not yet confirmed; reports from players already on 1.2.0 are welcome in [Issues](https://github.com/XiONDiGiTaL/EmblemWeave/issues). No game files or keys change hands. |
 | 🐧 **Native Linux validation** | 2026-12-14: engine built and ran, first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors. The [validation page](docs/evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) says so line by line. Read [docs/LINUX.md](docs/LINUX.md) before using the Linux build. |
 | 🎮 **Gameplay records** | Verified earlier on both platforms and not repeated on this revision, so the records stand for the builds that were played: native Linux 2026-12-12 (cutscenes, character creator, tutorial battle, saves), Windows 2026-12-09/10 (battles, cheats). |
 | 🧩 **Code mods on Linux** | Windows DLL code mods still cannot load into the native Linux runtime. Packages can carry a Linux `.so` selected automatically, and [Trinity](https://github.com/XiONDiGiTaL/Trinity) ships an inspector plus eight Linux source ports, but live gameplay with a ported code mod has not been verified yet. |
-| ⚠️ **Known limitations** | Field limitations from 0.1.42 for #37, #41, #75, #77, #78 and #79 remain documented in the changelog. The #117 replay chapter-select back-out is still untested. |
+| ⚠️ **Known limitations** | Field limitations from 0.1.42 for [#37](https://github.com/XiONDiGiTaL/EmblemWeave/issues/37), [#41](https://github.com/XiONDiGiTaL/EmblemWeave/issues/41), [#75](https://github.com/XiONDiGiTaL/EmblemWeave/issues/75), [#77](https://github.com/XiONDiGiTaL/EmblemWeave/issues/77), [#78](https://github.com/XiONDiGiTaL/EmblemWeave/issues/78) and [#79](https://github.com/XiONDiGiTaL/EmblemWeave/issues/79) remain documented in the changelog. The [#117](https://github.com/XiONDiGiTaL/EmblemWeave/issues/117) replay chapter-select back-out is still untested. |
 | 🤖 **Android** | In development and not a supported release target. Build workflow, APK layout, PC-assisted lifted game build and verification limits: [docs/ANDROID.md](docs/ANDROID.md) and [docs/PLATFORMS.md](docs/PLATFORMS.md#android-in-development). |
 
 ## 🗞️ Changelog
@@ -101,7 +111,6 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Development snapshot](docs/DEVELOPMENT.md) | Historical playable-build measurements, engine integration and earlier limitations. |
 | [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
 | [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
-| [0.1.43 release notes](docs/changelog/0.1.43.md) | Historical release notes and the verification limits recorded at the time. |
 | [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, with notes on which captures predate later UI additions. |
 | 📚 **Reference** |  |
 | [Key capabilities](docs/CAPABILITIES.md) | Technical capabilities of the separate Rust research recompiler and runtime, not the shipping fefw-recomp path. |
@@ -111,6 +120,7 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Graphics](docs/GRAPHICS.md) | Upscalers, frame generation and ReShade. |
 | [Performance](docs/PERFORMANCE.md) | Measured performance and the hardware matrix. |
 | [Linux](docs/LINUX.md) | Native Linux installation, compatibility, and known limitations. |
+| [Handheld and Steam Deck](docs/STEAMDECK.md) | The controller-first handheld layout, Steam shortcut and Gamescope advice. |
 | [Proton validation](docs/PROTON_VALIDATION.md) | The Steam-desktop test for Play through Proton, and the evidence it collects. |
 | [Security](docs/SECURITY.md) | What the launcher runs and reaches, and how to report a problem. |
 | 📁 **Project** |  |
@@ -176,6 +186,6 @@ EmblemWeave contains no game code, no game assets, no firmware and no keys, and 
 | [GameBanana](https://gamebanana.com/mods/games/26274) | Mod discovery and hosting. |
 
 
-Copyright © 2026 [XiØN](https://github.com/XiONDiGiTaL). EmblemWeave is free software under the GNU General Public License,
+Copyright © 2026-2027 [XiØN](https://github.com/XiONDiGiTaL). EmblemWeave is free software under the GNU General Public License,
 version 3 ([LICENSE](LICENSE)). Third-party code
 keeps its own license; [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) lists it.
