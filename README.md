@@ -47,37 +47,33 @@ an in-game menu, and a recompilation pipeline you can watch run.
 You supply the game from your own legally obtained copy. EmblemWeave contains no
 game code, no assets and no keys, and it only ever reads your files.
 
-> **Development status: EmblemWeave 0.1.48 is in development.** It is the next planned full release, with two
-> official distribution targets: Windows x86-64 and Linux x86-64 through an AppImage. Linux AppImage support was
-> introduced by the historical [0.1.48-beta.1](docs/changelog/0.1.48-beta.1.md) prerelease
-> (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup tarball) and is now part of the ongoing cross-platform
-> release. [0.1.48-beta.2](docs/changelog/0.1.48-beta.2.md) was a later development build, not the planned release
-> target. Neither beta is a stable release, and release verification for 0.1.48 is not complete. See
-> [docs/LINUX_DEPENDENCIES.md](docs/LINUX_DEPENDENCIES.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
->
-> **Current release: 0.1.47.** It ships the Windows package and the native Linux package together:
-> [`EmblemWeave-v0.1.47-windows-x64.zip`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-windows-x64.zip) and
-> [`EmblemWeave-v0.1.47-linux-x64.tar.gz`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-linux-x64.tar.gz).
-> The [0.1.47 changelog](docs/changelog/0.1.47.md) covers RecompLauncher build output in `{data}`, the
-> hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476),
-> `nxp.host`, and a defined order for two mods at one hook site. On 2026-12-14 the native Linux engine built and
-> ran during validation (first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors). Gameplay was
-> verified earlier on both platforms (native Linux on 2026-12-12: cutscenes, character creator, tutorial battle,
-> saves; Windows on 2026-12-09/10: battles, cheats), but not repeated on this revision, so those records stand
-> for the builds that were played. Windows DLL code mods still cannot load into the native Linux runtime; packages
-> can carry a Linux `.so` selected automatically, and Trinity now ships an inspector plus eight Linux source ports,
-> but live gameplay with a ported code mod has not been verified yet. The
-> [validation page](docs/evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) says so line by line. Read
-> [docs/LINUX.md](docs/LINUX.md) before using the Linux build. Field limitations from 0.1.42 for
-> #37, #41, #75, #77, #78 and #79 remain documented in the changelog, and the #117 replay
-> chapter-select back-out is still untested. The 0.1.46 release material remains in
-> [docs/changelog/0.1.46.md](docs/changelog/0.1.46.md).
->
-> **Android is in development and is not a supported release target.** The build workflow, APK layout,
-> PC-assisted lifted game build and current verification limits are in [docs/ANDROID.md](docs/ANDROID.md)
-> and [docs/PLATFORMS.md](docs/PLATFORMS.md#android-in-development).
+## 📊 Status
 
-## Documentation
+| | |
+| --- | --- |
+| 🚧 **In development** |  |
+| EmblemWeave 0.1.48 | Next planned full release. Two official distribution targets: Windows x86-64 and Linux x86-64 through an AppImage. Release verification is not complete. See [Linux dependencies](docs/LINUX_DEPENDENCIES.md) and the [roadmap](docs/ROADMAP.md). |
+| 0.1.48-beta.1 | Historical prerelease that introduced Linux AppImage support (`EmblemWeave-v0.1.48-beta.1-x86_64.AppImage` with a backup tarball), now part of the ongoing cross-platform release. Not a stable release. [Changelog](docs/changelog/0.1.48-beta.1.md) |
+| 0.1.48-beta.2 | Later development build, not the planned release target. Not a stable release. [Changelog](docs/changelog/0.1.48-beta.2.md) |
+| ✅ **Current release: 0.1.47** | Windows and native Linux packages together: [`EmblemWeave-v0.1.47-windows-x64.zip`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-windows-x64.zip) · [`EmblemWeave-v0.1.47-linux-x64.tar.gz`](https://github.com/XiONDiGiTaL/EmblemWeave/releases/download/v0.1.47/EmblemWeave-v0.1.47-linux-x64.tar.gz) |
+| Highlights | RecompLauncher build output in `{data}`, the hook-site fix that stopped a code mod being asked for a rebuild it already had (GameBanana 743476), `nxp.host`, and a defined order for two mods at one hook site. [Changelog](docs/changelog/0.1.47.md) |
+| 🐧 **Native Linux validation** | 2026-12-14: engine built and ran, first frame at 3.5 s, title scene at 19.8 fps, audio up, no engine errors. The [validation page](docs/evidence/0.1.47/NATIVE_LINUX_0147_VALIDATION.md) says so line by line. Read [docs/LINUX.md](docs/LINUX.md) before using the Linux build. |
+| 🎮 **Gameplay records** | Verified earlier on both platforms and not repeated on this revision, so the records stand for the builds that were played: native Linux 2026-12-12 (cutscenes, character creator, tutorial battle, saves), Windows 2026-12-09/10 (battles, cheats). |
+| 🧩 **Code mods on Linux** | Windows DLL code mods still cannot load into the native Linux runtime. Packages can carry a Linux `.so` selected automatically, and [Trinity](https://github.com/XiONDiGiTaL/Trinity) ships an inspector plus eight Linux source ports, but live gameplay with a ported code mod has not been verified yet. |
+| ⚠️ **Known limitations** | Field limitations from 0.1.42 for #37, #41, #75, #77, #78 and #79 remain documented in the changelog. The #117 replay chapter-select back-out is still untested. |
+| 🤖 **Android** | In development and not a supported release target. Build workflow, APK layout, PC-assisted lifted game build and verification limits: [docs/ANDROID.md](docs/ANDROID.md) and [docs/PLATFORMS.md](docs/PLATFORMS.md#android-in-development). |
+
+## 🗞️ Recent releases
+
+| | |
+| --- | --- |
+| [0.1.48-beta.1](docs/changelog/0.1.48-beta.1.md) | 2026-12-19 · Prerelease · Linux AppImage distribution and in-launcher dependency management. |
+| [0.1.47](docs/changelog/0.1.47.md) | 2026-12-14 · Stable · RecompLauncher `{data}` build output, hook-site rebuild fix, `nxp.host`. |
+| [0.1.46](docs/changelog/0.1.46.md) | 2026-12-03 · Stable · NASM discovery from the persistent PATH and known install folders. |
+| [0.1.45](docs/changelog/0.1.45.md) | 2026-12-02 · Stable · ASTC transcoder required in playable builds, release gated on the full engine link. |
+| [Full changelog](docs/changelog/README.md) | Every release, newest first. |
+
+## 📚 Documentation
 
 | | |
 | --- | --- |
@@ -121,9 +117,9 @@ game code, no assets and no keys, and it only ever reads your files.
 | [Terms](docs/TERMS.md) | Disclaimer, acceptable use and contributions. |
 | [Copyright and takedown](docs/DMCA.md) | Copyright notices, the host DMCA process and the project's takedown policy. |
 | [Privacy](docs/PRIVACY.md) | What stays on your PC and what the report bundle contains. |
-| [Credits](#credits) | The people and projects behind EmblemWeave. |
+| [Credits](#-credits) | The people and projects behind EmblemWeave. |
 
-## Project copies
+## 📁 Project copies
 
 The canonical repository and releases are on GitHub. The other repositories are source mirrors; the fallback is a static copy of the project site. Releases are published on GitHub.
 
@@ -139,11 +135,11 @@ The canonical repository and releases are on GitHub. The other repositories are 
 | [Fallback site](https://emblemweave.xiondigital.workers.dev) | Static copy of the project page outside GitHub. |
 | [Releases](https://github.com/XiONDiGiTaL/EmblemWeave/releases) | Windows and Linux x64 downloads, prereleases and release notes. |
 
-## Disclaimer
+## ⚖️ Disclaimer
 
 EmblemWeave contains no game code, no game assets, no firmware and no keys, and downloads none of them. It does not provide decryption keys, circumvention instructions or links to game content. You need your own legally obtained copy of the game, and you are responsible for using it lawfully where you live. It is not affiliated with, endorsed by or supported by Nintendo or Intelligent Systems; the names identify the software it interoperates with. The launcher is GPL-3.0-only; the engine keeps its own GPL-3.0 license and notices, and third-party components keep theirs. See [Legal](docs/LEGAL.md), [Terms](docs/TERMS.md) and [Copyright and takedown](docs/DMCA.md). This documentation is not legal advice.
 
-## Credits
+## 👑 Credits
 
 | | |
 | --- | --- |
