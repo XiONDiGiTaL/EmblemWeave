@@ -19,6 +19,7 @@
 #include <system_error>
 #include <vector>
 
+#include "gpu_android.h"
 #include "nxrt/log.h"
 #include "nxrt/nvn.h"
 #include "nxrt/scene.h"
@@ -39,6 +40,26 @@ void android_log_sink(nxrt::LogLevel level, const char* line, void*) {
         case nxrt::LogLevel::Trace: prio = ANDROID_LOG_VERBOSE; break;
     }
     __android_log_write(prio, "EmblemWeaveGame", line);
+}
+
+// Runtime GPU gate: probe the Android Vulkan loader before any game/runtime init, log the full
+// diagnostic to logcat and app storage, and stop startup when no usable Vulkan 1.3 GPU exists.
+bool check_gpu_or_report(std::string* error) {
+    if (emblemweave::android_gpu::android_gpu_ready(error)) return true;
+    const std::string msg = error ? *error : "Vulkan 1.3 is not available on this device.";
+    __android_log_print(ANDROID_LOG_ERROR, "EmblemWeaveGame", "GPU startup check failed:\n%s", msg.c_str());
+    const char* base = SDL_GetAndroidInternalStoragePath();
+    if (base && *base) {
+        const std::string dir = std::string(base) + "/EmblemWeave";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (FILE* f = std::fopen((dir + "/nxrt_android_error.txt").c_str(), "w")) {
+            std::fputs(msg.c_str(), f);
+            std::fputc('\n', f);
+            std::fclose(f);
+        }
+    }
+    return false;
 }
 
 #ifdef NXRT_ANDROID_GAME_LIFTED
@@ -98,7 +119,8 @@ int run_lifted_game() {
     if (game_dir.empty()) {
         std::string msg = "No game data found. Expected exefs/ and romfs/ (or a romfs .nup) under one of:";
         for (const std::string& p : checked) msg += "\n  " + p;
-        msg += "\nStage the ExeFS (with an uncompressed main) and the .nup or extracted RomFS in the app's files folder.";
+        msg += "\nOpen EmblemWeave Runtime and import a .nup package or an extracted dump folder with the in-app import screen, "
+               "or stage the ExeFS (with an uncompressed main) and the .nup or extracted RomFS in the app's files folder.";
         __android_log_print(ANDROID_LOG_ERROR, "EmblemWeaveGame", "%s", msg.c_str());
         if (!data_dir.empty()) {
             if (FILE* f = std::fopen((data_dir + "/nxrt_android_error.txt").c_str(), "w")) {
@@ -155,6 +177,9 @@ extern "C" void fefw_android_log_hook() { nxrt::log_set_sink(&android_log_sink, 
 extern "C" int SDLCALL SDL_main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
+
+    std::string gpu_error;
+    if (!check_gpu_or_report(&gpu_error)) return 3;
 
 #ifdef NXRT_ANDROID_GAME_LIFTED
     // run_lifted_game installs the logcat sink, then fefw_run calls nxrt::init() to open the log file

@@ -36,24 +36,59 @@ label `EmblemWeave Runtime`). It does not share the package, Activity, native li
 shell in `android/`; only the Gradle wrapper files are copies. `scripts/android/build-game.sh` builds it without
 touching the launcher scripts.
 
-* **Native library:** `libmain.so` statically links SDL3 3.4.20, the full `nxrt` runtime, `nxrt_gfx` + `nxrt_imgui`,
-  `nxrt_game_fefw` and `SDL_main`. `EmblemWeaveGameActivity` extends `org.libsdl.app.SDLActivity` (SDL3's Java bridge,
-  checked in under `android-game/app/src/main/java/org/libsdl/app/`) and loads only `main`.
+* **Native library and Java import screen:** `libmain.so` statically links SDL3 3.4.20, the full `nxrt` runtime,
+  `nxrt_gfx` + `nxrt_imgui`, `nxrt_game_fefw`, `SDL_main`, the game APK's `GameDataNative` import helper
+  (`android-game/native/src/import_android.cpp`), the Android-only `TouchPadNative` virtual-gamepad JNI functions
+  (`android-game/native/src/touch_android.cpp`) and the Android-only GPU / Vulkan capability probe
+  (`android-game/native/src/gpu_android.cpp`, JNI `GpuCapabilityNative`). `EmblemWeaveImportActivity` (a plain
+  `Activity` and the manifest's launcher entry) owns Android's document pickers and calls `SafBridge`, `ImportRules`,
+  `GameDataNative`, the GPU probe and the validation code. `EmblemWeaveGameActivity` extends
+  `org.libsdl.app.SDLActivity` (SDL3's Java bridge, checked in under `android-game/app/src/main/java/org/libsdl/app/`),
+  loads only `main`, and stays exported for adb and direct launches when data is already staged. It checks GPU
+  capability in `onCreate` and, when Vulkan 1.3 is unavailable, shows a diagnostic dialog and overrides the small
+  `SDLActivity.canStartNativeThread()` hook to return false so SDL never starts a native thread (normal Activity
+  lifecycle callbacks still run). Otherwise it adds `TouchControlsView` above `SDLSurface` and hides it while a
+  physical controller is connected.
 * **PC-assisted lifted game:** when `engine/fefw-recomp/work/lift/fefw` (or the directory passed with `--lifted DIR`)
   holds the six generated module folders from the PC lifter, CMake cross-compiles all 226 generated shards and six
-  module descriptor files for arm64-v8a with NDK clang and links them with `game-build/fefw/src/fefw_main.cpp` and
-  `nxrt_game_fefw` into
-  `libmain.so`. `main_android.cpp` then enters `fefw_android_main()` instead of the test scene. The generated sources
+  module descriptor files for arm64-v8a with NDK clang and links them with `game-build/fefw/src/fefw_main.cpp`,
+  `import_android.cpp` and `nxrt_game_fefw` into `libmain.so`. `main_android.cpp` then enters `fefw_android_main()` instead of the test scene. The generated sources
   and archives are never committed. Without lifted sources the same APK builds the graphics-shell test scene
   (`nxrt::gfx::run_scene`); `--scene` forces that fallback, and `--lifted DIR` requires the lifted sources.
-* **Data layout for the PC-assisted host:** `main_android.cpp` passes `--exefs`, `--romfs`, `--ini` and `--log` to
+* **Data layout and in-app import:** `main_android.cpp` passes `--exefs`, `--romfs`, `--ini` and `--log` to
   `fefw_run`. It searches the app-private internal files folder and the app-specific external files folder for
   `EmblemWeave/source/game`, `EmblemWeave/game`, `EmblemWeave`, then the folder itself. The game folder must contain
-  `exefs/` and one of `romfs/` (directory), `romfs` (file) or `romfs.nup` (file). The runtime reads a `.nup` package
-  directly as the RomFS image. `exefs/main` must be the uncompressed NSO, not the dump's ZBIC-compressed copy. If no
-  data is found, the host logs every checked path to logcat and writes `files/EmblemWeave/nxrt_android_error.txt`.
-  The launcher and game APKs have different package names, so the launcher's SAF-staged `source/game` folder is not
-  yet visible to the game APK; staging for the game host is manual today.
+  `exefs/` and one of `romfs/` (directory), `romfs` (file) or `romfs.nup` (file); the runtime reads a `.nup` package
+  directly as the RomFS image. If no data is found, the host logs every checked path to logcat and writes
+  `files/EmblemWeave/nxrt_android_error.txt`.
+  `EmblemWeaveImportActivity` reuses the launcher's SAF storage rules (an adapted copy of `SafBridge.java` and the
+  `saf.rs` rules in `ImportRules.java`: seekable descriptor check, persisted read grant where allowed, 512 MiB
+  preflight margin, `source/game` staging, `source/game.partial`/`source/game.old` swaps, `live/<safe-name>.nup`
+  symlinks, `lstat`-based symlink-safe tree deletion and a direct JNI `close` for detached descriptors).
+  **Choose .nup package** opens `ACTION_OPEN_DOCUMENT`, checks for a seekable descriptor, opens the package with
+  `nxrt::nup` (table of contents SHA-256 and folder tree checked), checks free space for the ExeFS plus the 512 MiB
+  margin, copies the ExeFS into `source/game.partial/exefs`, atomically swaps it into `source/game`, creates
+  `live/<safe-name>.nup -> /proc/self/fd/<N>` and `source/game/romfs.nup -> ../../live/<safe-name>.nup`, keeps the
+  descriptor open in the app process, and writes `import-settings.json`. **Choose prepared ExeFS folder** opens
+  `ACTION_OPEN_DOCUMENT_TREE`, scans and preflights the selected PC-prepared folder, copies it into
+  `source/exefs-staged`, then swaps only `source/game/exefs` (old `exefs` to `exefs.old`, the staged `exefs/`
+  subfolder or direct `main` modules into place) and validates again; `romfs/`, `romfs.nup` and the live `.nup`
+  link stay untouched. **Choose extracted dump folder** opens `ACTION_OPEN_DOCUMENT_TREE`, scans counts, bytes and
+  unknown sizes, applies the same preflight, copies with a 1 MiB buffer and Cancel into `source/game.partial`,
+  swaps it into `source/game`, writes `source/game.staged.json`, and closes any `.nup` descriptor. On a fresh process
+  the saved `.nup` URI is reopened, its links are recreated and any paired `exefs` is kept before Start game; a
+  saved folder is reused only when `source/game.staged.json` matches its URI and staged path. Legacy adb-staged data
+  under `source/game` is still detected and validated.
+  Native validation (`import_android.cpp`) reports the six required ExeFS modules (`main`, `rtld`, `sdk`, `subsdk0`,
+  `subsdk1`, `subsdk2`), NSO0 headers, ZBIC flags, the `main` build ID (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`,
+  version 131072) and the RomFS (extracted `romfs/` folder or `romfs.nup`). Start game is enabled only when the
+  checks pass. **ZBIC limit and PC pairing:** the reference `.nup` and a raw dump store the same ZBIC-compressed
+  `exefs/main` (NSO flags `0xbf`); the host cannot decode ZBIC on the device, so validation shows a blocking error
+  naming `tools/nso/prepare_exefs.py`. Run that script on the PC and press **Choose prepared ExeFS folder** to pair
+  the uncompressed ExeFS with the imported `.nup` or staged dump; only `exefs` is replaced, so the dump is not
+  copied again. A prepared dump folder with `exefs/` and `romfs/` also imports and validates directly. ZBIC decoding
+  on the device is not implemented. The launcher and game APKs remain separate packages and do not share staged
+  data.
 * **Android CMake branch:** the runtime defaults on Android are platform + graphics shell on, tests/demo executables
   off; SDL3 is built static with Android Java sources off and OpenGL ES off; volk loads `libvulkan.so.1` then
   `libvulkan.so`; `NXRT_DAV1D=OFF`, `NXRT_LIBVPX=OFF`, `NXRT_ASTC2BC7=OFF` (the C++ transcoder is x86-only).
@@ -61,20 +96,46 @@ touching the launcher scripts.
   `FloatingPointHelper.h`, `__atomic_*` builtins instead of libc++ `std::atomic_ref` in `hid.cpp` and
   `nvn/api_device.cpp`, and AArch64 `yield`/virtual-counter helpers in `nvn_cpu.h`. The lifted modules skip the
   x86-only `-mcx16`/FMA/AVX flags and the x86 CPUID check (see `fefw_cpu.h`), and build for the AArch64 baseline.
+* **On-screen touch controls:** Android-only and configurable; shared runtime and desktop builds are unchanged.
+  `TouchControlsView` draws left/right sticks, A/B/X/Y, ZL/L/R/ZR, `-`/`+`, a `TOUCH` settings pill and optional
+  D-pad/L3/R3 controls over `SDLSurface`; touches outside a control return `false` so SDL receives them. The overlay
+  drives `TouchPadNative` (`native/src/touch_android.cpp`), which attaches an SDL virtual Xbox-layout gamepad
+  (`0x045e:0x028e`, `EmblemWeave Touch`) after `platform::init()` has initialized SDL joystick/gamepad (`SDL_WasInit`
+  check with a 150 ms Java retry; the host never initializes SDL itself, and touch state recorded before the attach
+  is kept and applied when the pad attaches). Existing gamepad polling, `pad_map.cpp`
+  mappings, prompt style and `[pad]` dead zone then apply. `EmblemWeaveGameActivity` listens to `InputManager`
+  `InputDeviceListener` and scans `getInputDeviceIds()` for `SOURCE_GAMEPAD` or `SOURCE_CLASS_JOYSTICK`; a connected
+  physical controller hides the overlay and closes/detaches the virtual pad, and disconnect reattaches it. Pause
+  detaches the pad, resume reattaches it when wanted, and focus loss, controller changes, dialogs and disable/edit
+  changes release all held input. Tapping `TOUCH` opens a dialog for enable, size (70-150%), opacity (20-100%), touch
+  dead zone (0-35%), left-handed mirror, D-pad, L3/R3 clicks, **Move controls...** drag-to-reposition edit mode and
+  **Reset defaults**. Settings persist in `files/EmblemWeave/touch-controls.json`; the import screen has an enable
+  checkbox and reset button and reloads the file on resume. Safe-area insets (system bars and display cutout) keep
+  controls and drag clamping inside the usable rectangle. ZL/ZR are digital full-press triggers; there is no virtual
+  rumble/haptic feedback.
 * **Lifecycle:** `SDL_HINT_ANDROID_BLOCK_ON_PAUSE=0` keeps the event loop running while paused. SDL3 sends the
   background/foreground/terminating events only to event watchers, so `platform.cpp` registers one with
   `SDL_AddEventWatch`. Background pauses SDL audio output, clears sinks, waits for the GPU, destroys the swapchain
   and then releases the `VkSurfaceKHR` through `Device::release_surface()`; foreground creates a new `VkSurfaceKHR`
   from SDL's current `ANativeWindow` and rebuilds the swapchain. Out-of-date/surface-lost results and
   resize/pixel-size events recreate the swapchain; a lost surface is released and recreated on the next frame.
-* **Outputs (2026-12-31 PC-assisted build):** `engine/fefw-recomp/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so`
-  is 172,762,168 bytes (ELF64 AArch64, 16 KB `LOAD` alignment, exports `SDL_main`, `fefw_android_main`, all six
-  `nxmod_*` descriptors and `nx_hle_zstd_multiframe`). `app/build/outputs/apk/{debug,release}/` contain 173 MB (165 MiB) APKs
-  (`com.emblemweave.game`, versionCode 1, versionName `0.1.48-android.1`, arm64-v8a only, `libmain.so` stored
-  uncompressed and 16 KB aligned, official launcher icon). `zipalign -c -P 16 4` and `apksigner verify` pass for both
-  debug and release; the release APK was signed with a local development key (`CN=EmblemWeave Development`), not an
-  official release key. Release signing must be configured as described below. Logs go to logcat tag
-  `EmblemWeaveGame` and `files/EmblemWeave/nxrt_android.log` (test-scene builds use `files/nxrt_android.log`).
+* **Outputs (2026-12-31 PC-assisted build with the import screen, GPU capability check and touch controls):**
+  `engine/fefw-recomp/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so` is 172,851,664 bytes (ELF64 AArch64,
+  16 KB `LOAD` alignment, exports `SDL_main`, `fefw_android_main`, `JNI_OnLoad`, the four
+  `Java_com_emblemweave_game_GameDataNative_*` JNI functions (`inspectNup`, `extractNupExefs`, `validateGameData`,
+  `closeFd`), the five `Java_com_emblemweave_game_TouchPadNative_*` functions (`nativeIsReady`, `nativeSetActive`,
+  `nativeSetButton`, `nativeSetStick`, `nativeReset`), `Java_com_emblemweave_game_GpuCapabilityNative_nativeProbe`,
+  all six `nxmod_*` descriptors and `nx_hle_zstd_multiframe`).
+  `app/build/outputs/apk/debug/app-debug.apk` (173,323,448 bytes) and
+  `app/build/outputs/apk/release/app-release.apk` (173,289,262 bytes) are `com.emblemweave.game`, versionCode 1,
+  versionName `0.1.48-android.1`, arm64-v8a only, `libmain.so` stored uncompressed and 16 KB aligned, with the
+  official launcher icon. `aapt2` reports `EmblemWeaveImportActivity` as the launchable activity and
+  `EmblemWeaveGameActivity` exported without a launcher filter. `zipalign -c -P 16 4` and `apksigner verify` pass for
+  both debug and release; the release APK was signed with a local development key (`CN=EmblemWeave Development`), not
+  an official release key. Release signing must be configured as described below. `build-game.sh` runs Gradle
+  `clean`, so a later variant build removes the other APK unless the other Gradle task is run without `clean`.
+  Logs go to logcat tag `EmblemWeaveGame` and `files/EmblemWeave/nxrt_android.log` (test-scene builds use
+  `files/nxrt_android.log`).
 
 ```bash
 export ANDROID_SDK_ROOT="$PWD/tmp/android-sdk"
@@ -84,30 +145,84 @@ scripts/android/build-game.sh --scene            # force the graphics-shell test
 scripts/android/build-game.sh --lifted DIR       # require generated sources in DIR
 scripts/android/build-game.sh --release          # signed release APK (needs release signing env/properties)
 
-# PC-assisted data staging (the dump is read in place; its ExeFS is only staged on the PC).
-# prepare_exefs.py needs the zbic and lz4 Python packages for the dump's compressed NSO segments.
+# Normal import path: install the game APK, open EmblemWeave Runtime (the import screen), choose
+# a .nup package or an extracted dump folder with Android's picker, check validation, press Start game.
+ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
+"$ADB" install -r engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk
+"$ADB" shell am start -n com.emblemweave.game/.EmblemWeaveImportActivity
+# Direct host launch (data must already be staged; useful for legacy checks):
+"$ADB" shell am start -n com.emblemweave.game/.EmblemWeaveGameActivity
+"$ADB" logcat -s EmblemWeaveGame SDL
+# Saved touch-control settings (enable, size, opacity, dead zone, D-pad, mirror, positions).
+# run-as works with the debug APK only; the signed release APK is not debuggable.
+"$ADB" exec-out run-as com.emblemweave.game cat files/EmblemWeave/touch-controls.json
+
+# PC-assisted ExeFS preparation. Import the .nup or dump folder in the app first, then run
+# this and choose the output folder with Choose prepared ExeFS folder (the app swaps only
+# exefs). A prepared dump folder (uncompressed exefs/main plus romfs/) can also be imported
+# with Choose extracted dump folder.
 pip install zbic lz4
 python -I engine/fefw-recomp/tools/nso/prepare_exefs.py \
     --exefs "X:/FEFW/FEFW ROM/131072/exefs" --out tmp/fefw-exefs --game fefw
-# Planned ADB staging for the separate debug game APK (not run: no device attached):
-ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
+
+# Legacy manual ADB staging (kept for debugging; not needed with the in-app import screen):
 "$ADB" shell mkdir -p /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game
 "$ADB" push tmp/fefw-exefs /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game/exefs
-# Either an extracted romfs folder or the .nup package (about 28.9 GB) as romfs.nup:
 "$ADB" push "X:/FEFW/Fire Emblem꞉ Fortune's Weave + Update 1.1.1.nup" \
     /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game/romfs.nup
-"$ADB" install -r engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk
-"$ADB" shell am start -n com.emblemweave.game/.EmblemWeaveGameActivity
-"$ADB" logcat -s EmblemWeaveGame SDL
 ```
 
-The host does not yet have a SAF import screen or touch controls. The `.nup` file is never placed in an APK or Git.
-See `engine/fefw-recomp/android-game/README.md` for the verified build facts and the list of unverified behaviour.
+The game APK's import screen, runtime GPU/Vulkan capability check and configurable on-screen touch controls are
+implemented and packaged but have not been run on a device. The `.nup` file is never placed in an APK or Git. See
+`engine/fefw-recomp/android-game/README.md` for the verified build facts, the Vulkan 1.2 fallback investigation and
+the full list of unverified behaviour.
+
+**GPU/Vulkan capability check that still needs device testing (no device or emulator was attached):**
+
+1. Launch `EmblemWeaveImportActivity` and watch the **GPU and Vulkan check** section: it first shows
+   `Checking GPU and Vulkan support`, then `Vulkan 1.3 GPU ready` or `Vulkan 1.3 GPU unavailable` with the full
+   diagnostic (loader name/version, each GPU name, API version, driver version, memory, feature/extension flags and
+   reasons). Compare it with `adb shell getprop ro.hardware.vulkan`, `adb shell dumpsys SurfaceFlinger | grep -i -E
+   'GLES|Vulkan|GPU'` and `adb logcat -s EmblemWeaveGame | grep -E 'GPU capability|GPU startup check'`.
+2. On a Vulkan 1.3 device, confirm Start game is enabled only after both the GPU check and game-data validation pass,
+   and that a direct `EmblemWeaveGameActivity` launch logs `GPU capability:` and enters the host without a GPU gate
+   error.
+3. On a device or emulator below Vulkan 1.3 (if one is available), confirm the panel stays red and names the exact
+   shortfall (`the Vulkan loader offers Vulkan ...`, `Vulkan 1.3 is not supported (device reports ...)`, missing
+   dynamic rendering / synchronization2 / swapchain / queue), Start game stays disabled, a direct
+   `EmblemWeaveGameActivity` launch shows the **Cannot start the game** dialog without starting SDL, and
+   `files/EmblemWeave/nxrt_android_error.txt` contains the same diagnostic. Record whether the probe reports
+   `Vulkan 1.2 KHR dynamic rendering + synchronization2 candidate`; the 1.2 fallback is investigated only and must
+   not start the game in this build.
+4. Confirm the probe does not crash or hang when `libvulkan.so` is missing or broken (emulator image without Vulkan)
+   and that the wrapper returns an unavailable report instead of throwing.
+
+**Touch controls that still need device testing (no device or emulator was attached):**
+
+1. Overlay drawing over the Vulkan surface in landscape and portrait, label legibility, default layout on a 16:9 and
+   a 20:9 screen, and system bar/display cutout safe-area insets.
+2. Touch hit testing for every control, multi-touch use of move stick + look stick + face buttons + shoulders +
+   D-pad together, slide-off button release, and touches outside controls reaching `SDLSurface` unchanged.
+3. Virtual gamepad attach after `platform::init()` (`touch pad attached` in logcat; no attach failure after the 150 ms
+   retries), gamepad `ADDED` handling, in-game movement/look/aim with both sticks, every face/shoulder/trigger/menu
+   button, optional D-pad (including diagonals) and L3/R3, and the game's prompt style and dead-zone settings.
+4. `TOUCH` dialog: enable toggle, size, opacity, dead-zone slider, mirror, D-pad, L3/R3, **Move controls...** drag and
+   `DONE`, **Reset defaults**; persistence across an app restart; import-screen checkbox/reload/reset not overwriting
+   in-game changes.
+5. Behaviour when the overlay is disabled: hidden and no touches consumed; re-enable from the import screen or
+   `touch-controls.json`.
+6. Physical controller rule with Bluetooth and USB gamepads: overlay hides and virtual pad detaches on connect
+   (`touch pad detached`, `Physical controller connected`), game uses only the physical pad, and overlay/virtual pad
+   return on disconnect. Check that InputManager reports the device as `SOURCE_GAMEPAD`/`SOURCE_CLASS_JOYSTICK`.
+7. Pause/background/resume: input released, virtual pad detached on pause and reattached on resume, no stuck button
+   or stick, no crash on activity destroy, and all input released when a dialog or system window takes focus.
+8. Input latency, frame-time impact of touch moves, logs for `touch pad` attach/detach failures, and behaviour with
+   SDL joystick init delayed or unavailable.
 
 PC ExeFS staging was verified on 2026-12-31 with Python 3.14, `zbic 1.0.1.post1` and `lz4 4.4.5`: the command above
 reported build `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` (version 131072) and wrote `tmp/fefw-exefs/main` as an
-uncompressed 35,345,176-byte NSO (`NSO0` header) from the dump's 12,025,628-byte `main`. Pushing data to the device and
-launching the APK were not run because ADB listed no device.
+uncompressed 35,345,176-byte NSO (`NSO0` header) from the dump's 12,025,628-byte `main`. Pushing data to the device,
+using the import screen and launching the APK were not run because ADB listed no device.
 
 ## Prerequisites
 
@@ -233,6 +348,8 @@ adb shell dumpsys thermalservice
 adb shell dumpsys SurfaceFlinger | grep -i -E 'GLES|Vulkan|GPU'
 adb shell getprop ro.hardware.vulkan
 # The runtime logs the Vulkan instance/device API version and the reason for any device rejection.
+# The game APK's capability probe logs one summary line and one line per GPU under the same tag.
+adb logcat -s EmblemWeaveGame | grep -E 'GPU capability|GPU startup check'
 
 # storage on the data and external volumes
 adb shell df -h /data /storage/emulated/0
@@ -333,17 +450,32 @@ duplicates the dump (about 27 GiB for the reference dump); a virtual document-tr
    `adb shell run-as com.emblemweave.android du -sh files/EmblemWeave files/EmblemWeave/source` for a small test
    folder only; never copy the full 27 GiB dump in a test unless the phone has space.
 
-9. **Game host APK (PC-assisted lifted game):** stage the uncompressed ExeFS and a RomFS source as shown above,
-   install `com.emblemweave.game`, start `EmblemWeaveGameActivity`, and capture `adb logcat -s EmblemWeaveGame SDL`.
-   First check the device's Vulkan API version: the renderer currently requires Vulkan 1.3 (`[gfx]` device creation
-   rejects lower versions), so record whether the S20 FE variant passes that gate before diagnosing anything else.
-   A test-scene build logs `SDL_main starting` and presents the graphics-shell scene; a lifted game build logs
+9. **Game host APK import screen and host (PC-assisted lifted game):** install `com.emblemweave.game`, start
+   `EmblemWeaveImportActivity`, and capture `adb logcat -s EmblemWeaveGame SDL`. Check **Choose .nup package** with the
+   reference `.nup` in local storage: the picker, seekable-descriptor check, persisted-grant line, package summary,
+   ExeFS copy, validation list and the blocking ZBIC error on `exefs/main` should appear; confirm Start game stays
+   disabled. Check a non-seekable provider gets the local-storage message. Check **Choose extracted dump folder** with a
+   small prepared dump folder: scan counts, preflight numbers, Cancel during staging (partial copy removed), complete
+   staging, saved-folder marker reuse after killing the app, validation passing for an uncompressed `main`, and Start
+   game opening `EmblemWeaveGameActivity`. Also check a raw dump folder is blocked by the same ZBIC error, a revoked
+   grant shows the re-pick message, and a saved `.nup` reopens after process death. Check **Choose prepared ExeFS
+   folder** with the reference `.nup` and the PC `tmp/fefw-exefs` folder: only `source/game/exefs` should change, the
+   RomFS link should remain, validation should pass, Start game should open the host, and the pair should survive a
+   fresh process. Check the same pairing on a staged raw dump folder. Check the title and Start button clear the
+   status and navigation bars in portrait and landscape (edge-to-edge insets), and check a missing or mismatched
+   `game.staged.json` keeps the saved folder from being auto-accepted. The **GPU and Vulkan check** section must
+   show `Vulkan 1.3 GPU ready` before Start game can be enabled; record its loader/GPU lines and compare them with
+   `GPU capability:` logcat lines and `nxrt_android_error.txt`. If it shows `Vulkan 1.3 GPU unavailable`, that
+   diagnostic is the expected gate (Start stays disabled and a direct host launch shows the dialog and returns exit
+   code 3); the renderer still requires Vulkan 1.3 and the 1.2 fallback is not implemented. A test-scene build logs
+   `SDL_main starting` and presents the graphics-shell scene; a lifted game build logs
    `PC-assisted lifted game starting: exefs=... romfs=...` and then the `boot` lines from `fefw_run`. If data is
    missing, fix the paths named in `nxrt_android_error.txt`. Press Home, open from recents, lock/unlock, rotate, and
    change split-screen/multi-window state; check the log for swapchain creates/out-of-date counts and that rendering
    resumes at the new size. Kill the process and pull `files/EmblemWeave/nxrt_android.log` with `run-as` or
-   `adb shell run-as com.emblemweave.game`. Installation, startup, Vulkan device creation, game loading, audio,
-   lifecycle and stability are all unverified until this is recorded.
+   `adb shell run-as com.emblemweave.game`. Import picking, staging, restore, validation, Start game, installation,
+   startup, Vulkan device creation, game loading, audio, lifecycle and stability are all unverified until this is
+   recorded.
 
 Record the results as device evidence. Do not treat a successful install or shell start as validation of the game
 runtime, storage import, building or gameplay.
@@ -364,19 +496,28 @@ it with `dlopen("libfefw_rt.so")` in the app's linker namespace.
 
 ## Known limits in this milestone
 
-* SAF import is implemented in source and packaged, but picking, persistent URI grants, provider behaviour, folder
-  staging and validation have **not** been run on a device yet.
+* SAF import is implemented in source and packaged in both APKs, but picking, persistent URI grants, provider
+  behaviour, folder staging, live `.nup` descriptors, saved-source restore and validation have **not** been run on a
+  device yet. The game APK's import screen, native `.nup`/ExeFS/RomFS checks (including the ZBIC block), prepared-ExeFS
+  pairing, saved-folder marker check, edge-to-edge insets and Start game handover are compiled and packaged only.
 * Folder staging copies the whole dump into app-private storage; a virtual document-tree file layer is not
-  implemented. A `.nup` is never copied for random access, but validation copies the ExeFS and unpacks add-on
-  packs into the work folder. zstd-packed RomFS entries are reported as a build-time note and are not unpacked
+  implemented. In the game APK a `.nup` is never copied for random access; its ExeFS is copied into `source/game/exefs`
+  and its RomFS is served in place through `source/game/romfs.nup` and `live/<name>.nup`. The game APK's validator
+  does not stage add-on packs. zstd-packed RomFS entries are reported as a build-time note and are not unpacked
   during validation; the on-device build is not implemented yet.
-* The game host can now build as a PC-assisted lifted game (`scripts/android/build-game.sh` with `work/lift/fefw`),
-  but that build has only been compile/link checked on the PC. Gameplay, input, audio, saves, lifecycle, performance
-  and thermal behaviour on the S20 FE 5G are **not verified**. The separate game APK has no SAF import screen yet
-  and the launcher's SAF-staged data is in another package; staging is manual. There are no touch controls or mods
-  yet. Backgrounding suspends presentation and audio writes, but the lifted game loop keeps running; guest execution
-  is not paused. The renderer still requires Vulkan 1.3, and the S20 FE 5G variant's Vulkan version has not been read
-  over ADB.
+* The game host can build as a PC-assisted lifted game (`scripts/android/build-game.sh` with `work/lift/fefw`), but
+  that build has only been compile/link checked on the PC. Gameplay, input, audio, saves, lifecycle, performance and
+  thermal behaviour on the S20 FE 5G are **not verified**. The reference `.nup` and a raw dump have a ZBIC-compressed
+  `exefs/main`; the host cannot decode ZBIC on the device, so the game APK's validator blocks that source and asks for
+  a PC-prepared ExeFS (`tools/nso/prepare_exefs.py`), paired with the imported `.nup` or dump through **Choose
+  prepared ExeFS folder** (or a prepared dump folder). That pairing has not run on a device. Configurable on-screen
+  touch controls are compiled and packaged (see above) but have not run on a device; there are no on-screen game
+  menus or mods yet, and the virtual pad has no rumble/haptic feedback. Backgrounding suspends presentation and audio
+  writes, but the lifted game loop keeps running; guest execution is not paused. The runtime GPU/Vulkan capability
+  probe gates startup and gives a clear diagnostic when Vulkan 1.3 is unavailable, but it has not run on a device;
+  the renderer still requires Vulkan 1.3, the S20 FE 5G variant's Vulkan version has not been read over ADB, and the
+  Vulkan 1.2 KHR dynamic-rendering/synchronization2 fallback path is investigated only (not implemented; see
+  `engine/fefw-recomp/android-game/README.md`).
 * `NXRT_ASTC2BC7=OFF`: ASTC textures are not transcoded to BC7 on Android yet; the full game may need that path
   ported for correct textures.
 * Full desktop launcher pages are compiled into the shared library but not routed in the Android shell.

@@ -826,6 +826,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         return mDispatchingKeyEvent;
     }
 
+    /**
+     * Returns whether the native SDL thread may be started. A subclass can return false to keep
+     * SDL_main from running (for example after a failed startup capability check) while the
+     * Activity still runs its normal lifecycle callbacks.
+     */
+    protected boolean canStartNativeThread() {
+        return true;
+    }
+
     /* Transition to next state */
     public static void handleNativeState() {
 
@@ -861,9 +870,11 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                     // Start up the C app thread and enable sensor input for the first time
                     // FIXME: Why aren't we enabling sensor input at start?
 
-                    mSDLThread = new Thread(new SDLMain(), "SDLThread");
-                    mSurface.enableSensor(Sensor.TYPE_ACCELEROMETER, true);
-                    mSDLThread.start();
+                    if (mSingleton == null || mSingleton.canStartNativeThread()) {
+                        mSDLThread = new Thread(new SDLMain(), "SDLThread");
+                        mSurface.enableSensor(Sensor.TYPE_ACCELEROMETER, true);
+                        mSDLThread.start();
+                    }
 
                     // No nativeResume(), don't signal Android_ResumeSem
                 } else {
