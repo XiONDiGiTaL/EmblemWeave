@@ -1004,6 +1004,123 @@ fn free_backup_path(dir: &Path, stamp: &str, name: &str) -> PathBuf {
     unreachable!("a free backup suffix always exists")
 }
 
+/// Flush the entry for `path` in its parent folder. Windows uses write-through flags on the file and rename calls instead.
+pub(crate) fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let _ = path;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::File::open(parent)?.sync_all()
+    }
+}
+
+/// Create a new file with write-through enabled where the platform supports it.
+pub(crate) fn open_new_synced(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_WRITE_THROUGH);
+    }
+    options.open(path)
+}
+
+/// Copy `from` to a file that must not exist yet. `create_new` makes the publish
+/// atomic against another launcher or a same-second collision, and a partial
+/// copy is removed before the error is returned.
+pub(crate) fn copy_new_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = open_new_synced(to)?;
+    let copied = (|| -> std::io::Result<()> {
+        std::io::copy(&mut src, &mut dst)?;
+        dst.sync_all()?;
+        sync_parent_dir(to)
+    })();
+    if let Err(e) = copied {
+        drop(dst);
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Move a file to a destination that must not exist yet. A native no-replace rename publishes the complete file
+/// atomically and refuses to replace an existing name; plain rename replaces the destination on both Windows and Linux.
+fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+        let from_w: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to_w: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+        let ok = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+        if ok == 0 {
+            let e = std::io::Error::last_os_error();
+            if matches!(e.raw_os_error(), Some(80) | Some(183)) {
+                return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, e));
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let from_c = CString::new(from.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
+        let to_c = CString::new(to.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from_c.as_ptr(),
+                libc::AT_FDCWD,
+                to_c.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            sync_parent_dir(to)?;
+            sync_parent_dir(from)?;
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.raw_os_error() == Some(libc::EEXIST) {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, e));
+        }
+        if e.raw_os_error() == Some(libc::ENOSYS) || e.raw_os_error() == Some(libc::EINVAL) {
+            return rename_noreplace_fallback(from, to);
+        }
+        Err(e)
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        rename_noreplace_fallback(from, to)
+    }
+}
+
+#[cfg(unix)]
+fn rename_noreplace_fallback(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    if let Err(e) = std::fs::remove_file(from) {
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
+    sync_parent_dir(to)?;
+    sync_parent_dir(from)?;
+    Ok(())
+}
+
 /// Hash every source file and compare it with the copy in `stage`. The returned
 /// manifest lets a later launch verify the stage after the source is gone.
 fn verify_stage(from: &Path, flat: bool, stage: &Path) -> Result<Vec<StagedFile>, String> {
@@ -3161,10 +3278,20 @@ pub fn backup_slot(
         .unwrap_or_else(|| "slot".into());
     let dir = save_dir.join("backups");
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating the backups folder: {e}"))?;
-    let to = free_backup_path(&dir, stamp, &format!("{}-{name}", profile.name));
-    std::fs::copy(slot, &to)
-        .map_err(|e| format!("copying {} to {}: {e}", slot.display(), to.display()))?;
-    Ok(to)
+    loop {
+        let to = free_backup_path(&dir, stamp, &format!("{}-{name}", profile.name));
+        match copy_new_file(slot, &to) {
+            Ok(()) => return Ok(to),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(format!(
+                    "copying {} to {}: {e}",
+                    slot.display(),
+                    to.display()
+                ))
+            }
+        }
+    }
 }
 
 /// The untouched original kept by the slot editor, when there is one. Older folders keep it as `<slot>.orig`; the numbered
@@ -3231,31 +3358,75 @@ pub fn keep_slot_backup(slot: &Path) -> Result<PathBuf, String> {
     }
     let original = dir.join(format!("{name}.bak"));
     let legacy = dir.join(format!("{name}.orig"));
-    let to = if !original.exists() && !legacy.exists() {
-        original
-    } else {
-        let mut n = 1u32;
-        loop {
-            let candidate = dir.join(format!("{name}.bak{n}"));
-            if !candidate.exists() {
-                break candidate;
+    if !original.exists() && !legacy.exists() {
+        match copy_new_file(slot, &original) {
+            Ok(()) => return Ok(original),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(format!(
+                    "copying {} to {}: {e}",
+                    slot.display(),
+                    original.display()
+                ))
             }
-            n += 1;
         }
-    };
-    std::fs::copy(slot, &to)
-        .map_err(|e| format!("copying {} to {}: {e}", slot.display(), to.display()))?;
-    Ok(to)
+    }
+    let mut n = 1u32;
+    loop {
+        let candidate = dir.join(format!("{name}.bak{n}"));
+        match copy_new_file(slot, &candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => {
+                return Err(format!(
+                    "copying {} to {}: {e}",
+                    slot.display(),
+                    candidate.display()
+                ))
+            }
+        }
+    }
 }
 
 /// Put the newest backup back. The file it replaces is kept as the next backup first, and the answer names both, so the
-/// page can say which file it restored from instead of just claiming success.
+/// page can say which file it restored from instead of just claiming success. A damaged backup is never promoted over the
+/// active slot, and the replacement is written to a synced temporary file and renamed into place.
 pub fn restore_slot_backup(slot: &Path) -> Result<(PathBuf, PathBuf), String> {
     let Some(newest) = slot_backups(slot).pop() else {
         return Err("this slot has no backup to restore".into());
     };
+    let meta = std::fs::metadata(&newest)
+        .map_err(|e| format!("reading backup {}: {e}", newest.display()))?;
+    crate::savefile::check_slot_size(meta.len())?;
+    let raw = std::fs::read(&newest)
+        .map_err(|e| format!("reading backup {}: {e}", newest.display()))?;
+    let parsed = crate::savefile::Slot::from_bytes(&newest, raw.clone())
+        .map_err(|e| format!("the backup {} cannot be restored: {e}", newest.display()))?;
+    let problems = slot_problems(&parsed);
+    if !problems.is_empty() {
+        return Err(format!(
+            "the backup {} failed validation: {}",
+            newest.display(),
+            problems.join("; ")
+        ));
+    }
     let kept = keep_slot_backup(slot)?;
-    std::fs::copy(&newest, slot).map_err(|e| format!("restoring {}: {e}", newest.display()))?;
+    crate::savefile::replace_slot_file(slot, &raw)?;
+    let verified = crate::savefile::Slot::open(slot).ok().filter(|back| {
+        slot_problems(back).is_empty() && back.payload == parsed.payload
+    });
+    if verified.is_none() {
+        let rollback = std::fs::read(&kept)
+            .map(|bytes| crate::savefile::replace_slot_file(slot, &bytes));
+        let tail = match rollback {
+            Ok(Ok(())) => "the copy it replaced was put back".to_string(),
+            Ok(Err(e)) => format!("putting the copy it replaced back failed: {e}"),
+            Err(e) => format!("reading the copy it replaced back failed: {e}"),
+        };
+        return Err(format!(
+            "the restored backup did not read back as a valid slot; {tail}"
+        ));
+    }
     Ok((newest, kept))
 }
 
@@ -3798,29 +3969,64 @@ pub fn recover_stamped_slot(path: &Path) -> Result<Option<PathBuf>, String> {
     // parses but fails its checksums or the native zstd decode is the #77 crash
     // the guard before Play moves aside, and copying it into `Auto` after that
     // guard has run would hand the game the same bad frame under a new name.
-    let Ok(parsed) = crate::savefile::Slot::open(path) else {
+    // Read and validate one snapshot of the source, then write those exact bytes to a temporary file and validate the copy
+    // on disk. Reading and validating twice or copying the path a second time lets a file changed between the checks promote
+    // bytes that were never validated.
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("reading {}: {e}", path.display())),
+    };
+    crate::savefile::check_slot_size(meta.len())?;
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("reading {}: {e}", path.display())),
+    };
+    let Ok(parsed) = crate::savefile::Slot::from_bytes(path, raw.clone()) else {
         return Ok(None);
     };
     if !slot_problems(&parsed).is_empty() {
         return Ok(None);
     }
-    // Copy under a temporary name and rename it into place: an interrupted
-    // copy leaves no half-written `Auto` for the game to reject, and the
-    // rename cannot replace a slot that appeared while the copy ran (on
-    // Windows it fails; elsewhere the exists() check above decided).
     let tmp = dir.join(format!("{slot_name}.emblemweave-recovering"));
     let _ = std::fs::remove_file(&tmp);
-    std::fs::copy(path, &tmp)
-        .map_err(|e| format!("copying {} to {}: {e}", path.display(), tmp.display()))?;
-    if let Err(e) = std::fs::rename(&tmp, &to) {
+    {
+        use std::io::Write;
+        let mut f = open_new_synced(&tmp)
+            .map_err(|e| format!("copying {} to {}: {e}", path.display(), tmp.display()))?;
+        if let Err(e) = f.write_all(&raw).and_then(|_| f.sync_all()) {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("copying {} to {}: {e}", path.display(), tmp.display()));
+        }
+    }
+    let copy_ok = crate::savefile::Slot::open(&tmp)
+        .map(|copy| slot_problems(&copy).is_empty())
+        .unwrap_or(false);
+    if !copy_ok {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!(
-            "renaming {} to {}: {e}",
-            tmp.display(),
-            to.display()
+            "the temporary copy of {} failed validation; nothing was promoted",
+            path.display()
         ));
     }
-    Ok(Some(to))
+    // Publish without ever replacing a slot that appeared after the check above: an existing slot always wins.
+    match rename_noreplace(&tmp, &to) {
+        Ok(()) => Ok(Some(to)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(&tmp);
+            Ok(None)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(format!(
+                "renaming {} to {}: {e}",
+                tmp.display(),
+                to.display()
+            ))
+        }
+    }
 }
 
 /// What the launcher says when it recovers slots before Play: which file it
@@ -3975,10 +4181,20 @@ pub fn archive_slot(save_dir: &Path, slot: &Path, stamp: &str) -> Result<PathBuf
     }
     let dir = save_dir.join("backups");
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating the backups folder: {e}"))?;
-    let to = free_backup_path(&dir, stamp, &name);
-    std::fs::rename(slot, &to)
-        .map_err(|e| format!("moving {} to {}: {e}", slot.display(), to.display()))?;
-    Ok(to)
+    loop {
+        let to = free_backup_path(&dir, stamp, &name);
+        match rename_noreplace(slot, &to) {
+            Ok(()) => return Ok(to),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(format!(
+                    "moving {} to {}: {e}",
+                    slot.display(),
+                    to.display()
+                ))
+            }
+        }
+    }
 }
 
 /// Rename a profile: its folder is moved, so a name that sorts better does not need a copy and a delete.
@@ -7383,15 +7599,59 @@ mod tests {
     fn a_slot_original_restore_keeps_the_replaced_copy() {
         let root = temp("slot-original");
         let slot = root.join("Auto");
-        write(&slot, "new");
-        write(&original_slot_path(&slot), "old");
+        let new = valid_slot(b"new");
+        let old = valid_slot(b"old");
+        write_bytes(&slot, &new);
+        write_bytes(&original_slot_path(&slot), &old);
         let (from, replaced) = restore_slot_backup(&slot).unwrap();
         assert!(
             from.to_string_lossy().ends_with("Auto.orig"),
             "an old folder restores its .orig: {from:?}"
         );
-        assert_eq!(std::fs::read_to_string(&slot).unwrap(), "old");
-        assert_eq!(std::fs::read_to_string(replaced).unwrap(), "new");
+        assert_eq!(std::fs::read(&slot).unwrap(), old);
+        assert_eq!(std::fs::read(&replaced).unwrap(), new);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_slot_backup_refuses_a_damaged_backup_and_keeps_the_active_slot() {
+        let root = temp("slot-restore-bad");
+        let slot = root.join("Auto");
+        let active = valid_slot(b"currently working");
+        write_bytes(&slot, &active);
+        let backup = slot.with_file_name("Auto.bak");
+        write_bytes(&backup, b"truncated and not a slot");
+        let err = restore_slot_backup(&slot).unwrap_err();
+        assert!(err.contains("cannot be restored"), "{err}");
+        assert_eq!(std::fs::read(&slot).unwrap(), active);
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            b"truncated and not a slot"
+        );
+        assert_eq!(slot_backups(&slot).len(), 1, "no extra backup was made");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn backup_and_recovery_publish_helpers_never_replace_an_existing_file() {
+        let root = temp("publish-noreplace");
+        let from = root.join("from");
+        let to = root.join("to");
+        write_bytes(&from, b"new");
+        write_bytes(&to, b"existing");
+        let err = super::rename_noreplace(&from, &to).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"existing");
+        assert_eq!(std::fs::read(&from).unwrap(), b"new");
+
+        let copy = root.join("copy");
+        let err = super::copy_new_file(&from, &to).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"existing");
+        super::copy_new_file(&from, &copy).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"new");
+        super::rename_noreplace(&from, &copy.with_file_name("moved")).unwrap();
+        assert!(!from.exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -7401,19 +7661,22 @@ mod tests {
     fn slot_backups_number_upwards_and_never_reuse_a_name() {
         let root = temp("slot-numbered");
         let slot = root.join("Chapter_0");
-        write(&slot, "original");
+        let original = valid_slot(b"original");
+        let second_bytes = valid_slot(b"second");
+        let third_bytes = valid_slot(b"third");
+        write_bytes(&slot, &original);
         let first = keep_slot_backup(&slot).unwrap();
         assert!(
             first.to_string_lossy().ends_with("Chapter_0.bak"),
             "first keep is the bare .bak: {first:?}"
         );
-        write(&slot, "second");
+        write_bytes(&slot, &second_bytes);
         let second = keep_slot_backup(&slot).unwrap();
         assert!(
             second.to_string_lossy().ends_with("Chapter_0.bak1"),
             "then .bak1: {second:?}"
         );
-        write(&slot, "third");
+        write_bytes(&slot, &third_bytes);
         let third = keep_slot_backup(&slot).unwrap();
         assert!(
             third.to_string_lossy().ends_with("Chapter_0.bak2"),
@@ -7429,8 +7692,8 @@ mod tests {
             vec!["Chapter_0.bak", "Chapter_0.bak1", "Chapter_0.bak2"]
         );
         assert_eq!(
-            std::fs::read_to_string(&listed[0]).unwrap(),
-            "original",
+            std::fs::read(&listed[0]).unwrap(),
+            original,
             "the original is never overwritten"
         );
 
@@ -7444,8 +7707,8 @@ mod tests {
             kept.to_string_lossy().ends_with("Chapter_0.bak3"),
             "the replaced copy takes the next number: {kept:?}"
         );
-        assert_eq!(std::fs::read_to_string(&slot).unwrap(), "third");
-        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "third");
+        assert_eq!(std::fs::read(&slot).unwrap(), third_bytes);
+        assert_eq!(std::fs::read(&kept).unwrap(), third_bytes);
         assert_eq!(slot_backups(&slot).len(), 4, "nothing was dropped");
         let _ = std::fs::remove_dir_all(root);
     }

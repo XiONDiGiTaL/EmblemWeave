@@ -549,7 +549,8 @@ impl Slot {
         let orig = with_suffix(&self.path, ".orig");
         let first_save = !orig.exists();
         if self.path.is_file() && first_save {
-            std::fs::copy(&self.path, &orig).map_err(|e| format!("keeping the original: {e}"))?;
+            crate::saves::copy_new_file(&self.path, &orig)
+                .map_err(|e| format!("keeping the original: {e}"))?;
         } else if self.path.is_file() {
             // The first save's predecessor is `.orig`; every later save keeps
             // what it replaces as the next numbered backup, which the Saves
@@ -559,10 +560,7 @@ impl Slot {
         }
         // The bytes that are on disk right now, so a failed read-back can put them back exactly.
         let previous = self.raw.clone();
-        let tmp = with_suffix(&self.path, ".tmp");
-        std::fs::write(&tmp, &bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path)
-            .map_err(|e| format!("replacing {}: {e}", self.path.display()))?;
+        replace_slot_file(&self.path, &bytes)?;
         // A written file is not a valid slot until it has been read back from disk and parsed. The checks above ran on the
         // bytes in memory; a short write, a failing disk or another program touching the file would not show up there. If
         // the read-back fails or holds a different payload, the bytes from before the save are put back, so a save either
@@ -573,16 +571,22 @@ impl Slot {
         let saved = match read_back {
             Ok(slot) if slot.payload == check.payload => slot,
             Ok(_) => {
-                let _ = std::fs::write(&tmp, &previous);
-                let _ = std::fs::rename(&tmp, &self.path);
+                if let Err(rb) = replace_slot_file(&self.path, &previous) {
+                    return Err(format!(
+                        "the saved slot read back from disk with a different payload, and putting the file from before the save back also failed: {rb}"
+                    ));
+                }
                 return Err(
                     "the saved slot read back from disk with a different payload, so the file from before the save was put back"
                         .into(),
                 );
             }
             Err(e) => {
-                let _ = std::fs::write(&tmp, &previous);
-                let _ = std::fs::rename(&tmp, &self.path);
+                if let Err(rb) = replace_slot_file(&self.path, &previous) {
+                    return Err(format!(
+                        "the saved slot did not read back from disk ({e}), and putting the file from before the save back also failed: {rb}"
+                    ));
+                }
                 return Err(format!(
                     "the saved slot did not read back from disk ({e}), so the file from before the save was put back"
                 ));
@@ -614,11 +618,7 @@ impl Slot {
             std::fs::copy(&self.path, &before)
                 .map_err(|e| format!("keeping the edited slot: {e}"))?;
         }
-        let tmp = with_suffix(&self.path, ".tmp");
-        std::fs::write(&tmp, &restored.raw)
-            .map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path)
-            .map_err(|e| format!("replacing {}: {e}", self.path.display()))?;
+        replace_slot_file(&self.path, &restored.raw)?;
         let n = restored.raw.len();
         *self = restored;
         Ok(n)
@@ -1368,6 +1368,78 @@ fn with_suffix(p: &Path, s: &str) -> PathBuf {
     let mut o = p.as_os_str().to_owned();
     o.push(s);
     PathBuf::from(o)
+}
+
+static SAVE_TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn temp_sibling(path: &Path, tag: &str) -> PathBuf {
+    let seq = SAVE_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "slot".into());
+    path.with_file_name(format!(
+        "{name}.emblemweave-{tag}-{}-{seq}.tmp",
+        std::process::id()
+    ))
+}
+
+fn write_synced_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = crate::saves::open_new_synced(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
+fn rename_replace_durable(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let ok = unsafe {
+            MoveFileExW(
+                from.as_ptr(),
+                to.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(from, to)?;
+        // Flush the directory entry so a power loss after the replace cannot resurrect the old file.
+        crate::saves::sync_parent_dir(to)
+    }
+}
+
+/// Write validated slot bytes to a temporary sibling, flush them, and replace `path` with one durable rename.
+pub(crate) fn replace_slot_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    for _ in 0..32 {
+        let tmp = temp_sibling(path, "write");
+        match write_synced_new(&tmp, bytes) {
+            Ok(()) => {
+                if let Err(e) = rename_replace_durable(&tmp, path) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(format!("replacing {}: {e}", path.display()));
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("writing {}: {e}", tmp.display()));
+            }
+        }
+    }
+    Err(format!("writing a temporary copy of {}: no free temporary name", path.display()))
 }
 
 /// Write `bytes` at `at`, refusing an offset that does not fit the payload.
@@ -3095,6 +3167,24 @@ mod tests {
             !super::with_suffix(&file, ".tmp").exists(),
             "no staging file is left behind"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn replace_slot_file_cleans_its_temporary_file_when_replacement_fails() {
+        let (dir, file) = temp_slot("replace-fail", b"old");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let err = super::replace_slot_file(&file, b"new bytes").unwrap_err();
+        assert!(err.contains("replacing"), "{err}");
+        assert!(file.is_dir(), "the existing target is untouched");
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".emblemweave-write-"))
+            .collect();
+        assert!(leftovers.is_empty(), "no staging file left behind: {leftovers:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
