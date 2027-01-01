@@ -9,6 +9,11 @@
 #include <fstream>
 #include <map>
 
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/wait.h>
+#endif
+
 #include "../src/services/fs_volume.h"
 #include "nxrt/platform.h"
 #include "test_framework.h"
@@ -85,17 +90,19 @@ NXTEST_CHILD(save_folder_lock_probe) {
 NXTEST(save_folder_lock_waits_for_another_process) {
     TempDir t("lock");
     const stdfs::path marker = t.p / "child-took-the-lock";
+    const std::string root = t.root("save");
 
     char exe[MAX_PATH] = {};
     REQUIRE(GetModuleFileNameA(nullptr, exe, MAX_PATH) != 0);
-    std::string cmd = std::string("\"") + exe + "\" --child save_folder_lock_probe \"" + t.root("save") + "\" \"" + marker.string() + "\"";
+#ifdef _WIN32
+    std::string cmd = std::string("\"") + exe + "\" --child save_folder_lock_probe \"" + root + "\" \"" + marker.string() + "\"";
     STARTUPINFOA si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     DWORD waited = WAIT_FAILED;
     DWORD code = 1;
     {
-        nxrt::services::fs::SaveFolderLock held(t.root("save"));
+        nxrt::services::fs::SaveFolderLock held(root);
         REQUIRE(held.held());
         REQUIRE(CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi) != 0);
         Sleep(600);
@@ -107,6 +114,37 @@ NXTEST(save_folder_lock_waits_for_another_process) {
     CloseHandle(pi.hProcess);
     CHECK_EQ(waited, WAIT_OBJECT_0);
     CHECK_EQ(code, 0u);
+#else
+    pid_t child = -1;
+    {
+        nxrt::services::fs::SaveFolderLock held(root);
+        REQUIRE(held.held());
+        child = fork();
+        REQUIRE(child >= 0);
+        if (child == 0) {
+            execl(exe, exe, "--child", "save_folder_lock_probe", root.c_str(), marker.string().c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        Sleep(600);
+        CHECK_MSG(!stdfs::exists(marker), "the second process must wait while this one holds the save folder");
+    }
+    int status = 0;
+    bool exited = false;
+    for (int waited_ms = 0; waited_ms < 10000; waited_ms += 100) {
+        const pid_t done = waitpid(child, &status, WNOHANG);
+        if (done == child) {
+            exited = true;
+            break;
+        }
+        Sleep(100);
+    }
+    if (!exited) {
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+    }
+    CHECK(exited);
+    CHECK(exited && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+#endif
     CHECK(stdfs::exists(marker));
 }
 
@@ -281,6 +319,195 @@ NXTEST(journal_delete_then_recreate_same_path) {
     CHECK_EQ(s, std::string("new"));
 }
 
+// A commit stopped after moving a recreated file into place must keep that new file when the marker is replayed: the D line
+// runs again before the F line, and must not delete the file the first run already moved in.
+NXTEST(journal_crash_after_recreate_moved_keeps_new_file) {
+    TempDir t("crash_recreate");
+    {
+        Volume v(t.root("save"), true, false, 0);
+        CHECK(put(v, "/f", "old"));
+        CHECK_EQ(v.commit(), 0u);
+        CHECK(put(v, "/tmp", "new"));
+        CHECK_EQ(v.delete_file("/f"), 0u);
+        CHECK_EQ(v.rename_file("/tmp", "/f"), 0u);     // a rename onto a deleted path keeps its tombstone: D f and F f
+        Volume::set_crash_point_for_tests(3);       // stop after two steps: D f, F f
+        CHECK(v.commit() != 0);
+        Volume::set_crash_point_for_tests(0);
+        CHECK(stdfs::exists(t.p / "save.commit"));  // stopped before the end
+    }
+    Volume v(t.root("save"), true, false, 0);
+    CHECK_EQ(read_all(v, "/f"), std::string("new"));
+    CHECK(!stdfs::exists(t.p / "save.commit"));
+}
+
+// The same for a folder deleted whole and made again with new files: the replay keeps what was moved and still removes the rest.
+NXTEST(journal_crash_after_folder_recreate_keeps_new_files) {
+    TempDir t("crash_redir");
+    {
+        Volume v(t.root("save"), true, false, 0);
+        CHECK_EQ(v.create_dir("/d"), 0u);
+        CHECK(put(v, "/d/a", "A1"));
+        CHECK(put(v, "/d/b", "B1"));
+        CHECK_EQ(v.commit(), 0u);
+        CHECK_EQ(v.delete_dir_recursive("/d"), 0u);
+        CHECK_EQ(v.create_dir("/d"), 0u);
+        CHECK(put(v, "/d/a", "A2"));
+        Volume::set_crash_point_for_tests(4);       // stop after three steps: D d, M d, F d/a
+        CHECK(v.commit() != 0);
+        Volume::set_crash_point_for_tests(0);
+    }
+    Volume v(t.root("save"), true, false, 0);
+    CHECK_EQ(read_all(v, "/d/a"), std::string("A2"));
+    uint32_t type;
+    CHECK_EQ(v.entry_type("/d/b", &type), rc::kPathNotFound);
+}
+
+// A read-only mount of a save that is also mounted writable reads the committed state and leaves the writable mount's
+// uncommitted writes alone (they shared the work folder's name, and the read-only mount removed it).
+NXTEST(journal_read_only_mount_keeps_pending_writes) {
+    TempDir t("romount");
+    Volume w(t.root("save"), true, false, 0);
+    CHECK(put(w, "/f", "base"));
+    CHECK_EQ(w.commit(), 0u);
+    CHECK(put(w, "/f", "pending", false));
+    {
+        Volume r(t.root("save"), true, true, 0);
+        CHECK(r.ok());
+        CHECK_EQ(read_all(r, "/f"), std::string("base"));
+    }
+    CHECK_EQ(read_all(w, "/f"), std::string("pending"));
+    CHECK_EQ(w.commit(), 0u);
+    std::ifstream in(t.p / "save" / "f", std::ios::binary);
+    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK_EQ(s, std::string("pending"));
+}
+
+// A decided commit that cannot be applied must keep the work folder its marker names, or the cleanup of dead process
+// leftovers would remove the only copy of the changed save.
+NXTEST(journal_failed_apply_keeps_marker_work_folder) {
+    TempDir t("keepwork");
+    stdfs::create_directories(t.p / "save");
+    stdfs::create_directories(t.p / "save.work.4000000000");
+    std::ofstream(t.p / "save.work.4000000000" / "newfile", std::ios::binary) << "pending";
+    {
+        std::ofstream marker(t.p / "save.commit", std::ios::binary);
+        // Generic separators: the marker's work folder must still be recognized as the same folder on Windows.
+        marker << "W " << (t.p / "save.work.4000000000").generic_string() << "\n";
+        marker << "R " << (t.p / "save").string() << "\n";
+        marker << "F newfile\n";
+    }
+    // Block the rename with a non-empty directory at the destination.
+    stdfs::create_directories(t.p / "save" / "newfile" / "blocker");
+    CHECK(!Volume::recover(t.root("save")));
+    CHECK(stdfs::exists(t.p / "save.commit"));
+    CHECK(stdfs::exists(t.p / "save.work.4000000000" / "newfile"));
+    stdfs::remove_all(t.p / "save" / "newfile");
+    CHECK(Volume::recover(t.root("save")));
+    CHECK(!stdfs::exists(t.p / "save.commit"));
+    CHECK(!stdfs::exists(t.p / "save.work.4000000000"));
+    std::ifstream in(t.p / "save" / "newfile", std::ios::binary);
+    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK_EQ(s, std::string("pending"));
+}
+
+// Retrying commit() on the same mount after a failed apply must not replay the old tombstones over the files that apply
+// already moved in. The marker's deletions are finished; the retry carries only the remaining staged work.
+NXTEST(journal_retry_after_failed_apply_keeps_recreated_file_and_folder) {
+    TempDir t("retry_recreate");
+    Volume v(t.root("save"), true, false, 0);
+    REQUIRE(v.ok());
+    CHECK(put(v, "/f", "old"));
+    CHECK_EQ(v.create_dir("/d"), 0u);
+    CHECK(put(v, "/d/a", "A1"));
+    CHECK_EQ(v.commit(), 0u);
+
+    CHECK(put(v, "/tmp", "new"));
+    CHECK_EQ(v.delete_file("/f"), 0u);
+    CHECK_EQ(v.rename_file("/tmp", "/f"), 0u);
+    CHECK_EQ(v.delete_dir_recursive("/d"), 0u);
+    CHECK_EQ(v.create_dir("/d"), 0u);
+    CHECK(put(v, "/d/a", "A2"));
+    Volume::set_crash_point_for_tests(6);   // apply all five steps (D d, D f, M d, F d/a, F f), then stop before removing the marker
+    CHECK(v.commit() != 0);
+    Volume::set_crash_point_for_tests(0);
+    CHECK(stdfs::exists(t.p / "save.commit"));
+    {
+        std::ifstream in(t.p / "save" / "f", std::ios::binary);
+        std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK_EQ(s, std::string("new"));
+    }
+
+    CHECK_EQ(v.commit(), 0u);
+    CHECK(!stdfs::exists(t.p / "save.commit"));
+    CHECK_EQ(read_all(v, "/f"), std::string("new"));
+    CHECK_EQ(read_all(v, "/d/a"), std::string("A2"));
+    {
+        std::ifstream in(t.p / "save" / "f", std::ios::binary);
+        std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK_EQ(s, std::string("new"));
+    }
+    std::ifstream dir_file(t.p / "save" / "d" / "a", std::ios::binary);
+    std::string a((std::istreambuf_iterator<char>(dir_file)), std::istreambuf_iterator<char>());
+    CHECK_EQ(a, std::string("A2"));
+}
+
+// A malformed or truncated marker is not an empty commit: recovery keeps it and every work folder for inspection rather
+// than removing the marker and exposing a partly applied slot.
+NXTEST(journal_malformed_marker_fails_closed) {
+    TempDir t("badmarker");
+    stdfs::create_directories(t.p / "save");
+    stdfs::create_directories(t.p / "save.work.4000000000");
+    std::ofstream(t.p / "save.work.4000000000" / "newfile", std::ios::binary) << "pending";
+    {
+        std::ofstream marker(t.p / "save.commit", std::ios::binary);
+        marker << "W " << (t.p / "save.work.4000000000").generic_string() << "\n";
+        marker << "R " << (t.p / "save").string() << "\n";
+        marker << "X not-a-step\n";
+    }
+    CHECK_MSG(!Volume::recover(t.root("save")), "a malformed marker must fail recovery");
+    CHECK(stdfs::exists(t.p / "save.commit"));
+    CHECK(stdfs::exists(t.p / "save.work.4000000000" / "newfile"));
+
+    {
+        std::ofstream marker(t.p / "save.commit", std::ios::binary | std::ios::trunc);
+        marker << "W " << (t.p / "save.work.4000000000").generic_string() << "\n";
+    }
+    Volume v(t.root("save"), true, false, 0);
+    CHECK_MSG(!v.ok(), "a mount with a malformed marker must refuse to open");
+    CHECK(stdfs::exists(t.p / "save.commit"));
+    CHECK(stdfs::exists(t.p / "save.work.4000000000" / "newfile"));
+}
+
+// A marker that names a file present in neither the work folder nor the committed folder cannot be replayed; it must stay
+// decided instead of removing the marker and leaving the save missing a file.
+NXTEST(journal_marker_with_missing_file_fails_closed) {
+    TempDir t("missingf");
+    stdfs::create_directories(t.p / "save");
+    stdfs::create_directories(t.p / "save.work.4000000000");
+    {
+        std::ofstream marker(t.p / "save.commit", std::ios::binary);
+        marker << "W " << (t.p / "save.work.4000000000").generic_string() << "\n";
+        marker << "R " << (t.p / "save").string() << "\n";
+        marker << "F missing\n";
+    }
+    CHECK(!Volume::recover(t.root("save")));
+    CHECK(stdfs::exists(t.p / "save.commit"));
+    CHECK(stdfs::exists(t.p / "save.work.4000000000"));
+    CHECK(!stdfs::exists(t.p / "save" / "missing"));
+    Volume v(t.root("save"), true, false, 0);
+    CHECK_MSG(!v.ok(), "a marker naming a missing file must refuse to open");
+    CHECK(stdfs::exists(t.p / "save.commit"));
+    CHECK(stdfs::exists(t.p / "save.work.4000000000"));
+}
+
+NXTEST(save_folder_lock_name_matches_path_spellings) {
+    TempDir t("lockname");
+    stdfs::create_directories(t.p / "save");
+    const std::string a = t.root("save");
+    CHECK_EQ(save_folder_lock_name(a), save_folder_lock_name(a + "/"));
+    CHECK_EQ(save_folder_lock_name(a), save_folder_lock_name(a + "/./"));
+}
+
 // A decided commit whose folder step fails must stay decided. The old applier ignored the error, counted the step and
 // removed the marker, so recovery reported success while the folder the save expected was never created.
 NXTEST(journal_commit_that_cannot_make_a_folder_stays_decided) {
@@ -294,12 +521,12 @@ NXTEST(journal_commit_that_cannot_make_a_folder_stays_decided) {
         marker << "M blocked\n";
     }
 
-    Volume::recover(t.root("save"));
+    CHECK(!Volume::recover(t.root("save")));
     CHECK_MSG(stdfs::exists(t.p / "save.commit"), "a marker whose folder step failed must stay decided");
     CHECK(stdfs::is_regular_file(t.p / "save" / "blocked"));
 
     stdfs::remove(t.p / "save" / "blocked");
-    Volume::recover(t.root("save"));
+    CHECK(Volume::recover(t.root("save")));
     CHECK(!stdfs::exists(t.p / "save.commit"));
     CHECK(stdfs::is_directory(t.p / "save" / "blocked"));
 }
@@ -309,6 +536,7 @@ NXTEST(journal_commit_that_cannot_make_a_folder_stays_decided) {
 NXTEST(journal_commit_that_cannot_delete_stays_decided) {
     TempDir t("blockeddel");
     stdfs::create_directories(t.p / "save");
+#ifdef _WIN32
     const stdfs::path file = t.p / "save" / "held";
     std::ofstream(file) << "held open";
     {
@@ -320,14 +548,32 @@ NXTEST(journal_commit_that_cannot_delete_stays_decided) {
 
     HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     REQUIRE(held != INVALID_HANDLE_VALUE);
-    Volume::recover(t.root("save"));
+    CHECK(!Volume::recover(t.root("save")));
     CHECK_MSG(stdfs::exists(t.p / "save.commit"), "a marker whose delete step failed must stay decided");
     CHECK(stdfs::is_regular_file(file));
 
     CloseHandle(held);
-    Volume::recover(t.root("save"));
+    CHECK(Volume::recover(t.root("save")));
     CHECK(!stdfs::exists(t.p / "save.commit"));
     CHECK(!stdfs::exists(file));
+#else
+    // A path below a regular file cannot be removed on POSIX either; the marker must survive the failed step.
+    const stdfs::path blocker = t.p / "save" / "blocker";
+    std::ofstream(blocker) << "not a directory";
+    {
+        std::ofstream marker(t.p / "save.commit", std::ios::binary);
+        marker << "W " << (t.p / "save.work.4000000000").generic_string() << "\n";
+        marker << "R " << (t.p / "save").string() << "\n";
+        marker << "D blocker/held\n";
+    }
+    CHECK(!Volume::recover(t.root("save")));
+    CHECK_MSG(stdfs::exists(t.p / "save.commit"), "a marker whose delete step failed must stay decided");
+    CHECK(stdfs::is_regular_file(blocker));
+
+    stdfs::remove(blocker);
+    CHECK(Volume::recover(t.root("save")));
+    CHECK(!stdfs::exists(t.p / "save.commit"));
+#endif
 }
 
 // A new save must not replace a decided marker that the mount could not apply. The pending commit is the only copy of
@@ -344,6 +590,7 @@ NXTEST(journal_commit_refuses_to_replace_a_pending_decided_marker) {
     }
 
     Volume v(t.root("save"), true, false, 0);
+    CHECK_MSG(!v.ok(), "a mount with a pending decided marker must refuse to open");
     CHECK(stdfs::exists(t.p / "save.commit"));
     CHECK(put(v, "/new", "N"));
     CHECK(v.commit() != 0);

@@ -36,7 +36,7 @@ std::string save_folder_lock_name(const std::string& root);
 
 // Holds the save folder's cross-process lock for the caller's scope. commit() and recover() take it so two processes
 // never apply the same decided commit at once. Creating the named mutex only makes the name exist, so the constructor
-// waits for ownership; `held()` is false when the lock could not be taken (the callers log that and continue).
+// waits for ownership; `held()` is false when the lock could not be taken (commit refuses and recovery defers).
 class SaveFolderLock {
 public:
     explicit SaveFolderLock(const std::string& root);
@@ -99,8 +99,9 @@ public:
     bool read_only() const { return read_only_; }
 
     // Applies a decided-but-unfinished commit of `root` and discards work folders / journals of processes that no longer run.
+    // Returns false when the lock could not be taken or a marker is still pending/malformed; the volume then refuses to open.
     // Called by the constructor of a journalled volume; exposed for tests (a simulated crash between the phases).
-    static void recover(const std::string& root);
+    static bool recover(const std::string& root);
     // Test hook: when set to 1 commit() stops after phase 1 (the marker is written, nothing applied); 2 stops inside phase 2 after the
     // first applied change. The volume object is left as a crashed process would leave the folders.
     static void set_crash_point_for_tests(int point);
