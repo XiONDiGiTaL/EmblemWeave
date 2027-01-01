@@ -63,15 +63,16 @@ game code, no assets and no keys, and it only ever reads your files.
 | ⚠️ **Known limitations** | Field limitations from 0.1.42 for #37, #41, #75, #77, #78 and #79 remain documented in the changelog. The #117 replay chapter-select back-out is still untested. |
 | 🤖 **Android** | In development and not a supported release target. Build workflow, APK layout, PC-assisted lifted game build and verification limits: [docs/ANDROID.md](docs/ANDROID.md) and [docs/PLATFORMS.md](docs/PLATFORMS.md#android-in-development). |
 
-## 🗞️ Recent releases
+## 🗞️ Changelog
 
 | | |
 | --- | --- |
-| [0.1.48-beta.1](docs/changelog/0.1.48-beta.1.md) | 2026-12-19 · Prerelease · Linux AppImage distribution and in-launcher dependency management. |
-| [0.1.47](docs/changelog/0.1.47.md) | 2026-12-14 · Stable · RecompLauncher `{data}` build output, hook-site rebuild fix, `nxp.host`. |
-| [0.1.46](docs/changelog/0.1.46.md) | 2026-12-03 · Stable · NASM discovery from the persistent PATH and known install folders. |
-| [0.1.45](docs/changelog/0.1.45.md) | 2026-12-02 · Stable · ASTC transcoder required in playable builds, release gated on the full engine link. |
-| [Full changelog](docs/changelog/README.md) | Every release, newest first. |
+| 📝 **Latest entries** | What changed, release by release. Downloads and release channels are in GitHub's Releases panel. |
+| [0.1.48-beta.1](docs/changelog/0.1.48-beta.1.md) | Linux AppImage distribution and in-launcher dependency management. |
+| [0.1.47](docs/changelog/0.1.47.md) | RecompLauncher `{data}` build output, hook-site rebuild fix, `nxp.host`. |
+| [0.1.46](docs/changelog/0.1.46.md) | NASM discovery from the persistent PATH and known install folders. |
+| [0.1.45](docs/changelog/0.1.45.md) | ASTC transcoder required in playable builds, release gated on the full engine link. |
+| [Full changelog](docs/changelog/README.md) | Every entry, newest first. |
 
 ## 📚 Documentation
 
