@@ -33,6 +33,7 @@
 #include <cstring>
 #include <type_traits>
 
+#include <nxrt/guest_memory.h>
 #include <nxrt/log.h>
 #include <vector>
 

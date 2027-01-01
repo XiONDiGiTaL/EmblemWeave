@@ -14,6 +14,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 
 namespace nxrt::nvn {
@@ -108,7 +109,9 @@ void stub_handler(::Ctx* c) {
 
 // void* nvnBootstrapLoader(const char* name)
 void bootstrap_loader(::Ctx* c) {
-    const char* name = reinterpret_cast<const char*>(static_cast<uintptr_t>(reg(c, 0)));
+    const uint64_t p = reg(c, 0);
+    const std::string name_s = p ? nxrt::guest::cstr(p, 256) : std::string();
+    const char* name = p ? name_s.c_str() : nullptr;
     const uint64_t a = proc_address(name);
     NXLOG_D(kTag, "nvnBootstrapLoader(\"%s\") -> 0x%llx, caller=0x%llx", name ? name : "(null)", u64(a), u64(lr(c) - 4));
     reg(c, 0) = a;
@@ -116,7 +119,9 @@ void bootstrap_loader(::Ctx* c) {
 
 // void* nvnDeviceGetProcAddress(const NVNdevice* device, const char* name)
 void device_get_proc_address(::Ctx* c) {
-    const char* name = reinterpret_cast<const char*>(static_cast<uintptr_t>(reg(c, 1)));
+    const uint64_t p = reg(c, 1);
+    const std::string name_s = p ? nxrt::guest::cstr(p, 256) : std::string();
+    const char* name = p ? name_s.c_str() : nullptr;
     const uint64_t a = proc_address(name);
     NXLOG_D(kTag, "nvnDeviceGetProcAddress(\"%s\") -> 0x%llx, caller=0x%llx", name ? name : "(null)", u64(a), u64(lr(c) - 4));
     reg(c, 0) = a;

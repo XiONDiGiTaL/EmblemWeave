@@ -19,6 +19,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/gamebanana.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -1090,7 +1091,7 @@ std::shared_ptr<Bytes> transfer_memory_bytes(const Request& req, int64_t size) {
     if (!req.in_copy.empty())
         if (auto tm = kernel::handle_as<kernel::KTransferMemory>(req.in_copy[0]))
             if (tm->addr && size > 0 && static_cast<uint64_t>(size) <= tm->size && mem::is_mapped(tm->addr, static_cast<uint64_t>(size)))
-                std::memcpy(d->data(), reinterpret_cast<const void*>(tm->addr), static_cast<size_t>(size));
+                nxrt::guest::read(tm->addr, d->data(), static_cast<size_t>(size));
     return d;
 }
 

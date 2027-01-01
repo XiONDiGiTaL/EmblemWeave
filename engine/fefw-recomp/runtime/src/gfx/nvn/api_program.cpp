@@ -22,6 +22,8 @@
 #include "nvn_impl.h"
 #include "nvn_shaders.h"
 #include "nxrt/config.h"
+#include <vector>
+#include <nxrt/guest_memory.h>
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
 
@@ -120,7 +122,7 @@ void nvnProgramFinalize(NVNprogram* program) {
 }
 
 void nvnProgramSetDebugLabel(NVNprogram* program, const char* label) {
-    if (Program* p = host_of<Program>(program)) p->label = label ? label : "";
+    if (Program* p = host_of<Program>(program)) p->label = host_cstr(label);
 }
 
 NVNboolean nvnProgramSetShaders(NVNprogram* program, int count, const NVNshaderData* shaders) {
@@ -139,8 +141,37 @@ NVNboolean nvnProgramSetShaders(NVNprogram* program, int count, const NVNshaderD
     bool all_found = true;
     bool addresses_ok = true;     // every stage had a code and a control address (the block is just not in the cache)
     for (int k = 0; k < count; ++k) {
-        const uint8_t* code = host_ptr(shaders[k].data);
-        const uint8_t* control = static_cast<const uint8_t*>(shaders[k].control);
+        const NVNshaderData sd = host_load<NVNshaderData>(shaders + k);
+        const uint8_t* code = nvn_host_ptr(sd.data);
+        const uint8_t* control = static_cast<const uint8_t*>(nvn_host_ptr(sd.control));
+#if defined(NX_GUEST_PAGED)
+        // Paged wasm guest memory: a host pointer is only contiguous to the end of its 64 KiB chunk, while a shader
+        // code block (up to 16 MiB) and its control section may cross chunk boundaries. Copy both through the page
+        // table into host buffers before hashing/reflection.
+        std::vector<uint8_t> code_copy, ctrl_copy;
+        const uint64_t g_code = reinterpret_cast<uint64_t>(sd.data);
+        const uint64_t g_ctrl = reinterpret_cast<uint64_t>(sd.control);
+        if (nvn_is_guest_ptr(g_ctrl)) {
+            uint8_t head[0x100];
+            nx_guest_read(g_ctrl, head, sizeof head);
+            uint32_t magic = 0, ver = 0;
+            std::memcpy(&magic, head, 4);
+            std::memcpy(&ver, head + 4, 4);
+            size_t want = sizeof head;
+            if (magic == kShaderControlMagic && ver != 201) want = 0x760;   // NVN1 control section fields up to +0x754
+            ctrl_copy.resize(want);
+            nx_guest_read(g_ctrl, ctrl_copy.data(), want);
+            control = ctrl_copy.data();
+        }
+        if (control && nvn_is_guest_ptr(g_code)) {
+            const ShaderControl c = read_control(control);
+            if (c.valid && c.code_size > 0 && c.code_size <= (16u << 20)) {
+                code_copy.resize(c.code_size);
+                nx_guest_read(g_code, code_copy.data(), c.code_size);
+                code = code_copy.data();
+            }
+        }
+#endif
         const ShaderInfo* si = (code && control) ? shader_cache().find(code, control) : nullptr;
         if (!si) {
             report_missing(code, control);
@@ -186,7 +217,7 @@ NVNboolean nvnProgramSetShadersExt(NVNprogram* program, int count, const ShaderD
         NXLOG_W("nvn", "nvnProgramSetShadersExt: %d stages (at most 6)", count);
         return 0;
     }
-    for (int k = 0; k < count; ++k) plain[k] = shaders[k].base;
+    for (int k = 0; k < count; ++k) plain[k] = host_load<ShaderDataExt>(shaders + k).base;
     return nvnProgramSetShaders(program, count, plain);
 }
 
@@ -206,8 +237,8 @@ void nvnProgramSetSampleShading(NVNprogram* program, int mode) {
 
 // NVN 55 name the game asks for and never calls (signature assumed): the sub-tile size is not modelled; it reports 0 x 0.
 int nvnProgramGetSubtileSize(const NVNprogram*, int* width, int* height) {
-    if (width) *width = 0;
-    if (height) *height = 0;
+    if (width) host_store<int>(width, 0);
+    if (height) host_store<int>(height, 0);
     return 0;
 }
 
@@ -228,34 +259,37 @@ struct ProgramBuilder {
 static_assert(sizeof(ProgramBuilder) <= 0x40, "within the bytes the game gives the builder");
 
 void nvnProgramBuilderSetDefaults(ProgramBuilder* b) {
-    if (b) std::memset(b, 0, sizeof *b);
+    if (b) host_memset(b, 0, sizeof *b);
 }
-void nvnProgramBuilderSetDevice(ProgramBuilder* b, NVNdevice* device) { if (b) b->device = device; }
-NVNdevice* nvnProgramBuilderGetDevice(const ProgramBuilder* b) { return b ? b->device : nullptr; }
+void nvnProgramBuilderSetDevice(ProgramBuilder* b, NVNdevice* device) { if (b) host_store<NVNdevice*>(reinterpret_cast<uint8_t*>(b) + offsetof(ProgramBuilder, device), device); }
+NVNdevice* nvnProgramBuilderGetDevice(const ProgramBuilder* b) { return b ? host_load<NVNdevice*>(reinterpret_cast<const uint8_t*>(b) + offsetof(ProgramBuilder, device)) : nullptr; }
 void nvnProgramBuilderSetShaders(ProgramBuilder* b, int count, const NVNshaderData* shaders) {
     if (!b) return;
-    b->shader_count = count;
-    b->shaders = shaders;
+    uint8_t* p = reinterpret_cast<uint8_t*>(b);
+    host_store<int32_t>(p + offsetof(ProgramBuilder, shader_count), count);
+    host_store<const NVNshaderData*>(p + offsetof(ProgramBuilder, shaders), shaders);
 }
-const NVNshaderData* nvnProgramBuilderGetShaders(const ProgramBuilder* b) { return b ? b->shaders : nullptr; }
-int nvnProgramBuilderGetShaderCount(const ProgramBuilder* b) { return b ? b->shader_count : 0; }
-void nvnProgramBuilderSetSampleShading(ProgramBuilder* b, int mode) { if (b) b->sample_shading = mode; }
-int nvnProgramBuilderGetSampleShading(const ProgramBuilder* b) { return b ? b->sample_shading : 0; }
+const NVNshaderData* nvnProgramBuilderGetShaders(const ProgramBuilder* b) { return b ? host_load<const NVNshaderData*>(reinterpret_cast<const uint8_t*>(b) + offsetof(ProgramBuilder, shaders)) : nullptr; }
+int nvnProgramBuilderGetShaderCount(const ProgramBuilder* b) { return b ? host_load<int32_t>(reinterpret_cast<const uint8_t*>(b) + offsetof(ProgramBuilder, shader_count)) : 0; }
+void nvnProgramBuilderSetSampleShading(ProgramBuilder* b, int mode) { if (b) host_store<int32_t>(reinterpret_cast<uint8_t*>(b) + offsetof(ProgramBuilder, sample_shading), mode); }
+int nvnProgramBuilderGetSampleShading(const ProgramBuilder* b) { return b ? host_load<int32_t>(reinterpret_cast<const uint8_t*>(b) + offsetof(ProgramBuilder, sample_shading)) : 0; }
 void nvnProgramBuilderSetSubroutineLinkage(ProgramBuilder* b, int count, const void* linkage) {
     if (!b) return;
-    b->linkage_count = count;
-    b->linkage = linkage;
+    uint8_t* p = reinterpret_cast<uint8_t*>(b);
+    host_store<int32_t>(p + offsetof(ProgramBuilder, linkage_count), count);
+    host_store<const void*>(p + offsetof(ProgramBuilder, linkage), linkage);
 }
-const void* nvnProgramBuilderGetSubroutineLinkage(const ProgramBuilder* b) { return b ? b->linkage : nullptr; }
-int nvnProgramBuilderGetSubroutineLinkageCount(const ProgramBuilder* b) { return b ? b->linkage_count : 0; }
+const void* nvnProgramBuilderGetSubroutineLinkage(const ProgramBuilder* b) { return b ? host_load<const void*>(reinterpret_cast<const uint8_t*>(b) + offsetof(ProgramBuilder, linkage)) : nullptr; }
+int nvnProgramBuilderGetSubroutineLinkageCount(const ProgramBuilder* b) { return b ? host_load<int32_t>(reinterpret_cast<const uint8_t*>(b) + offsetof(ProgramBuilder, linkage_count)) : 0; }
 
 NVNboolean nvnProgramInitializeFromBuilder(NVNprogram* program, const ProgramBuilder* b) {
     if (!program || !b) return 0;
-    if (!nvnProgramInitialize(program, b->device)) return 0;
-    if (b->linkage_count > 0 && first_report("subroutine-linkage"))
+    const ProgramBuilder pb = host_load<ProgramBuilder>(b);
+    if (!nvnProgramInitialize(program, pb.device)) return 0;
+    if (pb.linkage_count > 0 && first_report("subroutine-linkage"))
         NXLOG_W("nvn", "nvnProgramInitializeFromBuilder: subroutines are not supported; the linkage is ignored");
-    nvnProgramSetSampleShading(program, b->sample_shading);
-    return nvnProgramSetShaders(program, b->shader_count, b->shaders);
+    nvnProgramSetSampleShading(program, pb.sample_shading);
+    return nvnProgramSetShaders(program, pb.shader_count, pb.shaders);
 }
 
 }  // namespace

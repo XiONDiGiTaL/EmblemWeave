@@ -9,6 +9,7 @@
 #include <cstdio>
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/runtime.h"
@@ -34,7 +35,7 @@ void svc_exit_process(::Ctx* c) {
         chain += buf;
         uint64_t f = c->x[29];
         for (int i = 0; i < 24 && f; ++i) {
-            const uint64_t next = *reinterpret_cast<const uint64_t*>(f), ret = *reinterpret_cast<const uint64_t*>(f + 8);
+            const uint64_t next = nxrt::guest::load<uint64_t>(f), ret = nxrt::guest::load<uint64_t>(f + 8);
             std::snprintf(buf, sizeof buf, " <- 0x%llx", static_cast<unsigned long long>(ret));
             if (ret) chain += buf;
             if (next <= f) break;
@@ -180,7 +181,7 @@ void svc_wait_synchronization(::Ctx* c) {      // x1 handles*, w2 count, x3 time
     if (count > 0x40) return svc_ret(c, kOutOfRange);
     uint32_t handles[0x40];
     if (count && !mem::is_mapped(X(c, 1), count * 4ull)) return svc_ret(c, kInvalidPointer);
-    for (uint32_t i = 0; i < count; i++) handles[i] = *reinterpret_cast<uint32_t*>(X(c, 1) + 4 * i);
+    for (uint32_t i = 0; i < count; i++) handles[i] = nxrt::guest::load<uint32_t>(X(c, 1) + 4 * i);
     uint32_t rc = wait_synchronization(handles, static_cast<int32_t>(count), static_cast<int64_t>(X(c, 3)), &index);
     X(c, 1) = static_cast<uint32_t>(index);
     svc_ret(c, rc);
@@ -207,11 +208,23 @@ void svc_break(::Ctx* c) {
     char extra[96] = "";
     // SDK 20's nn::diag abort passes the Result with reason 0 (Panic), older SDKs with reason 4: any 4-byte argument is shown.
     if (size == 4 && arg && mem::is_mapped(arg, 4)) {
-        uint32_t r = *reinterpret_cast<uint32_t*>(arg);
+        uint32_t r = nxrt::guest::load<uint32_t>(arg);
         snprintf(extra, sizeof extra, " (4-byte argument 0x%x: as a Result module %u, description %u)", r, r & 0x1FF, (r >> 9) & 0x1FFF);
     }
     NXLOG_E("svc", "svcBreak reason 0x%x arg 0x%llx size 0x%llx%s lr=0x%llx in f_%llx", reason, (unsigned long long)arg, (unsigned long long)size, extra,
             (unsigned long long)X(c, 30), (unsigned long long)c->fn);
+    {
+        // Guest frame-pointer chain (x29): return addresses of the callers of the function that broke.
+        uint64_t fp = X(c, 29);
+        for (int i = 0; i < 16 && fp; ++i) {
+            if (!mem::is_mapped(fp, 16)) break;
+            const uint64_t next = nxrt::guest::load<uint64_t>(fp);
+            const uint64_t ret = nxrt::guest::load<uint64_t>(fp + 8);
+            NXLOG_E("svc", "  svcBreak frame[%d]: fp=0x%llx ret=0x%llx %s", i, (unsigned long long)fp, (unsigned long long)ret, module_describe(ret).c_str());
+            if (next <= fp) break;
+            fp = next;
+        }
+    }
     if (notify_only) return;
     NXLOG_I("runtime", "state at svcBreak:\n%s", summary().c_str());
     log_flush();
@@ -222,7 +235,8 @@ void svc_output_debug_string(::Ctx* c) {       // x0 pointer, x1 length
     uint64_t p = X(c, 0), n = X(c, 1);
     if (n > 1024) n = 1024;
     if (n && !mem::is_mapped(p, n)) return svc_ret(c, kInvalidPointer);
-    std::string s(reinterpret_cast<const char*>(p), static_cast<size_t>(n));
+    std::string s(static_cast<size_t>(n), '\0');
+    nxrt::guest::read(p, s.data(), static_cast<size_t>(n));
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == '\0')) s.pop_back();
     NXLOG_I("guest", "%s", s.c_str());
     svc_ret(c, kOk);

@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -17,15 +18,28 @@
 #include <thread>
 #include <vector>
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
+
 #include "hid_shm.h"
 #include "nxrt/game.h"
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/config.h"
 #include "nxrt/input_source.h"
 #include "nxrt/jc2_mouse.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "services_internal.h"
+
+#if defined(__EMSCRIPTEN__)
+// Web input bridge: the page gets a view of the shared wasm memory and writes the controller state here (Atomics).
+// Layout: [0]=buttons low 32, [1]=buttons high 32, [2]=left x, [3]=left y, [4]=right x, [5]=right y.
+extern "C" {
+alignas(64) volatile uint32_t g_web_input_state[16] = {};
+}
+#endif
 
 namespace nxrt::services {
 
@@ -183,11 +197,8 @@ HidState& st() {
 }
 
 // ---- ring lifos -----------------------------------------------------------------------------------------------------------------------
-template <class T>
-Ring<T>* ring_at(uint8_t* base, uint64_t off) {
-    return reinterpret_cast<Ring<T>*>(base + off);
-}
-
+// The rings live in the HID shared memory, which is guest memory: on the paged wasm backend it is only reachable through the
+// nxrt::guest accessors, never as a host pointer. Every ring operation therefore takes the guest base address.
 void set_sampling(NpadCommonState& v, uint64_t n) { v.sampling = n; }
 void set_sampling(SixAxisState& v, uint64_t n) { v.sampling = n; }
 void set_sampling(TouchScreenState& v, uint64_t n) { v.sampling = n; }
@@ -203,25 +214,29 @@ void set_sampling(JcmsState& v, uint64_t n) { v.sampling = n; }
 // while it is odd and while it changed across the copy, and checks that neighbouring states' numbers differ by 1; older readers only
 // compare it before and after the copy (libnx _hidGetStates), so the doubled value suits both.
 template <class T>
-void ring_push(Ring<T>* r, T value) {
-    const uint64_t n = r->entries[r->index].sampling / 2 + 1;
+void ring_push(uint64_t base, uint64_t off, T value) {
+    using Entry = typename Ring<T>::Entry;
+    const uint64_t r = base + off;
+    const uint64_t idx = nxrt::guest::load<uint64_t>(r + offsetof(Ring<T>, index));
+    const uint64_t prev = nxrt::guest::load<uint64_t>(r + offsetof(Ring<T>, entries) + idx * sizeof(Entry));
+    const uint64_t n = prev / 2 + 1;
     set_sampling(value, n);
-    const uint64_t next = (r->index + 1) % kRingEntries;
-    // NDK r28's libc++ has no std::atomic_ref yet, so the shared-memory fields use the compiler atomics directly (64-bit
-    // atomic load/store are lock-free on arm64 and x86-64).
-    uint64_t* seq = &r->entries[next].sampling;
-    __atomic_store_n(seq, 2 * n - 1, __ATOMIC_RELAXED);
+    const uint64_t next = (idx + 1) % kRingEntries;
+    const uint64_t e = r + offsetof(Ring<T>, entries) + next * sizeof(Entry);
+    nxrt::guest::store<uint64_t>(e, 2 * n - 1);
     std::atomic_thread_fence(std::memory_order_release);
-    r->entries[next].state = value;
-    __atomic_store_n(seq, 2 * n, __ATOMIC_RELEASE);
-    __atomic_store_n(&r->index, next, __ATOMIC_RELEASE);
-    if (r->count < kRingMaxCount) r->count++;
+    nxrt::guest::write(e + sizeof(uint64_t), &value, sizeof(T));
+    std::atomic_thread_fence(std::memory_order_release);
+    nxrt::guest::store<uint64_t>(e, 2 * n);
+    std::atomic_thread_fence(std::memory_order_release);
+    nxrt::guest::store<uint64_t>(r + offsetof(Ring<T>, index), next);
+    const uint64_t count = nxrt::guest::load<uint64_t>(r + offsetof(Ring<T>, count));
+    if (count < kRingMaxCount) nxrt::guest::store<uint64_t>(r + offsetof(Ring<T>, count), count + 1);
 }
 
 template <class T>
-void ring_init(uint8_t* base, uint64_t off) {
-    Ring<T>* r = ring_at<T>(base, off);
-    r->buffer_count = kRingEntries;   // RingLifo.Create(): the rest is zero
+void ring_init(uint64_t base, uint64_t off) {
+    nxrt::guest::store<uint64_t>(base + off + offsetof(Ring<T>, buffer_count), kRingEntries);   // RingLifo.Create(): the rest is zero
 }
 
 // ---- shared memory --------------------------------------------------------------------------------------------------------------------
@@ -230,19 +245,19 @@ constexpr uint64_t kSixAxisLifos[] = {kFullKeySixAxisLifo, kHandheldSixAxisLifo,
                                       kJoyLeftSixAxisLifo, kJoyRightSixAxisLifo};
 
 // Ryujinx SharedMemory.Create() and NpadState.Create(): every ring gets its buffer count, the npad condition its start values.
-void init_shm(uint8_t* host) {
-    std::memset(host, 0, kSize);
+void init_shm(uint64_t host) {
+    nxrt::guest::fill(host, 0, kSize);
     ring_init<DebugPadState>(host, kDebugPad);
     ring_init<TouchScreenState>(host, kTouchScreen);
     ring_init<MouseState>(host, kMouse);
     ring_init<KeyboardState>(host, kKeyboard);
     for (uint32_t i = 0; i < kNpadCount; ++i) {
-        uint8_t* e = host + kNpads + i * kNpadEntrySize;
+        const uint64_t e = host + kNpads + i * kNpadEntrySize;
         for (uint64_t off : kCommonLifos) ring_init<NpadCommonState>(e, off);
         for (uint64_t off : kSixAxisLifos) ring_init<SixAxisState>(e, off);
     }
     const uint32_t cond[4] = {0, 1, 1, 1};   // NpadCondition: _00 = 0, _04 = 1, hold type Horizontal (1), _0C = 1
-    std::memcpy(host + kNpadCondition, cond, sizeof cond);
+    nxrt::guest::write(host + kNpadCondition, cond, sizeof cond);
 }
 
 // Creates the shared memory on first use, and again when the kernel region it lived in is gone (tests re-initialise the runtime).
@@ -254,18 +269,18 @@ bool shm_ready(HidState& s) {
         s.shm.reset();
         return false;
     }
-    init_shm(reinterpret_cast<uint8_t*>(s.shm->host()));
+    init_shm(s.shm->host());
     return true;
 }
 
 // Always through host(): it moves to the guest's view once the guest maps the object. Caller holds st().mu.
-uint8_t* host_of(HidState& s) {
-    if (!shm_ready(s)) return nullptr;
-    return reinterpret_cast<uint8_t*>(s.shm->host());
+uint64_t host_of(HidState& s) {
+    if (!shm_ready(s)) return 0;
+    return s.shm->host();
 }
 
-void w32(uint8_t* p, uint64_t off, uint32_t v) { std::memcpy(p + off, &v, 4); }
-void w64(uint8_t* p, uint64_t off, uint64_t v) { std::memcpy(p + off, &v, 8); }
+void w32(uint64_t p, uint64_t off, uint32_t v) { nxrt::guest::store<uint32_t>(p + off, v); }
+void w64(uint64_t p, uint64_t off, uint64_t v) { nxrt::guest::store<uint64_t>(p + off, v); }
 
 // ---- mapping of ids and styles ---------------------------------------------------------------------------------------------------------
 // Shared-memory entry index of a NpadIdType (-1 when invalid).
@@ -339,7 +354,7 @@ uint64_t stick_buttons(const StickValue& l, const StickValue& r) {
 }
 
 // Ryujinx NpadDevices.SetupNpad: what a pad of this style looks like the moment it appears (or leaves). tag 0 clears the pad.
-void apply_style(uint8_t* e, uint32_t tag, const NpadInput& in) {
+void apply_style(uint64_t e, uint32_t tag, const NpadInput& in) {
     w32(e, kStyleSet, tag);
     if (tag == 0) {
         w32(e, kDeviceType, 0);
@@ -375,8 +390,8 @@ void apply_style(uint8_t* e, uint32_t tag, const NpadInput& in) {
 }
 
 // The stick values are the source's; the direction bits are added where the source left them clear.
-void sample_npad(HidState& s, uint8_t* host, uint32_t idx, const InputSnapshot& snap, bool docked) {
-    uint8_t* e = host + kNpads + idx * kNpadEntrySize;
+void sample_npad(HidState& s, uint64_t host, uint32_t idx, const InputSnapshot& snap, bool docked) {
+    const uint64_t e = host + kNpads + idx * kNpadEntrySize;
     const NpadInput& in = snap.npad[slot_of_index(idx)];
     const uint32_t wanted = tag_of_style(in.style);
     // The handheld entry is only live in handheld mode (Ryujinx Remap); a style must be in the supported set and the id supported.
@@ -412,15 +427,15 @@ void sample_npad(HidState& s, uint8_t* host, uint32_t idx, const InputSnapshot& 
     // counting (Ryujinx NpadDevices.UpdateInput). A disconnected pad writes empty entries everywhere (attributes cleared).
     for (uint64_t off : kCommonLifos) {
         const bool pick = on && (off == common_lifo_of_tag(tag) || off == kSystemExtLifo);
-        ring_push(ring_at<NpadCommonState>(e, off), pick ? real : NpadCommonState{});
+        ring_push<NpadCommonState>(e, off, pick ? real : NpadCommonState{});
     }
     for (uint64_t off : kSixAxisLifos) {
         const bool pick = on && six_lifo_of_tag(tag, off);
-        ring_push(ring_at<SixAxisState>(e, off), pick ? six : SixAxisState{});
+        ring_push<SixAxisState>(e, off, pick ? six : SixAxisState{});
     }
 }
 
-void sample_touch(uint8_t* host, const nxrt::hid::TouchInput& t) {
+void sample_touch(uint64_t host, const nxrt::hid::TouchInput& t) {
     TouchScreenState ts{};
     const uint32_t n = std::min<uint32_t>(t.count, 16);
     ts.count = static_cast<int32_t>(n);
@@ -434,10 +449,10 @@ void sample_touch(uint8_t* host, const nxrt::hid::TouchInput& t) {
         d.diameter_y = f.diameter_y;
         d.rotation_angle = static_cast<uint32_t>(f.angle);
     }
-    ring_push(ring_at<TouchScreenState>(host, kTouchScreen), ts);
+    ring_push<TouchScreenState>(host, kTouchScreen, ts);
 }
 
-void sample_mouse(uint8_t* host, const nxrt::hid::MouseInput& m) {
+void sample_mouse(uint64_t host, const nxrt::hid::MouseInput& m) {
     MouseState ms{};
     ms.x = m.x;
     ms.y = m.y;
@@ -447,33 +462,33 @@ void sample_mouse(uint8_t* host, const nxrt::hid::MouseInput& m) {
     ms.wheel_dy = m.wheel_dy;
     ms.buttons = m.buttons;
     ms.attributes = m.connected ? 2u : 0u;   // bit 1 connected
-    ring_push(ring_at<MouseState>(host, kMouse), ms);
+    ring_push<MouseState>(host, kMouse, ms);
 }
 
-void sample_keyboard(uint8_t* host, const nxrt::hid::KeyboardInput& k) {
+void sample_keyboard(uint64_t host, const nxrt::hid::KeyboardInput& k) {
     KeyboardState ks{};
     ks.modifiers = k.modifiers;
     for (int i = 0; i < 4; ++i) ks.keys[i] = k.keys[i];
-    ring_push(ring_at<KeyboardState>(host, kKeyboard), ks);
+    ring_push<KeyboardState>(host, kKeyboard, ks);
 }
 
 // ---- Joy-Con 2 mouse ----------------------------------------------------------------------------------------------------------------
 // Lists the virtual devices in the Nmouse block: a merged mouse (slot 0) and a Joy-Con 2 (R) mouse of player 1 (slot 1). Info first, the
 // handle's valid byte last, so a reader never sees a valid handle without its info. Caller holds st().mu.
 void nm_list_devices(HidState& s) {
-    uint8_t* b = reinterpret_cast<uint8_t*>(s.nm_addr);
+    const uint64_t b = s.nm_addr;
     struct Dev { uint64_t handle; uint32_t types; bool has_npad; uint32_t npad; };
     const Dev devs[2] = {{kNmHandleMerged, kNmTypeMerged, false, 0}, {kNmHandleRight, kNmTypeJoyRightJcms, true, 0}};
     for (uint32_t i = 0; i < 2; ++i) {
-        uint8_t* info = b + kNmInfo + i * kNmInfoSize;
+        const uint64_t info = b + kNmInfo + i * kNmInfoSize;
         w32(info, 0x0, devs[i].types);
-        info[0x4] = 1;
+        nxrt::guest::store<uint8_t>(info + 0x4, 1);
         w32(info, 0x8, devs[i].npad);
-        info[0xC] = devs[i].has_npad ? 1 : 0;
-        info[0x10] = 1;   // pointer enabled
+        nxrt::guest::store<uint8_t>(info + 0xC, devs[i].has_npad ? 1 : 0);
+        nxrt::guest::store<uint8_t>(info + 0x10, 1);   // pointer enabled
         w64(b, kNmHandles + i * 16, devs[i].handle);
         std::atomic_thread_fence(std::memory_order_release);
-        b[kNmHandles + i * 16 + 8] = 1;
+        nxrt::guest::store<uint8_t>(b + kNmHandles + i * 16 + 8, 1);
     }
     g_jc2_listed.store(true);
     NXLOG_I("hid", "Joy-Con 2 mouse: listed a merged mouse and a Joy-Con 2 (R) mouse for player 1 (mode %s, pointer range %dx%d)",
@@ -483,8 +498,8 @@ void nm_list_devices(HidState& s) {
 // The server's view of the Nmouse block after InitializeNmouse: zeroed, every ring's buffer count set, devices listed unless the mode is
 // off. Caller holds st().mu.
 void nm_setup(HidState& s) {
-    uint8_t* b = reinterpret_cast<uint8_t*>(s.nm_addr);
-    std::memset(b, 0, kNmMinSize);
+    const uint64_t b = s.nm_addr;
+    nxrt::guest::fill(b, 0, kNmMinSize);
     for (uint32_t i = 0; i < kNmSlots; ++i) ring_init<NmouseInternal>(b, kNmRings + i * kNmRingSize);
     s.nm_x = s.nm_y = -1;
     s.nm_px = static_cast<float>(s.nm_w / 2);
@@ -493,8 +508,8 @@ void nm_setup(HidState& s) {
 }
 
 void jcms_setup(HidState& s) {
-    uint8_t* b = reinterpret_cast<uint8_t*>(s.jcms_addr);
-    std::memset(b, 0, kJcmsMinSize);
+    const uint64_t b = s.jcms_addr;
+    nxrt::guest::fill(b, 0, kJcmsMinSize);
     for (uint32_t i = 0; i < 16; ++i) ring_init<JcmsState>(b, i * kJcmsRingSize);
 }
 
@@ -586,8 +601,8 @@ void sample_nmouse(HidState& s, const InputSnapshot&) {
         NXLOG_I("hid", "Joy-Con 2 mouse %s (mode %s)", active ? "on its surface: the game sees the PC mouse" : "lifted",
                 nxrt::hid::jc2_mouse_mode_name(nxrt::hid::jc2_mouse_mode()));
     }
-    uint8_t* b = reinterpret_cast<uint8_t*>(s.nm_addr);
-    for (uint32_t i = 0; i < 2; ++i) ring_push(ring_at<NmouseInternal>(b, kNmRings + i * kNmRingSize), ns);
+    const uint64_t b = s.nm_addr;
+    for (uint32_t i = 0; i < 2; ++i) ring_push<NmouseInternal>(b, kNmRings + i * kNmRingSize, ns);
     const bool moved = active && (ns.x != prev_x || ns.y != prev_y);
     if (active && s.nm_logged < 3 && (moved || ns.buttons || ns.wheel_x || ns.wheel_y)) {
         s.nm_logged++;
@@ -596,7 +611,7 @@ void sample_nmouse(HidState& s, const InputSnapshot&) {
     }
     if (s.jcms_addr) {
         // Player 1's Jcms states (index npad * 2 + type: 0 left, 1 right) keep counting so GetJcmsState has a current entry.
-        for (uint32_t i = 0; i < 2; ++i) ring_push(ring_at<JcmsState>(reinterpret_cast<uint8_t*>(s.jcms_addr), i * kJcmsRingSize), JcmsState{});
+        for (uint32_t i = 0; i < 2; ++i) ring_push<JcmsState>(s.jcms_addr, i * kJcmsRingSize, JcmsState{});
     }
 }
 
@@ -652,6 +667,21 @@ InputSnapshot read_input() {
         snap.npad[nxrt::hid::kNpadSlotHandheld].connected = true;
         snap.npad[nxrt::hid::kNpadSlotHandheld].style = NpadStyle::Handheld;
     }
+#if defined(__EMSCRIPTEN__)
+    auto rd = [](int i) { return __atomic_load_n(const_cast<uint32_t*>(&g_web_input_state[i]), __ATOMIC_RELAXED); };
+    const uint64_t btns = static_cast<uint64_t>(rd(0)) | (static_cast<uint64_t>(rd(1)) << 32);
+    const StickValue left{static_cast<int32_t>(rd(2)), static_cast<int32_t>(rd(3))};
+    const StickValue right{static_cast<int32_t>(rd(4)), static_cast<int32_t>(rd(5))};
+    if (btns || left.x || left.y || right.x || right.y) {
+        auto apply = [&](NpadInput& pad) {
+            if (btns) pad.buttons = btns;
+            if (left.x || left.y) pad.left = left;
+            if (right.x || right.y) pad.right = right;
+        };
+        apply(snap.npad[0]);
+        if (!profile().docked) apply(snap.npad[nxrt::hid::kNpadSlotHandheld]);
+    }
+#endif
     return snap;
 }
 
@@ -670,7 +700,7 @@ void ensure_sampler(HidState& s) {
 // Joy assignment of one entry, written straight into the shared memory (the sampler keeps it until the next style change).
 void set_joy_assignment(HidState& s, int idx, uint32_t mode) {
     if (idx < 0) return;
-    uint8_t* host = host_of(s);
+    const uint64_t host = host_of(s);
     if (host) w32(host + kNpads + static_cast<uint64_t>(idx) * kNpadEntrySize, kJoyAssignmentMode, mode);
 }
 
@@ -1167,7 +1197,7 @@ void setup_hid(ipc::Service& svc) {
     // (NmouseTransferMemoryAccessor::IsEnabledShowingCursor, block +0x8E68).
     svc.add_cmd(3135, "EnableShowingCursor", [](ipc::Request& req, ipc::Response&) -> uint32_t {
         std::lock_guard<std::mutex> lk(st().mu);
-        if (st().nm_addr) reinterpret_cast<uint8_t*>(st().nm_addr)[kNmShowCursor] = req.arg<uint8_t>(0) ? 1 : 0;
+        if (st().nm_addr) nxrt::guest::store<uint8_t>(st().nm_addr + kNmShowCursor, req.arg<uint8_t>(0) ? 1 : 0);
         return 0;
     });
     svc.add_cmd(3136, "SetNmouseButtonConfigJoyLeftJcms", [](ipc::Request& req, ipc::Response&) -> uint32_t {
@@ -1210,9 +1240,12 @@ void setup_hid(ipc::Service& svc) {
         std::lock_guard<std::mutex> lk(st().mu);
         HidState& s = st();
         if (!s.nm_addr) return 0;
-        uint8_t* b = reinterpret_cast<uint8_t*>(s.nm_addr);
-        for (uint32_t i = 0; i < kNmSlots; ++i)
-            if (b[kNmHandles + i * 16 + 8] && std::memcmp(b + kNmHandles + i * 16, &handle, 8) == 0) b[kNmInfo + i * kNmInfoSize + 0x10] = on ? 1 : 0;
+        const uint64_t b = s.nm_addr;
+        for (uint32_t i = 0; i < kNmSlots; ++i) {
+            const uint64_t h = b + kNmHandles + i * 16;
+            if (nxrt::guest::load<uint8_t>(h + 8) && nxrt::guest::load<uint64_t>(h) == handle)
+                nxrt::guest::store<uint8_t>(b + kNmInfo + i * kNmInfoSize + 0x10, on ? 1 : 0);
+        }
         return 0;
     });
     // RestrictNmousePointer (sdk 0x7500657630): four floats @0..0xC, aruid @0x10. The PC pointer is not restricted: accepted.
@@ -1267,7 +1300,7 @@ void hid_reset() {
     s.background.store(true);
     for (auto& e : s.style_event) e = ServiceEvent();
     if (s.shm && s.shm->ok() && mem::is_mapped(s.shm->host(), kSize)) {
-        init_shm(reinterpret_cast<uint8_t*>(s.shm->host()));
+        init_shm(s.shm->host());
     } else {
         s.shm.reset();   // created again on first use
     }
@@ -1278,12 +1311,12 @@ void hid_sample_once() {
     const InputSnapshot snap = read_input();
     const bool docked = profile().docked;
     std::lock_guard<std::mutex> lk(s.mu);
-    uint8_t* host = host_of(s);
+    const uint64_t host = host_of(s);
     if (!host) return;
     if (s.npad_active) {
         for (uint32_t i = 0; i < kNpadCount; ++i) sample_npad(s, host, i, snap, docked);
     }
-    if (s.debug_pad_active) ring_push(ring_at<DebugPadState>(host, kDebugPad), DebugPadState{});
+    if (s.debug_pad_active) ring_push<DebugPadState>(host, kDebugPad, DebugPadState{});
     if (s.touch_active) sample_touch(host, snap.touch);
     if (s.mouse_active) sample_mouse(host, snap.mouse);
     if (s.keyboard_active) sample_keyboard(host, snap.keyboard);

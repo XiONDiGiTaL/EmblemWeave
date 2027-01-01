@@ -34,7 +34,7 @@ class XPac:
         a, wb = self.address(i, mem, after)
         parts = [f"uint64_t a = {a};"]
         if zero:
-            parts.append(f"std::memset(reinterpret_cast<void*>(a & ~15ull), 0, {nbytes});")
+            parts.append(f"{{ V128 z_ = nx::vzero(); for (int i_ = 0; i_ < {nbytes}; i_ += 16) wrv((a & ~15ull) + i_, &z_, 16); }}")
         parts.append(wb)
         return "{ " + " ".join(p for p in parts if p) + " }"
 

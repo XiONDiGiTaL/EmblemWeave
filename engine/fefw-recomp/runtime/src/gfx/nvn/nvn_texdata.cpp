@@ -20,6 +20,9 @@
 #include <nxrt/diag.h>
 #include <nxrt/gauge.h>
 #include <nxrt/log.h>
+#if defined(NX_GUEST_PAGED)
+#include <nxrt/guest_memory.h>
+#endif
 
 #include "astc2bc7.h"
 #include "nvn_format.h"
@@ -661,10 +664,28 @@ bool prepare_texture(const Texture& t, const TexCaps& caps, PreparedTexture& out
     const uint8_t* src_mem = t.mem;
     std::vector<uint8_t> gathered;
     Ref<MemoryPool> direct_keep;
+#if defined(NX_GUEST_PAGED)
+    // Paged wasm runtime: Texture::mem is a guest address in the 64 KiB page table, not a host pointer. Copy the
+    // texture's storage into host memory once (texture uploads happen per texture, not per frame). Virtual (sparse)
+    // textures are not supported here yet.
+    std::vector<uint8_t> guest_src;
+    if (t.mem && !t.vpool) {
+        if (t.storage_size > 0 && t.storage_size <= (512ull << 20)) {
+            guest_src.resize(static_cast<size_t>(t.storage_size));
+            nxrt::guest::read(reinterpret_cast<uint64_t>(t.mem), guest_src.data(), guest_src.size());
+            src_mem = guest_src.data();
+        } else {
+            src_mem = nullptr;
+        }
+    } else if (t.vpool) {
+        src_mem = nullptr;
+    }
+#else
     if (!src_mem && t.vpool) {
         if (const uint8_t* d = texture_virtual_direct(t, direct_keep)) src_mem = d;      // one piece of one pool: untile straight from it
         else if (texture_gather_virtual(t, gathered)) src_mem = gathered.data();
     }
+#endif
     if (!src_mem) return fail("no storage (mem is null)");
     const TexLayout L = compute_texture_layout(t.b);
     if (!L.valid || !L.fmt) return fail("layout is invalid (format, size, target or layout)");

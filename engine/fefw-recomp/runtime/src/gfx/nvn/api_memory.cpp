@@ -83,12 +83,10 @@ void retire_pool(MemoryPool* p) {
 
 // The guest pointer of the memory pool a texture or sampler pool was initialised with (byte 16 of the guest object).
 uint64_t owner_slot_get(const void* guest) {
-    uint64_t v = 0;
-    std::memcpy(&v, static_cast<const uint8_t*>(guest) + sizeof(GuestHeader), sizeof v);
-    return v;
+    return host_load<uint64_t>(static_cast<const uint8_t*>(guest) + sizeof(GuestHeader));
 }
 void owner_slot_set(void* guest, uint64_t v) {
-    std::memcpy(static_cast<uint8_t*>(guest) + sizeof(GuestHeader), &v, sizeof v);
+    host_store<uint64_t>(static_cast<uint8_t*>(guest) + sizeof(GuestHeader), v);
 }
 
 // A texture or sampler pool gives back its reference on the memory pool (Finalize, re-initialisation).
@@ -120,10 +118,10 @@ MemoryPool* pool_of_guest(const void* guest) { return host_of<MemoryPool>(guest)
 // ---- buffers (plain data in the guest NVNbuffer) -------------------------------------------------------------------------
 bool buffer_load(const void* guest, BufferData& d) {
     if (!guest) return false;
-    std::memcpy(&d, guest, sizeof d);
+    host_read(guest, &d, sizeof d);
     return d.magic == kBufferMagic;
 }
-void buffer_store(void* guest, const BufferData& d) { std::memcpy(guest, &d, sizeof d); }
+void buffer_store(void* guest, const BufferData& d) { host_write(guest, &d, sizeof d); }
 
 MemoryPool* buffer_pool(const BufferData& d) {
     return host_of<MemoryPool>(reinterpret_cast<const void*>(static_cast<uintptr_t>(d.pool)));
@@ -303,7 +301,7 @@ void nvnBufferFinalize(NVNbuffer* buffer) {
     BufferData d{};
     if (!buffer_load(buffer, d)) return;
     g_buffers.sub(1);
-    std::memset(buffer, 0, sizeof(NVNbuffer));
+    host_memset(buffer, 0, sizeof(NVNbuffer));
 }
 
 void* nvnBufferMap(const NVNbuffer* buffer) {
@@ -567,8 +565,8 @@ void register_api_memory() {
 bool memory_pool_info(const void* guest_pool, uint64_t* size, int* flags) {
     const MemoryPool* p = pool_of_guest(guest_pool);
     if (!p || p->dead.load()) return false;
-    if (size) *size = p->size;
-    if (flags) *flags = p->flags;
+    if (size) host_store<uint64_t>(size, p->size);
+    if (flags) host_store<int>(flags, p->flags);
     return true;
 }
 

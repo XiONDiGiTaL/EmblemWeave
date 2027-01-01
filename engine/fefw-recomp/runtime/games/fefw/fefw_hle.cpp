@@ -11,8 +11,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "nxrecomp/ctx.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/diag.h"
 #include "nxrt/log.h"
 
@@ -30,17 +32,8 @@ int zstd_enabled() {
     return v;
 }
 
-uint32_t load32(uint64_t a) {
-    uint32_t v;
-    std::memcpy(&v, reinterpret_cast<const void*>(static_cast<uintptr_t>(a)), sizeof v);
-    return v;
-}
-
-uint64_t load64(uint64_t a) {
-    uint64_t v;
-    std::memcpy(&v, reinterpret_cast<const void*>(static_cast<uintptr_t>(a)), sizeof v);
-    return v;
-}
+uint32_t load32(uint64_t a) { return nxrt::guest::load<uint32_t>(a); }
+uint64_t load64(uint64_t a) { return nxrt::guest::load<uint64_t>(a); }
 
 }  // namespace
 
@@ -65,8 +58,13 @@ extern "C" void nx_hle_zstd_multiframe(Ctx* c, void (*orig)(Ctx*)) {
         orig(c);
         return;
     }
-    const size_t r = ZSTD_decompressDCtx(d, reinterpret_cast<void*>(c->x[1]), static_cast<size_t>(c->x[2]),
-                                         reinterpret_cast<const void*>(c->x[3]), static_cast<size_t>(c->x[4]));
+    // Guest buffers may span page-table chunks and are never host pointers under NX_GUEST_PAGED: copy the compressed input to
+    // host memory, decode into a host buffer and write the decoded bytes back through the guest accessors.
+    const uint64_t dst = c->x[1], dst_cap = c->x[2], src = c->x[3], src_size = c->x[4];
+    std::vector<uint8_t> in(static_cast<size_t>(src_size));
+    if (src_size) nxrt::guest::read(src, in.data(), in.size());
+    std::vector<uint8_t> out(static_cast<size_t>(dst_cap));
+    const size_t r = ZSTD_decompressDCtx(d, out.data(), out.size(), in.data(), in.size());
     if (ZSTD_isError(r)) {
         // ZSTD_getErrorName names the error, not the asset. Prefer this thread's newest recent-file entry (the file the load was
         // reading), falling back to the newest entry overall; that is the title asset in the usual case. The note is kept for the
@@ -85,5 +83,6 @@ extern "C" void nx_hle_zstd_multiframe(Ctx* c, void (*orig)(Ctx*)) {
         orig(c);
         return;
     }
+    if (r) nxrt::guest::write(dst, out.data(), r);
     c->x[0] = r;
 }

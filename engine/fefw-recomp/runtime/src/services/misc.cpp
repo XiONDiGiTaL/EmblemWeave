@@ -15,6 +15,7 @@
 #include <atomic>
 #include <map>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -387,7 +388,7 @@ constexpr size_t kMmSlots = 16;                    // clock requests kept at onc
 
 // ---- helpers ---------------------------------------------------------------------------------------------------------------------
 void zero_buffer(const ipc::Buffer& b) {
-    if (b.addr && b.size) std::memset(buf_mut(b), 0, static_cast<size_t>(b.size));
+    if (b.addr && b.size) nxrt::guest::fill(b.addr, 0, static_cast<std::size_t>(b.size));
 }
 
 // A command that is accepted and ignored (logged at Debug).
@@ -424,17 +425,27 @@ std::shared_ptr<Service> make_csrng() {
     return make_iface("csrng", [](Service& s) {
         s.add_cmd(0, "GenerateRandomBytes", [](Request& req, Response&) -> uint32_t {
             const ipc::Buffer b = req.out_buf(0);
-            uint64_t off = 0;
+            if (!b.addr || !b.size) return 0;
             if (tt::deterministic()) {                       // test tooling: a seeded stream, so replays see the same random numbers
-                tt::rng_fill(buf_mut(b), static_cast<size_t>(b.size));
+                uint8_t tmp[4096];
+                uint64_t off = 0;
+                while (off < b.size) {
+                    const uint64_t n = std::min<uint64_t>(b.size - off, sizeof tmp);
+                    tt::rng_fill(tmp, static_cast<size_t>(n));
+                    nxrt::guest::write(b.addr + off, tmp, static_cast<std::size_t>(n));
+                    off += n;
+                }
                 return 0;
             }
+            uint64_t off = 0;
             while (off < b.size) {
-                const uint64_t n = std::min<uint64_t>(b.size - off, 0x10000000ull);
-                if (!nxrt::platform::random_bytes(buf_mut(b) + off, static_cast<size_t>(n))) {
+                uint8_t tmp[4096];
+                const uint64_t n = std::min<uint64_t>(b.size - off, sizeof tmp);
+                if (!nxrt::platform::random_bytes(tmp, static_cast<size_t>(n))) {
                     NXLOG_E("csrng", "the host CSPRNG failed");
                     return kNotSupported;
                 }
+                nxrt::guest::write(b.addr + off, tmp, static_cast<std::size_t>(n));
                 off += n;
             }
             NXLOG_D("csrng", "GenerateRandomBytes: %llu bytes", static_cast<unsigned long long>(b.size));
@@ -592,28 +603,34 @@ std::shared_ptr<Service> make_hwopus_decoder(uint32_t rate, uint32_t channels) {
         auto decode = [rate, channels, opus](bool perf) -> Handler {
             return [rate, channels, perf, opus](Request& req, Response& rsp) -> uint32_t {
                 const ipc::Buffer in = req.in_buf(0), out = req.out_buf(0);
-                const uint8_t* src = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(in.addr));
                 uint32_t consumed = 0, samples = 0;
-                if (src && in.size >= 8) {
-                    const uint32_t size = (uint32_t(src[0]) << 24) | (uint32_t(src[1]) << 16) | (uint32_t(src[2]) << 8) | src[3];
+                std::vector<uint8_t> packet;
+                if (in.addr && in.size >= 8) {
+                    packet.resize(8);
+                    nxrt::guest::read(in.addr, packet.data(), 8);
+                    const uint32_t size = (uint32_t(packet[0]) << 24) | (uint32_t(packet[1]) << 16) | (uint32_t(packet[2]) << 8) | packet[3];
                     if (size <= in.size - 8) {
                         consumed = 8 + size;
-                        samples = opus_packet_samples(src + 8, size, rate);
+                        packet.resize(8 + size);
+                        if (size != 0) nxrt::guest::read(in.addr + 8, packet.data() + 8, size);
+                        samples = opus_packet_samples(packet.data() + 8, size, rate);
                     }
                 }
                 if (out.addr && out.size && opus && samples > 0) {
                     const uint64_t bytes = std::min<uint64_t>(out.size, uint64_t(samples) * channels * 2);
                     samples = static_cast<uint32_t>(bytes / (channels * 2));
-                    int16_t* pcm = reinterpret_cast<int16_t*>(static_cast<uintptr_t>(out.addr));
-                    if (!opus_decode_packet(opus, src, in.size, pcm, samples)) {
+                    std::vector<int16_t> pcm(static_cast<size_t>(bytes / 2), 0);
+                    if (opus_decode_packet(opus, packet.data(), packet.size(), pcm.data(), samples)) {
+                        nxrt::guest::write(out.addr, pcm.data(), static_cast<std::size_t>(bytes));
+                    } else {
                         // Decode failed, fall back to silence
-                        std::memset(pcm, 0, static_cast<size_t>(bytes));
+                        nxrt::guest::fill(out.addr, 0, static_cast<std::size_t>(bytes));
                     }
                 } else if (out.addr && out.size) {
                     // No Opus decoder available or no samples, output silence
                     const uint64_t bytes = std::min<uint64_t>(out.size, uint64_t(samples) * channels * 2);
                     samples = static_cast<uint32_t>(bytes / (channels * 2));
-                    std::memset(reinterpret_cast<void*>(static_cast<uintptr_t>(out.addr)), 0, static_cast<size_t>(out.size));
+                    nxrt::guest::fill(out.addr, 0, static_cast<std::size_t>(out.size));
                 }
                 rsp.push<uint32_t>(consumed);
                 rsp.push<uint32_t>(samples);
@@ -649,8 +666,8 @@ std::shared_ptr<Service> make_hwopus() {
                 if (ex) {
                     const ipc::Buffer b = req.in_buf(0);
                     if (b.addr && b.size >= 8) {
-                        std::memcpy(&rate, reinterpret_cast<const void*>(static_cast<uintptr_t>(b.addr)), 4);
-                        std::memcpy(&ch, reinterpret_cast<const void*>(static_cast<uintptr_t>(b.addr + 4)), 4);
+                        rate = nxrt::guest::load<uint32_t>(b.addr);
+                        ch = nxrt::guest::load<uint32_t>(b.addr + 4);
                     }
                 } else {
                     rate = req.arg<uint32_t>(0);
@@ -695,7 +712,7 @@ int32_t list_aoc(Request& req, bool ours) {
     int32_t n = 0;
     for (uint64_t i = offset; i < all.size() && static_cast<uint64_t>(n) < cap; ++i, ++n) {
         const uint32_t idx = all[i].index;
-        std::memcpy(buf_mut(b) + 4ull * n, &idx, 4);
+        nxrt::guest::store<uint32_t>(b.addr + 4ull * static_cast<uint64_t>(n), idx);
     }
     NXLOG_I("aoc", "ListAddOnContent(offset %u): %d of %zu", offset, n, all.size());
     return n;

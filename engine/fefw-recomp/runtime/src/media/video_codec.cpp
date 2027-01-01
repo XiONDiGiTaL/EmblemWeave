@@ -46,6 +46,7 @@
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/game.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
 #include "nxrt/video_codec.h"
@@ -115,10 +116,10 @@ void stats_tick() {
             (unsigned long long)s_errors.load(), first.empty() ? "" : " (first: ", first.empty() ? "" : (first + ")").c_str());
 }
 
-inline uint64_t rd64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_cast<const void*>(a), 8); return v; }
-inline void wr64(uint64_t a, uint64_t v) { std::memcpy(reinterpret_cast<void*>(a), &v, 8); }
-inline void wr32(uint64_t a, uint32_t v) { std::memcpy(reinterpret_cast<void*>(a), &v, 4); }
-inline void wr16(uint64_t a, uint16_t v) { std::memcpy(reinterpret_cast<void*>(a), &v, 2); }
+inline uint64_t rd64(uint64_t a) { return nxrt::guest::load<uint64_t>(a); }
+inline void wr64(uint64_t a, uint64_t v) { nxrt::guest::store<uint64_t>(a, v); }
+inline void wr32(uint64_t a, uint32_t v) { nxrt::guest::store<uint32_t>(a, v); }
+inline void wr16(uint64_t a, uint16_t v) { nxrt::guest::store<uint16_t>(a, v); }
 
 // ---- guest calls ------------------------------------------------------------------------------------------------------------------
 // Calls a guest function from inside a handler (on the guest thread that called the import); returns x0.
@@ -349,7 +350,7 @@ void decode_into(Decoder& d, const uint8_t* data, size_t size, int64_t pts) {
 // ---- nn::codec handlers -----------------------------------------------------------------------------------------------------------
 void make_pref(::Ctx* c) {   // MakeDecodeImagePreference(w, h, format, mode) -> Preference via x8
     const uint64_t out = c->x[8];
-    std::memset(reinterpret_cast<void*>(out), 0, 64);
+    nxrt::guest::fill(out, 0, 64);
     wr16(out + 0, static_cast<uint16_t>(A(0)));
     wr16(out + 2, static_cast<uint16_t>(A(1)));
     wr32(out + 4, static_cast<uint32_t>(A(2)));
@@ -367,9 +368,9 @@ void init_pool(::Ctx* c) {   // InitializeDecoderImagePool(pool, mem, size, pref
     const uint64_t g = A(0), pref = A(3);
     Pool* p = new Pool();
     if (pref && rd64(pref + 16) == kPrefMarker) {
-        std::memcpy(&p->w, reinterpret_cast<const void*>(pref), 2);
-        std::memcpy(&p->h, reinterpret_cast<const void*>(pref + 2), 2);
-        std::memcpy(&p->format, reinterpret_cast<const void*>(pref + 4), 4);
+        p->w = nxrt::guest::load<uint16_t>(pref);
+        p->h = nxrt::guest::load<uint16_t>(pref + 2);
+        p->format = nxrt::guest::load<uint32_t>(pref + 4);
     }
     p->w = static_cast<uint16_t>((p->w + 1) & ~1);
     p->h = static_cast<uint16_t>((p->h + 1) & ~1);
@@ -388,9 +389,9 @@ void read_nv12(::Ctx* c) {
     const uint64_t sp = c->x[31];
     const uint32_t x0 = static_cast<uint16_t>(A(2)), y0 = static_cast<uint16_t>(A(3));
     const uint32_t w = static_cast<uint16_t>(A(4)), h = static_cast<uint16_t>(A(5));
-    uint8_t* ydst = reinterpret_cast<uint8_t*>(A(6));
+    const uint64_t ydst = A(6);
     const size_t ystride = A(7), ysize = rd64(sp);
-    uint8_t* uvdst = reinterpret_cast<uint8_t*>(rd64(sp + 8));
+    const uint64_t uvdst = rd64(sp + 8);
     const size_t uvstride = rd64(sp + 16), uvsize = rd64(sp + 24);
     s_read++;
     stats_tick();
@@ -399,12 +400,12 @@ void read_nv12(::Ctx* c) {
     const size_t cw = x0 < pw ? std::min<size_t>(w, pw - x0) : 0;
     for (size_t y = 0; y < h && y0 + y < ph; y++) {
         if ((y + 1) * ystride > ysize && y * ystride + cw > ysize) break;
-        std::memcpy(ydst + y * ystride, &p->nv12[(y0 + y) * pw + x0], cw);
+        nxrt::guest::write(ydst + y * ystride, &p->nv12[(y0 + y) * pw + x0], cw);
     }
     if (uvdst)
         for (size_t y = 0; y < h / 2 && y0 / 2 + y < ph / 2; y++) {
             if (y * uvstride + cw > uvsize) break;
-            std::memcpy(uvdst + y * uvstride, &p->nv12[pw * ph + (y0 / 2 + y) * pw + (x0 & ~1u)], cw);
+            nxrt::guest::write(uvdst + y * uvstride, &p->nv12[pw * ph + (y0 / 2 + y) * pw + (x0 & ~1u)], cw);
         }
     RET(0);
 }
@@ -413,24 +414,27 @@ void read_rgba(::Ctx* c) {   // BT.709 limited range
     Pool* p = pool_of(A(0));
     const uint32_t x0 = static_cast<uint16_t>(A(2)), y0 = static_cast<uint16_t>(A(3));
     const uint32_t w = static_cast<uint16_t>(A(4)), h = static_cast<uint16_t>(A(5));
-    uint8_t* dst = reinterpret_cast<uint8_t*>(A(6));
+    const uint64_t dst = A(6);
     const size_t stride = A(7), size = rd64(c->x[31]);
     s_read++;
     if (!p || p->nv12.empty() || !dst) { RET(0); return; }
     const size_t pw = p->w, ph = p->h;
+    std::vector<uint8_t> row(4 * std::max<uint32_t>(1, w));
     for (size_t y = 0; y < h && y0 + y < ph; y++) {
         if ((y + 1) * stride > size) break;
-        uint8_t* o = dst + y * stride;
+        row.assign(4 * w, 0);
+        const size_t sx_max = x0 < pw ? std::min<size_t>(w, pw - x0) : 0;
         const uint8_t* yr = &p->nv12[(y0 + y) * pw];
         const uint8_t* uvr = &p->nv12[pw * ph + ((y0 + y) / 2) * pw];
-        for (size_t x = 0; x < w && x0 + x < pw; x++) {
+        for (size_t x = 0; x < sx_max; x++) {
             const size_t sx = x0 + x;
             const int Y = (yr[sx] - 16) * 298, U = uvr[sx & ~size_t(1)] - 128, V = uvr[(sx & ~size_t(1)) + 1] - 128;
-            o[4 * x + 0] = clamp8((Y + 459 * V + 128) >> 8);
-            o[4 * x + 1] = clamp8((Y - 55 * U - 136 * V + 128) >> 8);
-            o[4 * x + 2] = clamp8((Y + 541 * U + 128) >> 8);
-            o[4 * x + 3] = 255;
+            row[4 * x + 0] = clamp8((Y + 459 * V + 128) >> 8);
+            row[4 * x + 1] = clamp8((Y - 55 * U - 136 * V + 128) >> 8);
+            row[4 * x + 2] = clamp8((Y + 541 * U + 128) >> 8);
+            row[4 * x + 3] = 255;
         }
+        if (sx_max) nxrt::guest::write(dst + y * stride, row.data(), 4 * sx_max);
     }
     RET(0);
 }
@@ -568,17 +572,22 @@ void submission_event(::Ctx* c) {   // (SystemEventType** out, dec)
 }
 void submit(::Ctx* c) {   // (u64* out, dec, data, size, pts, eos)
     auto d = dec_of(A(1));
-    const uint8_t* data = reinterpret_cast<const uint8_t*>(A(2));
+    const uint64_t data_addr = A(2);
     const size_t size = A(3);
     const int64_t pts = static_cast<int64_t>(A(4));
     const bool eos = (A(5) & 1) != 0;
     if (A(0)) wr64(A(0), 0);
     if (!d) { RET(0); return; }
     s_packets++;
+    std::vector<uint8_t> input;
+    if (data_addr && size) {
+        input.resize(size);
+        nxrt::guest::read(data_addr, input.data(), size);
+    }
     bool fences = false;
     {
         std::lock_guard<std::mutex> lk(d->mu);
-        if (data && size) decode_into(*d, data, size, pts);
+        if (!input.empty()) decode_into(*d, input.data(), input.size(), pts);
         if (eos) {
             if (d->vpx_ok) decode_into(*d, nullptr, 0, pts);   // drain
             Picture p;
@@ -638,7 +647,7 @@ void props_write(uint64_t pw, uint64_t ph, uint64_t pa, uint64_t pb, uint64_t pp
     if (pa) wr16(pa, b.w);
     if (pb) wr16(pb, b.h);
     if (ppts) wr64(ppts, static_cast<uint64_t>(b.pts));
-    if (peos) *reinterpret_cast<uint8_t*>(peos) = b.eos ? 1 : 0;
+    if (peos) nxrt::guest::store<uint8_t>(peos, b.eos ? 1 : 0);
 }
 BufInfo props_of(uint64_t dec, uint32_t index) {
     BufInfo b;
@@ -670,7 +679,7 @@ void unsupported_codec(::Ctx* c) {
 // ---- nn::syncpt::sdk / nn::gs ---------------------------------------------------------------------------------------------------
 void sp_create(::Ctx* c) {
     const uint64_t evt = A(0);
-    std::memset(reinterpret_cast<void*>(evt), 0, 0x60);
+    nxrt::guest::fill(evt, 0, 0x60);
     gcall(c, os().init_event, evt, 0, kManualClear);
     wr64(evt + 0x60, kEvtMarker);
     RET(0);
@@ -797,7 +806,7 @@ void tr_count(::Ctx* c) {
     uint32_t n;
     const uint32_t r = static_cast<uint32_t>(traced(c, t_count, &n));
     int32_t k = -1;
-    if (out) std::memcpy(&k, reinterpret_cast<const void*>(out), 4);
+    if (out) k = nxrt::guest::load<int32_t>(out);
     if (n <= 8 || r) NXLOG_I("movie.trace", "MediaExtractor::GetTrackCount -> %d tracks, 0x%x", k, r);
 }
 void tr_props(::Ctx* c) {
@@ -810,11 +819,12 @@ void tr_getstr(::Ctx* c) {   // (const MediaProperty*, char* out, int size, cons
     const uint64_t out = A(1), key = A(3);
     uint32_t n;
     const uint64_t r = traced(c, t_getstr, &n) & 1;
-    const char* k = key ? reinterpret_cast<const char*>(key) : "";
+    const std::string key_s = key ? nxrt::guest::cstr(key, 256) : std::string();
+    const std::string out_s = r && out ? nxrt::guest::cstr(out, 256) : std::string();
     static std::atomic<uint32_t> logged{0};
-    if (std::strstr(k, "mime") && logged.fetch_add(1) < 16)
-        NXLOG_I("movie.trace", "MediaProperty::GetString(\"%s\") -> %s \"%.40s\"", k, r ? "found" : "missing",
-                r && out ? reinterpret_cast<const char*>(out) : "");
+    if (std::strstr(key_s.c_str(), "mime") && logged.fetch_add(1) < 16)
+        NXLOG_I("movie.trace", "MediaProperty::GetString(\"%s\") -> %s \"%.40s\"", key_s.c_str(), r ? "found" : "missing",
+                out_s.c_str());
 }
 struct TraceImport {
     Traced* t;

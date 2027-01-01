@@ -13,6 +13,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/hipc.h"
 #include "nxrt/ipc.h"
 #include "nxrt/kernel.h"
@@ -414,7 +415,17 @@ uint32_t send_sync_request(::Ctx* c, uint32_t session_handle, uint64_t msg_addr,
     if (!msg_addr) return kernel::kInvalidAddress;
     const size_t nbytes = static_cast<size_t>(std::min<uint64_t>(msg_size, kMaxMsgBytes)) & ~size_t{3};
     const size_t cap = nbytes / 4;
-    uint32_t* words = reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(msg_addr));
+    // The message buffer is guest memory (the thread's TLS region or a user buffer): parse and build on a host copy and write
+    // the reply back through the guest accessors, so a buffer in the page-table heap works on the wasm backend too.
+    std::vector<uint32_t> words_buf(cap);
+    if (cap) nxrt::guest::read(msg_addr, words_buf.data(), cap * 4);
+    struct WriteBack {
+        uint64_t addr;
+        const uint32_t* words;
+        size_t cap;
+        ~WriteBack() { if (cap) nxrt::guest::write(addr, words, cap * 4); }
+    } write_back{msg_addr, words_buf.data(), cap};
+    uint32_t* words = words_buf.data();
 
     hipc::Message m;
     std::string err;

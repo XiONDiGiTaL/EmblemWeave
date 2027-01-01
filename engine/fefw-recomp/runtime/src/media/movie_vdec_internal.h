@@ -87,6 +87,7 @@ struct Decoder {
     services::ServiceEvent in_ready, out_ready;   // attached to in_ev / out_ev: any thread can signal them
     alignas(16) uint8_t in_ev[0x100]{}, out_ev[0x100]{}, fmt_ev[0x100]{};
     alignas(16) int32_t scratch[4]{};        // guest-visible out value for MediaProperty::GetInt32
+    uint64_t web_guest_ev = 0;               // web: guest address of {in_ev, out_ev, fmt_ev, scratch} (paged guest memory is not host memory)
 };
 
 void start_worker(Decoder& d);

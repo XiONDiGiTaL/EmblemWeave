@@ -19,6 +19,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/game.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/movie.h"
@@ -312,10 +313,8 @@ int hook_render_timings(::Ctx* c, uint64_t, void*) {
     G& s = g();
     if (!s.active.load(std::memory_order_acquire) || !s.cfg.fix_render_timings || !s.render_addr) return 0;
     const float dt = read_dt();
-    uint32_t* counter = reinterpret_cast<uint32_t*>(s.render_addr);
-    float* secs = reinterpret_cast<float*>(s.render_addr + 4);
     if (!s.render_init) {
-        s.render_frames = *counter;
+        s.render_frames = nxrt::guest::load<uint32_t>(s.render_addr);
         s.render_init = true;
     }
     s.render_frames += static_cast<double>(scale60(dt));
@@ -323,8 +322,8 @@ int hook_render_timings(::Ctx* c, uint64_t, void*) {
         while (s.render_frames >= s.render_wrap) s.render_frames -= s.render_wrap;
     const uint32_t whole = static_cast<uint32_t>(s.render_frames);
     const float seconds = static_cast<float>(s.render_frames) / 60.0f;
-    *counter = whole;
-    *secs = seconds;
+    nxrt::guest::store<uint32_t>(s.render_addr, whole);
+    nxrt::guest::store<float>(s.render_addr + 4, seconds);
     c->v[0].u64[0] = 0;
     c->v[0].u64[1] = 0;
     c->v[0].f32[0] = seconds;

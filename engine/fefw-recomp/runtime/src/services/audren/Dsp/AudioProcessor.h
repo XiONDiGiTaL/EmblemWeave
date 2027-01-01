@@ -87,7 +87,10 @@ class AudioProcessor {
     }
 
     void StartThread() {
-        _workerThread = std::thread([this] { Work(); });
+        _workerThread = std::thread([this] {
+            try { Work(); } catch (const std::exception& e) { std::fprintf(stderr, "[audio] AudioProcessor exception: %s\n", e.what()); std::fflush(stderr); std::abort(); }
+            catch (...) { std::fprintf(stderr, "[audio] AudioProcessor unknown exception\n"); std::fflush(stderr); std::abort(); }
+        });
     }
 
     void Work() {

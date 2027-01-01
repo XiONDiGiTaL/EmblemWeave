@@ -79,6 +79,17 @@ public:
     Stats stats() const;
     // Image offset and size of a file by its path inside the image ("/a/b.bin", case sensitive), for tests and logs. False when absent.
     bool file_extent(const std::string& path, uint64_t* offset, uint64_t* size) const;
+    // Table lookups over the built directory/file tables (used by the web IFileSystem volume and handy for diagnostics).
+    // Paths are image paths ("/" or "/Dir/File"). `stat` accepts files and directories.
+    struct DirEntry {
+        std::string name;
+        bool is_dir = false;
+        uint64_t size = 0;
+    };
+    bool stat(const std::string& path, bool* is_dir, uint64_t* size) const;
+    bool list_dir(const std::string& path, std::vector<DirEntry>* out) const;   // sorted by name bytes
+    // Reads up to len bytes at offset of the file at path; short at EOF. False when the file is absent or unreadable.
+    bool read_file(const std::string& path, uint64_t offset, void* dst, uint64_t len, uint64_t* got) const;
 
 private:
     struct Impl;

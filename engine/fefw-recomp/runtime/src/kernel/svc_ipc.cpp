@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // IPC SVCs: ConnectToNamedPort (0x1F), SendSyncRequest (0x21), SendSyncRequestWithUserBuffer (0x22). Calling convention: svc.h.
+#include "nxrt/guest_memory.h"
 #include "nxrt/ipc.h"
 #include "nxrt/kernel.h"
+#include <string>
 #include "nxrt/svc.h"
 
 namespace nxrt {
@@ -12,7 +14,8 @@ constexpr uint64_t kTlsMessageBytes = 0x100;   // the message buffer at TPIDRRO_
 // ConnectToNamedPort(const char* name) -> (result, handle in x1). The name is read up to 12 bytes.
 void svc_connect_to_named_port(::Ctx* c) {
     uint32_t h = 0;
-    const uint32_t rc = ipc::connect_named_port(reinterpret_cast<const char*>(static_cast<uintptr_t>(c->x[1])), &h);
+    const std::string name = nxrt::guest::cstr(c->x[1], 12);
+    const uint32_t rc = ipc::connect_named_port(name.c_str(), &h);
     c->x[1] = h;
     svc_ret(c, rc);
 }

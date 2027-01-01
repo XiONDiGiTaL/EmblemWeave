@@ -3,6 +3,7 @@
 // tombstones, commit decided by one rename) is from smo-recomp runtime/fs/nnfs.c (GPL-3.0); the code is new.
 #define _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
 #include "fs_volume.h"
+#include "fs_romfs.h"
 
 #include <algorithm>
 #include <atomic>
@@ -213,6 +214,33 @@ bool remove_all_but(const stdfs::path& at, const std::string& rel, const std::se
     }
     return true;
 }
+
+// Read-only file view over a RomfsImage file (web volume): positioned reads go straight to the image's file data.
+class RomfsVFile final : public VFile {
+public:
+    RomfsVFile(std::shared_ptr<RomfsImage> img, std::string path, uint32_t mode, uint64_t size)
+        : img_(std::move(img)), path_(std::move(path)), mode_(mode), size_(size) {}
+    uint32_t read(int64_t offset, void* dst, uint64_t size, uint64_t* got) override {
+        *got = 0;
+        if (offset < 0) return rc::kOutOfRange;
+        if (!(mode_ & kModeRead)) return rc::kReadNotPermitted;
+        if (size == 0) return 0;
+        uint64_t n = 0;
+        if (!img_->read_file(path_, static_cast<uint64_t>(offset), dst, size, &n)) return rc::kGenericFailure;
+        *got = n;
+        return 0;
+    }
+    uint32_t write(int64_t, const void*, uint64_t) override { return rc::kReadOnlyFileSystem; }
+    uint32_t flush() override { return 0; }
+    uint32_t set_size(int64_t) override { return rc::kReadOnlyFileSystem; }
+    uint32_t get_size(int64_t* size) override { *size = static_cast<int64_t>(size_); return 0; }
+
+private:
+    std::shared_ptr<RomfsImage> img_;
+    std::string path_;
+    uint32_t mode_;
+    uint64_t size_;
+};
 
 // Applies a decided commit. Marker lines: "W <work folder>", "R <committed folder>", then "D rel" (delete), "M rel" (make folder),
 // "F rel" (move file work -> committed). Every step can be repeated, so a commit interrupted here is finished by running it again.
@@ -459,6 +487,7 @@ struct Volume::Impl {
     std::mutex mu;
     std::set<std::string> tomb;   // committed paths deleted since the last commit (journalled volumes)
     bool journal = false, ro = false, ok = false;
+    std::shared_ptr<RomfsImage> rom;   // set: read-only image-table volume (web build), no host folder behind it
 
     bool direct() const { return !journal; }
     stdfs::path cpath(const std::string& path) const { return root / u8(rel_of(path)); }
@@ -576,6 +605,12 @@ struct Volume::Impl {
         return total;
     }
 };
+
+Volume::Volume(std::shared_ptr<RomfsImage> romfs)
+    : p_(std::make_unique<Impl>()), capacity_(0), journal_(false), read_only_(true) {
+    p_->rom = std::move(romfs);
+    p_->ok = p_->rom && p_->rom->built();
+}
 
 Volume::Volume(const std::string& root, bool journal, bool read_only, uint64_t capacity)
     : p_(std::make_unique<Impl>()), capacity_(capacity), journal_(journal), read_only_(read_only) {
@@ -811,6 +846,12 @@ uint32_t Volume::rename_dir(const std::string& from, const std::string& to) {
 }
 
 uint32_t Volume::entry_type(const std::string& path, uint32_t* type) {
+    if (p_->rom) {
+        bool is_dir = false;
+        if (!p_->rom->stat(path, &is_dir, nullptr)) return rc::kPathNotFound;
+        *type = is_dir ? 0 : 1;
+        return 0;
+    }
     std::lock_guard<std::mutex> lk(p_->mu);
     const Impl::Found f = p_->lookup(path);
     if (!f.exists) return rc::kPathNotFound;
@@ -819,6 +860,14 @@ uint32_t Volume::entry_type(const std::string& path, uint32_t* type) {
 }
 
 uint32_t Volume::open_file(const std::string& path, uint32_t mode, std::shared_ptr<VFile>* out) {
+    if (p_->rom) {
+        bool is_dir = false;
+        uint64_t size = 0;
+        if (!p_->rom->stat(path, &is_dir, &size) || is_dir) return rc::kPathNotFound;
+        if (mode & (kModeWrite | kModeAppend)) return rc::kReadOnlyFileSystem;
+        *out = std::make_shared<RomfsVFile>(p_->rom, path, mode, size);
+        return 0;
+    }
     std::lock_guard<std::mutex> lk(p_->mu);
     const Impl::Found f = p_->lookup(path);
     if (!f.exists || f.is_dir) return rc::kPathNotFound;
@@ -836,11 +885,25 @@ uint32_t Volume::open_file(const std::string& path, uint32_t mode, std::shared_p
 }
 
 uint32_t Volume::list_dir(const std::string& path, std::vector<DirItem>* out) {
+    if (p_->rom) {
+        std::vector<RomfsImage::DirEntry> es;
+        if (!p_->rom->list_dir(path, &es)) return rc::kPathNotFound;
+        out->clear();
+        out->reserve(es.size());
+        for (const RomfsImage::DirEntry& e : es) out->push_back(DirItem{e.name, e.is_dir, static_cast<int64_t>(e.size)});
+        return 0;
+    }
     std::lock_guard<std::mutex> lk(p_->mu);
     return p_->list(path, out);
 }
 
 uint32_t Volume::file_times(const std::string& path, FileTimes* out) {
+    if (p_->rom) {
+        if (!p_->rom->stat(path, nullptr, nullptr)) return rc::kPathNotFound;
+        out->created = out->modified = out->accessed = 0;
+        out->valid = true;
+        return 0;
+    }
     std::lock_guard<std::mutex> lk(p_->mu);
     const Impl::Found f = p_->lookup(path);
     if (!f.exists) return rc::kPathNotFound;
@@ -854,6 +917,7 @@ uint32_t Volume::file_times(const std::string& path, FileTimes* out) {
 }
 
 uint64_t Volume::used_bytes() {
+    if (p_->rom) return 0;
     std::lock_guard<std::mutex> lk(p_->mu);
     return p_->used("/");
 }

@@ -7,6 +7,8 @@
 #include "nxrt/log.h"
 
 namespace nxrt::nvn::abi {
+thread_local double t_thunk_ms = 0;
+thread_local unsigned long long t_thunk_calls = 0;
 namespace {
 std::atomic<unsigned> g_mismatches{0};
 }

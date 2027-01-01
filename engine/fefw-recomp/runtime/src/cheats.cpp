@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "nxrt/config.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/units.h"
@@ -224,13 +225,13 @@ void parse_file(const std::string& name, const std::string& text, std::vector<Co
 
 bool read_bytes(uint64_t addr, void* out, size_t n) {
     if (!out || !pages_ready(addr, n, false)) return false;
-    std::memcpy(out, reinterpret_cast<const void*>(addr), n);
+    nxrt::guest::read(addr, out, n);
     return true;
 }
 
 bool write_bytes(uint64_t addr, const void* data, size_t n) {
     if (!data || !pages_ready(addr, n, true)) return false;
-    std::memcpy(reinterpret_cast<void*>(addr), data, n);
+    nxrt::guest::write(addr, data, n);
     return true;
 }
 

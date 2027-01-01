@@ -12,6 +12,14 @@
 #include <immintrin.h>
 #define NX_X86_SIMD 1
 #endif
+/* WebAssembly SIMD (compiled with -msimd128): the same packed single-precision forms as the x86-64 SSE path, using
+ * wasm_simd128.h. Out-of-line per translation unit and entered through a call so lifted code size stays small; any NaN
+ * result (or NaN operand of the max/min family) falls back to the exact element-by-element code. Fused forms (MLA/MLS/
+ * RECPS/RSQRTS) have no packed wasm equivalent and stay on the exact scalar path. */
+#if defined(__wasm_simd128__) && !defined(NX_NO_SIMD)
+#include <wasm_simd128.h>
+#define NX_WASM_SIMD 1
+#endif
 #define NX_HOT static inline __attribute__((always_inline))
 #define NX_SLOW static __attribute__((noinline, cold))
 
@@ -198,21 +206,104 @@ NX_HOT int v_f3s_fast(V128 *d, __m128 a, __m128 b, const V128 *acc, int op, int 
 }
 #endif
 
+enum { F1_ABS, F1_NEG, F1_SQRT, F1_RSQRTE, F1_RECPE, F1_SCVTF, F1_UCVTF, F1_CVTZS, F1_CVTZU,
+       F1_CMEQ0, F1_CMGT0, F1_CMGE0, F1_CMLT0, F1_CMLE0 };
+
+#ifdef NX_WASM_SIMD
+/* Elements 0..n-1 of a single-precision register; the other lanes read as zero. */
+NX_HOT v128_t nx_ldps(const V128 *p, int n) {
+    if (n == 4) return wasm_v128_load(p->f);
+    if (n == 2) return wasm_v128_load64_zero(p->df);
+    return wasm_v128_load32_zero(p->f);
+}
+/* Writes lanes 0..n-1 of r to d and clears the rest, in one store. */
+NX_HOT void nx_stps(V128 *d, v128_t r, int n) {
+    if (n == 2) r = wasm_v128_and(r, wasm_i32x4_make(-1, -1, 0, 0));
+    else if (n == 1) r = wasm_v128_and(r, wasm_i32x4_make(-1, 0, 0, 0));
+    else if (n != 4) r = wasm_i32x4_splat(0);
+    wasm_v128_store(d->f, r);
+}
+NX_HOT v128_t nx_lmask(int n) {
+    if (n >= 4) return wasm_i32x4_splat(-1);
+    if (n == 2) return wasm_i32x4_make(-1, -1, 0, 0);
+    if (n == 1) return wasm_i32x4_make(-1, 0, 0, 0);
+    return wasm_i32x4_splat(0);
+}
+/* Packed form of f3s on lanes 0..n-1. Returns 1 when it wrote d, 0 when the element-by-element code must run instead. */
+NX_SLOW int v_f3s_wfast(V128 *d, v128_t a, v128_t b, int op, int n) {
+    const v128_t zero = wasm_f32x4_splat(0.0f);
+    v128_t r;
+    switch (op) {
+    case F_ADD: r = wasm_f32x4_add(a, b); break;
+    case F_SUB: r = wasm_f32x4_sub(a, b); break;
+    case F_MUL: r = wasm_f32x4_mul(a, b); break;
+    case F_DIV: r = wasm_f32x4_div(a, b); break;
+    case F_ABD: r = wasm_f32x4_abs(wasm_f32x4_sub(a, b)); break;
+    case F_CMEQ: nx_stps(d, wasm_f32x4_eq(a, b), n); return 1;
+    case F_CMGE: nx_stps(d, wasm_f32x4_ge(a, b), n); return 1;
+    case F_CMGT: nx_stps(d, wasm_f32x4_gt(a, b), n); return 1;
+    case F_MAX: case F_MIN: case F_MAXNM: case F_MINNM: {
+        if (wasm_v128_any_true(wasm_v128_or(wasm_f32x4_ne(a, a), wasm_f32x4_ne(b, b)))) return 0;
+        const int ismax = (op == F_MAX || op == F_MAXNM);
+        const v128_t nr = ismax ? wasm_f32x4_max(a, b) : wasm_f32x4_min(a, b);
+        const v128_t bothZero = wasm_f32x4_eq(wasm_v128_or(wasm_f32x4_abs(a), wasm_f32x4_abs(b)), zero);
+        const v128_t zr = ismax ? wasm_v128_and(a, b) : wasm_v128_or(a, b);
+        r = wasm_v128_or(wasm_v128_and(bothZero, zr), wasm_v128_andnot(nr, bothZero));
+        break;
+    }
+    case F_ADDP: {
+        const v128_t a1 = wasm_i32x4_shuffle(a, a, 1, 1, 3, 3);
+        const v128_t b1 = wasm_i32x4_shuffle(b, b, 1, 1, 3, 3);
+        const v128_t sa = wasm_f32x4_add(a, a1);
+        const v128_t sb = wasm_f32x4_add(b, b1);
+        if (n == 4) r = wasm_i32x4_shuffle(sa, sb, 0, 2, 4, 6);
+        else if (n == 2) r = wasm_i32x4_shuffle(sa, sb, 0, 4, 0, 0);
+        else return 0;
+        r = wasm_v128_and(r, nx_lmask(n));
+        break;
+    }
+    default: return 0;
+    }
+    if (__builtin_expect(wasm_v128_any_true(wasm_v128_and(wasm_f32x4_ne(r, r), nx_lmask(n))), 0)) return 0;
+    nx_stps(d, r, n);
+    return 1;
+}
+NX_SLOW int v_f1s_wfast(V128 *d, v128_t a, int op, int n) {
+    const v128_t zero = wasm_f32x4_splat(0.0f);
+    v128_t r = a;
+    switch (op) {
+    case F1_ABS: r = wasm_f32x4_abs(a); break;
+    case F1_NEG: r = wasm_f32x4_neg(a); break;
+    case F1_SQRT: r = wasm_f32x4_sqrt(a); if (wasm_v128_any_true(wasm_v128_and(wasm_f32x4_ne(r, r), nx_lmask(n)))) return 0; break;
+    case F1_SCVTF: r = wasm_f32x4_convert_i32x4(a); break;
+    case F1_CMEQ0: nx_stps(d, wasm_f32x4_eq(a, zero), n); return 1;
+    case F1_CMGT0: nx_stps(d, wasm_f32x4_gt(a, zero), n); return 1;
+    case F1_CMGE0: nx_stps(d, wasm_f32x4_ge(a, zero), n); return 1;
+    case F1_CMLT0: nx_stps(d, wasm_f32x4_lt(a, zero), n); return 1;
+    case F1_CMLE0: nx_stps(d, wasm_f32x4_le(a, zero), n); return 1;
+    default: return 0;
+    }
+    nx_stps(d, r, n);
+    return 1;
+}
+#endif
+
 NX_HOT void v_f3v(V128 *d, const V128 *pn, const V128 *pm, int op, int dbl, int n) {
 #ifdef NX_X86_SIMD
     if (!dbl && v_f3s_fast(d, nx_ldps(pn, n), nx_ldps(pm, n), d, op, n)) return;
+#elif defined(NX_WASM_SIMD)
+    if (!dbl && v_f3s_wfast(d, nx_ldps(pn, n), nx_ldps(pm, n), op, n)) return;
 #endif
     v_f3v_ref(d, pn, pm, op, dbl, n);
 }
 NX_HOT void v_f3e(V128 *d, const V128 *pn, const V128 *pm, int idx, int op, int dbl, int n) {
 #ifdef NX_X86_SIMD
     if (!dbl && v_f3s_fast(d, nx_ldps(pn, n), _mm_set1_ps(pm->f[idx]), d, op, n)) return;
+#elif defined(NX_WASM_SIMD)
+    if (!dbl && v_f3s_wfast(d, nx_ldps(pn, n), wasm_f32x4_splat(pm->f[idx]), op, n)) return;
 #endif
     v_f3e_ref(d, pn, pm, idx, op, dbl, n);
 }
-
-enum { F1_ABS, F1_NEG, F1_SQRT, F1_RSQRTE, F1_RECPE, F1_SCVTF, F1_UCVTF, F1_CVTZS, F1_CVTZU,
-       F1_CMEQ0, F1_CMGT0, F1_CMGE0, F1_CMLT0, F1_CMLE0 };
 
 NX_SLOW void v_f1v_ref(V128 *d, const V128 *pn, int op, int dbl, int n) {
     V128 a = *pn, r;
@@ -279,6 +370,8 @@ NX_HOT void v_f1v(V128 *d, const V128 *pn, int op, int dbl, int n) {
         }
         if (__builtin_expect(ok, 1)) { nx_stps(d, r, n); return; }
     }
+#elif defined(NX_WASM_SIMD)
+    if (!dbl && v_f1s_wfast(d, nx_ldps(pn, n), op, n)) return;
 #endif
     v_f1v_ref(d, pn, op, dbl, n);
 }
@@ -533,7 +626,7 @@ static inline void v_ldn(Ctx *c, uint64_t a, int rt, int n, int sz, int q) {
     for (int i = 0; i < count; i++)
         for (int k = 0; k < n; k++) {
             uint64_t v = 0;
-            memcpy(&v, (void *)(uintptr_t)(a + (uint64_t)((i * n + k) * es)), (size_t)es);
+            nx_guest_read(a + (uint64_t)((i * n + k) * es), &v, (size_t)es);
             vset(&r[k], sz, i, v);
         }
     for (int k = 0; k < n; k++) c->v[(rt + k) & 31] = r[k];
@@ -543,7 +636,7 @@ static inline void v_stn(Ctx *c, uint64_t a, int rt, int n, int sz, int q) {
     for (int i = 0; i < count; i++)
         for (int k = 0; k < n; k++) {
             uint64_t v = vget(&c->v[(rt + k) & 31], sz, i);
-            memcpy((void *)(uintptr_t)(a + (uint64_t)((i * n + k) * es)), &v, (size_t)es);
+            nx_guest_write(a + (uint64_t)((i * n + k) * es), &v, (size_t)es);
         }
 }
 

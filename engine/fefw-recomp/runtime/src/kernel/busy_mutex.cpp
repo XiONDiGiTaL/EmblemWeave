@@ -17,6 +17,7 @@
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
@@ -31,8 +32,8 @@ constexpr uint64_t kWordOffset = 0x10;       // BusyMutexType: the lock word
 constexpr uint64_t kTlsDisableCount = 0x100; // ThreadLocalRegion: u16 disable count
 
 void lock_busy_mutex(::Ctx* c) {
-    auto* word = reinterpret_cast<std::atomic<uint32_t>*>(c->x[0] + kWordOffset);
-    auto* disable = reinterpret_cast<uint16_t*>(c->tpidrro + kTlsDisableCount);
+    auto* word = reinterpret_cast<std::atomic<uint32_t>*>(nxrt::guest::host(c->x[0] + kWordOffset));
+    auto* disable = reinterpret_cast<uint16_t*>(nxrt::guest::host(c->tpidrro + kTlsDisableCount));
     const uint16_t held = *disable;
     for (uint32_t spins = 0;; spins++) {
         uint32_t expected = 0;

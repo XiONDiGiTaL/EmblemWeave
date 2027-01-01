@@ -492,11 +492,10 @@ bool heap_create(uint64_t reserve_bytes) {
     const int mode = heap_section_parse(mode_text, &mode_known);
     if (!mode_known)
         NXLOG_W(kTag, "[memory] heap_section = %s is not auto, 1/true/on/yes or 0/false/off/no: auto is used", mode_text.c_str());
-    // Check for Wine on Linux
+    // Check for Wine on Windows (a Win32 host); on Linux (the comment above) and other POSIX/Emscripten targets there is
+    // no Wine loader check to run.
     bool wine = false;
-#if defined(__linux__)
-    // Wine detection would go here if needed
-#else
+#if defined(_WIN32)
     const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     wine = ntdll && GetProcAddress(ntdll, "wine_get_version");
 #endif

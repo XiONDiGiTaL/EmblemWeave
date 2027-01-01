@@ -75,7 +75,15 @@ void flat_put(uint64_t guest_addr, GuestFn fn) {   // under g_write
     if (!nx_fn_flat) {
         void* p = platform::reserve(kFlatSpan);
         if (!p || !platform::commit(p, kFlatSpan)) return;
+#if defined(__wasm__)
+        // In wasm a C++ function pointer is already its __indirect_function_table index; runtime helpers linked after
+        // the lifted modules can have larger table indices than every lifted function, so subtracting module_base()
+        // underflowed and left the main-module flat table empty (every indirect call took call_indirect/dispatch_call).
+        // Use the table index directly (base 0).
+        nx_fn_flat_host = 0;
+#else
         nx_fn_flat_host = static_cast<uintptr_t>(platform::module_base());
+#endif
         nx_fn_flat = static_cast<uint32_t*>(p);
         __atomic_store_n(&nx_fn_flat_n, kFlatSpan / 4, __ATOMIC_RELEASE);
     }
@@ -83,7 +91,11 @@ void flat_put(uint64_t guest_addr, GuestFn fn) {   // under g_write
     if (i >= nx_fn_flat_n) return;
     // a function outside the image (none today) stays out of the table: its callers take call_indirect
     const uintptr_t h = reinterpret_cast<uintptr_t>(fn);
+#if defined(__wasm__)
+    const uint32_t off = (h != 0 && h <= UINT32_MAX) ? static_cast<uint32_t>(h) : 0;
+#else
     const uint32_t off = h > nx_fn_flat_host && h - nx_fn_flat_host <= UINT32_MAX ? uint32_t(h - nx_fn_flat_host) : 0;
+#endif
     __atomic_store_n(&nx_fn_flat[i], off, __ATOMIC_RELEASE);
 }
 std::vector<std::unique_ptr<Table>> g_all_tables;   // owns current + retired tables

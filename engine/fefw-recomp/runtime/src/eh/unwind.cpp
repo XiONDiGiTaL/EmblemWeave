@@ -32,6 +32,7 @@
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/eh.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/module.h"
@@ -64,9 +65,9 @@ struct AtomicStats {
     std::atomic<uint64_t> raised{0}, resumed{0}, caught{0}, cleanups{0}, uncaught{0}, frames{0}, catch_landings{0}, resume_landings{0};
 } g_stats;
 
-inline uint64_t rd64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_cast<const void*>(static_cast<uintptr_t>(a)), 8); return v; }
-inline void wr64(uint64_t a, uint64_t v) { std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(a)), &v, 8); }
-inline void wr32(uint64_t a, uint32_t v) { std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(a)), &v, 4); }
+inline uint64_t rd64(uint64_t a) { return nxrt::guest::load<uint64_t>(a); }
+inline void wr64(uint64_t a, uint64_t v) { nxrt::guest::store<uint64_t>(a, v); }
+inline void wr32(uint64_t a, uint32_t v) { nxrt::guest::store<uint32_t>(a, v); }
 
 // Register state of one frame at its call site: what the callee-saved registers and SP were there.
 std::string describe_thrown(::Ctx* c, const Thrown& t);
@@ -370,7 +371,7 @@ bool plausible_typeinfo(uint64_t ti) {
     if (typeinfo_vtables().klass) return false;                      // kinds are known and this is none of them
     const uint64_t vp = rd64(ti), name = rd64(ti + 8) & ~(1ull << 63);
     if (!readable(vp, 8) || !readable(name, 2)) return false;
-    const char c0 = *reinterpret_cast<const char*>(static_cast<uintptr_t>(name));
+    const char c0 = nxrt::guest::load<char>(name);
     return (c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9') || c0 == '*' || c0 == '_';
 }
 
@@ -410,7 +411,7 @@ std::string describe_thrown(::Ctx* c, const Thrown& t) {
     tmp.x[31] = (c->x[31] - 0x4000) & ~15ull;                           // below the live frames
     dispatch_call(&tmp, what_fn);
     if (readable(tmp.x[0], 1)) {
-        std::string w(reinterpret_cast<const char*>(static_cast<uintptr_t>(tmp.x[0])), strnlen(reinterpret_cast<const char*>(static_cast<uintptr_t>(tmp.x[0])), 200));
+        const std::string w = nxrt::guest::cstr(tmp.x[0], 200);
         d += ", what(): \"" + w + "\"";
     }
     return d;

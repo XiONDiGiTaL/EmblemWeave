@@ -24,6 +24,7 @@
 #include "kernel_internal.h"
 #include "nxrt/config.h"
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 
@@ -76,10 +77,15 @@ struct Guard {
 
 void remove_from(std::vector<KThread*>& v, KThread* t) { v.erase(std::remove(v.begin(), v.end(), t), v.end()); }
 
-uint32_t load32(uint64_t a) { return __atomic_load_n(reinterpret_cast<uint32_t*>(a), __ATOMIC_SEQ_CST); }
-void store32(uint64_t a, uint32_t v) { __atomic_store_n(reinterpret_cast<uint32_t*>(a), v, __ATOMIC_SEQ_CST); }
+// Guest lock words are 4-byte aligned, so a word never crosses a 64 KiB page-table chunk: the chunk's host address can be used
+// directly for the atomic operations (atomic_ref-equivalent semantics are preserved because all threads share the wasm memory).
+uint32_t* atomic_word(uint64_t a) {
+    return static_cast<uint32_t*>(nxrt::guest::host(a));
+}
+uint32_t load32(uint64_t a) { return __atomic_load_n(atomic_word(a), __ATOMIC_SEQ_CST); }
+void store32(uint64_t a, uint32_t v) { __atomic_store_n(atomic_word(a), v, __ATOMIC_SEQ_CST); }
 bool cas32(uint64_t a, uint32_t expected, uint32_t v) {
-    return __atomic_compare_exchange_n(reinterpret_cast<uint32_t*>(a), &expected, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return __atomic_compare_exchange_n(atomic_word(a), &expected, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 }
 
 // The calling guest thread, or a per-host-thread stand-in (tests and host threads that call kernel functions directly).
@@ -302,7 +308,9 @@ void stats_report_loop(int64_t seconds) {
 // waiter, so let the caller recheck its condition and deadline before sleeping again.
 void sleep_locked(KThread& t, uint32_t ms, platform::Mutex* lock) {
     if (auto fn = blocked_hook_here()) {
+        t.in_cv.store(true, std::memory_order_release);
         platform::cond_wait_ms(thread_cv(t), lock, std::min<uint32_t>(ms, 10));
+        t.in_cv.store(false, std::memory_order_relaxed);
         // Unrelated event notifications can wake a synchronization wait more
         // often than every 10 ms. The keyboard must still get a chance to run.
         platform::mutex_unlock(lock);
@@ -310,11 +318,13 @@ void sleep_locked(KThread& t, uint32_t ms, platform::Mutex* lock) {
         platform::mutex_lock(lock);
         return;
     }
+    t.in_cv.store(true, std::memory_order_release);
     if (ms == UINT32_MAX) {
         platform::cond_wait(thread_cv(t), lock);
     } else {
         platform::cond_wait_ms(thread_cv(t), lock, ms);
     }
+    t.in_cv.store(false, std::memory_order_relaxed);
 }
 
 // Waits (g_k held, released while sleeping) until t.wake or the timeout; false on timeout.
@@ -331,7 +341,11 @@ bool block_on_wake(KThread& t, int64_t timeout_ns, int kind, platform::Mutex* lo
         int64_t end = t0 + wt.spin;
         if (timeout_ns > 0 && timeout_ns < 1000000000) end = std::min(end, t0 + timeout_ns * wt.hz / 1000000000);
         nxrt::platform::mutex_unlock(lock);
-        while (!__atomic_load_n(&t.wake, __ATOMIC_ACQUIRE) && qpc_now() < end) nxrt::platform::yield_cpu();
+        // The host yield is cheap on web: poll the clock every 64 iterations instead of every spin.
+        for (int spin = 0; !__atomic_load_n(&t.wake, __ATOMIC_ACQUIRE); ++spin) {
+            if ((spin & 63) == 63 && qpc_now() >= end) break;
+            nxrt::platform::yield_cpu();
+        }
         nxrt::platform::mutex_lock(lock);
         spun = t.wake;
     }
@@ -375,7 +389,8 @@ void wake_thread(KThread& t, uint32_t result) {
     __atomic_store_n(&t.wake, true, __ATOMIC_RELEASE);     // read without g_k by a thread spinning in block_on_wake
     if (g_stats.load(std::memory_order_relaxed)) g_woken_at[&t] = qpc_now();
     if (g_occ_on && t.occ_group == 1) occ_main_woken();
-    nxrt::platform::cond_signal(thread_cv(t));
+    // A thread spinning in block_on_wake sees t.wake without touching its condvar; skip the host futex wake for it.
+    if (t.in_cv.load(std::memory_order_acquire)) nxrt::platform::cond_signal(thread_cv(t));
 }
 
 void thread_mark_exited(KThread& t) {
@@ -623,7 +638,7 @@ uint32_t arbitrate_lock_until(uint32_t owner, uint64_t addr, uint32_t tag, int64
     if (wt.lock_spin && (wt.lock_names.empty() || self().lock_spin_ok)) {
         const int64_t end = qpc_now() + wt.lock_spin;
         for (uint32_t i = 0; load32(addr) == (owner | kHandleWaitMask); i++) {
-            if ((i & 15) == 15) {
+            if ((i & 127) == 127) {
                 if (qpc_now() >= end) break;
                 if (until > 0 && now_ns() >= until) return kTimedOut;
             }

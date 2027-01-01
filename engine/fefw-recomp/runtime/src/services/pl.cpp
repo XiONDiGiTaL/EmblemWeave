@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "nxrt/config.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/ipc.h"
 #include "nxrt/log.h"
 #include "nxrt/services.h"
@@ -145,12 +146,12 @@ std::vector<uint8_t> load_fallback(const std::filesystem::path& dir) {
 
 // Fills the shared memory: header and font data for the six slots, back to back in SharedFontType order (Ryujinx SharedFontManager).
 void build(State& st) {
-    uint8_t* mem = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(st.shm.host()));
+    const uint64_t mem = st.shm.host();   // guest shared memory (a guest address under NX_GUEST_PAGED)
     if (!mem || st.shm.size() != kSharedSize) {
         NXLOG_E("pl", "shared font memory could not be created: pl:u answers with empty fonts");
         return;
     }
-    std::memset(mem, 0, kSharedSize);
+    nxrt::guest::fill(mem, 0, kSharedSize);
     static bool warned = false;   // process-wide: the warning is logged once
     const std::filesystem::path dir = config_get_str("pl", "font_dir", "");
     const std::vector<uint8_t> fallback = load_fallback(dir);
@@ -178,10 +179,11 @@ void build(State& st) {
             from = "none";
         }
         if (!font.empty()) ++ttf_slots;
-        uint8_t* h = mem + cursor;
+        uint8_t h[8];
         put_le32(h, kBfttfMagic);
         put_be32(h + 4, uint32_t(font.size()) ^ kSizeKey);
-        if (!font.empty()) std::memcpy(h + 8, font.data(), font.size());
+        nxrt::guest::write(mem + cursor, h, sizeof h);
+        if (!font.empty()) nxrt::guest::write(mem + cursor + 8, font.data(), font.size());
         st.slot[i].offset = uint32_t(cursor + 8);
         st.slot[i].size = uint32_t(font.size());
         NXLOG_I("pl", "shared font %u: %s, %zu bytes at shared memory offset 0x%llx", i, from, font.size(),

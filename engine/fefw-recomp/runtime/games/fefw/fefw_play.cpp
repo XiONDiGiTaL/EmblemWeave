@@ -47,6 +47,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/frame_limiter.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -202,7 +203,7 @@ void hook_movie_count(::Ctx* c, uint64_t, void*) {
     int32_t storage = 0;
     if (!rd(player + kMovieStorage, &storage) || storage != 1 || !mem::is_mapped(player + kMovieFrames, 8)) return;
     const uint64_t frames = 4;
-    std::memcpy(reinterpret_cast<void*>(player + kMovieFrames), &frames, 8);
+    nxrt::guest::store<uint64_t>(player + kMovieFrames, frames);
 }
 
 // Samples the clock once a second: the F1 menu shows the rate over the last few seconds (clock_info), the log gets a line every

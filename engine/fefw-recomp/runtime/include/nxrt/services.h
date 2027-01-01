@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "nxrt/guest_memory.h"
 #include "nxrt/ipc.h"
 #include "nxrt/kernel.h"
 #include "nxrt/language.h"
@@ -42,17 +43,21 @@ constexpr uint32_t res(uint32_t module, uint32_t desc) { return kernel::make_res
 inline uint64_t buf_write(const ipc::Buffer& b, const void* src, uint64_t size) {
     if (!b.addr || !src) return 0;
     const uint64_t n = size < b.size ? size : b.size;
-    __builtin_memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(b.addr)), src, static_cast<size_t>(n));
+    nxrt::guest::write(b.addr, src, static_cast<std::size_t>(n));
     return n;
 }
 inline uint64_t buf_read(const ipc::Buffer& b, void* dst, uint64_t size) {
     if (!b.addr || !dst) return 0;
     const uint64_t n = size < b.size ? size : b.size;
-    __builtin_memcpy(dst, reinterpret_cast<const void*>(static_cast<uintptr_t>(b.addr)), static_cast<size_t>(n));
+    nxrt::guest::read(b.addr, dst, static_cast<std::size_t>(n));
     return n;
 }
-inline const uint8_t* buf_ptr(const ipc::Buffer& b) { return reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(b.addr)); }
-inline uint8_t* buf_mut(const ipc::Buffer& b) { return reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(b.addr)); }
+inline const uint8_t* buf_ptr(const ipc::Buffer& b) {
+    return b.addr ? static_cast<const uint8_t*>(nxrt::guest::host(b.addr)) : nullptr;
+}
+inline uint8_t* buf_mut(const ipc::Buffer& b) {
+    return b.addr ? static_cast<uint8_t*>(nxrt::guest::host(b.addr)) : nullptr;
+}
 
 // ---- events ---------------------------------------------------------------------------------------------------------------
 // A readable kernel event owned by a service. new_handle() makes a fresh handle onto the shared state each time it is called (the

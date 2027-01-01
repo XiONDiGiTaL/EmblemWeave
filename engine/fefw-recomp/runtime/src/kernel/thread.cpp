@@ -13,6 +13,7 @@
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/gauge.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
@@ -146,8 +147,8 @@ uint32_t thread_create(const ThreadParams& p) {
         NXLOG_E("thread", "out of kernel memory for the TLS of a new thread");
         return 0;
     }
-    if (tpl.file_size) std::memcpy(reinterpret_cast<void*>(t->tp_block + tpl.tp_offset), reinterpret_cast<const void*>(tpl.init_addr), static_cast<size_t>(tpl.file_size));
-    *reinterpret_cast<uint64_t*>(t->tls + 0x1F0) = t->tp_block;
+    if (tpl.file_size) nxrt::guest::copy(t->tp_block + tpl.tp_offset, tpl.init_addr, static_cast<size_t>(tpl.file_size));
+    nxrt::guest::store<uint64_t>(t->tls + 0x1F0, t->tp_block);
 
     std::memset(&t->ctx, 0, sizeof t->ctx);
     t->ctx.ex_addr = ~0ull;
@@ -162,7 +163,7 @@ uint32_t thread_create(const ThreadParams& p) {
     }
     // The kernel's ThreadLocalRegion current_thread_handle (TLS +0x110): SDK 22's InternalCriticalSection compares a lock's owner with it, so
     // a zero there makes every free mutex look held by its caller (Eden-NS2 k_process.cpp Run, svc_thread.cpp CreateThread write it too).
-    *reinterpret_cast<uint32_t*>(t->tls + 0x110) = t->handle;
+    nxrt::guest::store<uint32_t>(t->tls + 0x110, t->handle);
     nxrt::platform::mutex_lock(thread_detail::g_list_lock);
     // Thread objects of threads that have exited and that nothing else refers to (the game closed the handle, the host thread dropped its
     // own reference) leave the list. Without this the list grew by every thread the game ever made (S34 soak: 60 an hour).

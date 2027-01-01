@@ -6,9 +6,13 @@
 #include <cmath>
 #include <cstdint>
 
-#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+// The single-SSE2-conversion fast round is an x86 optimization; WebAssembly and other non-x86 targets use the scalar
+// std::nearbyint path (same result, without the intrinsic).
+#if defined(__SSE2__) && (defined(__x86_64__) || defined(_M_X64) || defined(_M_IX86))
 #include <emmintrin.h>
 #define NXRT_AUDREN_SSE2_ROUND 1
+#else
+#define NXRT_AUDREN_SSE2_ROUND 0
 #endif
 
 #include "../audren_common.h"
@@ -28,7 +32,7 @@ inline bool DspFastRound() {
 // A value of 2^23 or more (and infinity, NaN) is whole already and comes back unchanged; the sign is kept, so -0.3 gives -0.0.
 inline float RoundToEven(float a) {
     if (!DspFastRound()) return std::nearbyint(a);
-#if defined(NXRT_AUDREN_SSE2_ROUND)
+#if NXRT_AUDREN_SSE2_ROUND
     const __m128 x = _mm_set_ss(a);
     const __m128 sign = _mm_and_ps(x, _mm_set_ss(-0.0f));
     if (!(_mm_cvtss_f32(_mm_andnot_ps(_mm_set_ss(-0.0f), x)) < 8388608.0f)) return a;

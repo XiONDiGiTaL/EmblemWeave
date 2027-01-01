@@ -49,6 +49,7 @@
 #endif
 
 #include "nxrt/config.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -251,23 +252,23 @@ const std::vector<uint8_t>* rule_for_name(State& s, const std::string& name) {
 // Runs fn on the shared memory, which the guest can neither map nor unmap meanwhile; nothing when there is none. Caller holds mu().
 template <class F>
 void with_shm(State& s, F fn) {
-    if (s.shm) s.shm->with_host([&](uint64_t host) { fn(reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(host))); });
+    if (s.shm) s.shm->with_host([&](uint64_t host) { fn(host); });
 }
 
 // Ryujinx TimeSharedMemory.WriteObjectToSharedMemory: write the free slot, then publish the new index.
-void lifo_write(uint8_t* base, uint32_t off, uint32_t pad, const void* obj, uint32_t size) {
-    uint32_t idx = 0;
-    std::memcpy(&idx, base + off, 4);
+// The shared memory is guest memory (a guest address under NX_GUEST_PAGED), so every access goes through nxrt::guest.
+void lifo_write(uint64_t base, uint32_t off, uint32_t pad, const void* obj, uint32_t size) {
+    const uint32_t idx = nxrt::guest::load<uint32_t>(base + off);
     const uint32_t n = idx + 1;
-    std::memcpy(base + off + 4 + pad + (n & 1) * size, obj, size);
+    nxrt::guest::write(base + off + 4 + pad + (n & 1) * size, obj, size);
     std::atomic_thread_fence(std::memory_order_seq_cst);
-    std::memcpy(base + off, &n, 4);
+    nxrt::guest::store<uint32_t>(base + off, n);
 }
 
 // The local and network clock contexts from one reading of the clocks. An offset is the host clock's lead over the steady clock rounded
 // down. A difference of two whole-second readings would depend on where in the second the write lands, and a rewrite could then step the
 // guest's date back although the host clock moved forward.
-void write_clock_contexts(State& s, uint8_t* b) {
+void write_clock_contexts(State& s, uint64_t b) {
     const int64_t steady_ns = steady_total_ns(s);
     s.shm_lead_ns = host_unix_ns() - steady_ns;
     Now n{};
@@ -279,7 +280,7 @@ void write_clock_contexts(State& s, uint8_t* b) {
     lifo_write(b, kOffNetwork, kPadNetwork, &nc, sizeof nc);
 }
 
-void write_blocks(State& s, uint8_t* b) {
+void write_blocks(State& s, uint64_t b) {
     SteadyCtx sc{};
     sc.internal_offset = static_cast<uint64_t>(static_cast<int64_t>(kSteadyEpochNs) + s.internal_ns + s.test_ns);
     std::memcpy(sc.source, kSourceId, 16);
@@ -303,7 +304,7 @@ void write_blocks(State& s, uint8_t* b) {
 }
 
 void write_shm(State& s) {
-    with_shm(s, [&](uint8_t* b) { write_blocks(s, b); });
+    with_shm(s, [&](uint64_t b) { write_blocks(s, b); });
 }
 
 // Rewrites the clock contexts when the host clock has moved against the steady clock since they were written. Caller holds mu().
@@ -311,8 +312,8 @@ void refresh_shm(State& s) {
     if (tt::deterministic()) return;   // both are the virtual clock there, and reading it would move it
     const int64_t moved = host_lead_ns(s) - s.shm_lead_ns;
     if (moved > -kShmMaxDriftNs && moved < kShmMaxDriftNs) return;
-    with_shm(s, [&](uint8_t* b) {
-        if (!mem::is_mapped(reinterpret_cast<uint64_t>(b), kShmSize)) return;   // the memory map was torn down (tests)
+    with_shm(s, [&](uint64_t b) {
+        if (!mem::is_mapped(b, kShmSize)) return;   // the memory map was torn down (tests)
         write_clock_contexts(s, b);
         NXLOG_I("time", "the host clock moved %+.3f s against the steady clock: shared memory clock contexts rewritten",
                 static_cast<double>(moved) * 1e-9);
@@ -355,8 +356,8 @@ void init_locked(State& s) {
     s.utc_rule.clear();
     if (!s.shm) s.shm = std::make_unique<ServiceSharedMemory>(kShmSize, "time");
     s.location_updated = steady_secs(s);
-    with_shm(s, [&](uint8_t* b) {
-        std::memset(b, 0, kShmSize);
+    with_shm(s, [&](uint64_t b) {
+        nxrt::guest::fill(b, 0, kShmSize);
         write_blocks(s, b);
     });
 }
@@ -581,7 +582,9 @@ std::shared_ptr<ipc::Service> make_tz(uint32_t perm) {
             if (!rule.addr || rule.size < tz::kRuleSize) return err_tz_conversion();
             tz::CalendarTime cal{};
             tz::CalendarAdditionalInfo info{};
-            if (!tz::to_calendar(buf_ptr(rule), posix, &cal, &info)) return err_tz_conversion();
+            uint8_t rule_host[tz::kRuleSize];
+            nxrt::guest::read(rule.addr, rule_host, sizeof rule_host);
+            if (!tz::to_calendar(rule_host, posix, &cal, &info)) return err_tz_conversion();
             rsp.push(cal);
             rsp.push(info);
             return 0;
@@ -601,7 +604,9 @@ std::shared_ptr<ipc::Service> make_tz(uint32_t perm) {
             const ipc::Buffer rule = req.in_buf(0);
             if (!rule.addr || rule.size < tz::kRuleSize) return err_tz_conversion();
             int64_t times[2] = {0, 0};
-            int n = tz::to_posix(buf_ptr(rule), cal, times);
+            uint8_t rule_host[tz::kRuleSize];
+            nxrt::guest::read(rule.addr, rule_host, sizeof rule_host);
+            int n = tz::to_posix(rule_host, cal, times);
             if (n < 0 || n > 2) n = 0;
             if (n > 0) buf_write(req.out_buf(0), times, static_cast<uint64_t>(n) * 8);
             rsp.push<uint32_t>(static_cast<uint32_t>(n));

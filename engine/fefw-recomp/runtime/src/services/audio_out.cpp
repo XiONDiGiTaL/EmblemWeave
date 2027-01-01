@@ -36,6 +36,7 @@
 #include "nxrt/audio_sink.h"
 #include "nxrt/config.h"
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 
@@ -423,13 +424,13 @@ HostMark Stream::play(const Entry& e, float volume) {
     const uint64_t n = static_cast<uint64_t>(e.frames) * channels_ * 2u;
     const bool readable = e.samples != 0 && nxrt::mem::is_mapped(e.samples, n);
     if (dir_ == Dir::In) {
-        if (readable) std::memset(reinterpret_cast<void*>(static_cast<uintptr_t>(e.samples)), 0, static_cast<size_t>(n));
+        if (readable) nxrt::guest::fill(e.samples, 0, static_cast<size_t>(n));
         return {};
     }
     const size_t samples = static_cast<size_t>(e.frames) * channels_;
     pcm_.resize(samples, 0);   // silence when the samples cannot be read
     if (readable) {
-        std::memcpy(pcm_.data(), reinterpret_cast<const void*>(static_cast<uintptr_t>(e.samples)), static_cast<size_t>(n));
+        nxrt::guest::read(e.samples, pcm_.data(), static_cast<size_t>(n));
         if (volume != 1.0f) {
             for (size_t i = 0; i < samples; i++) {
                 pcm_[i] = nxrt::audren::PcmHelper::Saturate(static_cast<float>(pcm_[i]) * volume);

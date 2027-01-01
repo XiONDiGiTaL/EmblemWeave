@@ -242,8 +242,10 @@ uint32_t log_cmd(const std::shared_ptr<LoggerState>& st, ipc::Request& req) {
         NXLOG_W("guestlog", "Log: message buffer of 0x%llx bytes refused", static_cast<unsigned long long>(b.size));
         return 0;
     }
+    std::vector<uint8_t> buf(static_cast<size_t>(b.size));
+    buf_read(b, buf.data(), buf.size());
     std::lock_guard<std::mutex> lk(st->mu);
-    st->accept(buf_ptr(b), static_cast<size_t>(b.size));
+    st->accept(buf.data(), buf.size());
     return 0;   // Switchbrew: Log always returns success
 }
 
