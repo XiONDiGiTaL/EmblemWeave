@@ -36,6 +36,7 @@ namespace {
 
 constexpr uint32_t kPathNotFound = 0x202, kPathExists = 0x402, kTargetNotFound = 0x7D402, kSdNoDevice = 0xFA202, kOutOfRange = 0x177A02;
 constexpr uint32_t kNoAppend = 0x307202;
+constexpr uint32_t kGenericFailure = 0x3E802;
 
 struct Fixture {
     stdfs::path dir, rom, save;
@@ -1028,6 +1029,128 @@ NXTEST(save_guard_slot_validator_accepts_only_a_decodable_slot) {
     CHECK(!cb("save:account/11110000000000002222000000000000", "/000/Auto", unknown_type.data(), unknown_type.size()));
 }
 
+NXTEST(save_guard_validator_checks_every_game_slot_container) {
+    const auto cb = nxrt::game::info().save_file_readable;
+    REQUIRE(cb != nullptr);
+    const char* label = "save:account/11110000000000002222000000000000";
+    const std::vector<uint8_t> good = slot_with_payload(std::string(0x4000, 'B'));
+    REQUIRE(!good.empty());
+    const char* slots[] = {"/000/Auto", "/000/Chapter_Ism_0_2", "/000/Manual_Two", "/000/Save_3", "/000/Route_Ism"};
+    for (const char* slot : slots) {
+        CHECK(cb(label, slot, good.data(), good.size()));
+        std::vector<uint8_t> damaged = good;
+        damaged[0x124] ^= 0xFF;
+        CHECK(!cb(label, slot, damaged.data(), damaged.size()));
+    }
+    // Global, metadata, unrelated names, stamped backups and other save labels are not slot files and stay untouched.
+    const char* untouched[] = {"/000/Global", "/000/notes", "/000/Auto.orig", "/000/1795325701-Auto", "/001/Auto"};
+    std::vector<uint8_t> damaged = good;
+    damaged[0x124] ^= 0xFF;
+    for (const char* path : untouched) {
+        CHECK(cb(label, path, damaged.data(), damaged.size()));
+        CHECK(cb("save:device/1111", "/000/Auto", damaged.data(), damaged.size()));
+    }
+    // Empty, short, header-only and malformed containers are refused before the decoder runs.
+    CHECK(!cb(label, "/000/Auto", nullptr, 0));
+    CHECK(!cb(label, "/000/Auto", good.data(), 0));
+    CHECK(!cb(label, "/000/Auto", good.data(), 64));
+    std::vector<uint8_t> header_only(0x124, 0);
+    put_u32(header_only, 0, kSlotMagic);
+    put_u32(header_only, 4, 0xE0);
+    put_u32(header_only, 0x104, kSlotMagic);
+    put_u32(header_only, 0x110, 3);
+    put_u32(header_only, 8, fnv1a32(header_only.data() + 0x1F, 0xE0));
+    CHECK(!cb(label, "/000/Auto", header_only.data(), header_only.size()));
+    std::vector<uint8_t> zero_len = good;
+    put_u32(zero_len, 0x108, 0);
+    CHECK(!cb(label, "/000/Route_Ism", zero_len.data(), zero_len.size()));
+    std::vector<uint8_t> short_frame = good;
+    short_frame.pop_back();
+    CHECK(!cb(label, "/000/Chapter_Ism_0_2", short_frame.data(), short_frame.size()));
+    std::vector<uint8_t> bad_window = good;
+    put_u32(bad_window, 4, static_cast<uint32_t>(bad_window.size()));
+    CHECK(!cb(label, "/000/Auto", bad_window.data(), bad_window.size()));
+}
+
+// The guard validates a snapshot: changing the host slot after OpenFile validated it cannot make the guest read different
+// (possibly damaged) bytes from the handle it received.
+NXTEST(save_guard_reads_are_served_from_the_validated_snapshot) {
+    Fixture f;
+    Session s = open_fsp();
+    const auto a = attr(1, 0x1111, 0x2222);
+    REQUIRE(create_save(s, a, 4 << 20, 1 << 20).ok());
+    const stdfs::path auto_path = f.save / "account" / "11110000000000002222000000000000" / "000" / "Auto";
+    const std::vector<uint8_t> good = slot_with_payload(std::string(0x4000, 'C'));
+    REQUIRE(!good.empty());
+    write_bytes(auto_path, good);
+    Reply mounted = open_save(s, a);
+    REQUIRE(mounted.ok());
+    Session fsys = s.sub(mounted);
+    REQUIRE(fsys.valid());
+
+    Reply opened = fs_call_path(fsys, 8, "/000/Auto", Args().u32(1));
+    REQUIRE(opened.ok());
+    Session file = fsys.sub(opened);
+    REQUIRE(file.valid());
+
+    // The slot changes on disk after validation, before the guest reads it.
+    std::vector<uint8_t> damaged = good;
+    damaged[0x124] ^= 0xFF;
+    write_bytes(auto_path, damaged);
+    std::vector<uint8_t> buf(good.size());
+    Reply rd = file.call(0, Args().u32(0).pad(4).i64(0).i64(static_cast<int64_t>(good.size())).buf_b(buf.data(), buf.size()));
+    REQUIRE(rd.ok());
+    CHECK_EQ(rd.get<int64_t>(0), static_cast<int64_t>(good.size()));
+    CHECK_MSG(buf == good, "the guest read bytes that were not the validated snapshot");
+    CHECK_EQ(file.call(4).get<int64_t>(0), static_cast<int64_t>(good.size()));
+    fsys.close();
+}
+
+NXTEST(save_guard_rejects_an_oversized_slot_before_reading) {
+    Fixture f;
+    Session s = open_fsp();
+    const auto a = attr(1, 0x1111, 0x2222);
+    REQUIRE(create_save(s, a, 4 << 20, 1 << 20).ok());
+    const stdfs::path auto_path = f.save / "account" / "11110000000000002222000000000000" / "000" / "Auto";
+    write_bytes(auto_path, {});
+    std::error_code ec;
+    stdfs::resize_file(auto_path, static_cast<std::uintmax_t>(68ll << 20) + 1, ec);
+    REQUIRE(!ec);
+    Reply mounted = open_save(s, a);
+    REQUIRE(mounted.ok());
+    Session fsys = s.sub(mounted);
+    REQUIRE(fsys.valid());
+    Reply rejected = fs_call_path(fsys, 8, "/000/Auto", Args().u32(1));
+    CHECK_EQ(rejected.result, kPathNotFound);
+    fsys.close();
+}
+
+// A pending or malformed marker leaves recovery incomplete, so the save service refuses to mount the account save rather
+// than exposing a partly applied committed folder.
+NXTEST(save_mount_refuses_an_unrecovered_marker) {
+    Fixture f;
+    Session s = open_fsp();
+    const auto a = attr(1, 0x1111, 0x2222);
+    REQUIRE(create_save(s, a, 4 << 20, 1 << 20).ok());
+    const stdfs::path root = f.save / "account" / "11110000000000002222000000000000";
+    const stdfs::path marker = stdfs::path(root.string() + ".commit");
+    {
+        std::ofstream m(marker, std::ios::binary);
+        m << "W " << (root.string() + ".work.4000000000") << "\n";
+        m << "R " << root.string() << "\n";
+        m << "X not-a-step\n";
+    }
+    CHECK_EQ(open_save(s, a).result, kGenericFailure);
+    CHECK(stdfs::exists(marker));
+    std::error_code ec;
+    stdfs::remove(marker, ec);
+    REQUIRE(!ec);
+    Reply mounted = open_save(s, a);
+    REQUIRE(mounted.ok());
+    Session fsys = s.sub(mounted);
+    CHECK(fsys.valid());
+}
+
 NXTEST(save_guard_rejects_a_damaged_autosave_but_not_other_save_files) {
     Fixture f;
     Session s = open_fsp();
@@ -1066,7 +1189,22 @@ NXTEST(save_guard_rejects_a_damaged_autosave_but_not_other_save_files) {
         Session w = fsys.sub(wr);
     }
 
-    // Another save file with the same bytes is not the Auto slot and must not be hidden.
+    // A chapter or Route_* slot is opened from the save menu; a damaged one must not reach the decoder either.
+    write_bytes(dir / "Chapter_Good", good);
+    write_bytes(dir / "Route_Good", good);
+    for (const char* name : {"/000/Chapter_Good", "/000/Route_Good"}) {
+        Reply opened = fs_call_path(fsys, 8, name, Args().u32(1));
+        REQUIRE(opened.ok());
+        Session file = fsys.sub(opened);
+        CHECK_EQ(file.call(4).get<int64_t>(0), static_cast<int64_t>(good.size()));
+    }
+    for (const char* name : {"/000/Chapter_Bad", "/000/Route_Bad"}) {
+        write_bytes(dir / name, damaged);
+        Reply rejected = fs_call_path(fsys, 8, name, Args().u32(1));
+        CHECK_EQ(rejected.result, kPathNotFound);
+    }
+
+    // Another save file with the same bytes is not a slot and must not be hidden.
     write_bytes(dir / "Global", damaged);
     {
         Reply global_open = fs_call_path(fsys, 8, "/000/Global", Args().u32(1));

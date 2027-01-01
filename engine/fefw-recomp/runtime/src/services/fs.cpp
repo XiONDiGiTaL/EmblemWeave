@@ -14,6 +14,7 @@
 #define _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
 #include <algorithm>
 #include <cwctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -33,6 +34,7 @@
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
 #include "nxrt/services_api.h"
+#include "nxrt/write_watch.h"
 #include "services_internal.h"
 
 namespace stdfs = std::filesystem;
@@ -48,7 +50,8 @@ using fs::Volume;
 
 constexpr size_t kPathBuf = 0x301;
 constexpr uint32_t kUnsupportedWrite = fs::rc::kReadOnlyFileSystem;
-constexpr int64_t kMaxGuardedSaveBytes = 64ll << 20;
+// Mirrors the launcher's MAX_SLOT_FILE_BYTES: the game's 64 MiB save buffer plus the container header and frame overhead.
+constexpr int64_t kMaxGuardedSaveBytes = 68ll << 20;
 
 // ---- process-wide state ---------------------------------------------------------------------------------------------------------
 
@@ -285,6 +288,72 @@ struct OpenCount {
     GaugeCounter& c;
 };
 
+// A guarded read is served from the bytes that were validated, not from the live host file: another process or a sync
+// tool can replace the slot after validation, and the guest must still receive exactly the validated frame. Writes, when
+// the slot was opened read+write, go to the original file and update the snapshot so read-after-write stays consistent.
+class GuardedSnapshotFile final : public fs::VFile {
+public:
+    GuardedSnapshotFile(std::shared_ptr<fs::VFile> source, std::vector<uint8_t> bytes, uint32_t mode)
+        : source_(std::move(source)), bytes_(std::move(bytes)), mode_(mode) {}
+    uint32_t read(int64_t offset, void* dst, uint64_t size, uint64_t* got) override {
+        if (!got) return fs::rc::kInvalidArgument;
+        std::lock_guard<std::mutex> lk(mu_);
+        *got = 0;
+        if (offset < 0) return fs::rc::kOutOfRange;
+        if (!(mode_ & fs::kModeRead)) return fs::rc::kReadNotPermitted;
+        const uint64_t avail = static_cast<uint64_t>(offset) < bytes_.size() ? bytes_.size() - static_cast<uint64_t>(offset) : 0;
+        const uint64_t n = std::min(size, avail);
+        if (n) {
+            uint8_t* d = static_cast<uint8_t*>(dst);
+            const mem::ww::OsWriteScope ws(d, n);
+            std::memcpy(d, bytes_.data() + static_cast<size_t>(offset), static_cast<size_t>(n));
+        }
+        *got = n;
+        return 0;
+    }
+    uint32_t write(int64_t offset, const void* src, uint64_t size) override {
+        if (offset < 0) return fs::rc::kOutOfRange;
+        if (!(mode_ & fs::kModeWrite)) return fs::rc::kWriteNotPermitted;
+        if (!source_) return fs::rc::kGenericFailure;
+        const auto* s = static_cast<const uint8_t*>(src);
+        uint32_t r = 0;
+        {
+            const mem::ww::OsReadScope rs(s, size);
+            r = source_->write(offset, s, size);
+        }
+        if (r) return r;
+        std::lock_guard<std::mutex> lk(mu_);
+        const uint64_t end = static_cast<uint64_t>(offset) + size;
+        if (end > static_cast<uint64_t>(INT64_MAX)) return fs::rc::kOutOfRange;
+        if (end > bytes_.size()) bytes_.resize(static_cast<size_t>(end), 0);
+        if (size) std::memcpy(bytes_.data() + static_cast<size_t>(offset), s, static_cast<size_t>(size));
+        return 0;
+    }
+    uint32_t flush() override { return source_ ? source_->flush() : 0; }
+    uint32_t set_size(int64_t size) override {
+        if (!(mode_ & fs::kModeWrite)) return fs::rc::kWriteNotPermitted;
+        if (size < 0) return fs::rc::kOutOfRange;
+        if (!source_) return fs::rc::kGenericFailure;
+        const uint32_t r = source_->set_size(size);
+        if (r) return r;
+        std::lock_guard<std::mutex> lk(mu_);
+        bytes_.resize(static_cast<size_t>(size), 0);
+        return 0;
+    }
+    uint32_t get_size(int64_t* size) override {
+        if (!size) return fs::rc::kInvalidArgument;
+        std::lock_guard<std::mutex> lk(mu_);
+        *size = static_cast<int64_t>(bytes_.size());
+        return 0;
+    }
+
+private:
+    std::shared_ptr<fs::VFile> source_;
+    std::vector<uint8_t> bytes_;
+    uint32_t mode_;
+    std::mutex mu_;
+};
+
 std::shared_ptr<Service> make_file(std::shared_ptr<fs::VFile> f, const std::string& path) {
     auto open = std::make_shared<OpenCount>(g_open_files);
     return make_iface("nn::fssrv::sf::IFile", [f, path, open](Service& s) {
@@ -408,8 +477,9 @@ std::shared_ptr<Service> make_filesystem(std::shared_ptr<Volume> v, std::string 
                 return r;
             }
             const nxrt::game::Info& game_info = nxrt::game::info();
-            if ((mode & fs::kModeRead) && label.rfind("save:", 0) == 0 && game_info.save_guard_path &&
-                game_info.save_file_readable && p == game_info.save_guard_path) {
+            const bool guarded = (game_info.save_guard_path && p == game_info.save_guard_path) ||
+                                 (game_info.save_guard_match && game_info.save_guard_match(label.c_str(), p.c_str()));
+            if ((mode & fs::kModeRead) && label.rfind("save:", 0) == 0 && game_info.save_file_readable && guarded) {
                 int64_t size = 0;
                 bool readable = f->get_size(&size) == 0 && size > 0 && size <= kMaxGuardedSaveBytes;
                 std::vector<uint8_t> bytes;
@@ -424,6 +494,8 @@ std::shared_ptr<Service> make_filesystem(std::shared_ptr<Volume> v, std::string 
                             label.c_str(), p.c_str(), mode);
                     return fs::rc::kPathNotFound;
                 }
+                const bool writable = (mode & (fs::kModeWrite | fs::kModeAppend)) != 0;
+                f = std::make_shared<GuardedSnapshotFile>(writable ? f : nullptr, std::move(bytes), mode);
             }
             rsp.push_object(make_file(f, p));
             return 0;

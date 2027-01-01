@@ -67,12 +67,33 @@ bool zstd_frame_decodes(const unsigned char* frame, size_t size, uint32_t expect
     return complete && fnv == expected_fnv;
 }
 
-// The account Auto slot is the file the game opens at boot and when it reloads the title. Its container is
-// 0x124 bytes followed by one zstd frame; 0x108 is the frame length and 0x104 repeats the slot magic. Other save
-// files (Global, device/cache saves) are not this format and are left alone.
-bool auto_slot_readable(const char* label, const char* path, const unsigned char* data, size_t size) {
-    if (!label || !path || !data) return false;
-    if (std::strncmp(label, "save:account/", 13) != 0 || std::strcmp(path, "/000/Auto") != 0) return true;
+// The game opens Auto at boot and when it reloads the title, and opens a chapter, manual or Route_* slot from the save menu.
+// They share the 0x124-byte container followed by one zstd frame; 0x108 is the frame length and 0x104 repeats the slot magic.
+// Other save files (Global, metadata, device/cache saves) use other formats and are left alone. The names match the launcher's
+// slot check (#77): a no-extension file under /000/ whose name begins with Auto, Chapter, Manual, Save or Route.
+bool ascii_prefix(const char* text, const char* prefix) {
+    for (; *prefix; ++prefix, ++text) {
+        if (!*text) return false;
+        const char c = static_cast<char>(*text >= 'A' && *text <= 'Z' ? *text - 'A' + 'a' : *text);
+        if (c != *prefix) return false;
+    }
+    return true;
+}
+
+bool account_slot_path(const char* label, const char* path) {
+    if (!label || !path) return false;
+    if (std::strncmp(label, "save:account/", 13) != 0) return false;
+    if (std::strncmp(path, "/000/", 5) != 0) return false;
+    const char* name = path + 5;
+    if (!*name || std::strchr(name, '/') || std::strchr(name, '\\') || std::strchr(name, '.')) return false;
+    return ascii_prefix(name, "auto") || ascii_prefix(name, "chapter") || ascii_prefix(name, "manual") ||
+           ascii_prefix(name, "save") || ascii_prefix(name, "route");
+}
+
+bool save_slot_readable(const char* label, const char* path, const unsigned char* data, size_t size) {
+    if (!label || !path) return false;
+    if (!account_slot_path(label, path)) return true;
+    if (!data) return false;
     if (size < kSlotHeader || slot_u32(data) != kSlotMagic || slot_u32(data + 0x104) != kSlotMagic) return false;
     if (slot_u32(data + 0x110) != 3u) return false;   // only frame type 3 (zstd) is supported
     const uint32_t header_window = slot_u32(data + 4);
@@ -119,8 +140,8 @@ const game::Info& core_info() {
     static const game::Info info = [] {
         game::Info g = data_info();
         g.title_defaults = &title_defaults;
-        g.save_guard_path = "/000/Auto";
-        g.save_file_readable = &auto_slot_readable;
+        g.save_guard_match = &account_slot_path;
+        g.save_file_readable = &save_slot_readable;
         return g;
     }();
     return info;
