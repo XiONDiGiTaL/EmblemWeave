@@ -352,7 +352,7 @@ if(NXRT_BUILD_TESTS AND NOT ANDROID)
     if(NOT WIN32)
         set(_nxrt_windows_only_test_sources
             test_crash.cpp test_kernel_sync.cpp test_kernel_threads.cpp test_svc_fs_romfs.cpp
-            test_svc_fs_volume.cpp test_svc_info.cpp test_tt_core.cpp test_watchdog.cpp
+            test_svc_info.cpp test_tt_core.cpp test_watchdog.cpp
             # Windows scheduler semantics with no portable meaning: affinity masks, priority boost, per-thread times.
             test_kernel_busy_mutex.cpp test_kernel_starvation.cpp
             # WaitForMultipleObjects over pthread handles, and SEH (__try/__except) for the fault tests.
