@@ -98,7 +98,8 @@ int run_lifted_game() {
     if (game_dir.empty()) {
         std::string msg = "No game data found. Expected exefs/ and romfs/ (or a romfs .nup) under one of:";
         for (const std::string& p : checked) msg += "\n  " + p;
-        msg += "\nStage the ExeFS (with an uncompressed main) and the .nup or extracted RomFS in the app's files folder.";
+        msg += "\nOpen EmblemWeave Runtime and import a .nup package or an extracted dump folder with the in-app import screen, "
+               "or stage the ExeFS (with an uncompressed main) and the .nup or extracted RomFS in the app's files folder.";
         __android_log_print(ANDROID_LOG_ERROR, "EmblemWeaveGame", "%s", msg.c_str());
         if (!data_dir.empty()) {
             if (FILE* f = std::fopen((data_dir + "/nxrt_android_error.txt").c_str(), "w")) {

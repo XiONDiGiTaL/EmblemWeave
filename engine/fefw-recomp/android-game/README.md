@@ -1,8 +1,10 @@
 # fefw-recomp Android game host (milestones C/D and PC-assisted lifted game)
 
 Separate Gradle project and APK for the fefw-recomp runtime on Android (`com.emblemweave.game`). It does not share
-code, package, Activity, native library or build scripts with the Rust launcher shell in `android/`
-(`com.emblemweave.android`).
+package, Activity, native library, staged data or build scripts with the Rust launcher shell in `android/`
+(`com.emblemweave.android`). Its import screen's Java SAF bridge and storage rules are adapted copies of the
+launcher's `SafBridge.java` and `saf.rs` so Android's picker and staging behaviour match; the two packages still do
+not share staged files.
 
 ## What it builds
 
@@ -18,7 +20,13 @@ Gradle:
   The generated C++ is not committed and no x86 flags (`-mcx16`, FMA/AVX) are passed.
 * Without lifted sources the same project builds the milestone C/D graphics-shell test scene; `--scene` forces it.
 * `libmain.so`: SDL3 + runtime + graphics shell (+ lifted modules and `fefw_main.cpp` when present) + `SDL_main` +
-  `JNI_OnLoad`, stripped and 16 KB page aligned.
+  `JNI_OnLoad` + the game APK's `GameDataNative` JNI import helpers (`native/src/import_android.cpp`), stripped and
+  16 KB page aligned.
+* Java in `com.emblemweave.game`: `EmblemWeaveImportActivity` (launcher entry and import UI), `SafBridge` (picker,
+  persisted grants, seekable `.nup` descriptor, document-tree scan and folder staging, adapted from the launcher),
+  `ImportRules` (512 MiB preflight margin, byte formatting, safe `.nup` link names and `lstat`-based
+  symlink-safe tree deletion, ported from the launcher's `saf.rs`), `GameDataNative` (JNI wrappers, including a
+  direct `close` for detached descriptors) and `EmblemWeaveGameActivity` (`SDLActivity` host).
 * `app/build/outputs/apk/{debug,release}/app-debug.apk` / `app-release.apk` (debug/release signed, arm64-v8a only,
   official EmblemWeave launcher icon).
 
@@ -28,6 +36,58 @@ x86/AVX2/SSE only), `ANDROID_STL=c++_static`, 16 KB `LOAD` alignment (`-Wl,-z,ma
 demo and test executables and the Linux link check are skipped on Android.
 
 ## What runs
+
+### Import screen and game-data layout
+
+`EmblemWeaveImportActivity` is the launcher entry (`MAIN`/`LAUNCHER`); `EmblemWeaveGameActivity` remains exported
+for adb and is started by the **Start game** button. The import screen owns Android's document pickers, copies or
+links the selected data into the app-private layout, validates it and then starts the lifted game.
+
+* **`.nup` package:** **Choose .nup package** uses `ACTION_OPEN_DOCUMENT` (`*/*`, openable, read and persistable
+  grant). The descriptor must be seekable (`lseek`); a pipe or streaming provider gets the launcher's clear error
+  that asks for local device storage. The bridge takes a persistable read grant where the provider allows it.
+  `GameDataNative.inspectNup` opens the package with the runtime's `nxrt::nup` reader, which verifies the table of
+  contents SHA-256 and the folder tree, and reports the package version along with ExeFS and RomFS counts. The
+  screen applies the launcher's validation preflight (ExeFS bytes plus a 512 MiB working margin free), copies the
+  ExeFS with `nxrt::nup::read_file` into `source/game.partial/exefs`, atomically swaps it into `source/game`, and
+  creates `live/<safe-name>.nup -> /proc/self/fd/<N>` plus `source/game/romfs.nup -> ../../live/<safe-name>.nup`.
+  The descriptor is kept open process-wide so the SDL game Activity can read the `.nup` in place as its RomFS.
+  `import-settings.json` records the URI, display name, access persistence and link name. If `exefs/main` is
+  ZBIC-compressed, validation blocks it and **Choose prepared ExeFS folder** can pair a PC-prepared ExeFS.
+* **Extracted dump folder:** **Choose extracted dump folder** uses `ACTION_OPEN_DOCUMENT_TREE`. The bridge scans the
+  tree for file count, folders, reported bytes and files with unknown size, rejects unsafe names and repeated
+  document IDs, and applies the launcher's staging preflight (reported bytes plus a 512 MiB margin free in app
+  storage). **Stage folder into app storage** copies with a 1 MiB buffer, reports progress, supports Cancel, writes
+  into `source/game.partial`, removes the partial copy on cancel or error, renames the previous `source/game` to
+  `source/game.old`, swaps the new copy into `source/game`, restores the old copy if the rename fails, and writes
+  `source/game.staged.json`. The old `.nup` descriptor and live link are closed and cleared after the swap.
+* **Prepared ExeFS pairing:** **Choose prepared ExeFS folder** uses `ACTION_OPEN_DOCUMENT_TREE`, scans and
+  preflights the selected folder, and copies it into `source/exefs-staged` with the same Cancel flow. A worker then
+  swaps only `source/game/exefs` (old `exefs` to `exefs.old`, the staged `exefs/` subfolder or a folder with direct
+  `main` modules into place, delete the backup) and validates again. It leaves `source/game/romfs`, `romfs` or the
+  live `source/game/romfs.nup` link untouched. Choose the folder `tools/nso/prepare_exefs.py` wrote (it contains
+  `main`, `rtld`, `sdk`, `subsdk0`, `subsdk1` and `subsdk2` directly), or a folder that has `exefs/main`. The button
+  is enabled when staged game data exists, so a `.nup` import or a raw dump folder import can be paired without
+  copying the whole dump again.
+* **Saved source restore:** on a fresh process a saved `.nup` URI is reopened through its persisted grant, the live
+  link and `source/game/romfs.nup` are recreated from the new descriptor, the paired `source/game/exefs` is kept, and
+  validation runs again. A saved folder is reused from `source/game` only when `source/game.staged.json` matches the
+  saved URI and staged path. Legacy data staged by adb under `source/game` is detected and validated without a saved
+  import record. A lost or revoked permission shows a clear message and re-pick path.
+* **Validation:** the native validator in `native/src/import_android.cpp` checks the staged `source/game`:
+  the six ExeFS modules the lifted runtime loads (`main`, `rtld`, `sdk`, `subsdk0`, `subsdk1`, `subsdk2`), NSO0
+  headers, ZBIC flags (bit 7 of the NSO flags word), the `main` build ID against the lifted build
+  (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77`, version 131072), and the RomFS (extracted `romfs/` folder with the
+  launcher's `Fs.bin.zst` content-index warning, or `romfs.nup` opened with `nxrt::nup` and a non-empty RomFS tree).
+  **Start game** is enabled only when the staged data is bootable. **Validate again** reruns the checks.
+* **ZBIC limit and PC pairing:** the reference `.nup` and the raw dump store the same ZBIC-compressed `exefs/main`
+  (NSO flags `0xbf`, 12,025,628 bytes in the reference package). The game host cannot decode ZBIC on the device, and
+  the GPL-2.0 Python `zbic` package is not shipped or linked. Validation reports a blocking ExeFS error naming
+  `tools/nso/prepare_exefs.py`. The supported workaround is PC-assisted: import the `.nup` in place (or stage a raw
+  dump folder), run `prepare_exefs.py` on the PC, press **Choose prepared ExeFS folder**, choose the folder it wrote,
+  and let the app pair that uncompressed ExeFS with the already staged RomFS. The pairing keeps the live `.nup`
+  descriptor or staged `romfs` folder intact, so the whole dump is not copied again. Importing a prepared dump folder
+  (uncompressed `exefs/` plus `romfs/`) also validates without a separate pairing step.
 
 ### Lifted game (PC-assisted)
 
@@ -40,14 +100,15 @@ external files folder. It checks `EmblemWeave/source/game`, `EmblemWeave/game`, 
 `SDL_main` builds the command line `fefw --exefs <dir>/exefs --romfs <dir>/romfs[.nup] --ini <app files>/EmblemWeave/fefw.ini
 --log <app files>/EmblemWeave/nxrt_android.log` and installs the logcat sink before calling `fefw_android_main()`;
 `fefw_android_log_hook()` reapplies it after `nxrt::init()` opens the log file, so init and fatal-boot lines reach
-logcat tag `EmblemWeaveGame` as well as the file. If no data is
-found, the host logs every checked path and writes `files/EmblemWeave/nxrt_android_error.txt`; it does not run the
-test scene as a silent fallback.
+logcat tag `EmblemWeaveGame` as well as the file. If no data is found, the host logs every checked path and writes
+`files/EmblemWeave/nxrt_android_error.txt`; it does not run the test scene as a silent fallback.
 
-The dump source is read in place on the PC; the ExeFS is prepared with the existing
-`tools/nso/prepare_exefs.py` (which writes an uncompressed `main`) and copied to the game APK's files folder with ADB.
-The launcher's SAF-staged `source/game` folder belongs to `com.emblemweave.android` and is not visible to the
-separate `com.emblemweave.game` package, so staging is manual today.
+The dump source is still read on the PC for the initial ExeFS preparation: `tools/nso/prepare_exefs.py` writes an
+uncompressed `main` (needs Python `zbic` and `lz4`). The import screen can pair that prepared folder with an imported
+`.nup` or staged raw dump through **Choose prepared ExeFS folder**, or the user can stage a prepared dump folder
+(`exefs/` plus `romfs/`) directly. The old PC staging plus adb push workflow remains available for manual testing;
+the in-app import screen is the normal path. The launcher's SAF-staged `source/game` belongs to
+`com.emblemweave.android` and is not visible to `com.emblemweave.game`.
 
 ### Graphics-shell test scene (no lifted sources)
 
@@ -99,7 +160,7 @@ JOBS=10 scripts/android/build-game.sh            # parallel native build (defaul
 scripts/android/build-game.sh --release
 
 # install/log on a connected device (not run: no device was attached)
-scripts/android/install-apk.sh --game
+scripts/android/install-apk.sh --game            # opens EmblemWeaveImportActivity
 "$ANDROID_SDK_ROOT/platform-tools/adb" logcat -s EmblemWeaveGame SDL
 ```
 
@@ -128,20 +189,33 @@ scripts/android/install-apk.sh --game
   no device.
 * The lifted-game host has **not** been executed, on a device or otherwise; only compilation, linking and APK
   inspection are verified.
+* The import screen's native `.nup`/ExeFS/RomFS validation helpers, Java bridge, folder staging, live-link setup,
+  prepared-ExeFS pairing, saved-folder marker check, edge-to-edge insets, saved-source restore and Start game flow
+  have been compiled and packaged only. `ew-nup` inspected the reference
+  `.nup` on the PC (28,946,251,968 bytes, update 131072, six ExeFS entries and 252,686 RomFS files; `exefs/main` is
+  the 12,025,628-byte stored copy of the ZBIC-compressed NSO). No device or emulator ran the APK; ADB lists no
+  device.
 
 ## Not verified / not implemented
 
 * No Android device or emulator is attached (`adb devices` is empty). Installation, startup, Vulkan device creation,
   first frame, game boot, gameplay, swapchain recreation, background/resume, rotation, audio suspend/resume, logcat
   output, saves and stability are **not run-tested**. Compilation and APK packaging do not prove device behaviour.
-* The PC-assisted lifted build has only been compile/link checked on the host. It needs staged game data and is not a
-  standalone import workflow yet.
+* **Game APK import is unverified on device:** `.nup` and folder picking, persisted URI grants, non-seekable
+  provider errors, document-tree scan, progress/cancel, free-space preflight, `source/game` swaps, `/proc/self/fd`
+  live symlinks, `.nup` ExeFS extraction, prepared-ExeFS pairing and its `exefs` swap, the saved-folder marker check,
+  saved-source reopen after process death, validation display, edge-to-edge insets and the Start game handover have
+  not been executed. The only compiled evidence is the Java/Gradle build and the native link.
+* The lifted game host has only been compile/link checked on the host. It needs staged game data; the reference
+  `.nup` and a raw dump have a ZBIC-compressed `main`, which the host cannot decode on the device. A PC-prepared
+  ExeFS folder paired with the imported `.nup` or dump is the intended runnable path, but the pairing flow has not
+  been run on a device.
 * The renderer still requires Vulkan 1.3 (`vk_device.cpp` checks the loader and device API version). The S20 FE 5G
   variant's Vulkan version has not been read over ADB; if the Snapdragon or Exynos variant reports below 1.3, the
   runtime rejects it until a capability fallback is implemented.
 * ASTC textures are not transcoded on Android (`NXRT_ASTC2BC7=OFF`); dav1d and libvpx are off. The full game may need
   the ASTC path for correct textures.
-* No touch controls, on-screen menus, gamepad UI, mods, SAF import in the game APK, or shared storage with the
-  launcher.
+* No touch controls, on-screen game menus, gamepad UI, mods, add-on content staging in the import screen, ZBIC
+  decoding on the device, or shared storage with the launcher (the APKs have separate packages).
 * Pipeline cache persistence under the app cache directory is not added. Device loss still stops with the existing
   report and exit code 5; it does not recover in-process.

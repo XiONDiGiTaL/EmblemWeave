@@ -66,7 +66,7 @@ else()
     message(STATUS "android game: no lifted module sources; building the graphics-shell test-scene host")
 endif()
 
-set(_main_sources src/main_android.cpp)
+set(_main_sources src/main_android.cpp src/import_android.cpp)
 set(_main_defs NXRT_ANDROID_GAME=1)
 set(_lifted_libs "")
 

@@ -6,7 +6,7 @@
 #   scripts/android/install-apk.sh [--no-launch] [--game] [--release]
 #
 # Default: launcher debug APK (com.emblemweave.android/.MainActivity).
-#   --game     install the separate game host APK (com.emblemweave.game/.EmblemWeaveGameActivity)
+#   --game     install the separate game host APK (com.emblemweave.game/.EmblemWeaveImportActivity)
 #   --release  install the release APK instead of the debug one (must already be built and signed)
 #
 # Environment: ADB (default: adb on PATH, else platform-tools from the SDK).
@@ -38,7 +38,7 @@ if [ "$game" -eq 1 ]; then
     else
         apk="$root/engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk"
     fi
-    component="com.emblemweave.game/.EmblemWeaveGameActivity"
+    component="com.emblemweave.game/.EmblemWeaveImportActivity"
     build_hint="scripts/android/build-game.sh"
 else
     if [ "$release" -eq 1 ]; then
