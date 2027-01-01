@@ -1,0 +1,5 @@
+.assetsignore
+.wrangler
+README.md
+worker.js
+wrangler.jsonc
