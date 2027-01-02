@@ -531,7 +531,7 @@ pub mod process {
             use std::os::unix::fs::symlink;
             let root = proc_root("renamed-any");
             pid(&root, 31, "fefw-worker", &[]);
-            symlink("/games/fefw", root.join("31").join("exe")).unwrap();
+            symlink("/games/fortunesweave", root.join("31").join("exe")).unwrap();
             // A process that is not the game is still not the game, whatever its name.
             pid(&root, 32, "bash", &["bash"]);
             symlink("/usr/bin/bash", root.join("32").join("exe")).unwrap();
@@ -585,7 +585,7 @@ pub mod process {
         #[test]
         fn a_windows_path_is_compared_by_its_file_name() {
             assert!(names_exe("Z:\\game\\weavecore.exe", "weavecore.exe"));
-            assert!(names_exe("/games/FEFW.EXE", "weavecore.exe"));
+            assert!(names_exe("/games/weavecore.exe", "weavecore.exe"));
             assert!(!names_exe("weavecore.exe.old", "weavecore.exe"));
         }
 
@@ -3695,7 +3695,7 @@ pub fn discover_units(mem: &dyn Memory) -> Result<Vec<DiscoveryUnit>, String> {
 
 /// The unit cheats state both the launcher's Cheats page and the engine's F1 Cheats tab share.
 ///
-/// One small text file in the cheats folder beside `fefw.ini` holds every unit either side found, its HP, level and EXP, and
+/// One small text file in the cheats folder beside `emblemweave.ini` holds every unit either side found, its HP, level and EXP, and
 /// the two switches set on it. Each side writes it when its own state changes and reads it back a few times a second, so a
 /// switch set in the launcher shows on the F1 tab and the other way round. The first data line is the game's pid: addresses
 /// from another run of the game mean nothing, so a file written for another pid is ignored.
@@ -3706,7 +3706,7 @@ pub mod shared {
     pub use ew_cheats_shared::shared::save;
     pub use ew_cheats_shared::shared::{encode, load, parse, read_text, save_merged, Unit, NAME};
 
-    /// Where the file lives: the cheats folder of the game's run directory, beside `fefw.ini`. The engine builds the same
+    /// Where the file lives: the cheats folder of the game's run directory, beside `emblemweave.ini`. The engine builds the same
     /// path from its own ini, so both sides open one file.
     pub fn path() -> Option<PathBuf> {
         super::dir().map(|d| d.join(NAME))
@@ -6388,7 +6388,11 @@ unregistersymbol(diet)
         let reads = reads_after - reads_before;
         let bytes = bytes_after - bytes_before;
         // The mock heap is 2 MiB; the walk reads the table, the headers and each unit's identity, tag and base HP.
-        assert!(bytes < 32 * 1024, "15 units read {bytes} bytes; the heap is {} bytes", 0x20_0000);
+        assert!(
+            bytes < 32 * 1024,
+            "15 units read {bytes} bytes; the heap is {} bytes",
+            0x20_0000
+        );
         assert!(reads <= 6 * 15 + 8, "15 units took {reads} reads");
     }
 

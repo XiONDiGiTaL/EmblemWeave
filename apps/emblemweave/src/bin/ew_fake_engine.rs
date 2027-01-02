@@ -3,8 +3,8 @@
 //! The launcher copies this executable into a fake engine tree under the game
 //! executable's name. `recomplaunch::prepare_work` runs it for preparation when
 //! `EW_TEST_FAKE_ENGINE` is set, then the real direct-start path launches it.
-//! A launch records its arguments and the generated `fefw.ini` in the trace
-//! file named by `EW_FAKE_ENGINE_TRACE`, writes a boot error to `fefw.log` in
+//! A launch records its arguments and the generated `emblemweave.ini` in the trace
+//! file named by `EW_FAKE_ENGINE_TRACE`, writes a boot error to `weavecore.log` in
 //! the run folder, and exits with code 1 so the real watcher reports a boot
 //! failure and the launcher falls back to Game Setup.
 //!
@@ -66,7 +66,7 @@ fn main() {
     if let Ok(mut log) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(cwd.join("fefw.log"))
+        .open(cwd.join("weavecore.log"))
     {
         let _ = writeln!(log, "error: fake engine could not initialize (test seam)");
     }

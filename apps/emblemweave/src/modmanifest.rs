@@ -107,7 +107,11 @@ pub fn active_mod_identities(root: &Path) -> Vec<String> {
             continue;
         }
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.is_empty() || name.starts_with('-') || name.starts_with('_') || name.starts_with('.') {
+        if name.is_empty()
+            || name.starts_with('-')
+            || name.starts_with('_')
+            || name.starts_with('.')
+        {
             continue;
         }
         out.push(name);
@@ -1481,6 +1485,10 @@ mod tests {
         for want in ["Good Mod", "org.example.good", "Good Title", "Bare Folder"] {
             assert!(ids.iter().any(|s| s == want), "missing {want:?}: {ids:?}");
         }
-        assert!(!ids.iter().any(|s| s.contains("Off") || s.contains("org.example.off")), "{ids:?}");
+        assert!(
+            !ids.iter()
+                .any(|s| s.contains("Off") || s.contains("org.example.off")),
+            "{ids:?}"
+        );
     }
 }

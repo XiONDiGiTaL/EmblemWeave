@@ -95,9 +95,9 @@ class ResultTests(unittest.TestCase):
         self.movie.write_bytes(b"webm")
         self.run_dir = self.root / "runs" / "MV00_00"
         self.run_dir.mkdir(parents=True)
-        self.log = self.run_dir / "fefw.log"
+        self.log = self.run_dir / "weavecore.log"
         self.log.write_text("log\n", encoding="utf-8")
-        self.ini = self.run_dir / "fefw.ini"
+        self.ini = self.run_dir / "emblemweave.ini"
         self.ini.write_text("ini\n", encoding="utf-8")
 
     def tearDown(self):

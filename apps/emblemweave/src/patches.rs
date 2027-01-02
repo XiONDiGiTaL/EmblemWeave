@@ -2472,10 +2472,16 @@ mod tests {
         let refusal = |label: &str| -> String {
             let ins = inspect(&mods, crate::sites::main_build_id(&root), Some(0x280));
             assert!(ins.can_build(), "{label}: {:?}", ins.errors());
-            assert_eq!(ins.patches.len(), 1, "{label}: only the switched-on mod's patch is inspected");
+            assert_eq!(
+                ins.patches.len(),
+                1,
+                "{label}: only the switched-on mod's patch is inspected"
+            );
             assert!(ins.conflicts.is_empty(), "{label}: {:?}", ins.conflicts);
             let sites = crate::sites::conflict_sites(&root, &mods).unwrap();
-            check_plan(&ins, &exefs.join("main"), &sites).err().unwrap_or_default()
+            check_plan(&ins, &exefs.join("main"), &sites)
+                .err()
+                .unwrap_or_default()
         };
 
         // Both mods on: the site and the patch collide, and the refusal names the patch, the word and the site's file.
@@ -2495,15 +2501,21 @@ mod tests {
         let notes = crate::sites::left_out_for_patches(&root, &crate::mods::list(&mods));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(
-            notes[0].contains("'Hooker'") && notes[0].contains("0x7100000010") && notes[0].contains("switched off"),
+            notes[0].contains("'Hooker'")
+                && notes[0].contains("0x7100000010")
+                && notes[0].contains("switched off"),
             "{:?}",
             notes[0]
         );
         // The merged list for the build keeps main.sites and leaves that one site out; a build stamped with it is current.
-        let (path, sites) = crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
+        let (path, sites) =
+            crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
         assert!(sites.is_empty(), "{sites:?}");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("0x7100000020") && !text.contains("0x7100000010"), "{text}");
+        assert!(
+            text.contains("0x7100000020") && !text.contains("0x7100000010"),
+            "{text}"
+        );
         crate::sites::stamp(&root, &path).unwrap();
         assert_eq!(
             crate::sites::stale_for(&root, &crate::mods::list(&mods)),
@@ -2517,8 +2529,12 @@ mod tests {
         // Switch the mod on again: its site is back in the merged list and the conflict refuses the build again.
         std::fs::rename(&off, &hooker).unwrap();
         let why = refusal("hooking mod on again");
-        assert!(why.contains("inline site from Hooker/exefs/hooker.sites"), "{why}");
-        let (_, sites) = crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
+        assert!(
+            why.contains("inline site from Hooker/exefs/hooker.sites"),
+            "{why}"
+        );
+        let (_, sites) =
+            crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
         assert_eq!(sites.len(), 1, "{sites:?}");
 
         // Replace the patch with one for another instruction: the site no longer collides, so the mod stays usable.
@@ -2528,8 +2544,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(refusal("patch moved to another instruction"), "");
-        let (_, sites) = crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
-        assert_eq!(sites.len(), 1, "the site stays in the build beside the moved patch");
+        let (_, sites) =
+            crate::sites::prepare_at(&root, &mods, &crate::sites::merged_path(&root)).unwrap();
+        assert_eq!(
+            sites.len(),
+            1,
+            "the site stays in the build beside the moved patch"
+        );
 
         // Remove the conflicting mod: the patch is eligible and no site is left out.
         std::fs::rename(&hooker, &off).unwrap();

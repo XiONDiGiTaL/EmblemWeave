@@ -7,6 +7,7 @@ pub mod identity;
 pub mod inventory;
 pub mod layout;
 pub mod migration;
+pub mod run_config;
 pub mod state;
 
 pub use identity::{
@@ -17,4 +18,8 @@ pub use migration::{
     apply_migration, retry_launcher_migration, startup_migration, take_launcher_notice,
     LauncherNotice, MigrationError, MigrationOutcome, MigrationPaths, MigrationReport,
     StartupOutcome, StartupSkip, MIGRATION_SUCCESS_MESSAGE,
+};
+pub use run_config::{
+    legacy_run_config_path, migrate_legacy_run_config, run_config_path, RunConfigMigration,
+    GAME_SECTION, LEGACY_GAME_SECTION, LEGACY_RUN_CONFIG, RUN_CONFIG,
 };

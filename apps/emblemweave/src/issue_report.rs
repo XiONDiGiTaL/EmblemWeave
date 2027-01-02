@@ -28,7 +28,7 @@ const MAX_DIAGNOSTIC_CHARS: usize = 3_000;
 const MAX_CRASH_CHARS: usize = 4_000;
 /// The section a crash report opens its evidence with: the game's own run log for that start. The head of a report can
 /// end in the graphics and ini blocks before it, so the excerpt keeps room for this section.
-const RUN_LOG_MARKER: &str = "== game log: fefw.log";
+const RUN_LOG_MARKER: &str = "== game log: weavecore.log";
 
 pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
@@ -1763,7 +1763,7 @@ mod tests {
         // can sit past any head. The excerpt must carry it, because its lines name why the start failed.
         let dir = tempfile::tempdir().unwrap();
         let report = format!(
-            "EmblemWeave crash report\n\nstage: startup\nreason: ended with exit code 1\n\n{}\n== game log: fefw.log (this run) ==\nfile: C:/play/fefw.log\nboot: module file C:/game/main not found\n",
+            "EmblemWeave crash report\n\nstage: startup\nreason: ended with exit code 1\n\n{}\n== game log: weavecore.log (this run) ==\nfile: C:/play/weavecore.log\nboot: module file C:/game/main not found\n",
             "ini line\n".repeat(400)
         );
         std::fs::write(

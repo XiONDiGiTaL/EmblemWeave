@@ -1747,9 +1747,8 @@ mod tests {
     }
 
     fn shared_manifest_is_older(shared: &str, embedded: &str) -> bool {
-        let version = |text: &str| {
-            manifest_version(text).and_then(|v| crate::updater::parse_version(&v))
-        };
+        let version =
+            |text: &str| manifest_version(text).and_then(|v| crate::updater::parse_version(&v));
         matches!((version(shared), version(embedded)), (Some(shared), Some(embedded)) if shared < embedded)
     }
 
@@ -1812,13 +1811,31 @@ mod tests {
         let embedded = r#"{"version":"0.4.0"}"#;
         assert!(shared_manifest_is_older(r#"{"version":"0.3.0"}"#, embedded));
         assert!(shared_manifest_is_older(r#"{"version":"0.3.9"}"#, embedded));
-        assert!(!shared_manifest_is_older(r#"{"version":"0.4.0"}"#, embedded));
-        assert!(!shared_manifest_is_older(r#"{"version":"0.4.1"}"#, embedded));
-        assert!(!shared_manifest_is_older(r#"{"version":"0.10.0"}"#, r#"{"version":"0.9.0"}"#));
-        assert!(!shared_manifest_is_older(r#"{"version":"0.4.0-beta.1"}"#, embedded));
-        assert!(!shared_manifest_is_older(r#"{"version":"unparseable"}"#, embedded));
+        assert!(!shared_manifest_is_older(
+            r#"{"version":"0.4.0"}"#,
+            embedded
+        ));
+        assert!(!shared_manifest_is_older(
+            r#"{"version":"0.4.1"}"#,
+            embedded
+        ));
+        assert!(!shared_manifest_is_older(
+            r#"{"version":"0.10.0"}"#,
+            r#"{"version":"0.9.0"}"#
+        ));
+        assert!(!shared_manifest_is_older(
+            r#"{"version":"0.4.0-beta.1"}"#,
+            embedded
+        ));
+        assert!(!shared_manifest_is_older(
+            r#"{"version":"unparseable"}"#,
+            embedded
+        ));
         assert!(!shared_manifest_is_older("not json", embedded));
-        assert!(!shared_manifest_is_older(r#"{"version":"0.3.0"}"#, r#"{"version":"unparseable"}"#));
+        assert!(!shared_manifest_is_older(
+            r#"{"version":"0.3.0"}"#,
+            r#"{"version":"unparseable"}"#
+        ));
     }
 
     #[test]

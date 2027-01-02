@@ -1,6 +1,6 @@
 //! Launcher-to-runtime integration for normal Play configuration.
 //!
-//! The real EmblemWeave executable writes `fefw.ini` through the normal Play
+//! The real EmblemWeave executable writes `emblemweave.ini` through the normal Play
 //! configuration path for a packed .nup, mods and add-on content. The runtime
 //! test executable then loads that file through its real ini parser and serves
 //! the package, the mod layer and the active add-on pack, with the disabled
@@ -121,8 +121,20 @@ fn packed_nup(a: &[u8], b: &[u8]) -> Vec<u8> {
         }
     }
     let fr = [
-        [a_off as u64, a_name.len() as u64, a.len() as u64, a_at as u64, sa.len() as u64],
-        [b_off as u64, b_name.len() as u64, b.len() as u64, b_at as u64, sb.len() as u64],
+        [
+            a_off as u64,
+            a_name.len() as u64,
+            a.len() as u64,
+            a_at as u64,
+            sa.len() as u64,
+        ],
+        [
+            b_off as u64,
+            b_name.len() as u64,
+            b.len() as u64,
+            b_at as u64,
+            sb.len() as u64,
+        ],
     ];
     for (i, rec) in fr.iter().enumerate() {
         let r = t + file_at + 0x50 * i;
@@ -195,7 +207,11 @@ fn assert_success(output: &Output, what: &str) {
 
 fn clear_nxrt_env(cmd: &mut Command) {
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().to_ascii_uppercase().starts_with("NXRT_") {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("NXRT_")
+        {
             cmd.env_remove(key);
         }
     }
@@ -358,8 +374,8 @@ fn normal_play_config_streams_packed_nup_with_mods_and_dlc_without_overlay() {
     let launcher = run_probe(launcher_cmd, "launcher play-config probe");
     assert_success(&launcher, "launcher play-config probe");
 
-    let ini = run.join("fefw.ini");
-    let text = std::fs::read_to_string(&ini).expect("read launcher-written fefw.ini");
+    let ini = run.join("emblemweave.ini");
+    let text = std::fs::read_to_string(&ini).expect("read launcher-written emblemweave.ini");
     let fields = parse_ini(&text);
     assert_eq!(
         fields.get("engine.packed_nup").map(String::as_str),
@@ -372,7 +388,8 @@ fn normal_play_config_streams_packed_nup_with_mods_and_dlc_without_overlay() {
         "{text}"
     );
     assert!(
-        !fields.contains_key("fs.romfs_overlay") && !text.to_ascii_lowercase().contains("romfs_overlay"),
+        !fields.contains_key("fs.romfs_overlay")
+            && !text.to_ascii_lowercase().contains("romfs_overlay"),
         "the normal Play configuration names an overlay:\n{text}"
     );
     assert_eq!(

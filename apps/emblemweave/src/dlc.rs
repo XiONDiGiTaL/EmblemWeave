@@ -2383,7 +2383,7 @@ mod tests {
 
     #[test]
     fn path_traversal_absolute_paths_and_symlinks_are_refused() {
-        // Synthetic archives only; these do not use a real FEFW DLC archive.
+        // Synthetic archives only; these do not use a real Fortune's Weave DLC archive.
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("dlc");
         for (name, entries) in [

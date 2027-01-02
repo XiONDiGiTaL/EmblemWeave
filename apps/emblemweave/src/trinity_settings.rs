@@ -253,12 +253,12 @@ pub fn open_for(ctx: &egui::Context, m: &crate::mods::Mod) {
             _ => entry.name.clone(),
         })
         .collect();
-    let log_path = crate::engine::run_dir().map(|d| d.join("fefw.log"));
+    let log_path = crate::engine::run_dir().map(|d| d.join("weavecore.log"));
     let runtime_report = crate::runtime_report::latest();
     let report_path = runtime_report
         .as_ref()
         .map(|(path, _)| path.clone())
-        .or_else(|| crate::engine::run_dir().map(|d| d.join("fefw.mods.json")));
+        .or_else(|| crate::engine::run_dir().map(|d| d.join("weavecore.mods.json")));
     let game_report = runtime_report
         .as_ref()
         .map(|(_, report)| summarize_game_report(report));

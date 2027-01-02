@@ -49,11 +49,11 @@ pub struct RouteRef {
 }
 
 pub const ROUTES: &[RouteRef] = &[
-    RouteRef { code: Some(1), name: "Riberia Wind", lord: Some("Cai"), chapters: Some(12), note: "Part I path of Cai. The save's route code 1 matches the fefw chapter_kind value Cai." },
-    RouteRef { code: Some(2), name: "House Lamine", lord: Some("Dietrich"), chapters: Some(12), note: "Part I path of Dietrich. The save's route code 2 matches the fefw chapter_kind value Dietrich." },
-    RouteRef { code: Some(3), name: "Megaira", lord: Some("Theodora"), chapters: Some(12), note: "Part I path of Theodora. The save's route code 3 matches the fefw chapter_kind value Theodora and the game's own chapter file prefix Seo." },
-    RouteRef { code: Some(4), name: "Rose Tempest", lord: Some("Leda"), chapters: Some(12), note: "Part I path of Leda. The save's route code 4 matches the fefw chapter_kind value Leda." },
-    RouteRef { code: Some(9), name: "The Savior", lord: Some("Eshmel"), chapters: None, note: "Eshmel's story. The save's route code 9 matches the fefw chapter_kind value Eshmel and the game's chapter file prefix Ism. The guide lists Chapters 1 and 2; the total is not confirmed." },
+    RouteRef { code: Some(1), name: "Riberia Wind", lord: Some("Cai"), chapters: Some(12), note: "Part I path of Cai. The save's route code 1 matches the game's chapter_kind value Cai." },
+    RouteRef { code: Some(2), name: "House Lamine", lord: Some("Dietrich"), chapters: Some(12), note: "Part I path of Dietrich. The save's route code 2 matches the game's chapter_kind value Dietrich." },
+    RouteRef { code: Some(3), name: "Megaira", lord: Some("Theodora"), chapters: Some(12), note: "Part I path of Theodora. The save's route code 3 matches the game's chapter_kind value Theodora and the game's own chapter file prefix Seo." },
+    RouteRef { code: Some(4), name: "Rose Tempest", lord: Some("Leda"), chapters: Some(12), note: "Part I path of Leda. The save's route code 4 matches the game's chapter_kind value Leda." },
+    RouteRef { code: Some(9), name: "The Savior", lord: Some("Eshmel"), chapters: None, note: "Eshmel's story. The save's route code 9 matches the game's chapter_kind value Eshmel and the game's chapter file prefix Ism. The guide lists Chapters 1 and 2; the total is not confirmed." },
     RouteRef { code: None, name: "Prologue: Descent", lord: None, chapters: Some(1), note: "Opening chapter." },
     RouteRef { code: None, name: "Part II: War Arc", lord: None, chapters: Some(6), note: "Six chapters shared after the Part I paths." },
     RouteRef { code: None, name: "Part III: Salvation Arc", lord: None, chapters: Some(6), note: "Six sections. Recruited Part III characters join here." },
@@ -173,7 +173,14 @@ pub fn classes() -> &'static [ClassRef] {
                 } else {
                     (license, ideal_level, renown_level)
                 };
-                out.push(ClassRef { name, tier, license, ideal_level, renown_level, unlock });
+                out.push(ClassRef {
+                    name,
+                    tier,
+                    license,
+                    ideal_level,
+                    renown_level,
+                    unlock,
+                });
             }
         }
         for &name in DIVINE {
@@ -202,58 +209,357 @@ pub struct CharacterRef {
     pub interests: &'static [&'static str],
 }
 
-const ALL_FOUR_EARLY: &str = "Riberia Wind Ch. 4; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4";
-const ALL_FOUR_THREE: &str = "Riberia Wind Ch. 3; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4";
+const ALL_FOUR_EARLY: &str =
+    "Riberia Wind Ch. 4; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4";
+const ALL_FOUR_THREE: &str =
+    "Riberia Wind Ch. 3; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4";
 
 pub const CHARACTERS: &[CharacterRef] = &[
-    CharacterRef { name: "Eshmel", availability: "The Savior Ch. 1", likes: &["Ambitious people", "People of great talent", "Small and unnamed flowers"], interests: &["Playing board games"] },
-    CharacterRef { name: "Hong Hua", availability: "The Savior Ch. 1", likes: &["Memories of happier times"], interests: &[] },
-    CharacterRef { name: "Troy", availability: "The Savior Ch. 2", likes: &["Her kin", "Natural scenes"], interests: &["Maintaining her weapons"] },
-    CharacterRef { name: "Cai", availability: "Riberia Wind Ch. 1", likes: &["Physical training", "Catching animals"], interests: &["Fishing", "Spear training"] },
-    CharacterRef { name: "Dietrich", availability: "House Lamine Ch. 1", likes: &["Objects of beauty", "Sweet things", "His little sister"], interests: &["Fighting the strong", "Meditating"] },
-    CharacterRef { name: "Theodora", availability: "Megaira Ch. 1", likes: &["Fighting", "Seeing the people of Saramis thrive"], interests: &["Hunting", "Combat training"] },
-    CharacterRef { name: "Leda", availability: "Rose Tempest Ch. 1", likes: &["Memories of her parents", "Songs from home", "Gemstones", "Applause"], interests: &["Tuning her vihuela", "Taking long horseback rides"] },
-    CharacterRef { name: "Tialla", availability: "Riberia Wind Ch. 1; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4", likes: &["Libraries", "Gossiping about love", "Alone time", "Her grandfather"], interests: &["Reading", "Playing board games"] },
-    CharacterRef { name: "Peter", availability: "Riberia Wind Ch. 1; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4", likes: &["His mother's home cooking", "Ginji fruits"], interests: &["Eating", "Watching clouds"] },
-    CharacterRef { name: "Fabio", availability: "House Lamine Ch. 1; Rose Tempest Ch. 4", likes: &["Suffering", "Half-forgotten feelings", "Dissecting beautiful things"], interests: &["Drawing", "Conversing with thoughtful people"] },
-    CharacterRef { name: "Mikaela", availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4", likes: &["Moving her body", "Looking after others"], interests: &["Cooking", "Baking", "Brewing coffee"] },
-    CharacterRef { name: "Bonaventure", availability: "Megaira Ch. 1", likes: &["Knowledge", "Dialogue with sages", "Learning about other countries"], interests: &["Cooking", "Reciting poetry"] },
-    CharacterRef { name: "Tobias", availability: "Megaira Ch. 1", likes: &["Singing", "Interacting with others"], interests: &["Hunting", "Solitary camping"] },
-    CharacterRef { name: "Lilian", availability: ALL_FOUR_EARLY, likes: &["Gold coins", "Gemstones", "Older men"], interests: &["Being frugal", "Hunting"] },
-    CharacterRef { name: "Lysander", availability: ALL_FOUR_EARLY, likes: &["Skygazing", "Dining with women"], interests: &["Crafting throwing sticks", "Going on long rides"] },
-    CharacterRef { name: "Buccar", availability: "House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 1", likes: &["Loyalty", "Training", "Dreaming about Leda's happiness"], interests: &["Cooking", "Mentoring young people"] },
-    CharacterRef { name: "Sirocco", availability: "Riberia Wind Ch. 4; House Lamine Ch. 5; Megaira Ch. 5; Rose Tempest Ch. 1", likes: &["The goddess Kalla", "All women", "Reciting poetry"], interests: &["Reading", "Drawing portraits"] },
-    CharacterRef { name: "Gaitz", availability: "House Lamine Ch. 4", likes: &["Tea from Sai", "Ferghanan horses", "Dueling", "Calligraphy"], interests: &["Brewing tea", "Practicing martial arts"] },
-    CharacterRef { name: "Ursula", availability: "Riberia Wind Ch. 4; House Lamine Ch. 4; Megaira Ch. 5", likes: &["Poetry", "Animals", "Flowers in the shade", "Counting money"], interests: &["Reading", "Drawing pictures"] },
-    CharacterRef { name: "Diego", availability: ALL_FOUR_THREE, likes: &["Walking in the forest", "Foraging medicinal herbs", "Orchel"], interests: &["Playing the flute", "Being devoted to Orchel"] },
-    CharacterRef { name: "Ninae", availability: ALL_FOUR_THREE, likes: &["Pitiable people", "Talking to spirits", "Her keepsake necklace", "Skygazing"], interests: &["Daydreaming", "Training"] },
-    CharacterRef { name: "Sha Lan", availability: "House Lamine Ch. 4; Rose Tempest Ch. 4", likes: &["Delicious food", "Drinks", "Socializing"], interests: &["Caring for Anatolia", "Studying"] },
-    CharacterRef { name: "Guzran", availability: ALL_FOUR_THREE, likes: &["Booze", "Women", "Interesting people", "Young greenhorns"], interests: &["Boasting"] },
-    CharacterRef { name: "Catania", availability: ALL_FOUR_THREE, likes: &["Sterling wares", "Sterling people", "Sterling meals"], interests: &["Gathering information", "Making a name for herself"] },
-    CharacterRef { name: "Nydine", availability: ALL_FOUR_THREE, likes: &["Honoring her duties", "Caring for orniuses"], interests: &["Improving her combat abilities", "Reading"] },
-    CharacterRef { name: "Benditz", availability: "Riberia Wind Ch. 6; House Lamine Ch. 5; Megaira Ch. 6; Rose Tempest Ch. 5", likes: &["The Great August's tactics", "Up-and-coming young people"], interests: &["Lecturing young people", "Reading"] },
-    CharacterRef { name: "Noctula", availability: ALL_FOUR_THREE, likes: &["The city and its people", "Brawling"], interests: &["Sightseeing in the city", "Training"] },
-    CharacterRef { name: "Peppe", availability: "Riberia Wind Ch. 3; House Lamine Ch. 4; Megaira Ch. 5", likes: &["The spirits", "The sun", "His hometown"], interests: &["Hunting", "People watching in the city"] },
-    CharacterRef { name: "Seteth", availability: "Riberia Wind Ch. 3; Megaira Ch. 5; Rose Tempest Ch. 4", likes: &["The teachings of Seiros", "Fishing", "His daughter", "Hardworking people"], interests: &["Writing fables", "Preaching", "Teaching"] },
-    CharacterRef { name: "Loretta", availability: ALL_FOUR_THREE, likes: &["Reliable people", "Sweets", "Her friends"], interests: &["Sword training", "Fishing"] },
-    CharacterRef { name: "Goliath", availability: ALL_FOUR_EARLY, likes: &["Rampaging", "Food", "Animals", "Smoking meat"], interests: &["Training", "Competing as a gladiator"] },
-    CharacterRef { name: "Fianna", availability: "Riberia Wind Ch. 4; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 5", likes: &["Books of poetry", "Spicy foods", "Coffee", "Trustworthy people"], interests: &["Praying", "Going to the theater"] },
-    CharacterRef { name: "Halvin", availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4", likes: &["Growing vegetables", "Shopping", "Street performing", "Cheering crowds"], interests: &["Practicing magic tricks", "Housekeeping"] },
-    CharacterRef { name: "Zarcone", availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4", likes: &["Money", "Violence", "Good women", "Vegetables", "Drinking with friends"], interests: &["Tormenting the weak", "Pillaging"] },
-    CharacterRef { name: "Majide", availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4", likes: &["Booze", "Women", "Fighting", "Being strong"], interests: &["Fighting with annoying people"] },
-    CharacterRef { name: "Kiroc", availability: "Riberia Wind Ch. 6; House Lamine Ch. 6; Megaira Ch. 7; Rose Tempest Ch. 5", likes: &["Thievery", "The open sea", "Ships", "Obedient underlings"], interests: &["Riding on ships", "Pirating"] },
-    CharacterRef { name: "Nuzzuo", availability: "Riberia Wind Ch. 6; House Lamine Ch. 8; Megaira Ch. 9; Rose Tempest Ch. 8", likes: &["Tradition", "Honor", "Great power"], interests: &["Conversing with forest spirits"] },
-    CharacterRef { name: "Creek", availability: "Part II", likes: &[], interests: &[] },
-    CharacterRef { name: "Nathan", availability: "Part II", likes: &[], interests: &[] },
-    CharacterRef { name: "Bertrand", availability: "Part III", likes: &[], interests: &[] },
-    CharacterRef { name: "Talimun", availability: "Part III", likes: &[], interests: &[] },
-    CharacterRef { name: "Anatolia", availability: "Part III", likes: &[], interests: &[] },
-    CharacterRef { name: "Orchel", availability: "Part III", likes: &[], interests: &[] },
-    CharacterRef { name: "Centurio", availability: "Part III", likes: &[], interests: &[] },
-    CharacterRef { name: "Aswan", availability: "Part III", likes: &[], interests: &[] },
-    CharacterRef { name: "Aurora", availability: "DLC wave 2 (Part III)", likes: &[], interests: &[] },
-    CharacterRef { name: "Smyrnos", availability: "DLC wave 2 (Part III)", likes: &[], interests: &[] },
-    CharacterRef { name: "Jurah", availability: "DLC wave 2 (Part III)", likes: &[], interests: &[] },
+    CharacterRef {
+        name: "Eshmel",
+        availability: "The Savior Ch. 1",
+        likes: &[
+            "Ambitious people",
+            "People of great talent",
+            "Small and unnamed flowers",
+        ],
+        interests: &["Playing board games"],
+    },
+    CharacterRef {
+        name: "Hong Hua",
+        availability: "The Savior Ch. 1",
+        likes: &["Memories of happier times"],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Troy",
+        availability: "The Savior Ch. 2",
+        likes: &["Her kin", "Natural scenes"],
+        interests: &["Maintaining her weapons"],
+    },
+    CharacterRef {
+        name: "Cai",
+        availability: "Riberia Wind Ch. 1",
+        likes: &["Physical training", "Catching animals"],
+        interests: &["Fishing", "Spear training"],
+    },
+    CharacterRef {
+        name: "Dietrich",
+        availability: "House Lamine Ch. 1",
+        likes: &["Objects of beauty", "Sweet things", "His little sister"],
+        interests: &["Fighting the strong", "Meditating"],
+    },
+    CharacterRef {
+        name: "Theodora",
+        availability: "Megaira Ch. 1",
+        likes: &["Fighting", "Seeing the people of Saramis thrive"],
+        interests: &["Hunting", "Combat training"],
+    },
+    CharacterRef {
+        name: "Leda",
+        availability: "Rose Tempest Ch. 1",
+        likes: &[
+            "Memories of her parents",
+            "Songs from home",
+            "Gemstones",
+            "Applause",
+        ],
+        interests: &["Tuning her vihuela", "Taking long horseback rides"],
+    },
+    CharacterRef {
+        name: "Tialla",
+        availability: "Riberia Wind Ch. 1; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4",
+        likes: &[
+            "Libraries",
+            "Gossiping about love",
+            "Alone time",
+            "Her grandfather",
+        ],
+        interests: &["Reading", "Playing board games"],
+    },
+    CharacterRef {
+        name: "Peter",
+        availability: "Riberia Wind Ch. 1; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4",
+        likes: &["His mother's home cooking", "Ginji fruits"],
+        interests: &["Eating", "Watching clouds"],
+    },
+    CharacterRef {
+        name: "Fabio",
+        availability: "House Lamine Ch. 1; Rose Tempest Ch. 4",
+        likes: &[
+            "Suffering",
+            "Half-forgotten feelings",
+            "Dissecting beautiful things",
+        ],
+        interests: &["Drawing", "Conversing with thoughtful people"],
+    },
+    CharacterRef {
+        name: "Mikaela",
+        availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4",
+        likes: &["Moving her body", "Looking after others"],
+        interests: &["Cooking", "Baking", "Brewing coffee"],
+    },
+    CharacterRef {
+        name: "Bonaventure",
+        availability: "Megaira Ch. 1",
+        likes: &[
+            "Knowledge",
+            "Dialogue with sages",
+            "Learning about other countries",
+        ],
+        interests: &["Cooking", "Reciting poetry"],
+    },
+    CharacterRef {
+        name: "Tobias",
+        availability: "Megaira Ch. 1",
+        likes: &["Singing", "Interacting with others"],
+        interests: &["Hunting", "Solitary camping"],
+    },
+    CharacterRef {
+        name: "Lilian",
+        availability: ALL_FOUR_EARLY,
+        likes: &["Gold coins", "Gemstones", "Older men"],
+        interests: &["Being frugal", "Hunting"],
+    },
+    CharacterRef {
+        name: "Lysander",
+        availability: ALL_FOUR_EARLY,
+        likes: &["Skygazing", "Dining with women"],
+        interests: &["Crafting throwing sticks", "Going on long rides"],
+    },
+    CharacterRef {
+        name: "Buccar",
+        availability: "House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 1",
+        likes: &["Loyalty", "Training", "Dreaming about Leda's happiness"],
+        interests: &["Cooking", "Mentoring young people"],
+    },
+    CharacterRef {
+        name: "Sirocco",
+        availability: "Riberia Wind Ch. 4; House Lamine Ch. 5; Megaira Ch. 5; Rose Tempest Ch. 1",
+        likes: &["The goddess Kalla", "All women", "Reciting poetry"],
+        interests: &["Reading", "Drawing portraits"],
+    },
+    CharacterRef {
+        name: "Gaitz",
+        availability: "House Lamine Ch. 4",
+        likes: &["Tea from Sai", "Ferghanan horses", "Dueling", "Calligraphy"],
+        interests: &["Brewing tea", "Practicing martial arts"],
+    },
+    CharacterRef {
+        name: "Ursula",
+        availability: "Riberia Wind Ch. 4; House Lamine Ch. 4; Megaira Ch. 5",
+        likes: &[
+            "Poetry",
+            "Animals",
+            "Flowers in the shade",
+            "Counting money",
+        ],
+        interests: &["Reading", "Drawing pictures"],
+    },
+    CharacterRef {
+        name: "Diego",
+        availability: ALL_FOUR_THREE,
+        likes: &[
+            "Walking in the forest",
+            "Foraging medicinal herbs",
+            "Orchel",
+        ],
+        interests: &["Playing the flute", "Being devoted to Orchel"],
+    },
+    CharacterRef {
+        name: "Ninae",
+        availability: ALL_FOUR_THREE,
+        likes: &[
+            "Pitiable people",
+            "Talking to spirits",
+            "Her keepsake necklace",
+            "Skygazing",
+        ],
+        interests: &["Daydreaming", "Training"],
+    },
+    CharacterRef {
+        name: "Sha Lan",
+        availability: "House Lamine Ch. 4; Rose Tempest Ch. 4",
+        likes: &["Delicious food", "Drinks", "Socializing"],
+        interests: &["Caring for Anatolia", "Studying"],
+    },
+    CharacterRef {
+        name: "Guzran",
+        availability: ALL_FOUR_THREE,
+        likes: &["Booze", "Women", "Interesting people", "Young greenhorns"],
+        interests: &["Boasting"],
+    },
+    CharacterRef {
+        name: "Catania",
+        availability: ALL_FOUR_THREE,
+        likes: &["Sterling wares", "Sterling people", "Sterling meals"],
+        interests: &["Gathering information", "Making a name for herself"],
+    },
+    CharacterRef {
+        name: "Nydine",
+        availability: ALL_FOUR_THREE,
+        likes: &["Honoring her duties", "Caring for orniuses"],
+        interests: &["Improving her combat abilities", "Reading"],
+    },
+    CharacterRef {
+        name: "Benditz",
+        availability: "Riberia Wind Ch. 6; House Lamine Ch. 5; Megaira Ch. 6; Rose Tempest Ch. 5",
+        likes: &["The Great August's tactics", "Up-and-coming young people"],
+        interests: &["Lecturing young people", "Reading"],
+    },
+    CharacterRef {
+        name: "Noctula",
+        availability: ALL_FOUR_THREE,
+        likes: &["The city and its people", "Brawling"],
+        interests: &["Sightseeing in the city", "Training"],
+    },
+    CharacterRef {
+        name: "Peppe",
+        availability: "Riberia Wind Ch. 3; House Lamine Ch. 4; Megaira Ch. 5",
+        likes: &["The spirits", "The sun", "His hometown"],
+        interests: &["Hunting", "People watching in the city"],
+    },
+    CharacterRef {
+        name: "Seteth",
+        availability: "Riberia Wind Ch. 3; Megaira Ch. 5; Rose Tempest Ch. 4",
+        likes: &[
+            "The teachings of Seiros",
+            "Fishing",
+            "His daughter",
+            "Hardworking people",
+        ],
+        interests: &["Writing fables", "Preaching", "Teaching"],
+    },
+    CharacterRef {
+        name: "Loretta",
+        availability: ALL_FOUR_THREE,
+        likes: &["Reliable people", "Sweets", "Her friends"],
+        interests: &["Sword training", "Fishing"],
+    },
+    CharacterRef {
+        name: "Goliath",
+        availability: ALL_FOUR_EARLY,
+        likes: &["Rampaging", "Food", "Animals", "Smoking meat"],
+        interests: &["Training", "Competing as a gladiator"],
+    },
+    CharacterRef {
+        name: "Fianna",
+        availability: "Riberia Wind Ch. 4; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 5",
+        likes: &[
+            "Books of poetry",
+            "Spicy foods",
+            "Coffee",
+            "Trustworthy people",
+        ],
+        interests: &["Praying", "Going to the theater"],
+    },
+    CharacterRef {
+        name: "Halvin",
+        availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4",
+        likes: &[
+            "Growing vegetables",
+            "Shopping",
+            "Street performing",
+            "Cheering crowds",
+        ],
+        interests: &["Practicing magic tricks", "Housekeeping"],
+    },
+    CharacterRef {
+        name: "Zarcone",
+        availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4",
+        likes: &[
+            "Money",
+            "Violence",
+            "Good women",
+            "Vegetables",
+            "Drinking with friends",
+        ],
+        interests: &["Tormenting the weak", "Pillaging"],
+    },
+    CharacterRef {
+        name: "Majide",
+        availability: "Riberia Wind Ch. 5; House Lamine Ch. 4; Megaira Ch. 5; Rose Tempest Ch. 4",
+        likes: &["Booze", "Women", "Fighting", "Being strong"],
+        interests: &["Fighting with annoying people"],
+    },
+    CharacterRef {
+        name: "Kiroc",
+        availability: "Riberia Wind Ch. 6; House Lamine Ch. 6; Megaira Ch. 7; Rose Tempest Ch. 5",
+        likes: &["Thievery", "The open sea", "Ships", "Obedient underlings"],
+        interests: &["Riding on ships", "Pirating"],
+    },
+    CharacterRef {
+        name: "Nuzzuo",
+        availability: "Riberia Wind Ch. 6; House Lamine Ch. 8; Megaira Ch. 9; Rose Tempest Ch. 8",
+        likes: &["Tradition", "Honor", "Great power"],
+        interests: &["Conversing with forest spirits"],
+    },
+    CharacterRef {
+        name: "Creek",
+        availability: "Part II",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Nathan",
+        availability: "Part II",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Bertrand",
+        availability: "Part III",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Talimun",
+        availability: "Part III",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Anatolia",
+        availability: "Part III",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Orchel",
+        availability: "Part III",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Centurio",
+        availability: "Part III",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Aswan",
+        availability: "Part III",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Aurora",
+        availability: "DLC wave 2 (Part III)",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Smyrnos",
+        availability: "DLC wave 2 (Part III)",
+        likes: &[],
+        interests: &[],
+    },
+    CharacterRef {
+        name: "Jurah",
+        availability: "DLC wave 2 (Part III)",
+        likes: &[],
+        interests: &[],
+    },
 ];
 
 /// The class reference for an English class name, ignoring case and extra
@@ -270,7 +576,10 @@ pub fn class_info(name: &str) -> Option<ClassRef> {
 /// The character reference for an English character name, ignoring case.
 pub fn character_info(name: &str) -> Option<CharacterRef> {
     let wanted = name.trim().to_ascii_lowercase();
-    CHARACTERS.iter().copied().find(|c| c.name.to_ascii_lowercase() == wanted)
+    CHARACTERS
+        .iter()
+        .copied()
+        .find(|c| c.name.to_ascii_lowercase() == wanted)
 }
 
 /// The route reference for a save's route code.
@@ -343,7 +652,10 @@ mod tests {
         assert_eq!(elephant.tier, "Advanced");
         assert_eq!(elephant.license, "Elephant License");
         assert_eq!(elephant.ideal_level, 35);
-        assert_eq!(elephant.renown_level, 0, "Elephant Rider has no renown requirement");
+        assert_eq!(
+            elephant.renown_level, 0,
+            "Elephant Rider has no renown requirement"
+        );
     }
 
     #[test]
@@ -385,11 +697,21 @@ mod tests {
         assert_eq!(search("").len(), 58 + CHARACTERS.len() + ROUTES.len());
         assert_eq!(CHARACTERS.len(), 48);
         let hits = search("theodora");
-        assert!(hits.iter().any(|h| matches!(h, SearchHit::Character(c) if c.name == "Theodora")));
-        assert!(hits.iter().any(|h| matches!(h, SearchHit::Route(r) if r.name == "Megaira")));
+        assert!(hits
+            .iter()
+            .any(|h| matches!(h, SearchHit::Character(c) if c.name == "Theodora")));
+        assert!(hits
+            .iter()
+            .any(|h| matches!(h, SearchHit::Route(r) if r.name == "Megaira")));
         let hits = search("dancer");
-        assert!(hits.iter().any(|h| matches!(h, SearchHit::Class(c) if c.name == "Dancer")));
-        assert!(SOURCES.iter().any(|s| s.id == "game8" && s.url.contains("game8.co")));
-        assert!(SOURCES.iter().any(|s| s.id == "fefw" && s.url.contains("github.com/vexcited/fefw")));
+        assert!(hits
+            .iter()
+            .any(|h| matches!(h, SearchHit::Class(c) if c.name == "Dancer")));
+        assert!(SOURCES
+            .iter()
+            .any(|s| s.id == "game8" && s.url.contains("game8.co")));
+        assert!(SOURCES
+            .iter()
+            .any(|s| s.id == "fefw" && s.url.contains("github.com/vexcited/fefw")));
     }
 }

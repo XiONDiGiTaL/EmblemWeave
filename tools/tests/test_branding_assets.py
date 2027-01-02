@@ -153,14 +153,14 @@ class BrandingAssetTests(unittest.TestCase):
             / "weavecore"
             / "runtime"
             / "games"
-            / "fefw"
-            / "fefw_logo_rgba.h"
+            / "fortunesweave"
+            / "fortunesweave_logo_rgba.h"
         )
         header = header_path.read_text(encoding="utf-8")
         self.assertIn("assets/branding/icon-source.png", header)
         self.assertIn("kLogoPx = 96", header)
         with tempfile.TemporaryDirectory() as temp:
-            target = Path(temp) / "fefw_logo_rgba.h"
+            target = Path(temp) / "fortunesweave_logo_rgba.h"
             subprocess.run(
                 [
                     sys.executable,
@@ -175,7 +175,7 @@ class BrandingAssetTests(unittest.TestCase):
             self.assertEqual(
                 target.read_text(encoding="utf-8"),
                 header,
-                "fefw_logo_rgba.h is stale: run python tools/make_menu_logo.py",
+                "fortunesweave_logo_rgba.h is stale: run python tools/make_menu_logo.py",
             )
 
     def test_website_and_fallback_use_the_new_branding(self):

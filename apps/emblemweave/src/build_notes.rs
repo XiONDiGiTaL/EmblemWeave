@@ -3,7 +3,7 @@
 //! The notes are the shipped `docs/changelog/<version>.md` files. Only the summary and the first few points of each
 //! release are kept: enough for the Overview's "Compare changes" popup to say what a rebuild would bring without
 //! turning into a second copy of the release ledger. Nothing here decides whether a rebuild is needed; that is the
-//! launcher version stamp in `fefw.ini`.
+//! launcher version stamp in `emblemweave.ini`.
 
 use std::path::{Path, PathBuf};
 

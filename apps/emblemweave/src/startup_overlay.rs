@@ -2,7 +2,7 @@
 //!
 //! The engine writes `startup ready` when it presents a frame with enough draws
 //! to be the title screen rather than the three-draw black loading frame. This
-//! card watches the new part of `fefw.log` for that line, so it stays up while
+//! card watches the new part of `weavecore.log` for that line, so it stays up while
 //! the game window is black and leaves when the game is actually interactive.
 
 use eframe::egui;
@@ -50,7 +50,7 @@ impl StartupOverlay {
         // answer from before the spawn, so the first frame would close the card.
         self.saw_game = crate::platform::game_running();
         self.log_from = crate::engine::run_dir()
-            .and_then(|d| std::fs::metadata(d.join("fefw.log")).ok())
+            .and_then(|d| std::fs::metadata(d.join("weavecore.log")).ok())
             .map(|m| m.len())
             .unwrap_or(0);
     }
@@ -178,7 +178,7 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
 }
 
 fn new_log_text(from: &mut u64) -> Option<String> {
-    let path = crate::engine::run_dir()?.join("fefw.log");
+    let path = crate::engine::run_dir()?.join("weavecore.log");
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     if len < *from {

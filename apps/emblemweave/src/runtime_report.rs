@@ -1,4 +1,4 @@
-//! The engine's mods report: `fefw.mods.json` beside the runtime's `fefw.log`
+//! The engine's mods report: `weavecore.mods.json` beside the runtime's `weavecore.log`
 //! in the run folder, written when the code mod libraries are loaded and again once
 //! their `nxmod_init` has run. The Mods page shows it, so a mod that installs
 //! and starts but changes nothing can be told apart from one that never ran,
@@ -196,15 +196,23 @@ pub enum State {
     /// Loaded, but `nxmod_early`, an identity check or a dependency check declined
     /// it before init. `code` is `nxmod_early`'s answer, or -1 when no call decided
     /// it; `reason` names the cause.
-    DeclinedAtLoad { code: i32, reason: String },
+    DeclinedAtLoad {
+        code: i32,
+        reason: String,
+    },
     /// `nxmod_init` ran and declined, or a required provider did not start so it
     /// was never called. `code` is `nxmod_init`'s answer, or -1 when the mod stopped
     /// before the call; `reason` names the cause.
-    Declined { code: i32, reason: String },
+    Declined {
+        code: i32,
+        reason: String,
+    },
     /// The DLL did not load at all; the message is the runtime's reason.
     Failed(String),
     /// Rejected by manifest compatibility enforcement before any library was loaded; `reasons` are the blocking findings.
-    Rejected { reasons: Vec<String> },
+    Rejected {
+        reasons: Vec<String>,
+    },
     Unknown(String),
 }
 
@@ -299,9 +307,21 @@ impl Report {
         if !self.discovered.iter().any(|d| d.validated.is_some()) {
             return None;
         }
-        let validated = self.discovered.iter().filter(|d| d.validated == Some(true)).count();
-        let eligible = self.discovered.iter().filter(|d| d.eligible == Some(true)).count();
-        let rejected = self.discovered.iter().filter(|d| d.rejected == Some(true)).count();
+        let validated = self
+            .discovered
+            .iter()
+            .filter(|d| d.validated == Some(true))
+            .count();
+        let eligible = self
+            .discovered
+            .iter()
+            .filter(|d| d.eligible == Some(true))
+            .count();
+        let rejected = self
+            .discovered
+            .iter()
+            .filter(|d| d.rejected == Some(true))
+            .count();
         Some((validated, eligible, rejected))
     }
 
@@ -455,7 +475,10 @@ pub fn activation_line(
                     if reasons.is_empty() {
                         line.push_str("rejected by compatibility check");
                     } else {
-                        line.push_str(&format!("rejected by compatibility check: {}", reasons.join("; ")));
+                        line.push_str(&format!(
+                            "rejected by compatibility check: {}",
+                            reasons.join("; ")
+                        ));
                     }
                     if has_romfs {
                         line.push_str("; its RomFS files are not applied");
@@ -504,18 +527,18 @@ pub fn activation_line(
     line
 }
 
-/// The last run's report, beside the runtime's `fefw.log` in the run folder.
+/// The last run's report, beside the runtime's `weavecore.log` in the run folder.
 ///
 /// The runtime writes it next to the log it is given, and Play runs the game with
-/// the log at `<run folder>/fefw.log`, so the report is always `fefw.mods.json`
+/// the log at `<run folder>/weavecore.log`, so the report is always `weavecore.mods.json`
 /// there. A launch that never reached play mode leaves an older file: the page
 /// shows its name so a stale report is visible as one.
 pub fn latest() -> Option<(PathBuf, Report)> {
-    // Play gives fefw.log in the run folder; a game started by hand from its build folder writes one beside weavecore.exe.
+    // Play gives weavecore.log in the run folder; a game started by hand from its build folder writes one beside weavecore.exe.
     let mut found: Option<(std::time::SystemTime, PathBuf)> = None;
     for candidate in [
-        crate::engine::run_dir().map(|d| d.join("fefw.mods.json")),
-        crate::engine::game_folder().map(|d| d.join("fefw.mods.json")),
+        crate::engine::run_dir().map(|d| d.join("weavecore.mods.json")),
+        crate::engine::game_folder().map(|d| d.join("weavecore.mods.json")),
     ]
     .into_iter()
     .flatten()
@@ -537,7 +560,7 @@ pub fn latest() -> Option<(PathBuf, Report)> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = r#"{"phase":"started","game":"fefw","dll_mods":true,"sites_known":true,"sites":5441,"api_version":7,"platform":"linux","notices":true,"mods":[
+    const SAMPLE: &str = r#"{"phase":"started","game":"fortunesweave","dll_mods":true,"sites_known":true,"sites":5441,"api_version":7,"platform":"linux","notices":true,"mods":[
         {"folder":"Firebird's Weave - main","dll":"Firebird's Weave - main/exefs/G0.dll","status":"started","early":0,"init":0,
          "hooks":{"inline":634,"midhook":352,"entryhook":6},"panels":2,"missing_sites":0},
         {"folder":"Silent","dll":"Silent/exefs/Silent.dll","status":"started","early":null,"init":0,
@@ -590,7 +613,10 @@ mod tests {
         assert_eq!(r.discovered.len(), 2);
         assert_eq!(r.discovered_enabled(), 1);
         assert_eq!(r.discovered_disabled(), 1);
-        assert_eq!(r.row("Silent").map(|row| row.folder.as_str()), Some("Silent"));
+        assert_eq!(
+            r.row("Silent").map(|row| row.folder.as_str()),
+            Some("Silent")
+        );
         assert!(r.row("missing").is_none());
     }
 
@@ -625,7 +651,10 @@ mod tests {
         assert_eq!(r.mods[0].compatibility_warnings.len(), 1);
         assert_eq!(r.discovered[0].id, "org.example.a");
         assert_eq!(r.discovered[0].version, "1.2");
-        assert_eq!(r.discovered[0].compatibility_errors, ["requires capability: nxp.future"]);
+        assert_eq!(
+            r.discovered[0].compatibility_errors,
+            ["requires capability: nxp.future"]
+        );
         let older = sample();
         assert_eq!(older.mods[0].order, 0);
         assert_eq!(older.mods[0].callback_errors, 0);
@@ -676,7 +705,11 @@ mod tests {
     fn the_explicit_state_names_every_stage_and_its_cause() {
         let r = new_sample();
         assert_eq!(r.mods[0].state(), State::Operational);
-        assert_eq!(r.mods[1].state(), State::Operational, "file edits and frame callbacks count");
+        assert_eq!(
+            r.mods[1].state(),
+            State::Operational,
+            "file edits and frame callbacks count"
+        );
         assert_eq!(r.mods[2].state(), State::Initialized);
         assert_eq!(r.mods[2].live_hooks(), 0);
         assert_eq!(
@@ -767,7 +800,12 @@ mod tests {
         // Disabled now: the last run's result is still shown as the last run's, not as the current state.
         let active = report.row("Active").unwrap();
         let off = activation_line(false, true, false, Some(active), Some(&report));
-        assert!(off.starts_with("discovered; disabled now; last run: loaded → initialized → operational"), "{off}");
+        assert!(
+            off.starts_with(
+                "discovered; disabled now; last run: loaded → initialized → operational"
+            ),
+            "{off}"
+        );
         // Enabled code mod with no row in a run where code mods were on.
         assert_eq!(
             activation_line(true, true, false, None, Some(&report)),
@@ -775,10 +813,16 @@ mod tests {
         );
         let quiet = report.row("Quiet").unwrap();
         let line = activation_line(true, true, false, Some(quiet), Some(&report));
-        assert!(line.contains("loaded → initialized; not operational"), "{line}");
+        assert!(
+            line.contains("loaded → initialized; not operational"),
+            "{line}"
+        );
         let declined = report.row("DeclinedAtLoad").unwrap();
         let line = activation_line(true, true, false, Some(declined), Some(&report));
-        assert!(line.contains("declined at load: requires fixture.absent >= 1 (not available)"), "{line}");
+        assert!(
+            line.contains("declined at load: requires fixture.absent >= 1 (not available)"),
+            "{line}"
+        );
         let broken = report.row("Broken").unwrap();
         let line = activation_line(true, true, false, Some(broken), Some(&report));
         assert!(line.contains("not loaded: Windows error 126"), "{line}");
@@ -794,7 +838,10 @@ mod tests {
         .unwrap();
         let bad = rejected_report.row("DataBad").unwrap();
         let line = activation_line(true, false, true, Some(bad), Some(&rejected_report));
-        assert!(line.contains("rejected by compatibility check: invalid manifest: emblemweave.json"), "{line}");
+        assert!(
+            line.contains("rejected by compatibility check: invalid manifest: emblemweave.json"),
+            "{line}"
+        );
         assert!(line.contains("RomFS files are not applied"), "{line}");
         assert!(!line.contains("apply when the game starts"), "{line}");
     }
@@ -807,14 +854,18 @@ mod tests {
         .unwrap();
         assert_eq!(r.game_version, "131072");
         assert_eq!(r.game_build_source, "nso-header");
-        assert!(r.game_identity_line().contains("authoritative NSO build ID"));
+        assert!(r
+            .game_identity_line()
+            .contains("authoritative NSO build ID"));
         assert!(r.game_identity_line().contains("game version 131072"));
         assert_eq!(r.discovered_stage_counts(), Some((2, 1, 1)));
         let fp: Report = serde_json::from_str(
             r#"{"phase":"started","game_build":"exefs-fnv1a64:0123456789abcdef","game_build_source":"exefs-fingerprint","mods":[]}"#,
         )
         .unwrap();
-        assert!(fp.game_identity_line().contains("deterministic exefs fingerprint"));
+        assert!(fp
+            .game_identity_line()
+            .contains("deterministic exefs fingerprint"));
         let unknown = sample();
         assert!(unknown.game_identity_line().starts_with("unknown"));
         assert!(unknown.game_identity_line().contains("not verified"));
@@ -834,7 +885,12 @@ mod tests {
         assert!(state.phrase().contains("requires NxModApi nxmod:1-3"));
         assert_eq!(row.stages(), Stages::default());
         let line = activation_line(true, true, false, Some(row), Some(&r));
-        assert!(line.starts_with("discovered; enabled; last run: not loaded; rejected by compatibility check"), "{line}");
+        assert!(
+            line.starts_with(
+                "discovered; enabled; last run: not loaded; rejected by compatibility check"
+            ),
+            "{line}"
+        );
         assert!(!line.contains("loaded →"), "{line}");
         // Older runtime row without the explicit flag: state/status still say rejected.
         let legacy = ModRow {

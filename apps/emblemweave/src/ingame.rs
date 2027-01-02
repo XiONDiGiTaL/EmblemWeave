@@ -288,7 +288,11 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
     let offline = app.ingame.offline && !app.ingame.running;
     let vp = egui::ViewportId::from_hash_of("emblemweave-ingame");
     let mut builder = egui::ViewportBuilder::default()
-        .with_title(if offline { "EmblemWeave — save states" } else { "EmblemWeave — in-game menu" })
+        .with_title(if offline {
+            "EmblemWeave — save states"
+        } else {
+            "EmblemWeave — in-game menu"
+        })
         .with_inner_size([560.0, 680.0])
         .with_resizable(true);
     if !offline {
@@ -431,7 +435,7 @@ fn game_title(fps: Option<f32>) -> String {
 }
 
 fn game_log_path() -> Option<PathBuf> {
-    crate::engine::run_dir().map(|d| d.join("fefw.log"))
+    crate::engine::run_dir().map(|d| d.join("weavecore.log"))
 }
 
 fn game_log_len() -> u64 {
@@ -839,8 +843,7 @@ mod tests {
     #[ignore]
     fn live_brand() {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW;
-        let pid =
-            crate::cheats::find_game().expect("start the game first");
+        let pid = crate::cheats::find_game().expect("start the game first");
         assert!(super::session::brand(
             pid,
             "EmblemWeave — Fire Emblem: Fortune's Weave"

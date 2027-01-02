@@ -1473,7 +1473,7 @@ impl RunMetadata {
             .unwrap_or_else(|| "Unavailable".into());
         RunMetadata {
             launcher: format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("EW_GIT_REV")),
-            engine: engine_version().unwrap_or_else(|| "not reported by fefw.ini".into()),
+            engine: engine_version().unwrap_or_else(|| "not reported by emblemweave.ini".into()),
             cpu: profile.cpu.brand.clone(),
             gpu: profile.active_name().unwrap_or("Unavailable").to_string(),
             driver: gpu
@@ -1508,7 +1508,7 @@ impl RunMetadata {
 
 fn engine_version() -> Option<String> {
     let dir = crate::engine::run_dir()?;
-    let text = std::fs::read_to_string(dir.join("fefw.ini")).ok()?;
+    let text = std::fs::read_to_string(dir.join("emblemweave.ini")).ok()?;
     let mut section = String::new();
     for line in text.lines() {
         let line = line.trim();
@@ -1516,7 +1516,7 @@ fn engine_version() -> Option<String> {
             section = line[1..line.len() - 1].trim().to_ascii_lowercase();
             continue;
         }
-        if section == "fefw" || section == "engine" {
+        if section == "fortunesweave" || section == "engine" {
             if let Some((k, v)) = line.split_once('=') {
                 if k.trim().eq_ignore_ascii_case("built_by") && !v.trim().is_empty() {
                     return Some(v.trim().to_string());

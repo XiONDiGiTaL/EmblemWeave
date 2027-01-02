@@ -1693,7 +1693,11 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
     widgets::status_line(
         ui,
         p,
-        if report.game_build.is_empty() { Tone::Warn } else { Tone::Neutral },
+        if report.game_build.is_empty() {
+            Tone::Warn
+        } else {
+            Tone::Neutral
+        },
         "Game build",
         &report.game_identity_line(),
     );
@@ -1821,7 +1825,11 @@ fn runtime_section(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             detail += &format!(
                 " · {}{}",
                 m.id,
-                if m.version.is_empty() { String::new() } else { format!(" v{}", m.version) }
+                if m.version.is_empty() {
+                    String::new()
+                } else {
+                    format!(" v{}", m.version)
+                }
             );
         }
         if m.order > 0 {
@@ -3149,8 +3157,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let mut by_title = std::collections::BTreeMap::new();
             for c in &shared {
                 for title in &c.mods {
-                    let Some(m) = installed.iter().find(|m| &m.info.title == title) else { continue };
-                    let Some(row) = report.row(&m.name) else { continue };
+                    let Some(m) = installed.iter().find(|m| &m.info.title == title) else {
+                        continue;
+                    };
+                    let Some(row) = report.row(&m.name) else {
+                        continue;
+                    };
                     match row.state() {
                         crate::runtime_report::State::Failed(why) => {
                             by_title.insert(title.clone(), why);
@@ -3721,7 +3733,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let runtime = app.mods_ui.runtime.as_ref().map(|(_, r)| r);
                 let row = runtime.and_then(|r| r.row(&m.name));
                 (m.has_code || row.is_some()).then(|| {
-                    crate::runtime_report::activation_line(m.enabled, m.has_code, m.has_romfs, row, runtime)
+                    crate::runtime_report::activation_line(
+                        m.enabled,
+                        m.has_code,
+                        m.has_romfs,
+                        row,
+                        runtime,
+                    )
                 })
             };
             // Trinity Core is the bundled runtime component: switching it off

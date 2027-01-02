@@ -103,6 +103,7 @@ pub fn native_exe() -> Option<PathBuf> {
     if current.is_file() {
         return Some(current);
     }
+    // Legacy compatibility: native builds from older launchers used these paths.
     for legacy in [
         build.join("native-fefw/game/fefw"),
         build.join("native-weavecore/game/fefw"),
@@ -357,9 +358,7 @@ fn ensure_shader_validator(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBu
         Ok(path) => Ok(path),
         Err(first) => {
             let status = crate::dep_manager::spirv_status();
-            if status.state == crate::dep_manager::State::Ready
-                && status.meets_min != Some(false)
-            {
+            if status.state == crate::dep_manager::State::Ready && status.meets_min != Some(false) {
                 return Err(first);
             }
             if ctx.canceled() {
@@ -1149,7 +1148,7 @@ pub fn prepare_first_play(
     ctx.end(
         3,
         StageStatus::Done,
-        format!("{}", run_dir.join("fefw.ini").display()),
+        format!("{}", run_dir.join("emblemweave.ini").display()),
     );
     Ok(report.expected)
 }
@@ -1276,7 +1275,7 @@ pub fn build_shaders_only(
     ctx.end(
         7,
         StageStatus::Done,
-        format!("{}", run_dir.join("fefw.ini").display()),
+        format!("{}", run_dir.join("emblemweave.ini").display()),
     );
     Ok(crate::jobs::JobResult::Engine(run_dir))
 }
@@ -1438,21 +1437,21 @@ pub fn build_native(
     apply_managed_tool_env(&mut cmd);
     cmd.current_dir(root)
         .arg(&script)
-        .arg("fefw")
+        .arg("fortunesweave")
         .env("NX_BUILD", &build)
         .env("NX_GAME_BUILD", &game_build)
         .env("NX_PYTHON", &python)
-        .env("FEFW_SITES", &site_list)
+        .env("WEAVECORE_SITES", &site_list)
         .env(
             "WEAVECORE_CPU_VARIANT",
             forced_cpu.map(|c| c.key()).unwrap_or("fma"),
         );
     if let Some(p) = &plain_file {
-        cmd.env("FEFW_PLAIN", p);
+        cmd.env("WEAVECORE_PLAIN", p);
     }
     if output != root {
-        cmd.env("FEFW_EXEFS", &prepared_exefs)
-            .env("FEFW_GEN", output.join("work/lift/fefw"));
+        cmd.env("WEAVECORE_EXEFS", &prepared_exefs)
+            .env("WEAVECORE_GEN", output.join("work/lift/fortunesweave"));
     }
     run_logged(ctx, "native build", &mut cmd)?;
     if ctx.canceled() {
@@ -1525,7 +1524,7 @@ pub fn build_native(
     ctx.end(
         7,
         StageStatus::Done,
-        format!("{}", run_dir.join("fefw.ini").display()),
+        format!("{}", run_dir.join("emblemweave.ini").display()),
     );
     if let Err(e) = crate::patches::record(&patch_plan, &patch_applied) {
         ctx.log(format!(
@@ -1909,7 +1908,7 @@ fn set_ini_key(text: &str, section: &str, key: &str, value: &str) -> String {
     lines.join("\n")
 }
 
-/// Write the runtime's own `fefw.ini` when the folder has a Windows-built
+/// Write the runtime's own `emblemweave.ini` when the folder has a Windows-built
 /// `weavecore.exe` but no configuration yet. Linux releases carry a prebuilt engine;
 /// the player only chooses the dump, so the launcher can lay out the run folder
 /// without running the Windows build.
@@ -1950,12 +1949,12 @@ pub fn ensure_run_config_native(
     // game/dump/exefs/main, so the run configuration points at that copy.
     let prepared = crate::engine::lifted_main(root);
     if prepared.is_file() {
-        let ini = dir.join("fefw.ini");
+        let ini = dir.join("emblemweave.ini");
         let text =
             std::fs::read_to_string(&ini).map_err(|e| format!("reading {}: {e}", ini.display()))?;
         let patched = set_ini_key(&text, "fs", "main", &prepared.display().to_string());
         if patched != text {
-            let tmp = dir.join("fefw.ini.tmp");
+            let tmp = dir.join("emblemweave.ini.tmp");
             std::fs::write(&tmp, patched).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))?;
         }
@@ -1968,7 +1967,7 @@ pub fn ensure_run_config_native(
 /// its overlay, so Play must not opt it into streaming on its own.
 fn mark_streaming_engine(root: &Path, dir: &Path) -> Result<(), String> {
     let dest = crate::engine::output_root(root).join("work/romfs-overlay");
-    let ini = dir.join("fefw.ini");
+    let ini = dir.join("emblemweave.ini");
     if ini.is_file() {
         let text =
             std::fs::read_to_string(&ini).map_err(|e| format!("reading {}: {e}", ini.display()))?;
@@ -1976,7 +1975,7 @@ fn mark_streaming_engine(root: &Path, dir: &Path) -> Result<(), String> {
         patched = set_ini_key(&patched, "engine", "packed_stream", "1");
         patched = crate::engine::clear_managed_overlay(patched, &dest.display().to_string());
         if patched != text {
-            let tmp = dir.join("fefw.ini.tmp");
+            let tmp = dir.join("emblemweave.ini.tmp");
             std::fs::write(&tmp, patched).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))?;
         }
@@ -2015,7 +2014,7 @@ fn ensure_run_config_with(
     memory_private: bool,
 ) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let ini = dir.join("fefw.ini");
+    let ini = dir.join("emblemweave.ini");
     if ini.is_file() {
         return rewrite_ini_paths_with(root, dir, config, style, memory_private);
     }
@@ -2046,7 +2045,7 @@ fn ensure_run_config_with(
         .unwrap_or_default();
     let text = format!(
         "; Written by EmblemWeave on Linux. {note}\n\
-         [log]\npath = fefw.log\n\
+         [log]\npath = weavecore.log\n\
          [fs]\nexefs = {}\nromfs = {}\n{}save_dir = {}\nmods = {}\n\
          [aoc]\ndir = {}\nexclude = {}\n\
          [nvn]\nshader_cache = {}\nbc7_cache = {}\n\
@@ -2054,7 +2053,7 @@ fn ensure_run_config_with(
          [dlss]\nupscaler = auto\n\
          [diag]\nwatchdog_seconds = 30\n\
          [fatal]\nreport_path = {}\n\
-         [fefw]\nfps60 = 1\n\
+         [fortunesweave]\nfps60 = 1\n\
          [memory]\nheap_import_private = {}\n\
          [engine]\nbuilt_by = {}\npacked_nup = 1\n",
         style(&exefs),
@@ -2066,11 +2065,11 @@ fn ensure_run_config_with(
         dlc_exclude,
         style(&spirv_cache),
         style(&bc7_cache_dir(root)),
-        style(&dir.join("fefw_fatal.txt")),
+        style(&dir.join("weavecore_fatal.txt")),
         if memory_private { 1 } else { 0 },
         env!("CARGO_PKG_VERSION"),
     );
-    let tmp = dir.join("fefw.ini.tmp");
+    let tmp = dir.join("emblemweave.ini.tmp");
     std::fs::write(&tmp, text).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &ini).map_err(|e| format!("replacing {}: {e}", ini.display()))
 }
@@ -2110,7 +2109,7 @@ fn rewrite_ini_paths_with(
     style: fn(&Path) -> String,
     memory_private: bool,
 ) -> Result<(), String> {
-    let ini = dir.join("fefw.ini");
+    let ini = dir.join("emblemweave.ini");
     let Ok(mut text) = std::fs::read_to_string(&ini) else {
         return Ok(());
     };
@@ -2161,7 +2160,7 @@ fn rewrite_ini_paths_with(
         &text,
         "fatal",
         "report_path",
-        &style(&dir.join("fefw_fatal.txt")),
+        &style(&dir.join("weavecore_fatal.txt")),
     );
     std::fs::write(&ini, text).map_err(|e| format!("writing {}: {e}", ini.display()))
 }
@@ -2204,7 +2203,7 @@ pub fn start(
 ) -> Result<Child, String> {
     let setting = std::env::var("EMBLEMWEAVE_LINUX_RUNNER").unwrap_or_default();
     let runner = runner(&setting)?;
-    let ini = dir.join("fefw.ini");
+    let ini = dir.join("emblemweave.ini");
     let mut cmd = exe_command(exe, dir, &runner, &[]);
     cmd.arg("--ini").arg(wine_path(&ini));
     cmd.env("NXRT_LAUNCHER_DIR", wine_path(launcher_root))
@@ -2387,10 +2386,10 @@ fn is_ours(entry: &[(Vec<u8>, Node)], exe: &Path) -> bool {
     string_of(entry, "Exe").trim().trim_matches('"') == exe.to_string_lossy()
 }
 
-/// `%command% --ini fefw.ini`: the shortcut starts in the run folder, so the
+/// `%command% --ini emblemweave.ini`: the shortcut starts in the run folder, so the
 /// runtime finds its configuration without a Windows path in the launch options.
 pub fn shortcut_launch_options() -> String {
-    "%command% --ini fefw.ini".into()
+    "%command% --ini emblemweave.ini".into()
 }
 
 fn upsert(top: &mut Vec<(Vec<u8>, Node)>, exe: &Path, start_dir: &Path) -> Result<bool, String> {
@@ -2923,8 +2922,8 @@ mod tests {
     #[test]
     fn host_paths_are_written_for_wine() {
         assert_eq!(
-            wine_path(Path::new("/home/deck/Games/fefw")),
-            "Z:/home/deck/Games/fefw"
+            wine_path(Path::new("/home/deck/Games/FortunesWeave")),
+            "Z:/home/deck/Games/FortunesWeave"
         );
         assert_eq!(
             host_path("Z:/home/deck/x").unwrap(),
@@ -3145,7 +3144,7 @@ mod tests {
         assert_eq!(string_of(entry, "StartDir"), "\"/home/deck/other\"");
         assert_eq!(
             string_of(entry, "LaunchOptions"),
-            "%command% --ini fefw.ini"
+            "%command% --ini emblemweave.ini"
         );
         assert!(matches!(get(entry, "appid"), Some(Node::Int(id)) if id & 0x8000_0000 != 0));
     }
@@ -3153,7 +3152,7 @@ mod tests {
     #[test]
     fn launcher_shortcut_is_separate_and_removal_leaves_the_game_shortcut() {
         let launcher = Path::new("/home/deck/Apps/EmblemWeave/EmblemWeave");
-        let game = Path::new("/home/deck/Games/fefw");
+        let game = Path::new("/home/deck/Games/FortunesWeave");
         let mut top = vec![];
         assert!(!upsert(&mut top, game, Path::new("/home/deck/play")).unwrap());
         assert_eq!(launcher_shortcut_launch_options(), "%command% --handheld");
@@ -3188,7 +3187,7 @@ mod tests {
             && e.contains("EmblemWeave")));
         assert!(values
             .iter()
-            .any(|(n, o, _)| n == APP_NAME && o == "%command% --ini fefw.ini"));
+            .any(|(n, o, _)| n == APP_NAME && o == "%command% --ini emblemweave.ini"));
         // Refreshing the launcher entry updates in place, never duplicates it.
         assert!(upsert_named(
             &mut back,
@@ -3224,7 +3223,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config/shortcuts.vdf");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let game = Path::new("/home/deck/Games/fefw");
+        let game = Path::new("/home/deck/Games/FortunesWeave");
         let launcher = Path::new("/home/deck/Apps/EmblemWeave/EmblemWeave");
         assert_eq!(
             apply_to_shortcuts_file(
@@ -3312,9 +3311,9 @@ mod tests {
         let p = |s: &str| PathBuf::from(s);
         let home = p("/home/me");
         let dirs = [
-            p("/home/me/fefw"),
-            p("/cracks/ROMs/FEFW/romfs"),
-            p("/cracks/ROMs/FEFW/exefs"),
+            p("/home/me/FortunesWeave"),
+            p("/cracks/ROMs/FortunesWeave/romfs"),
+            p("/cracks/ROMs/FortunesWeave/exefs"),
             p("/cracks/ROMs"),
             p("/mnt/sd/x"),
             p("/run/media/me/sd"),
@@ -3342,7 +3341,7 @@ mod tests {
         std::fs::create_dir_all(dump.join("romfs")).unwrap();
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
-        let ini = run.join("fefw.ini");
+        let ini = run.join("emblemweave.ini");
         std::fs::write(&ini, "[fs]\nexefs = C:/old/exefs\nromfs = C:/old/romfs\nsave_dir = C:/old/save\nmods = mods\n").unwrap();
         let mut config = crate::config::Config::default();
         config.paths.exefs = dump.join("exefs").display().to_string();
@@ -3357,7 +3356,7 @@ mod tests {
         assert!(
             text.contains(&format!(
                 "report_path = Z:{}",
-                run.join("fefw_fatal.txt").display()
+                run.join("weavecore_fatal.txt").display()
             )),
             "the fatal report stays in the run folder: {text}"
         );
@@ -3382,7 +3381,7 @@ mod tests {
 
         let run = dir.path().join("play");
         ensure_run_config_native(&root, &run, &config).unwrap();
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains(&format!("main = {}", prepared.display())),
             "the ini names the uncompressed main: {text}"
@@ -3390,7 +3389,7 @@ mod tests {
         assert!(
             text.contains(&format!(
                 "[fatal]\nreport_path = {}",
-                run.join("fefw_fatal.txt").display()
+                run.join("weavecore_fatal.txt").display()
             )),
             "the fatal report lands in the run folder: {text}"
         );
@@ -3402,7 +3401,7 @@ mod tests {
 
         // Play rewrites the ini on every launch: the key must not be added twice.
         ensure_run_config_native(&root, &run, &config).unwrap();
-        let again = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let again = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert_eq!(again.matches("main = ").count(), 1, "one key only: {again}");
     }
 
@@ -3423,7 +3422,7 @@ mod tests {
         // A fresh run folder: the file the build writes.
         let fresh = dir.path().join("fresh");
         ensure_run_config_native(&root, &fresh, &config).unwrap();
-        let text = std::fs::read_to_string(fresh.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(fresh.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains("[memory]\nheap_import_private = 1"),
             "the fresh ini names the setting: {text}"
@@ -3432,7 +3431,7 @@ mod tests {
         // An ini from an older build: Play rewrites it with the value the page shows.
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
-        let ini = run.join("fefw.ini");
+        let ini = run.join("emblemweave.ini");
         std::fs::write(&ini, "[fs]\nexefs = /old/exefs\nromfs = /old/romfs\n").unwrap();
         rewrite_ini_paths_native(&root, &run, &config).unwrap();
         let text = std::fs::read_to_string(&ini).unwrap();
@@ -3473,7 +3472,7 @@ mod tests {
         std::fs::create_dir_all(&custom).unwrap();
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
-        let ini = run.join("fefw.ini");
+        let ini = run.join("emblemweave.ini");
         std::fs::write(
             &ini,
             format!(
@@ -3485,7 +3484,10 @@ mod tests {
         ensure_run_config_native(&root, &run, &config).unwrap();
         let text = std::fs::read_to_string(&ini).unwrap();
         assert!(text.contains("built_by = 0.1.40"), "{text}");
-        assert!(!text.contains("packed_stream"), "Play must not opt an old engine into streaming: {text}");
+        assert!(
+            !text.contains("packed_stream"),
+            "Play must not opt an old engine into streaming: {text}"
+        );
         assert!(overlay.is_dir(), "the old engine's overlay folder stays");
 
         // The build path compiled a streaming engine: it marks the configuration and retires the managed overlay.
@@ -3527,7 +3529,7 @@ mod tests {
         // A fresh configuration does not claim streaming before a build; the build marks the engine that streams.
         let fresh_build = dir.path().join("fresh-build");
         ensure_run_config_native(&root, &fresh_build, &config).unwrap();
-        let fresh_ini = fresh_build.join("fefw.ini");
+        let fresh_ini = fresh_build.join("emblemweave.ini");
         let text = std::fs::read_to_string(&fresh_ini).unwrap();
         assert!(!text.contains("packed_stream"), "{text}");
         mark_streaming_engine(&root, &fresh_build).unwrap();
@@ -3589,7 +3591,7 @@ mod tests {
         // Fresh native run configuration: Linux paths, one disabled pack listed.
         let run = dir.path().join("play-native");
         ensure_run_config_native(&root, &run, &config).unwrap();
-        let ini = run.join("fefw.ini");
+        let ini = run.join("emblemweave.ini");
         let text = std::fs::read_to_string(&ini).unwrap();
         assert_eq!(aoc_value(&text, "dir").as_deref(), Some(dlc_str.as_str()));
         assert_eq!(
@@ -3620,7 +3622,7 @@ mod tests {
         // paths and an obsolete exclusion are replaced, not appended.
         let stale = dir.path().join("play-stale");
         std::fs::create_dir_all(&stale).unwrap();
-        let stale_ini = stale.join("fefw.ini");
+        let stale_ini = stale.join("emblemweave.ini");
         std::fs::write(
             &stale_ini,
             "[fs]\nexefs = C:/old/exefs\nromfs = C:/old/romfs\n\
@@ -3644,7 +3646,7 @@ mod tests {
         // hides the same pack; the mount helper maps it back to the host path.
         let proton = dir.path().join("play-proton");
         ensure_run_config(&root, &proton, &config).unwrap();
-        let proton_ini = proton.join("fefw.ini");
+        let proton_ini = proton.join("emblemweave.ini");
         let text = std::fs::read_to_string(&proton_ini).unwrap();
         assert_eq!(
             aoc_value(&text, "dir").as_deref(),

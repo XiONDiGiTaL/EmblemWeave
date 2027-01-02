@@ -47,10 +47,10 @@ A native package can carry the Python wheels the first build installs, so
 `--engine` is the WeaveCore checkout that holds
 `game-build/weavecore/build/release/weavecore.exe`; in default mode that is normally copied
 from a Windows machine (or a future Windows CI build artifact). With `--native`
-it holds the built native `weavecore` from `build_game.sh fefw`. Without `--engine`
+it holds the built native `weavecore` from `build_game.sh fortunesweave`. Without `--engine`
 the archive is a launcher-only package: it carries the Linux launcher and says
 in its README that the engine has to be built separately (on Windows in the
-default mode, or with `build_game.sh fefw` in `--native` mode), because the
+default mode, or with `build_game.sh fortunesweave` in `--native` mode), because the
 public CI runner cannot build the engine. That package is a CI and
 package-verification artifact, not a complete game package and not the official
 Linux release. It carries no `recomplauncher.json`, so RecompLauncher cannot
@@ -152,7 +152,7 @@ Diagnostics
 The launcher keeps its data in {{data}}: RECOMPLAUNCHER_DATA when RecompLauncher
 starts it, data/ beside the launcher in portable mode (a fresh extracted copy
 switches to it on first run), or ~/.config/EmblemWeave otherwise. There you
-find play/fefw.log (engine log), play/fefw.ini (generated run configuration)
+find play/weavecore.log (engine log), play/emblemweave.ini (generated run configuration)
 and logs/dependencies.log (dependency downloads, commands and errors).
 * EMBLEMWEAVE_LINUX_RUNNER overrides the runner, for example:
     EMBLEMWEAVE_LINUX_RUNNER='"/path/Proton - Experimental/proton" waitforexitandrun' ./EmblemWeave
@@ -179,7 +179,7 @@ launcher, the native Linux engine it starts directly, the shader translator and
 tools, the native engine sources needed for an in-place rebuild, and the offline
 Python wheels. The engine is an x86-64 ELF executable at
 engine/weavecore/game-build/weavecore/build/release/weavecore and the launcher spawns it
-with a generated fefw.ini.
+with a generated emblemweave.ini.
 {engine_note}
 Requirements
 ------------
@@ -218,7 +218,7 @@ First run
    installed for this user and need no password. A system package, when one is
    genuinely needed, uses your desktop's authorization prompt.
 4. Game Setup -> choose the folder holding exefs, romfs and control.nacp.
-5. Press Play. The launcher writes fefw.ini with plain Linux paths and starts
+5. Press Play. The launcher writes emblemweave.ini with plain Linux paths and starts
    the native engine.
 
 Diagnostics
@@ -229,10 +229,10 @@ extracted copy switches to it on first run), or the per-user profile
 (~/.config/EmblemWeave, or $XDG_CONFIG_HOME/EmblemWeave) otherwise. A mounted
 AppImage and an unpacked AppImage folder always use the per-user profile and
 never write portable files inside the package. There you find:
-* play/fefw.log is the engine log.
+* play/weavecore.log is the engine log.
 * logs/dependencies.log records dependency downloads, commands, verification
   results and errors.
-* play/fefw.ini is the generated run configuration.
+* play/emblemweave.ini is the generated run configuration.
 
 Limitations
 -----------
@@ -552,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.native:
             fail(
                 f"no native Linux engine at {exe}. Build it with "
-                "engine/weavecore/recomp/scripts/build_game.sh fefw, or omit --engine for a launcher-only package"
+                "engine/weavecore/recomp/scripts/build_game.sh fortunesweave, or omit --engine for a launcher-only package"
             )
         fail(f"no built engine at {exe}. Build the game on Windows and copy the engine checkout, or omit --engine for a launcher-only package")
     if head_bytes(launcher, 4) != b"\x7fELF":
@@ -594,13 +594,13 @@ def main(argv: list[str] | None = None) -> int:
         # The engine reads its hook-site list from `<exe>.sites` next to the executable. Without it the
         # runtime logs that the sites behind its frame-rate fixes cannot be checked and code-mod site
         # checks stay off. A release folder can carry the file; a rebuild output often does not, so the
-        # engine checkout's authoritative list under recomp/games/fefw is the fallback.
+        # engine checkout's authoritative list under recomp/games/fortunesweave is the fallback.
         if not find_site_file(exe.parent) and not (
-            engine / "recomp" / "games" / "fefw" / "main.sites"
+            engine / "recomp" / "games" / "fortunesweave" / "main.sites"
         ).is_file():
             fail(
                 f"native engine package requires the hook-site list: put {site_name} next to "
-                f"{exe_name} or keep recomp/games/fefw/main.sites in the engine checkout"
+                f"{exe_name} or keep recomp/games/fortunesweave/main.sites in the engine checkout"
             )
     if exe is not None:
         if args.native and head_bytes(exe, 4) != b"\x7fELF":
@@ -624,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
                 fail(
                     f"{exe} {problem}; the native Linux package expects {linux_elf.DAV1D_SONAME} "
                     "(dav1d 1.x) for Fortune's Weave's Obelisk Chamber's AV1 movies (#177). Rebuild with "
-                    "engine/weavecore/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) "
+                    "engine/weavecore/recomp/scripts/build_game.sh fortunesweave (NXRT_DAV1D=ON) "
                     "after installing a dav1d 1.x development package"
                 )
 
@@ -721,7 +721,7 @@ def main(argv: list[str] | None = None) -> int:
             release_stage / "fonts",
         )
         if args.native and not (release_stage / site_name).is_file():
-            source_sites = engine / "recomp" / "games" / "fefw" / "main.sites"
+            source_sites = engine / "recomp" / "games" / "fortunesweave" / "main.sites"
             if source_sites.is_file():
                 stager.file(source_sites, release_stage / site_name, 0o644)
 
@@ -871,7 +871,7 @@ def main(argv: list[str] | None = None) -> int:
         # empty, or the README would say both that the engine is here and that it is not.
         native_note = "" if engine is not None else (
             "The native engine is not in this archive. Build it with\n"
-            "engine/weavecore/recomp/scripts/build_game.sh fefw and copy the\n"
+            "engine/weavecore/recomp/scripts/build_game.sh fortunesweave and copy the\n"
             "release folder into the same path inside this folder. Until then Play\n"
             "reports that the game is not built.\n"
         )

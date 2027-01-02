@@ -2,9 +2,9 @@
 //! Stable names for the WeaveCore engine and the legacy layout it replaces.
 //!
 //! These constants are the single source of truth for the migration layer.
-//! Compatibility-sensitive runtime file names are deliberately not renamed by
-//! the layout migration; the legacy engine directory stays in place as the
-//! fallback until a later, separately versioned cleanup migration.
+//! Compatibility-sensitive data names stay documented exceptions. The retired
+//! legacy engine layout is recognized only for verification and cleanup; it is
+//! never used as a launch fallback for WeaveCore.
 
 /// Public engine identity.
 pub const ENGINE_NAME: &str = "WeaveCore";

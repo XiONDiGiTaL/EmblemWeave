@@ -297,7 +297,9 @@ impl Slot {
         // header with no frame is an incomplete write, not a future format.
         let frame_type = u32_at(&raw, 0x110).unwrap_or(0);
         if frame_type != 0 && frame_type != ZSTD_FRAME_TYPE {
-            return Err(frame_type_problem(&raw).unwrap_or_else(|| "the slot has no frame type".into()));
+            return Err(
+                frame_type_problem(&raw).unwrap_or_else(|| "the slot has no frame type".into())
+            );
         }
         let zstd_at = SLOT_HEADER_LEN
             + raw[SLOT_HEADER_LEN..]
@@ -305,7 +307,9 @@ impl Slot {
                 .position(|w| w == ZSTD_MAGIC)
                 .ok_or("the slot holds no zstd frame")?;
         if frame_type != ZSTD_FRAME_TYPE {
-            return Err(frame_type_problem(&raw).unwrap_or_else(|| "the slot has no frame type".into()));
+            return Err(
+                frame_type_problem(&raw).unwrap_or_else(|| "the slot has no frame type".into())
+            );
         }
         let payload = decode_payload(&raw[zstd_at..], NATIVE_SAVE_CAPACITY)?;
         Ok(Slot {
@@ -1439,7 +1443,10 @@ pub(crate) fn replace_slot_file(path: &Path, bytes: &[u8]) -> Result<(), String>
             }
         }
     }
-    Err(format!("writing a temporary copy of {}: no free temporary name", path.display()))
+    Err(format!(
+        "writing a temporary copy of {}: no free temporary name",
+        path.display()
+    ))
 }
 
 /// Write `bytes` at `at`, refusing an offset that does not fit the payload.
@@ -2201,7 +2208,8 @@ impl Ids {
                 }
             } else {
                 let in_dir = |dirs: &[&str]| -> Option<String> {
-                    dirs.iter().find_map(|d| message_stem(&rel, &format!("Msg/{d}/")))
+                    dirs.iter()
+                        .find_map(|d| message_stem(&rel, &format!("Msg/{d}/")))
                 };
                 if let Some(stem) = in_dir(target_dirs) {
                     if let Ok(bytes) = nup.read(index) {
@@ -3184,7 +3192,10 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.contains(".emblemweave-write-"))
             .collect();
-        assert!(leftovers.is_empty(), "no staging file left behind: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "no staging file left behind: {leftovers:?}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3723,10 +3734,7 @@ mod tests {
         let mut raw = good.clone();
         raw[0x110..0x114].copy_from_slice(&4u32.to_le_bytes());
         let err = super::Slot::from_bytes(&file, raw).unwrap_err();
-        assert!(
-            err.contains("unsupported save frame type 4"),
-            "{err}"
-        );
+        assert!(err.contains("unsupported save frame type 4"), "{err}");
         // A decoded slot whose type field changes later must also fail verify().
         let mut slot = super::Slot::open(&file).unwrap();
         slot.raw[0x110..0x114].copy_from_slice(&4u32.to_le_bytes());
@@ -4522,38 +4530,106 @@ mod probe {
         };
         for path in list.split(';').filter(|s| !s.is_empty()) {
             let slot = super::Slot::open(std::path::Path::new(path)).expect("slot opens");
-            println!("== {path}\n   file {} payload {} problems {:?}", slot.raw.len(), slot.payload.len(), slot.verify());
-            println!("   header 0x104..0x124 {:02x?}", &slot.raw[0x104..0x124.min(slot.raw.len())]);
+            println!(
+                "== {path}\n   file {} payload {} problems {:?}",
+                slot.raw.len(),
+                slot.payload.len(),
+                slot.verify()
+            );
+            println!(
+                "   header 0x104..0x124 {:02x?}",
+                &slot.raw[0x104..0x124.min(slot.raw.len())]
+            );
             for b in slot.blocks() {
-                let hash = if let Some(h) = b.name.strip_prefix('#') { u32::from_str_radix(h, 16).unwrap_or(0) } else { super::fnv1_32(b.name.as_bytes()) };
-                let head: Vec<String> = slot.payload[b.start..(b.start + 24).min(b.end)].iter().map(|x| format!("{x:02x}")).collect();
-                println!("   block {:<16} hash {hash:08x} 0x{:04x}..0x{:04x} ({} bytes) head {}", b.name, b.start, b.end, b.end - b.start, head.join(" "));
+                let hash = if let Some(h) = b.name.strip_prefix('#') {
+                    u32::from_str_radix(h, 16).unwrap_or(0)
+                } else {
+                    super::fnv1_32(b.name.as_bytes())
+                };
+                let head: Vec<String> = slot.payload[b.start..(b.start + 24).min(b.end)]
+                    .iter()
+                    .map(|x| format!("{x:02x}"))
+                    .collect();
+                println!(
+                    "   block {:<16} hash {hash:08x} 0x{:04x}..0x{:04x} ({} bytes) head {}",
+                    b.name,
+                    b.start,
+                    b.end,
+                    b.end - b.start,
+                    head.join(" ")
+                );
             }
-            println!("   story {:?} player {:?} name {:?}", slot.story(), slot.player(), slot.character_name());
+            println!(
+                "   story {:?} player {:?} name {:?}",
+                slot.story(),
+                slot.player(),
+                slot.character_name()
+            );
             let convoy = slot.convoy();
-            println!("   convoy {:?} maps {}", convoy.as_ref().map(|c| (c.at, c.count, c.slots.iter().filter(|s| s.item_at != 0).count())), slot.flag_maps().len());
-            println!("   flags_per_map {:?}", slot.flag_maps().iter().map(|m| m.flags.len()).collect::<Vec<_>>());
-            println!("   clock {:?} route_lord {:?} eshmel {:?}", slot.game_clock(), slot.route_lord(), slot.eshmel_variant());
+            println!(
+                "   convoy {:?} maps {}",
+                convoy.as_ref().map(|c| (
+                    c.at,
+                    c.count,
+                    c.slots.iter().filter(|s| s.item_at != 0).count()
+                )),
+                slot.flag_maps().len()
+            );
+            println!(
+                "   flags_per_map {:?}",
+                slot.flag_maps()
+                    .iter()
+                    .map(|m| m.flags.len())
+                    .collect::<Vec<_>>()
+            );
+            println!(
+                "   clock {:?} route_lord {:?} eshmel {:?}",
+                slot.game_clock(),
+                slot.route_lord(),
+                slot.eshmel_variant()
+            );
             if let Ok(romfs) = std::env::var("EMBLEMWEAVE_ROMFS") {
                 let ids = super::Ids::from_romfs(std::path::Path::new(&romfs));
                 let units = slot.units(&ids);
-                println!("   units {} support {:?}", units.len(), slot.support_points(&ids).map(|t| t.points.len()));
+                println!(
+                    "   units {} support {:?}",
+                    units.len(),
+                    slot.support_points(&ids).map(|t| t.points.len())
+                );
                 for u in units.iter().take(4) {
                     println!("     {} class {} lv {} exp {} hp {} stats {:?} masteries {} classes {} items {} spells {}", u.name, u.class_name, u.level, u.exp, u.max_hp, u.stats, u.masteries.len(), u.classes.len(), u.items.len(), u.spells.len());
                     for (id_at, id) in u.items.iter().chain(u.spells.iter()) {
                         let a = id_at - 2;
-                        let hex: Vec<String> = slot.payload[a..(a + 13).min(slot.payload.len())].iter().map(|x| format!("{x:02x}")).collect();
-                        println!("       entry {} {}", ids.items.get(id).map(String::as_str).unwrap_or("?"), hex.join(" "));
+                        let hex: Vec<String> = slot.payload[a..(a + 13).min(slot.payload.len())]
+                            .iter()
+                            .map(|x| format!("{x:02x}"))
+                            .collect();
+                        println!(
+                            "       entry {} {}",
+                            ids.items.get(id).map(String::as_str).unwrap_or("?"),
+                            hex.join(" ")
+                        );
                     }
                 }
                 if let Some(c) = slot.convoy() {
                     let mut shown = 0;
                     for s in c.slots.iter().filter(|s| s.item_at != 0).take(4) {
                         let a = c.at + s.qty_at;
-                        let size = if slot.payload[c.at + s.tag_at] == 0x61 { 15 } else { 7 };
-                        let hex: Vec<String> = slot.payload[a..(a + size).min(slot.payload.len())].iter().map(|x| format!("{x:02x}")).collect();
+                        let size = if slot.payload[c.at + s.tag_at] == 0x61 {
+                            15
+                        } else {
+                            7
+                        };
+                        let hex: Vec<String> = slot.payload[a..(a + size).min(slot.payload.len())]
+                            .iter()
+                            .map(|x| format!("{x:02x}"))
+                            .collect();
                         let id = c.item_id(&slot.payload, shown).unwrap_or(0);
-                        println!("       convoy {} {}", ids.items.get(&id).map(String::as_str).unwrap_or("?"), hex.join(" "));
+                        println!(
+                            "       convoy {} {}",
+                            ids.items.get(&id).map(String::as_str).unwrap_or("?"),
+                            hex.join(" ")
+                        );
                         shown += 1;
                     }
                 }
@@ -4562,11 +4638,11 @@ mod probe {
     }
 
     /// The same units, with the names read straight from a `.nup` package:
-    /// set `FEFW_NUP` to the package the launcher is configured with.
+    /// set `WEAVECORE_NUP` to the package the launcher is configured with.
     #[test]
     #[ignore]
     fn print_nup_units() {
-        let Ok(nup) = std::env::var("FEFW_NUP") else {
+        let Ok(nup) = std::env::var("WEAVECORE_NUP") else {
             return;
         };
         let ids = super::Ids::from_nup(std::path::Path::new(&nup));
@@ -4636,7 +4712,9 @@ mod probe {
         for b in blocks.iter().filter(|b| b["known"] == false) {
             println!(
                 "  unnamed block {} at {:#x} ({} bytes)",
-                b["name"], b["start"].as_u64().unwrap(), b["size"]
+                b["name"],
+                b["start"].as_u64().unwrap(),
+                b["size"]
             );
         }
         let json = super::report::report_json(&a, &ids).unwrap();
@@ -4646,7 +4724,10 @@ mod probe {
         let again = super::Slot::open(std::path::Path::new(first)).unwrap();
         assert_eq!(a.payload, again.payload);
         let self_diff = super::report::compare(&a, &a, &ids);
-        assert!(self_diff.is_empty(), "a save must equal itself: {self_diff:?}");
+        assert!(
+            self_diff.is_empty(),
+            "a save must equal itself: {self_diff:?}"
+        );
         if let Some(second) = paths.get(1) {
             let b = super::Slot::open(std::path::Path::new(second)).expect("second slot opens");
             let diffs = super::report::compare(&a, &b, &ids);
@@ -4714,8 +4795,16 @@ mod probe {
         let player = edited.player().expect("player record");
         let mut new_player = player;
         new_player.gold = if player.gold == 0 { 1 } else { player.gold - 1 };
-        new_player.renown = if player.renown == 0 { 2 } else { player.renown - 1 };
-        new_player.karma = if player.karma == 0 { 3 } else { player.karma - 1 };
+        new_player.renown = if player.renown == 0 {
+            2
+        } else {
+            player.renown - 1
+        };
+        new_player.karma = if player.karma == 0 {
+            3
+        } else {
+            player.karma - 1
+        };
         let before = edited.payload.clone();
         edited.set_player(&new_player);
         let unknown = |s: &super::Slot| -> Vec<Vec<u8>> {
@@ -4748,11 +4837,18 @@ mod probe {
         println!(
             "round trip: {} bytes changed at {:?}; {} unnamed blocks preserved; original backup {}",
             changed.len(),
-            changed.iter().take(12).map(|i| format!("{i:#x}")).collect::<Vec<_>>(),
+            changed
+                .iter()
+                .take(12)
+                .map(|i| format!("{i:#x}"))
+                .collect::<Vec<_>>(),
             unknown_before.len(),
             back.has_original()
         );
-        assert!(changed.len() <= 12, "only player fields may change: {changed:?}");
+        assert!(
+            changed.len() <= 12,
+            "only player fields may change: {changed:?}"
+        );
         assert_eq!(unknown_before, unknown_after);
         assert!(back.has_original());
         let _ = std::fs::remove_dir_all(tmp);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Drive an installed fefw build through real window input for QA cases.
+"""Drive an installed weavecore build through real window input for QA cases.
 
 A case is a JSON object:
 
@@ -24,7 +24,7 @@ suite is kept and put back at the end).  Steps run in order:
 
 The driver samples the game process (working set, private bytes, handles,
 threads) every second and starts ``gpu_sampler.ps1`` beside it.  Results go to
-``--out``: ``<id>.json`` (meta), ``<id>.log`` (fefw.log of the run), ``<id>_procs.csv``,
+``--out``: ``<id>.json`` (meta), ``<id>.log`` (weavecore.log of the run), ``<id>_procs.csv``,
 ``<id>_gpu.csv`` and shots in ``shots/``.
 """
 
@@ -169,8 +169,8 @@ class Run:
         self.install = install
         self.play = install / "data" / "play"
         self.exe = install / "engine" / "weavecore" / "game-build" / "weavecore" / "build" / "release" / "weavecore.exe"
-        self.ini = self.play / "fefw.ini"
-        self.log = self.play / "fefw.log"
+        self.ini = self.play / "emblemweave.ini"
+        self.log = self.play / "weavecore.log"
         self.out = out
         self.shots = out / "shots"
         self.shot_script = shot_script
@@ -213,12 +213,12 @@ class Run:
             self.scan = 0
 
     def launch(self):
-        for p in subprocess.run(["powershell.exe", "-NoProfile", "-Command", "Get-Process fefw -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id"], capture_output=True, text=True).stdout.split():
+        for p in subprocess.run(["powershell.exe", "-NoProfile", "-Command", "Get-Process weavecore -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id"], capture_output=True, text=True).stdout.split():
             subprocess.run(["taskkill", "/F", "/PID", p], capture_output=True)
         time.sleep(1.5)
         if self.log.exists():
             shutil.move(str(self.log), str(self.log) + ".prev")
-        freeze = self.play / "fefw_freeze.txt"
+        freeze = self.play / "weavecore_freeze.txt"
         if freeze.exists():
             freeze.unlink()
         self.t0 = time.time()
@@ -384,7 +384,7 @@ class Run:
         self.meta["ended_at"] = time.time()
         self.meta["duration_s"] = round(time.time() - self.t0, 2)
         self.meta["exit_code"] = self.proc.returncode
-        self.meta["freeze_file"] = (self.play / "fefw_freeze.txt").exists()
+        self.meta["freeze_file"] = (self.play / "weavecore_freeze.txt").exists()
         with open(self.out / f"{self.id}.json", "w", encoding="utf-8") as f:
             json.dump(self.meta, f, indent=1)
         return result

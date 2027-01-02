@@ -1,6 +1,6 @@
 name: Launcher tests
 
-# The repository has no games/mpr, so the launcher suite builds against the FEFW
+# The repository has no games/mpr, so the launcher suite builds against the Fortune's Weave
 # data and exactly two cases skip for the missing MPR factory settings. This job
 # fails when the suite loses a case or reports any other skip, so "two skips"
 # is a checked number and not an assumption.

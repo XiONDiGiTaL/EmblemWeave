@@ -284,9 +284,9 @@ impl Mod {
 }
 
 /// The runtime environment switch Mod safe mode passes to the game process.
-/// The runtime reads `NXRT_FS_DLL_MODS` before `[fs] dll_mods` in `fefw.ini`, so
+/// The runtime reads `NXRT_FS_DLL_MODS` before `[fs] dll_mods` in `emblemweave.ini`, so
 /// this disables code-mod library loading for one child only. Mod folders, names,
-/// order, archive handling and `fefw.ini` are not changed.
+/// order, archive handling and `emblemweave.ini` are not changed.
 pub const SAFE_MODE_ENV: (&str, &str) = ("NXRT_FS_DLL_MODS", "0");
 
 /// One-line label for the active launch mode, shared by the UI and reports.
@@ -5833,7 +5833,7 @@ mod tests {
     }
 
     /// The real download, installed the way the Mods menu installs it: `EW_FIREBIRD_PACKAGE` names the extracted
-    /// `fefw_hn406_mod_10005_recomp.zip` (GameBanana 750206, MD5 619d3e371d011a431abb15bc3b89ce49). Ignored by default:
+    /// `fortunesweave_hn406_mod_10005_recomp.zip` (GameBanana 750206, MD5 619d3e371d011a431abb15bc3b89ce49). Ignored by default:
     /// it needs the package on disk. Its archive holds `mods/FEFW_HN406_Mod/{exefs,g0-data}`, `source/` and a fixes
     /// archive, so this also checks that the extra top-level folders do not become mods of their own.
     #[test]
@@ -5943,7 +5943,7 @@ mod tests {
         let mods = root.join("mods");
         // romfs folder below a top folder
         let a = root.join("a");
-        write(&a.join("FEFW-Witch/romfs/Character/x.bin"));
+        write(&a.join("FortunesWeave-Witch/romfs/Character/x.bin"));
         let r = install_from(
             &a,
             &mods,
@@ -7711,11 +7711,11 @@ mod tests {
         };
         let root = temp("rnc-zip");
         unpack(Path::new(&zip), &root.join("u")).unwrap();
-        assert!(root.join("u/FEFW_Edelgard_Mod/romfs").is_dir());
+        assert!(root.join("u/WEAVECORE_Edelgard_Mod/romfs").is_dir());
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Repro of the RNC FEFW Mod Pack 2.6.1 install (set RNC_CONTENT / RNC_RECOMP to the unpacked zips).
+    /// Repro of the RNC FortunesWeave Mod Pack 2.6.1 install (set RNC_CONTENT / RNC_RECOMP to the unpacked zips).
     #[test]
     #[ignore]
     fn repro_rnc_pack_install() {
@@ -7728,13 +7728,13 @@ mod tests {
         for (dir, title, file_name) in [
             (
                 &recomp,
-                "RNC FEFW Mod Pack - fefw runtimepatcher",
-                "fefw_runtimepatcher_v261_recomp.zip",
+                "RNC FortunesWeave Mod Pack - fortunesweave runtimepatcher",
+                "weavecore_runtimepatcher_v261_recomp.zip",
             ),
             (
                 &content,
-                "RNC FEFW Mod Pack - rnc fefw mod pack",
-                "rnc_fefw_mod_pack_v261_content_mods.zip",
+                "RNC FortunesWeave Mod Pack - rnc fortunesweave mod pack",
+                "rnc_fortunesweave_mod_pack_v261_content_mods.zip",
             ),
         ] {
             let info = Info {
@@ -7782,7 +7782,9 @@ mod tests {
         assert_eq!(names.len(), 11, "{names:?}");
         assert!(names.iter().all(|n| !n.starts_with('_')), "{names:?}");
         assert!(
-            names.iter().any(|n| n.ends_with("fefw runtimepatcher")),
+            names
+                .iter()
+                .any(|n| n.ends_with("fortunesweave runtimepatcher")),
             "{names:?}"
         );
         let _ = std::fs::remove_dir_all(root);
@@ -7851,7 +7853,10 @@ mod tests {
             "pleasenomoreclicking"
         );
         assert_eq!(family("quicksave-100_33510.zip"), "quicksave");
-        assert_eq!(family("rnc_fefw_qol_v130.zip"), "rnc_fefw_qol");
+        assert_eq!(
+            family("rnc_fortunesweave_qol_v130.zip"),
+            "rnc_fortunesweave_qol"
+        );
         // A page with two mods: the installed one's family decides.
         let two = vec![
             file(

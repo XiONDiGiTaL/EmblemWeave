@@ -529,7 +529,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
         // What the driver actually does, from the engine's own probe of one heap page: the
         // setting above asks for a heap the driver can take, and this line says whether it
         // took it. A player whose pools are copied sees the reason and the fix without
-        // opening fefw.log.
+        // opening weavecore.log.
         match crate::hostimport::last_run() {
             Some(h) => match h.state {
                 crate::hostimport::State::Available => widgets::status_line(
@@ -621,7 +621,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &p,
             "Ultrawide hooks",
-            "The game-specific hooks that widen the 3D view and keep the UI centered ([fefw] ultrawide). Off stretches the 16:9 picture across a wide \
+            "The game-specific hooks that widen the 3D view and keep the UI centered ([fortunesweave] ultrawide). Off stretches the 16:9 picture across a wide \
              output, which is what F1's Ultrawide = Off does. A wide aspect ratio needs them on.",
             |ui| {
                 widgets::toggle(ui, &p, &mut g.ultrawide);
@@ -633,7 +633,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
             "GameBanana menu",
             "A host feature, not a mod: the title menu's DLC entry becomes Mods, and confirming it opens the fixed GameBanana page for this game in \
              your browser. The menu text is generated locally from your own game files, never downloaded or shipped. Off keeps the normal DLC entry \
-             ([fefw] gamebanana_menu). Applies at the game's next start.",
+             ([WeaveCore] gamebanana_menu). Applies at the game's next start.",
             |ui| {
                 widgets::toggle(ui, &p, &mut g.gamebanana_menu);
             },
@@ -1273,14 +1273,14 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
     );
 
     // Debug section: console visibility for troubleshooting (Windows build only;
-    // the native Linux runtime logs to fefw.log without a separate console).
+    // the native Linux runtime logs to weavecore.log without a separate console).
     if cfg!(windows) {
         widgets::section(ui, &p, "Debug", |ui| {
             widgets::setting_row(
                 ui,
                 &p,
                 "Show debug console",
-                "Displays the runtime's console window (weavecore.exe) for troubleshooting. Off by default to avoid an unwanted console window; logging to fefw.log continues regardless.",
+                "Displays the runtime's console window (weavecore.exe) for troubleshooting. Off by default to avoid an unwanted console window; logging to weavecore.log continues regardless.",
                 |ui| {
                     widgets::toggle(ui, &p, &mut app.config.show_debug_console);
                 },
@@ -3144,7 +3144,7 @@ fn waiting(
     for (id, value) in desired {
         let label = match id.as_str() {
             "upscale.mode" => "upscaling",
-            "fefw.output" | "display.width" | "display.height" => "resolution",
+            "fortunesweave.output" | "display.width" | "display.height" => "resolution",
             "display.window_mode" => "display mode",
             "display.vsync" => "vsync",
             "display.aspect" => "aspect ratio",

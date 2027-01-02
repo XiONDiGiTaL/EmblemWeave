@@ -84,10 +84,7 @@ fn engine_migration_banner(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette)
                     });
                 });
         }
-        weave_core::LauncherNotice::ActionRequired {
-            message,
-            can_retry,
-        } => {
+        weave_core::LauncherNotice::ActionRequired { message, can_retry } => {
             egui::Frame::new()
                 .fill(p.panel)
                 .stroke(egui::Stroke::new(1.0_f32, p.warn))
@@ -99,9 +96,7 @@ fn engine_migration_banner(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette)
                         egui::Label::new(RichText::new(&message).size(12.5).color(p.ink)).wrap(),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        if can_retry
-                            && widgets::button(ui, p, "Retry migration", true).clicked()
-                        {
+                        if can_retry && widgets::button(ui, p, "Retry migration", true).clicked() {
                             app.retry_engine_migration();
                         }
                         if widgets::button(ui, p, "Engine setup", true).clicked() {
@@ -244,7 +239,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else if !host_builds {
                         let runtime = crate::platform::compat_runner_available();
                         if native {
-                            ("The native Linux engine is not ready. Replace its fefw file from the release archive, or set the engine folder on Game Setup.".to_string(), p.warn)
+                            ("The native Linux engine is not ready. Replace its weavecore file from the release archive, or set the engine folder on Game Setup.".to_string(), p.warn)
                         } else if runtime {
                             ("No Windows engine yet. Point the launcher at a built engine folder from Engine setup.".to_string(), p.warn)
                         } else {
@@ -479,7 +474,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         (
             engine_built,
             "Restore the native engine",
-            "Replace fefw from the release archive or set the engine folder".to_string(),
+            "Replace weavecore from the release archive or set the engine folder".to_string(),
             Page::Setup,
         )
     } else {
@@ -994,7 +989,7 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
             } else if engine_built && !native {
                 "The Windows engine is ready, but no Proton, umu-run or Wine was found. Install one to play.".to_string()
             } else if !host_builds && native {
-                "The native Linux engine is not ready. Restore fefw from the release archive, then try again.".to_string()
+                "The native Linux engine is not ready. Restore weavecore from the release archive, then try again.".to_string()
             } else if !host_builds {
                 "Point the launcher at a built engine folder from Setup, then add it to Steam if you want a Game Mode shortcut.".to_string()
             } else if app.game.files_readable() {

@@ -136,10 +136,7 @@ fn supervise_run(
     cancel: Option<&ScanCancelToken>,
     progress: Option<&Mutex<ScanProgress>>,
 ) -> (Vec<u64>, ScanProgress) {
-    let mut output = HelperOutput {
-        prog,
-        units: None,
-    };
+    let mut output = HelperOutput { prog, units: None };
     let mut canceled = false;
     let mut timed_out = false;
     let mut lost = false;
@@ -491,7 +488,10 @@ mod win {
                 .expect("start a helper-shaped child");
             let job = unsafe { job_with_kill_on_close() };
             let job = job.filter(|j| unsafe { assign(*j, &child) });
-            assert!(job.is_some(), "the child must belong to a kill-on-close job");
+            assert!(
+                job.is_some(),
+                "the child must belong to a kill-on-close job"
+            );
             let (_tx, rx) = std::sync::mpsc::channel();
             let mut run = Run {
                 child,
@@ -664,7 +664,10 @@ mod tests {
             again_prog.total_pieces
         );
         if !direct.is_empty() {
-            assert!(!again.is_empty(), "the second scan still sees the battle's units");
+            assert!(
+                !again.is_empty(),
+                "the second scan still sees the battle's units"
+            );
         }
         assert_eq!(again_prog.units_found, again.len());
         assert!(
@@ -724,12 +727,18 @@ mod tests {
             "blocked_read units={} taken={took:.2}s progress={prog:?}",
             units.len()
         );
-        assert!(prog.timed_out, "the supervisor reports the deadline: {prog:?}");
+        assert!(
+            prog.timed_out,
+            "the supervisor reports the deadline: {prog:?}"
+        );
         assert!(
             !prog.canceled && !prog.device_lost,
             "the deadline is reported as a timeout, not a cancel or loss: {prog:?}"
         );
-        assert!(units.is_empty(), "a timed-out helper returns no address list");
+        assert!(
+            units.is_empty(),
+            "a timed-out helper returns no address list"
+        );
         assert_eq!(prog.units_found, 0);
         let grace = KILL_GRACE.as_secs_f64();
         assert!(
@@ -768,7 +777,10 @@ mod tests {
             "deadline units={} taken={took:.2}s progress={prog:?}",
             units.len()
         );
-        assert!(prog.timed_out, "the supervisor reports the deadline: {prog:?}");
+        assert!(
+            prog.timed_out,
+            "the supervisor reports the deadline: {prog:?}"
+        );
         assert!(
             !prog.device_lost && !prog.canceled,
             "the deadline is reported as a timeout, not a loss or cancel: {prog:?}"

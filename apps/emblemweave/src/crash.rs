@@ -84,7 +84,14 @@ pub fn write_bundle(summary: &str, location: &str) -> Option<PathBuf> {
         let _ = std::fs::copy(&cfg, bundle.join("config.json"));
     }
     if let Some(play) = crate::engine::run_dir() {
-        for name in ["controls.ini", "fefw.ini", "nxrt.log"] {
+        // `nxrt.log` is the log name used by older installations; include it as a
+        // fallback when there is no current `weavecore.log` yet.
+        let current_log = play.join("weavecore.log");
+        let mut names = vec!["controls.ini", "emblemweave.ini", "weavecore.log"];
+        if !current_log.is_file() {
+            names.push("nxrt.log");
+        }
+        for name in names {
             let from = play.join(name);
             if from.is_file() {
                 let _ = std::fs::copy(&from, bundle.join(name));
@@ -199,11 +206,11 @@ fn environment_text_with(newest: Option<std::path::PathBuf>) -> String {
     // from the launcher's log: the engine is the only thing that knows whether a
     // frame was presented, which GPU it picked and which pipelines it built.
     if let Some(dir) = crate::engine::run_dir() {
-        let path = dir.join("fefw.log");
+        let path = dir.join("weavecore.log");
         if let Ok(text) = std::fs::read_to_string(&path) {
             let all: Vec<&str> = text.lines().collect();
             let from = all.len().saturating_sub(120);
-            s.push_str("\n== game log: fefw.log ==\n");
+            s.push_str("\n== game log: weavecore.log ==\n");
             s.push_str(&all[from..].join("\n"));
             s.push('\n');
         }

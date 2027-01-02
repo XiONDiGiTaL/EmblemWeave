@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Assert that mpr_launcher_tests skips exactly the two MPR-data cases.
 
-The repository has no games/mpr, so the launcher suite builds against the FEFW
+The repository has no games/mpr, so the launcher suite builds against the Fortune's Weave
 game data: the factory controls.ini and its bindings do not exist, and exactly
 two cases skip for that reason. A suite that loses a case, or that quietly
 turns another case into a skip, must not pass because "two skips" still looks

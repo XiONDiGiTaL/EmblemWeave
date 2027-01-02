@@ -7,15 +7,13 @@
 //! claims more than the runtime delivers: Play stays unavailable until the game
 //! can present a frame.
 
-mod build_notes;
-mod build_versioning;
-mod build_versioning_cli;
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(target_os = "android")]
 mod android_saf;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-mod saf;
+mod build_notes;
+mod build_versioning;
+mod build_versioning_cli;
 mod cheats;
 mod compat;
 mod compat_runtime;
@@ -45,7 +43,6 @@ mod handheld;
 mod hostimport;
 mod i18n;
 mod ingame;
-mod save_states;
 mod issue_report;
 mod jobs;
 mod labb;
@@ -84,6 +81,9 @@ mod retranslation;
 mod reweaver;
 mod romfs_store;
 mod runtime_report;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod saf;
+mod save_states;
 mod savefile;
 mod saves;
 mod scan_helper;
@@ -525,9 +525,8 @@ impl App {
         } else {
             crate::updater::current_exe().and_then(|exe| {
                 let install = exe.parent()?.to_path_buf();
-                let engine = crate::engine::root().unwrap_or_else(|| {
-                    install.join("engine").join(weave_core::ENGINE_DIR)
-                });
+                let engine = crate::engine::root()
+                    .unwrap_or_else(|| install.join("engine").join(weave_core::ENGINE_DIR));
                 Some(crate::updater::finish_interrupted_update(&install, &engine))
             })
         };
@@ -1206,7 +1205,10 @@ impl App {
         self.engine_notice = weave_core::take_launcher_notice();
         crate::platform::forget_resolved_folders();
         crate::engine::forget_root();
-        if matches!(self.engine_notice, Some(weave_core::LauncherNotice::Migrated)) {
+        if matches!(
+            self.engine_notice,
+            Some(weave_core::LauncherNotice::Migrated)
+        ) {
             self.note("The installation now uses WeaveCore", Tone::Accent);
         }
     }
@@ -1972,7 +1974,7 @@ impl App {
                         Some(Confirm::SafeGraphics) => {
                             // ReShade is off in this profile: its layer loads before the
                             // engine and a bad preset can end the process before
-                            // fefw.log says why. The preset files stay for later.
+                            // weavecore.log says why. The preset files stay for later.
                             match self.config.apply_safe_graphics() {
                                 Ok(cleared) => self.notify(
                                     format!(
@@ -2301,7 +2303,10 @@ mod tests {
     #[test]
     fn engine_migration_notice_blocks_play_only_for_action_required() {
         let mut app = App::minimal();
-        assert!(!app.engine_migration_blocked(), "a clean install is not blocked");
+        assert!(
+            !app.engine_migration_blocked(),
+            "a clean install is not blocked"
+        );
         app.engine_notice = Some(weave_core::LauncherNotice::Migrated);
         assert!(!app.engine_migration_blocked());
         app.engine_notice = Some(weave_core::LauncherNotice::ActionRequired {
@@ -2429,8 +2434,14 @@ mod tests {
             handle: None,
         });
         app.play();
-        assert!(app.play_after_build, "Play should wait for the build already running");
-        assert!(app.toasts.last().is_some_and(|t| t.text.contains("starts when the build finishes")));
+        assert!(
+            app.play_after_build,
+            "Play should wait for the build already running"
+        );
+        assert!(app
+            .toasts
+            .last()
+            .is_some_and(|t| t.text.contains("starts when the build finishes")));
     }
 
     #[test]
@@ -2440,7 +2451,10 @@ mod tests {
         assert!(!app.build_inputs_ready());
         assert!(!app.start_build());
         assert!(app.running(JobKind::Engine).is_none());
-        assert!(app.toasts.last().is_some_and(|t| t.text.contains("Choose the game data")));
+        assert!(app
+            .toasts
+            .last()
+            .is_some_and(|t| t.text.contains("Choose the game data")));
     }
 
     #[test]
@@ -4075,7 +4089,9 @@ fn print_direct_fallback_probe(args: &[String]) -> ! {
     println!("page={}", page.label());
     println!(
         "game_valid={}",
-        direct_failure.as_ref().is_some_and(|failure| failure.game_valid)
+        direct_failure
+            .as_ref()
+            .is_some_and(|failure| failure.game_valid)
     );
     println!("reason={reason}");
     println!("notice={notice}");
@@ -4095,18 +4111,17 @@ fn print_direct_fallback_probe(args: &[String]) -> ! {
 fn write_play_config_probe() -> ! {
     let probe = (|| -> Result<(), String> {
         let (config, _) = Config::load();
-        let root = engine::root()
-            .ok_or("the engine folder engine/weavecore (or legacy engine/fefw-recomp) is missing")?;
+        let root = engine::root().ok_or(
+            "the engine folder engine/weavecore (or legacy engine/fefw-recomp) is missing",
+        )?;
         let dir = engine::run_dir().ok_or(crate::platform::NO_DATA_DIR)?;
         let exe = engine::game_exe(&root);
         let romfs = PathBuf::from(config.paths.romfs.trim());
         let dlc = Some(PathBuf::from(config.paths.dlc.trim())).filter(|p| p.is_dir());
         let save_dir = Config::save_dir().ok_or(crate::platform::NO_DATA_DIR)?;
         let mods = dir.join("mods");
-        std::fs::create_dir_all(&mods)
-            .map_err(|e| format!("creating {}: {e}", mods.display()))?;
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(&mods).map_err(|e| format!("creating {}: {e}", mods.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         // The build-written configuration, with a pack switched off after the build so Play must sync [aoc] exclude.
         let ini = engine::ini_text(
             &root,
@@ -4119,7 +4134,7 @@ fn write_play_config_probe() -> ! {
                 mods,
             },
         );
-        let ini_path = dir.join("fefw.ini");
+        let ini_path = dir.join("emblemweave.ini");
         std::fs::write(&ini_path, ini)
             .map_err(|e| format!("writing {}: {e}", ini_path.display()))?;
         engine::prepare_play_config(&root, &dir, &exe, &config)?;
@@ -4619,10 +4634,7 @@ pub fn desktop_main() -> eframe::Result<()> {
         match recomplaunch::run_direct(&args) {
             Ok(code) => std::process::exit(code),
             Err(failure) => {
-                eprintln!(
-                    "EmblemWeave could not start directly: {}",
-                    failure.message
-                );
+                eprintln!("EmblemWeave could not start directly: {}", failure.message);
                 recomplaunch::set_gui_error(failure);
                 if std::env::var_os(recomplaunch::TEST_DIRECT_FALLBACK_ENV).is_some() {
                     print_direct_fallback_probe(&args);

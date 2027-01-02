@@ -1,7 +1,7 @@
 //! What this PC's processor can run, and which build of the lifted game code
 //! that calls for.
 //!
-//! fefw-recomp compiles the guest code in one of three variants (the engine's
+//! WeaveCore compiles the guest code in one of three variants (the engine's
 //! `game-build/release/weavecore_build.py` CPU_VARIANTS):
 //!
 //! - `v3`: the `fma` set plus AVX2 and BMI2 (x86-64-v3). Guest vector work and

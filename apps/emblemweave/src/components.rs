@@ -298,7 +298,6 @@ impl Gpu {
             _ => false,
         }
     }
-
 }
 
 /// An AMD Software: Adrenalin Edition release from text like `26.10.1`.
@@ -370,7 +369,10 @@ fn reg_values(key: &str, value: &str) -> Option<Vec<(String, String)>> {
     if !out.status.success() {
         return None;
     }
-    Some(parse_reg_output(&String::from_utf8_lossy(&out.stdout), value))
+    Some(parse_reg_output(
+        &String::from_utf8_lossy(&out.stdout),
+        value,
+    ))
 }
 
 #[cfg(windows)]
@@ -538,7 +540,7 @@ impl FileFacts {
     }
 }
 
-/// One backend's lines in the last game run's `fefw.log`.
+/// One backend's lines in the last game run's `weavecore.log`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BackendRun {
     /// Last line that shows the backend initialised.
@@ -547,7 +549,7 @@ pub struct BackendRun {
     pub problem: Option<String>,
     /// True when `problem` was written after `ok`.
     pub problem_last: bool,
-    /// True when `fefw.log` was written after the installed files of this backend.
+    /// True when `weavecore.log` was written after the installed files of this backend.
     pub fresh: bool,
 }
 
@@ -578,7 +580,7 @@ impl BackendRun {
     }
 }
 
-/// What the last game run's own log (`fefw.log` in the run folder) says about
+/// What the last game run's own log (`weavecore.log` in the run folder) says about
 /// the upscaling and frame-generation backends. The runtime writes these lines
 /// with the `fsr3`, `xess`, `dlss` and `framegen` tags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -593,7 +595,7 @@ pub struct RunLog {
     pub dlss_fg: BackendRun,
 }
 
-/// Read the backend lines out of `fefw.log` text. Split from the file read so
+/// Read the backend lines out of `weavecore.log` text. Split from the file read so
 /// tests can use sample logs in the runtime's line format.
 pub fn parse_run_log(text: &str) -> RunLog {
     let mut run = RunLog {
@@ -628,7 +630,9 @@ pub fn parse_run_log(text: &str) -> RunLog {
                 }
             }
             "xess" => {
-                if m.contains("initialised in") || m.contains("context made and its pipelines built") {
+                if m.contains("initialised in")
+                    || m.contains("context made and its pipelines built")
+                {
                     run.xess.saw_ok(msg);
                 } else if m.contains("xess off")
                     || m.contains("not available")
@@ -700,10 +704,10 @@ pub fn parse_run_log(text: &str) -> RunLog {
 }
 
 fn run_log_path() -> Option<std::path::PathBuf> {
-    crate::engine::run_dir().map(|d| d.join("fefw.log"))
+    crate::engine::run_dir().map(|d| d.join("weavecore.log"))
 }
 
-/// Read the run folder's `fefw.log`. A missing or unreadable file is an empty
+/// Read the run folder's `weavecore.log`. A missing or unreadable file is an empty
 /// report: nothing is claimed from a log that is not there.
 fn read_run_log() -> RunLog {
     let Some(path) = run_log_path() else {
@@ -724,7 +728,7 @@ fn read_run_log() -> RunLog {
     run
 }
 
-/// True when `fefw.log` was written after the newest installed pinned file of
+/// True when `weavecore.log` was written after the newest installed pinned file of
 /// `vendor` in `root`. An older log describes another set of files, so it does
 /// not confirm the current install.
 fn log_after_install(
@@ -776,7 +780,7 @@ pub struct Evidence {
     pub live_controller: Option<bool>,
     /// A game is running and its perf_status.json is fresh.
     pub game_running: bool,
-    /// Backend lines from the last game run's `fefw.log`.
+    /// Backend lines from the last game run's `weavecore.log`.
     pub log: RunLog,
     /// Components whose last installation attempt failed, with the message.
     pub failures: BTreeMap<String, String>,
@@ -1184,7 +1188,7 @@ pub const CATALOG: &[Component] = &[
         name: "Adaptive Performance Controller",
         category: Category::Performance,
         summary: "The runtime's pressure controller: classifies the frame-time bottleneck and steadies the frame rate within the limits set on the Performance page.",
-        details: "Maps to perf.enabled, perf.mode, perf.target_fps, perf.stability, perf.scene_profiles and perf.adaptive_mip in fefw.ini. The controller reports its bottleneck, adjustments and spike count in perf_status.json; the Performance page explains each mode and the Performance Lab records before-and-after runs. It adds no synchronization to the frame loop and changes no visual setting beyond the mip-bias range you allow.",
+        details: "Maps to perf.enabled, perf.mode, perf.target_fps, perf.stability, perf.scene_profiles and perf.adaptive_mip in emblemweave.ini. The controller reports its bottleneck, adjustments and spike count in perf_status.json; the Performance page explains each mode and the Performance Lab records before-and-after runs. It adds no synchronization to the frame loop and changes no visual setting beyond the mip-bias range you allow.",
         publisher: "EmblemWeave runtime",
         source: "Built in. Nothing is downloaded.",
         license: "GPL-3.0-or-later (engine).",
@@ -1272,9 +1276,9 @@ pub fn remove(spec: &Component) -> Option<Result<String, String>> {
         ),
     };
     match spec.action {
-        Action::Upscaler(vendor) => Some(
-            crate::upscalers::remove_pinned(vendor).map(|r| text(r.removed, r.kept)),
-        ),
+        Action::Upscaler(vendor) => {
+            Some(crate::upscalers::remove_pinned(vendor).map(|r| text(r.removed, r.kept)))
+        }
         Action::VideoRuntime => {
             Some(crate::video_hw::remove_runtime().map(|r| text(r.removed, r.kept)))
         }
@@ -1383,7 +1387,8 @@ enum Verdict {
 const FSR4_MIN_ADRENALIN: (u32, u32, u32) = (26, 10, 1);
 
 fn fsr4_listed_gpu(gpu: &Gpu) -> bool {
-    gpu.vendor == GpuVendor::Amd && matches!(gpu.arch, Arch::AmdRdna4 | Arch::AmdRdna3 | Arch::AmdRdna2)
+    gpu.vendor == GpuVendor::Amd
+        && matches!(gpu.arch, Arch::AmdRdna4 | Arch::AmdRdna3 | Arch::AmdRdna2)
 }
 
 fn fsr_upscaling(gpu: &Gpu, adrenalin: Option<(u32, u32, u32)>) -> Verdict {
@@ -1672,15 +1677,16 @@ fn file_state(f: FileFacts) -> State {
         installed: f.ready,
         enabled: false,
         active: false,
-        installed_version: f
-            .ready
-            .then(|| format!("{} verified files", f.total)),
+        installed_version: f.ready.then(|| format!("{} verified files", f.total)),
         runtime: String::new(),
         partial: f.any_present && !f.ready && !f.mismatched,
         mismatched: f.mismatched,
         outdated: f.ready && f.release.is_some_and(|idx| idx > 0),
         installed_release: if f.ready { f.release } else { None },
-        verified_line: format!("{} of {} files match the pinned SHA-256", f.verified, f.total),
+        verified_line: format!(
+            "{} of {} files match the pinned SHA-256",
+            f.verified, f.total
+        ),
     }
 }
 
@@ -1702,25 +1708,25 @@ fn upscaler_runtime(log: &RunLog, run: &BackendRun, installed: bool) -> String {
     let when = when_text(log.age_secs);
     if run.confirmed() {
         if let Some(ok) = &run.ok {
-            return format!("Last game run (fefw.log, {when}): {ok}");
+            return format!("Last game run (weavecore.log, {when}): {ok}");
         }
     }
     if !run.fresh && (run.ok.is_some() || run.problem.is_some()) {
         return format!(
-            "fefw.log ({when}) predates the installed files; start the game once to confirm whether this version initializes."
+            "weavecore.log ({when}) predates the installed files; start the game once to confirm whether this version initializes."
         );
     }
     if run.fresh {
         if let Some(problem) = &run.problem {
-            return format!("Last game run (fefw.log, {when}) reported: {problem}");
+            return format!("Last game run (weavecore.log, {when}) reported: {problem}");
         }
     }
     if log.found {
         format!(
-            "The last game run (fefw.log, {when}) has no line that this backend initialized. The F1 Upscaling tab names the backend that runs."
+            "The last game run (weavecore.log, {when}) has no line that this backend initialized. The F1 Upscaling tab names the backend that runs."
         )
     } else {
-        "No game run log (fefw.log) yet. Start the game once; the log and the F1 Upscaling tab then name the backend that ran.".into()
+        "No game run log (weavecore.log) yet. Start the game once; the log and the F1 Upscaling tab then name the backend that ran.".into()
     }
 }
 
@@ -1807,7 +1813,8 @@ fn state(spec: &Component, ev: &Evidence) -> State {
             } else if ev.reshade_installed && ev.re_shade && ev.reshade_logged {
                 "ReShade has written a log for this build (it loaded at least once). No game is running now, so it is not marked active.".into()
             } else if ev.reshade_installed && ev.re_shade {
-                "No ReShade log for this build yet; start the game once to confirm that it loads.".into()
+                "No ReShade log for this build yet; start the game once to confirm that it loads."
+                    .into()
             } else if ev.reshade_installed {
                 "Installed, but switched off for this build.".into()
             } else {
@@ -1839,9 +1846,18 @@ fn state(spec: &Component, ev: &Evidence) -> State {
                     s.enabled = ev.controller;
                     s.active = ev.controller && ev.live_controller == Some(true);
                     s.runtime = match ev.live_controller {
-                        Some(true) => "The running game reports the controller enabled in perf_status.json.".into(),
-                        Some(false) => "The running game reports the controller disabled in perf_status.json.".into(),
-                        None => "No running game: start the game to confirm the controller is active.".into(),
+                        Some(true) => {
+                            "The running game reports the controller enabled in perf_status.json."
+                                .into()
+                        }
+                        Some(false) => {
+                            "The running game reports the controller disabled in perf_status.json."
+                                .into()
+                        }
+                        None => {
+                            "No running game: start the game to confirm the controller is active."
+                                .into()
+                        }
                     };
                 }
                 Switch::ShaderPrecompile => {
@@ -2002,9 +2018,10 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
     if s.active {
         a.status = Status::Active;
         a.reason = if is_reshade {
-            "Installed, switched on in EmblemWeave, and ReShade has written a log for this build.".into()
+            "Installed, switched on in EmblemWeave, and ReShade has written a log for this build."
+                .into()
         } else if matches!(spec.action, Action::Upscaler(_)) {
-            "Installed, switched on in Graphics, and the last game run's fefw.log reports that this backend initialized.".into()
+            "Installed, switched on in Graphics, and the last game run's weavecore.log reports that this backend initialized.".into()
         } else {
             "Switched on and confirmed by the running game.".into()
         };
@@ -2017,7 +2034,8 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
         } else if is_reshade {
             "Installed and switched on in EmblemWeave. It applies at the next game start.".into()
         } else if matches!(spec.action, Action::Upscaler(_)) {
-            "Installed, hash-verified and selected in Graphics. It applies at the next game start.".into()
+            "Installed, hash-verified and selected in Graphics. It applies at the next game start."
+                .into()
         } else {
             "Installed, hash-verified and switched on. It applies at the next game start.".into()
         };
@@ -2031,7 +2049,8 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
     } else if matches!(spec.action, Action::Upscaler(_)) {
         "Installed and hash-verified; not selected. Choose a mode in Graphics or the F1 Upscaling tab to use it.".into()
     } else {
-        "Installed and hash-verified; not switched on. Select it on the Graphics page to use it.".into()
+        "Installed and hash-verified; not switched on. Select it on the Graphics page to use it."
+            .into()
     };
     a
 }
@@ -2053,7 +2072,13 @@ mod tests {
     use super::*;
     use crate::gpu::{Device, Profile};
 
-    fn profile(vendor_id: u32, device_id: u32, name: &str, kind: &'static str, exts: &[&str]) -> Profile {
+    fn profile(
+        vendor_id: u32,
+        device_id: u32,
+        name: &str,
+        kind: &'static str,
+        exts: &[&str],
+    ) -> Profile {
         Profile {
             device: Device {
                 name: name.into(),
@@ -2101,7 +2126,13 @@ mod tests {
     }
 
     fn rx7900xt(os: Os, driver: &str) -> Hardware {
-        let mut p = profile(0x1002, 0x744C, "AMD Radeon RX 7900 XT", "Discrete", AMD_EXTS);
+        let mut p = profile(
+            0x1002,
+            0x744C,
+            "AMD Radeon RX 7900 XT",
+            "Discrete",
+            AMD_EXTS,
+        );
         p.driver = driver.into();
         let mut hw = hardware(os, &[p]);
         hw.adrenalin = parse_adrenalin(driver);
@@ -2126,9 +2157,17 @@ mod tests {
             assert!(!ids.contains(&c.id), "duplicate component id {}", c.id);
             ids.push(c.id);
             if c.stage == Stage::NotIntegrated || matches!(c.action, Action::None) {
-                assert!(!c.unavailable.is_empty(), "{} must say why it is unavailable", c.id);
+                assert!(
+                    !c.unavailable.is_empty(),
+                    "{} must say why it is unavailable",
+                    c.id
+                );
             } else {
-                assert!(c.unavailable.is_empty(), "{} is integrated but has an unavailable note", c.id);
+                assert!(
+                    c.unavailable.is_empty(),
+                    "{} is integrated but has an unavailable note",
+                    c.id
+                );
             }
         }
         for c in CATALOG {
@@ -2137,7 +2176,11 @@ mod tests {
                 assert!(*dep != c.id, "{} depends on itself", c.id);
             }
             for conflict in c.conflicts {
-                assert!(ids.contains(conflict), "{} conflicts with unknown {conflict}", c.id);
+                assert!(
+                    ids.contains(conflict),
+                    "{} conflicts with unknown {conflict}",
+                    c.id
+                );
                 if let Some(other) = find(conflict) {
                     assert!(
                         other.conflicts.contains(&c.id),
@@ -2227,22 +2270,43 @@ mod tests {
 
         let old = rx7900xt(Os::Windows, "25.5.1");
         let note = fsr4_hardware_note(old.active().unwrap(), old.adrenalin).unwrap();
-        assert!(note.contains("25.5.1") && note.contains("26.10.1") && note.contains("FSR 3.1.6"), "{note}");
+        assert!(
+            note.contains("25.5.1") && note.contains("26.10.1") && note.contains("FSR 3.1.6"),
+            "{note}"
+        );
         assert!(note.contains("selection is kept"), "{note}");
 
         let nvidia = hardware(
             Os::Windows,
-            &[profile(0x10DE, 0x2684, "NVIDIA GeForce RTX 4090", "Discrete", NVIDIA_EXTS)],
+            &[profile(
+                0x10DE,
+                0x2684,
+                "NVIDIA GeForce RTX 4090",
+                "Discrete",
+                NVIDIA_EXTS,
+            )],
         );
         let note = fsr4_hardware_note(nvidia.active().unwrap(), None).unwrap();
-        assert!(note.contains("NVIDIA") && note.contains("FSR 3.1.6"), "{note}");
+        assert!(
+            note.contains("NVIDIA") && note.contains("FSR 3.1.6"),
+            "{note}"
+        );
 
         let rdna1 = hardware(
             Os::Windows,
-            &[profile(0x1002, 0x731F, "AMD Radeon RX 5700 XT", "Discrete", AMD_EXTS)],
+            &[profile(
+                0x1002,
+                0x731F,
+                "AMD Radeon RX 5700 XT",
+                "Discrete",
+                AMD_EXTS,
+            )],
         );
         let note = fsr4_hardware_note(rdna1.active().unwrap(), None).unwrap();
-        assert!(note.contains("RDNA (Radeon RX 5000)") && note.contains("FSR 3.1.6"), "{note}");
+        assert!(
+            note.contains("RDNA (Radeon RX 5000)") && note.contains("FSR 3.1.6"),
+            "{note}"
+        );
     }
 
     #[test]
@@ -2287,8 +2351,14 @@ mod tests {
             ("HKLM\\...\\0001".to_string(), "25.12.2".to_string()),
         ];
         let descs = vec![
-            ("hklm\\...\\0000".to_string(), "AMD Radeon RX 7900 XT".to_string()),
-            ("HKLM\\...\\0001".to_string(), "AMD Radeon(TM) Graphics".to_string()),
+            (
+                "hklm\\...\\0000".to_string(),
+                "AMD Radeon RX 7900 XT".to_string(),
+            ),
+            (
+                "HKLM\\...\\0001".to_string(),
+                "AMD Radeon(TM) Graphics".to_string(),
+            ),
         ];
         assert_eq!(
             pick_adrenalin(&versions, &descs, " AMD Radeon RX 7900 XT "),
@@ -2332,7 +2402,14 @@ mod tests {
         assert!(fsr.requirement.contains("26.12.1"));
         assert!(!fsr.requirement.contains("FSR 3.1.6"));
         // Numbers that are not Adrenalin releases.
-        for text in ["32.0.32031.5009", "64.13.16", "Mesa 25.0.1", "", "26.13.1", "26.0.1"] {
+        for text in [
+            "32.0.32031.5009",
+            "64.13.16",
+            "Mesa 25.0.1",
+            "",
+            "26.13.1",
+            "26.0.1",
+        ] {
             assert_eq!(parse_adrenalin(text), None, "{text}");
         }
     }
@@ -2356,14 +2433,23 @@ mod tests {
             }
         }
         assert_eq!(find("reshade").unwrap().switch, Switch::LoadReshade);
-        assert_eq!(find("adaptive-controller").unwrap().switch, Switch::PerformanceController);
-        assert_eq!(find("shader-cache").unwrap().switch, Switch::ShaderPrecompile);
+        assert_eq!(
+            find("adaptive-controller").unwrap().switch,
+            Switch::PerformanceController
+        );
+        assert_eq!(
+            find("shader-cache").unwrap().switch,
+            Switch::ShaderPrecompile
+        );
         assert_eq!(find("video-decoder").unwrap().switch, Switch::None);
         let removable = CATALOG
             .iter()
             .filter(|c| matches!(c.action, Action::Upscaler(_) | Action::VideoRuntime))
             .count();
-        assert_eq!(removable, 6, "the five vendor packages and the movie runtime are removable");
+        assert_eq!(
+            removable, 6,
+            "the five vendor packages and the movie runtime are removable"
+        );
     }
 
     #[test]
@@ -2404,7 +2490,14 @@ mod tests {
         let mut ev = Evidence::default();
 
         // Verified files, nothing selected: Installed.
-        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 3, total: 3, release: None };
+        ev.fsr = FileFacts {
+            ready: true,
+            any_present: true,
+            mismatched: false,
+            verified: 3,
+            total: 3,
+            release: None,
+        };
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::Installed);
         assert!(a.installed && !a.enabled && !a.active);
@@ -2423,19 +2516,36 @@ mod tests {
         assert_eq!(fg.status, Status::Enabled);
 
         // One file differs from its pinned hash: Verification failed.
-        ev.fsr = FileFacts { ready: false, any_present: true, mismatched: true, verified: 2, total: 3, release: None };
+        ev.fsr = FileFacts {
+            ready: false,
+            any_present: true,
+            mismatched: true,
+            verified: 2,
+            total: 3,
+            release: None,
+        };
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::VerificationFailed);
         assert!(a.reason.contains("SHA-256"));
 
         // Only older/partial files: Update available.
-        ev.fsr = FileFacts { ready: false, any_present: true, mismatched: false, verified: 1, total: 3, release: None };
+        ev.fsr = FileFacts {
+            ready: false,
+            any_present: true,
+            mismatched: false,
+            verified: 1,
+            total: 3,
+            release: None,
+        };
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::UpdateAvailable);
         assert!(a.reason.contains("1 of 3"));
 
         // A failed install that I recorded: Installation failed and retry is offered.
-        ev.failures.insert("fsr-upscaling".into(), "The download was interrupted.".into());
+        ev.failures.insert(
+            "fsr-upscaling".into(),
+            "The download was interrupted.".into(),
+        );
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::InstallationFailed);
         assert_eq!(a.reason, "The download was interrupted.");
@@ -2461,7 +2571,9 @@ mod tests {
         assert!(run.dlss_fg.ok.as_deref().unwrap().contains("available"));
         assert!(run.fsr.problem.is_none() && run.dlss.problem.is_none());
         // The swapchain line is also a confirmation for FSR frame generation.
-        let run = parse_run_log("[  0.9 I t12116 -] framegen: FSR 3 frame generation swapchain 3840x2160, format 44\n");
+        let run = parse_run_log(
+            "[  0.9 I t12116 -] framegen: FSR 3 frame generation swapchain 3840x2160, format 44\n",
+        );
         assert!(run.fsr_fg.ok.is_some());
         // "Available ... kept off" (frame_gen = 2) is not a confirmation.
         let run = parse_run_log("[  0.9 I t12116 -] framegen: DLSS Frame Generation available (status 0, at most 3 generated frames, minimum size 8): kept off ([dlss] frame_gen = 2)\n");
@@ -2539,7 +2651,14 @@ mod tests {
     fn log_confirms_active_only_for_a_fresh_log_without_a_later_failure() {
         let hw = rx7900xt(Os::Windows, "26.10.1");
         let mut ev = Evidence::default();
-        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 3, total: 3, release: Some(0) };
+        ev.fsr = FileFacts {
+            ready: true,
+            any_present: true,
+            mismatched: false,
+            verified: 3,
+            total: 3,
+            release: Some(0),
+        };
         ev.upscaling = "FSR 4.1.2".into();
         ev.log.found = true;
         ev.log.age_secs = Some(120);
@@ -2557,7 +2676,7 @@ mod tests {
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::Active);
         assert!(a.active);
-        assert!(a.reason.contains("fefw.log"));
+        assert!(a.reason.contains("weavecore.log"));
         assert!(a.runtime.contains("context made: FSR 4.1.2"));
         assert!(a.runtime.contains("2 min ago"));
 
@@ -2570,7 +2689,8 @@ mod tests {
 
         // Another backend's failure does not affect FSR.
         ev.log.fsr.problem = None;
-        ev.log.dlss.problem = Some("nvngx_dlss.dll has no valid NVIDIA signature: not loaded".into());
+        ev.log.dlss.problem =
+            Some("nvngx_dlss.dll has no valid NVIDIA signature: not loaded".into());
         ev.log.dlss.problem_last = true;
         ev.log.dlss.fresh = true;
         let a = status(&hw, &ev, "fsr-upscaling");
@@ -2590,7 +2710,14 @@ mod tests {
         let hw = rx7900xt(Os::Windows, "26.10.1");
         let mut ev = Evidence::default();
         ev.upscaling = "FSR 4.1.2".into();
-        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 1, total: 1, release: Some(1) };
+        ev.fsr = FileFacts {
+            ready: true,
+            any_present: true,
+            mismatched: false,
+            verified: 1,
+            total: 1,
+            release: Some(1),
+        };
         ev.log.fsr = BackendRun {
             ok: Some("context made: FSR 3.1.6, 3840x2160 -> 2560x1440".into()),
             fresh: true,
@@ -2604,7 +2731,14 @@ mod tests {
         assert!(a.status.installable());
 
         // The recommended release installed: normal Installed/Enabled rules.
-        ev.fsr = FileFacts { ready: true, any_present: true, mismatched: false, verified: 3, total: 3, release: Some(0) };
+        ev.fsr = FileFacts {
+            ready: true,
+            any_present: true,
+            mismatched: false,
+            verified: 3,
+            total: 3,
+            release: Some(0),
+        };
         let a = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(a.status, Status::Active);
         assert_eq!(a.installed_version.as_deref(), Some("FSR 4.1.2 package"));
@@ -2619,13 +2753,19 @@ mod tests {
         assert_eq!(releases[1].id, "3.1.6");
         assert!(matches!(
             install_job(fsr, 1),
-            Some(crate::jobs::JobKind::Upscalers { vendor: crate::upscalers::Vendor::Fsr, release: 1 })
+            Some(crate::jobs::JobKind::Upscalers {
+                vendor: crate::upscalers::Vendor::Fsr,
+                release: 1
+            })
         ));
         let dlss = find("dlss-upscaling").unwrap();
         assert_eq!(releases_of(dlss).len(), 2);
         assert!(matches!(
             install_job(dlss, 1),
-            Some(crate::jobs::JobKind::Upscalers { vendor: crate::upscalers::Vendor::Dlss, release: 1 })
+            Some(crate::jobs::JobKind::Upscalers {
+                vendor: crate::upscalers::Vendor::Dlss,
+                release: 1
+            })
         ));
         assert_eq!(releases_of(find("xess-upscaling").unwrap()).len(), 1);
         assert_eq!(releases_of(find("fsr-framegen").unwrap()).len(), 2);
@@ -2656,29 +2796,56 @@ mod tests {
         let ev = Evidence::default();
 
         // RTX 4070 (AD104, 0x2786): DLSS SR and Frame Generation are both compatible.
-        let mut rtx4070 = profile(0x10DE, 0x2786, "NVIDIA GeForce RTX 4070", "Discrete", NVIDIA_EXTS);
+        let mut rtx4070 = profile(
+            0x10DE,
+            0x2786,
+            "NVIDIA GeForce RTX 4070",
+            "Discrete",
+            NVIDIA_EXTS,
+        );
         rtx4070.driver = "590.10".into();
         let hw = hardware(Os::Windows, &[rtx4070]);
         assert_eq!(hw.active().unwrap().arch, Arch::NvidiaAda);
-        assert_eq!(status(&hw, &ev, "dlss-upscaling").status, Status::Compatible);
+        assert_eq!(
+            status(&hw, &ev, "dlss-upscaling").status,
+            Status::Compatible
+        );
         assert_eq!(status(&hw, &ev, "dlss-framegen").status, Status::Compatible);
         let fsr = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(fsr.status, Status::Compatible);
         assert!(fsr.requirement.contains("FSR 3.1.6"), "{}", fsr.requirement);
         assert_eq!(status(&hw, &ev, "fsr-framegen").status, Status::Compatible);
-        assert_eq!(status(&hw, &ev, "xess-upscaling").status, Status::Compatible);
+        assert_eq!(
+            status(&hw, &ev, "xess-upscaling").status,
+            Status::Compatible
+        );
 
         // RTX 3080 (GA102, 0x2206): DLSS SR yes, Frame Generation no.
-        let rtx3080 = profile(0x10DE, 0x2206, "NVIDIA GeForce RTX 3080", "Discrete", NVIDIA_EXTS);
+        let rtx3080 = profile(
+            0x10DE,
+            0x2206,
+            "NVIDIA GeForce RTX 3080",
+            "Discrete",
+            NVIDIA_EXTS,
+        );
         let hw = hardware(Os::Windows, &[rtx3080]);
         assert_eq!(hw.active().unwrap().arch, Arch::NvidiaAmpere);
-        assert_eq!(status(&hw, &ev, "dlss-upscaling").status, Status::Compatible);
+        assert_eq!(
+            status(&hw, &ev, "dlss-upscaling").status,
+            Status::Compatible
+        );
         let fg = status(&hw, &ev, "dlss-framegen");
         assert_eq!(fg.status, Status::NotApplicable);
         assert!(fg.reason.contains("RTX 40"));
 
         // GTX 1660 SUPER (TU116, 0x21C4): same Turing range, but no RT cores.
-        let gtx1660 = profile(0x10DE, 0x21C4, "NVIDIA GeForce GTX 1660 SUPER", "Discrete", NVIDIA_EXTS);
+        let gtx1660 = profile(
+            0x10DE,
+            0x21C4,
+            "NVIDIA GeForce GTX 1660 SUPER",
+            "Discrete",
+            NVIDIA_EXTS,
+        );
         let hw = hardware(Os::Windows, &[gtx1660]);
         assert_eq!(hw.active().unwrap().arch, Arch::NvidiaTuring);
         let dlss = status(&hw, &ev, "dlss-upscaling");
@@ -2686,16 +2853,34 @@ mod tests {
         assert!(dlss.reason.contains("GTX 1660"));
 
         // Pascal (GP104, 0x1B80): neither DLSS nor Frame Generation.
-        let gtx1080 = profile(0x10DE, 0x1B80, "NVIDIA GeForce GTX 1080", "Discrete", NVIDIA_EXTS);
+        let gtx1080 = profile(
+            0x10DE,
+            0x1B80,
+            "NVIDIA GeForce GTX 1080",
+            "Discrete",
+            NVIDIA_EXTS,
+        );
         let hw = hardware(Os::Windows, &[gtx1080]);
         assert_eq!(hw.active().unwrap().arch, Arch::NvidiaOlder);
-        assert_eq!(status(&hw, &ev, "dlss-upscaling").status, Status::NotApplicable);
-        assert_eq!(status(&hw, &ev, "dlss-framegen").status, Status::NotApplicable);
+        assert_eq!(
+            status(&hw, &ev, "dlss-upscaling").status,
+            Status::NotApplicable
+        );
+        assert_eq!(
+            status(&hw, &ev, "dlss-framegen").status,
+            Status::NotApplicable
+        );
     }
 
     #[test]
     fn intel_arc_runs_xess_through_xmx_and_is_not_offered_dlss() {
-        let arc = profile(0x8086, 0xE20B, "Intel(R) Arc(TM) B580 Graphics", "Discrete", INTEL_EXTS);
+        let arc = profile(
+            0x8086,
+            0xE20B,
+            "Intel(R) Arc(TM) B580 Graphics",
+            "Discrete",
+            INTEL_EXTS,
+        );
         let hw = hardware(Os::Windows, &[arc]);
         let gpu = hw.active().unwrap();
         assert_eq!(gpu.arch, Arch::IntelArc);
@@ -2703,42 +2888,86 @@ mod tests {
         let xess = status(&hw, &ev, "xess-upscaling");
         assert_eq!(xess.status, Status::Compatible);
         assert!(xess.requirement.contains("Intel Arc"));
-        assert_eq!(status(&hw, &ev, "dlss-upscaling").status, Status::NotApplicable);
-        assert_eq!(status(&hw, &ev, "dlss-framegen").status, Status::NotApplicable);
+        assert_eq!(
+            status(&hw, &ev, "dlss-upscaling").status,
+            Status::NotApplicable
+        );
+        assert_eq!(
+            status(&hw, &ev, "dlss-framegen").status,
+            Status::NotApplicable
+        );
         let fsr = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(fsr.status, Status::Compatible);
         assert!(fsr.requirement.contains("FSR 3.1.6"));
         assert_eq!(status(&hw, &ev, "fsr-framegen").status, Status::Compatible);
 
         // An old Intel iGPU (UHD 630, 0x3E9B) is below XeSS's requirement.
-        let uhd = profile(0x8086, 0x3E9B, "Intel(R) UHD Graphics 630", "Integrated", &[]);
+        let uhd = profile(
+            0x8086,
+            0x3E9B,
+            "Intel(R) UHD Graphics 630",
+            "Integrated",
+            &[],
+        );
         let hw = hardware(Os::Windows, &[uhd]);
         assert_eq!(hw.active().unwrap().arch, Arch::IntelOther);
-        assert_eq!(status(&hw, &ev, "xess-upscaling").status, Status::NotApplicable);
+        assert_eq!(
+            status(&hw, &ev, "xess-upscaling").status,
+            Status::NotApplicable
+        );
 
         // Xe-LP integrated graphics (UHD 770, 0x4680) are listed for XeSS SR.
-        let uhd770 = profile(0x8086, 0x4680, "Intel(R) UHD Graphics 770", "Integrated", INTEL_EXTS);
+        let uhd770 = profile(
+            0x8086,
+            0x4680,
+            "Intel(R) UHD Graphics 770",
+            "Integrated",
+            INTEL_EXTS,
+        );
         let hw = hardware(Os::Windows, &[uhd770]);
         assert_eq!(hw.active().unwrap().arch, Arch::IntelIrisXe);
-        assert_eq!(status(&hw, &ev, "xess-upscaling").status, Status::Compatible);
+        assert_eq!(
+            status(&hw, &ev, "xess-upscaling").status,
+            Status::Compatible
+        );
     }
 
     #[test]
     fn xess_on_non_intel_needs_the_vulkan_features_intel_lists() {
         let ev = Evidence::default();
-        let bare = profile(0x1002, 0x744C, "AMD Radeon RX 7900 XT", "Discrete", &["VK_KHR_swapchain"]);
+        let bare = profile(
+            0x1002,
+            0x744C,
+            "AMD Radeon RX 7900 XT",
+            "Discrete",
+            &["VK_KHR_swapchain"],
+        );
         let hw = hardware(Os::Windows, &[bare]);
         let xess = status(&hw, &ev, "xess-upscaling");
         assert_eq!(xess.status, Status::UnsupportedConfiguration);
-        assert!(xess.reason.contains("VK_EXT_mutable_descriptor_type"), "{}", xess.reason);
+        assert!(
+            xess.reason.contains("VK_EXT_mutable_descriptor_type"),
+            "{}",
+            xess.reason
+        );
 
         // With the extension but on Vulkan 1.2 without the dot-product extension:
-        let mut v12 = profile(0x1002, 0x744C, "AMD Radeon RX 7900 XT", "Discrete", &["VK_EXT_mutable_descriptor_type"]);
+        let mut v12 = profile(
+            0x1002,
+            0x744C,
+            "AMD Radeon RX 7900 XT",
+            "Discrete",
+            &["VK_EXT_mutable_descriptor_type"],
+        );
         v12.api_version = "Vulkan 1.2.200".into();
         let hw = hardware(Os::Windows, &[v12]);
         let xess = status(&hw, &ev, "xess-upscaling");
         assert_eq!(xess.status, Status::UnsupportedConfiguration);
-        assert!(xess.reason.contains("shaderIntegerDotProduct"), "{}", xess.reason);
+        assert!(
+            xess.reason.contains("shaderIntegerDotProduct"),
+            "{}",
+            xess.reason
+        );
     }
 
     #[test]
@@ -2749,10 +2978,22 @@ mod tests {
         let fsr = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(fsr.status, Status::NotApplicable);
         assert!(fsr.reason.contains("Windows only"));
-        assert_eq!(status(&hw, &ev, "dlss-upscaling").status, Status::NotApplicable);
-        assert_eq!(status(&hw, &ev, "xess-upscaling").status, Status::NotApplicable);
-        assert_eq!(status(&hw, &ev, "fsr-framegen").status, Status::NotApplicable);
-        assert_eq!(status(&hw, &ev, "video-decoder").status, Status::NotApplicable);
+        assert_eq!(
+            status(&hw, &ev, "dlss-upscaling").status,
+            Status::NotApplicable
+        );
+        assert_eq!(
+            status(&hw, &ev, "xess-upscaling").status,
+            Status::NotApplicable
+        );
+        assert_eq!(
+            status(&hw, &ev, "fsr-framegen").status,
+            Status::NotApplicable
+        );
+        assert_eq!(
+            status(&hw, &ev, "video-decoder").status,
+            Status::NotApplicable
+        );
 
         let spatial = status(&hw, &ev, "native-spatial");
         assert_eq!(spatial.status, Status::Enabled);
@@ -2787,7 +3028,10 @@ mod tests {
         assert_eq!(c.status, Status::Active);
         assert!(c.runtime.contains("perf_status.json"));
         ev.live_controller = Some(false);
-        assert_eq!(status(&hw, &ev, "adaptive-controller").status, Status::Enabled);
+        assert_eq!(
+            status(&hw, &ev, "adaptive-controller").status,
+            Status::Enabled
+        );
 
         ev.shader_precompile = true;
         assert_eq!(status(&hw, &ev, "shader-cache").status, Status::Enabled);
@@ -2821,7 +3065,10 @@ mod tests {
         let fsr = status(&hw, &ev, "fsr-upscaling");
         assert_eq!(fsr.status, Status::UnsupportedConfiguration);
         assert!(fsr.reason.contains("No Vulkan GPU"));
-        assert_eq!(status(&hw, &ev, "reshade").status, Status::UnsupportedConfiguration);
+        assert_eq!(
+            status(&hw, &ev, "reshade").status,
+            Status::UnsupportedConfiguration
+        );
         assert!(!fsr.status.installable());
         let c = status(&hw, &ev, "adaptive-controller");
         assert_eq!(c.status, Status::Installed);
@@ -2829,8 +3076,20 @@ mod tests {
 
     #[test]
     fn multiple_gpus_use_the_active_adapter_not_the_first() {
-        let integrated = profile(0x8086, 0x9A49, "Intel(R) Iris(R) Xe Graphics", "Integrated", INTEL_EXTS);
-        let discrete = profile(0x1002, 0x744C, "AMD Radeon RX 7900 XT", "Discrete", AMD_EXTS);
+        let integrated = profile(
+            0x8086,
+            0x9A49,
+            "Intel(R) Iris(R) Xe Graphics",
+            "Integrated",
+            INTEL_EXTS,
+        );
+        let discrete = profile(
+            0x1002,
+            0x744C,
+            "AMD Radeon RX 7900 XT",
+            "Discrete",
+            AMD_EXTS,
+        );
         let mut config = Config::default();
         config.graphics.gpu = "Automatic".into();
         let mut hw = from_profiles(&config, &[integrated.clone(), discrete.clone()]);
@@ -2839,8 +3098,13 @@ mod tests {
         assert_eq!(hw.active_gpu, Some(1));
         assert!(hw.gpus[1].active && !hw.gpus[0].active);
         let ev = Evidence::default();
-        assert!(status(&hw, &ev, "fsr-upscaling").requirement.contains("RDNA 3"));
-        assert_eq!(status(&hw, &ev, "dlss-upscaling").status, Status::NotApplicable);
+        assert!(status(&hw, &ev, "fsr-upscaling")
+            .requirement
+            .contains("RDNA 3"));
+        assert_eq!(
+            status(&hw, &ev, "dlss-upscaling").status,
+            Status::NotApplicable
+        );
 
         // Forcing the integrated adapter changes every verdict to that GPU.
         config.graphics.gpu = "Integrated".into();
@@ -2848,7 +3112,10 @@ mod tests {
         hw.os = Os::Windows;
         assert_eq!(hw.active_gpu, Some(0));
         let fsr = status(&hw, &ev, "fsr-upscaling");
-        assert!(fsr.requirement.contains("older or unidentified") || fsr.requirement.contains("FSR 3.1.6"));
+        assert!(
+            fsr.requirement.contains("older or unidentified")
+                || fsr.requirement.contains("FSR 3.1.6")
+        );
     }
 
     #[test]
@@ -2877,12 +3144,20 @@ mod tests {
 
     #[test]
     fn every_assessment_carries_a_reason_and_a_requirement() {
-        for (os, driver) in [(Os::Windows, "26.10.1"), (Os::Windows, "25.5.1"), (Os::Linux, "26.10.1")] {
+        for (os, driver) in [
+            (Os::Windows, "26.10.1"),
+            (Os::Windows, "25.5.1"),
+            (Os::Linux, "26.10.1"),
+        ] {
             let hw = rx7900xt(os, driver);
             let ev = Evidence::default();
             for a in assess_all(&hw, &ev) {
                 assert!(!a.reason.is_empty(), "{} on {os:?} has no reason", a.id);
-                assert!(!a.requirement.is_empty(), "{} on {os:?} has no requirement", a.id);
+                assert!(
+                    !a.requirement.is_empty(),
+                    "{} on {os:?} has no requirement",
+                    a.id
+                );
                 assert!(!a.available_version.is_empty(), "{} has no version", a.id);
             }
         }

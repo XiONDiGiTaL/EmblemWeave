@@ -26,7 +26,7 @@ Examples::
 
     python tools/cutscene_matrix.py \
         --engine engine/weavecore/game-build/weavecore/build/release/weavecore.exe \
-        --base-ini _recovery/boot-check/fefw.ini \
+        --base-ini _recovery/boot-check/emblemweave.ini \
         --movies-dir "<extracted-romfs>/Movie/Product" \
         --gpu "<adapter name or index>" --headless
 
@@ -177,7 +177,7 @@ class Analysis:
                     self.eos_at = t
                 elif int(match["luma"]) == 0:
                     self.empty_frames += 1
-        if "fefw: movie player:" in line:
+        if "weavecore: movie player:" in line:
             self.movie_player = True
         if "movie: VideoDecoder:" in line:
             self.started = True
@@ -408,9 +408,9 @@ def run_one(
     mod_movie = mod_movie_path(run_dir)
     mod_movie.parent.mkdir(parents=True)
     (run_dir / "save").mkdir()
-    log_path = run_dir / "fefw.log"
+    log_path = run_dir / "weavecore.log"
     out_path = run_dir / "run.out"
-    ini_path = run_dir / "fefw.ini"
+    ini_path = run_dir / "emblemweave.ini"
     log_path.touch()
 
     link_kind = make_mod_movie(movie, mod_movie)
@@ -694,7 +694,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, help="run only the first N selected cutscenes")
     parser.add_argument("--expect-count", type=int, default=EXPECTED_CUTSCENES, help="required .webm count (0 disables)")
     parser.add_argument("--engine", help="weavecore.exe to launch")
-    parser.add_argument("--base-ini", help="existing fefw.ini with [fs] paths and shader caches")
+    parser.add_argument("--base-ini", help="existing emblemweave.ini with [fs] paths and shader caches")
     parser.add_argument("--exefs", help="override [fs] exefs")
     parser.add_argument("--romfs", help="override [fs] romfs (folder or .nup)")
     parser.add_argument("--ffmpeg-dir", help="override [media] ffmpeg_dir")

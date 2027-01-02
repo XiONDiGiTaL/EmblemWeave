@@ -90,9 +90,9 @@ pub fn level_of(line: &str) -> Level {
 fn path(which: Which) -> Option<PathBuf> {
     crate::engine::run_dir().map(|d| {
         d.join(if which == Which::Current {
-            "fefw.log"
+            "weavecore.log"
         } else {
-            "fefw.log.prev"
+            "weavecore.log.prev"
         })
     })
 }
@@ -273,7 +273,7 @@ fn view(app: &mut App, ui: &mut egui::Ui, in_window: bool) {
     s.refresh();
     let rows = &s.shown_rows;
     if s.lines.is_empty() {
-        ui.label(crate::i18n::text("The log is empty. It fills in while the game runs (the game writes fefw.log in its run folder).").color(p.muted));
+        ui.label(crate::i18n::text("The log is empty. It fills in while the game runs (the game writes weavecore.log in its run folder).").color(p.muted));
         return;
     }
     let row_h = 17.0;
@@ -389,7 +389,7 @@ mod tests {
             Level::Warn
         );
         assert_eq!(
-            level_of("[  0.011252 I t20172 -] runtime: nxrt starting"),
+            level_of("[  0.011252 I t20172 -] runtime: WeaveCore starting"),
             Level::Info
         );
         assert_eq!(level_of("[207.010752 E t17528 hitch] x"), Level::Error);

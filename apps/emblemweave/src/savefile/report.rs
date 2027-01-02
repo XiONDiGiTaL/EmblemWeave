@@ -4,9 +4,7 @@
 //! records how well each field is understood, and the comparison lists the
 //! differences between two slots. No function in this file writes a save.
 
-use super::{
-    grade, support_level, Block, Flag, Ids, Slot, Story, Unit, MASTERY_NAMES, STAT_NAMES,
-};
+use super::{grade, support_level, Block, Flag, Ids, Slot, Story, Unit, MASTERY_NAMES, STAT_NAMES};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -64,11 +62,11 @@ pub static SAVE_SCHEMA: &[FieldSpec] = &[
     FieldSpec { area: "Header", field: "Other header bytes", location: "Header block", kind: "mixed", range: "read-only", confidence: Confidence::PartiallyUnderstood, editable: false, basis: "Not mapped; preserved byte for byte." },
     FieldSpec { area: "GameSchedule", field: "Date copy", location: "GameSchedule +0x05..+0x09", kind: "u16 year, u8 month, u8 day", range: "same as Header", confidence: Confidence::Verified, editable: true, basis: "Written together with the Header copy." },
     FieldSpec { area: "GameSchedule", field: "Free-time clock", location: "GameSchedule +0x05..+0x0B", kind: "year, month, day, hour, minute, second", range: "read-only", confidence: Confidence::PartiallyUnderstood, editable: false, basis: "Displayed; the clock advances in six-hour steps and its write rules are not verified." },
-    FieldSpec { area: "GameUserData", field: "Gold, Renown, Karma Shards", location: "GameUserData +0x0A, +0x0E, +0x13", kind: "u32 x3 behind the 0x17 record marker", range: "gold 0-9999999, renown 0-999999, karma 0-9999999", confidence: Confidence::Verified, editable: true, basis: "Gold cap matches the fefw GameModeData::AddGold clamp; values read back from real saves." },
+    FieldSpec { area: "GameUserData", field: "Gold, Renown, Karma Shards", location: "GameUserData +0x0A, +0x0E, +0x13", kind: "u32 x3 behind the 0x17 record marker", range: "gold 0-9999999, renown 0-999999, karma 0-9999999", confidence: Confidence::Verified, editable: true, basis: "Gold cap matches the game's GameModeData::AddGold clamp; values read back from real saves." },
     FieldSpec { area: "GameUserData", field: "Named flag lists", location: "GameUserData flag maps", kind: "u32 hash + u8 value or 0xFF + i32", range: "byte 0-254, wide i32", confidence: Confidence::Verified, editable: true, basis: "Existing entries only, in place; adding or removing entries would move stored pointers." },
     FieldSpec { area: "GameUserData", field: "Flag name meanings", location: "flag hash names", kind: "FNV-1 32 of the game's flag name", range: "read-only", confidence: Confidence::PartiallyUnderstood, editable: false, basis: "No verified hash-to-meaning table; flags are listed by hash and map number." },
     FieldSpec { area: "GameUserData", field: "Support points", location: "dense 12-byte rows", kind: "u32 pair hash, u32 points, u32 extra", range: "0-3200, level 1-5", confidence: Confidence::Verified, editable: true, basis: "Pairs and hash come from Reliance.bin; only existing rows change, extra word untouched." },
-    FieldSpec { area: "GameUserData", field: "Route lord byte", location: "GameUserData user record +0x03", kind: "u8", range: "read-only", confidence: Confidence::StronglySupported, editable: false, basis: "1 Cai, 2 Dietrich, 3 Theodora, 4 Leda, 9 Eshmel; agrees with real saves and fefw GameModeData::chapter_kind." },
+    FieldSpec { area: "GameUserData", field: "Route lord byte", location: "GameUserData user record +0x03", kind: "u8", range: "read-only", confidence: Confidence::StronglySupported, editable: false, basis: "1 Cai, 2 Dietrich, 3 Theodora, 4 Leda, 9 Eshmel; agrees with real saves and the game's GameModeData::chapter_kind." },
     FieldSpec { area: "GameUserData", field: "Eshmel profile id", location: "player profile record", kind: "u32 portrait profile id", range: "read-only", confidence: Confidence::StronglySupported, editable: false, basis: "Three male and three female PRF ids read from real saves; not written." },
     FieldSpec { area: "GameUserData", field: "Other user data", location: "GameUserData +0x00..end", kind: "mixed records", range: "read-only", confidence: Confidence::Unknown, editable: false, basis: "Preserved byte for byte." },
     FieldSpec { area: "Units", field: "Person id and class id", location: "unit record", kind: "u32 FNV-1 64 low half of PID_/JID_", range: "loaded game-data ids", confidence: Confidence::Verified, editable: true, basis: "Class id and registered class ids are checked against loaded game data before a write." },
@@ -78,8 +76,8 @@ pub static SAVE_SCHEMA: &[FieldSpec] = &[
     FieldSpec { area: "Units", field: "Weapon and movement masteries", location: "after max HP", kind: "count, then (u8 key, u16 cumulative exp)", range: "exp 0-9999, grade thresholds E..S+", confidence: Confidence::Verified, editable: true, basis: "Thirteen keys in fixed order; a grade picker writes the threshold value." },
     FieldSpec { area: "Units", field: "Registered class history", location: "after masteries", kind: "count, then 6-byte entries", range: "existing entries only", confidence: Confidence::Verified, editable: true, basis: "Fixed length: ids are swapped in place, entries are never added or removed." },
     FieldSpec { area: "Units", field: "Items and spells", location: "after class history", kind: "tag 0x41 (id) or 0x61 (id + 8 state bytes)", range: "ids from loaded game data", confidence: Confidence::Verified, editable: true, basis: "Id swap in place keeps the entry kind. Slots and lists are never resized." },
-    FieldSpec { area: "Units", field: "0x61 item state (uses, flags, count/level)", location: "8 bytes after the item id", kind: "u16 row index, u8 uses, u8 flags, u32 bitfield", range: "read-only", confidence: Confidence::StronglySupported, editable: false, basis: "Matches fefw UnitItem (uses_, flags_ kFlagEquipped=0x01, Count/Level bitfield) in real saves; write behavior not validated in game." },
-    FieldSpec { area: "Units", field: "Learned and equipped skills", location: "unit record skill lists", kind: "list of skill keys", range: "read-only", confidence: Confidence::PartiallyUnderstood, editable: false, basis: "feFW unit.hpp describes the runtime lists; the save copy is not mapped." },
+    FieldSpec { area: "Units", field: "0x61 item state (uses, flags, count/level)", location: "8 bytes after the item id", kind: "u16 row index, u8 uses, u8 flags, u32 bitfield", range: "read-only", confidence: Confidence::StronglySupported, editable: false, basis: "Matches the game's UnitItem (uses_, flags_ kFlagEquipped=0x01, Count/Level bitfield) in real saves; write behavior not validated in game." },
+    FieldSpec { area: "Units", field: "Learned and equipped skills", location: "unit record skill lists", kind: "list of skill keys", range: "read-only", confidence: Confidence::PartiallyUnderstood, editable: false, basis: "The decompilation's unit.hpp describes the runtime lists; the save copy is not mapped." },
     FieldSpec { area: "Units", field: "Current HP and mount state", location: "unit record", kind: "mixed", range: "read-only", confidence: Confidence::Unknown, editable: false, basis: "Not safely separable from runtime-derived values." },
     FieldSpec { area: "Convoy", field: "Quantity per existing row", location: "Transporter convoy rows", kind: "u16", range: "1-9999", confidence: Confidence::Verified, editable: true, basis: "Fixed rows: quantities change in place, rows are never added or removed." },
     FieldSpec { area: "Convoy", field: "0x61 convoy row state", location: "8 bytes after the item id", kind: "same UnitItem state as carried items", range: "read-only", confidence: Confidence::StronglySupported, editable: false, basis: "Shown in the JSON report only." },
@@ -102,10 +100,7 @@ pub struct BlockReport {
 fn block_report(slot: &Slot, b: &Block) -> BlockReport {
     let (hash, known) = match b.name.strip_prefix('#') {
         Some(h) => (h.to_ascii_uppercase(), false),
-        None => (
-            format!("{:08X}", super::fnv1_32(b.name.as_bytes())),
-            true,
-        ),
+        None => (format!("{:08X}", super::fnv1_32(b.name.as_bytes())), true),
     };
     BlockReport {
         name: b.name.clone(),
@@ -121,7 +116,10 @@ fn block_report(slot: &Slot, b: &Block) -> BlockReport {
 /// The blocks of a slot with their names, hashes and offsets. Unknown blocks
 /// are included and marked; none of them is ever edited.
 pub fn block_reports(slot: &Slot) -> Vec<BlockReport> {
-    slot.blocks().iter().map(|b| block_report(slot, b)).collect()
+    slot.blocks()
+        .iter()
+        .map(|b| block_report(slot, b))
+        .collect()
 }
 
 /// The schema as JSON, for the report file.
@@ -132,7 +130,11 @@ pub fn schema_json() -> Value {
 /// The tag byte of a carried item entry: 0x61 entries have 8 state bytes
 /// after the id, 0x41 entries do not.
 fn item_kind(slot: &Slot, id_at: usize) -> (u8, Option<String>) {
-    let Some(tag) = id_at.checked_sub(1).and_then(|at| slot.payload.get(at)).copied() else {
+    let Some(tag) = id_at
+        .checked_sub(1)
+        .and_then(|at| slot.payload.get(at))
+        .copied()
+    else {
         return (0, None);
     };
     let state = (tag == 0x61)
@@ -317,7 +319,11 @@ pub fn report_value(slot: &Slot, ids: &Ids) -> Value {
             .collect();
         json!({ "offset": t.at, "pairs": rows })
     });
-    let units: Vec<Value> = slot.units(ids).iter().map(|u| unit_json(slot, ids, u)).collect();
+    let units: Vec<Value> = slot
+        .units(ids)
+        .iter()
+        .map(|u| unit_json(slot, ids, u))
+        .collect();
     json!({
         "kind": "EmblemWeave save report",
         "game_save": false,
@@ -360,7 +366,12 @@ pub struct Difference {
     pub second: String,
 }
 
-fn diff(area: &str, field: impl Into<String>, first: impl Into<String>, second: impl Into<String>) -> Difference {
+fn diff(
+    area: &str,
+    field: impl Into<String>,
+    first: impl Into<String>,
+    second: impl Into<String>,
+) -> Difference {
     Difference {
         area: area.to_string(),
         field: field.into(),
@@ -396,22 +407,45 @@ pub fn diff_units(a: &[Unit], b: &[Unit]) -> Vec<Difference> {
         let ub = &b[j];
         let label = |what: &str| format!("{}: {what}", ua.name);
         if ua.class != ub.class {
-            out.push(diff("Units", label("class"), &ua.class_name, &ub.class_name));
+            out.push(diff(
+                "Units",
+                label("class"),
+                &ua.class_name,
+                &ub.class_name,
+            ));
         }
         if ua.level != ub.level {
-            out.push(diff("Units", label("level"), ua.level.to_string(), ub.level.to_string()));
+            out.push(diff(
+                "Units",
+                label("level"),
+                ua.level.to_string(),
+                ub.level.to_string(),
+            ));
         }
         if ua.exp != ub.exp {
-            out.push(diff("Units", label("experience"), ua.exp.to_string(), ub.exp.to_string()));
+            out.push(diff(
+                "Units",
+                label("experience"),
+                ua.exp.to_string(),
+                ub.exp.to_string(),
+            ));
         }
         if ua.max_hp != ub.max_hp {
-            out.push(diff("Units", label("max HP"), ua.max_hp.to_string(), ub.max_hp.to_string()));
+            out.push(diff(
+                "Units",
+                label("max HP"),
+                ua.max_hp.to_string(),
+                ub.max_hp.to_string(),
+            ));
         }
         for (k, (x, y)) in ua.stats.iter().zip(ub.stats.iter()).enumerate() {
             if x != y {
                 out.push(diff(
                     "Units",
-                    label(&format!("stat {}", STAT_NAMES.get(k).copied().unwrap_or("?"))),
+                    label(&format!(
+                        "stat {}",
+                        STAT_NAMES.get(k).copied().unwrap_or("?")
+                    )),
                     x.to_string(),
                     y.to_string(),
                 ));
@@ -424,7 +458,14 @@ pub fn diff_units(a: &[Unit], b: &[Unit]) -> Vec<Difference> {
         if ma != mb {
             let fmt = |m: &[(u8, u16)]| {
                 m.iter()
-                    .map(|(k, v)| format!("{} {} ({})", MASTERY_NAMES.get(*k as usize).copied().unwrap_or("?"), v, grade(*v)))
+                    .map(|(k, v)| {
+                        format!(
+                            "{} {} ({})",
+                            MASTERY_NAMES.get(*k as usize).copied().unwrap_or("?"),
+                            v,
+                            grade(*v)
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             };
@@ -433,19 +474,39 @@ pub fn diff_units(a: &[Unit], b: &[Unit]) -> Vec<Difference> {
         let ca: Vec<u32> = ua.classes.iter().map(|(_, id)| *id).collect();
         let cb: Vec<u32> = ub.classes.iter().map(|(_, id)| *id).collect();
         if ca != cb {
-            let fmt = |c: &[u32]| c.iter().map(|id| format!("{id:08x}")).collect::<Vec<_>>().join(", ");
-            out.push(diff("Units", label("registered classes"), fmt(&ca), fmt(&cb)));
+            let fmt = |c: &[u32]| {
+                c.iter()
+                    .map(|id| format!("{id:08x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            out.push(diff(
+                "Units",
+                label("registered classes"),
+                fmt(&ca),
+                fmt(&cb),
+            ));
         }
         let ia: Vec<u32> = ua.items.iter().map(|(_, id)| *id).collect();
         let ib: Vec<u32> = ub.items.iter().map(|(_, id)| *id).collect();
         if ia != ib {
-            let fmt = |c: &[u32]| c.iter().map(|id| format!("{id:08x}")).collect::<Vec<_>>().join(", ");
+            let fmt = |c: &[u32]| {
+                c.iter()
+                    .map(|id| format!("{id:08x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             out.push(diff("Units", label("items"), fmt(&ia), fmt(&ib)));
         }
         let sa: Vec<u32> = ua.spells.iter().map(|(_, id)| *id).collect();
         let sb: Vec<u32> = ub.spells.iter().map(|(_, id)| *id).collect();
         if sa != sb {
-            let fmt = |c: &[u32]| c.iter().map(|id| format!("{id:08x}")).collect::<Vec<_>>().join(", ");
+            let fmt = |c: &[u32]| {
+                c.iter()
+                    .map(|id| format!("{id:08x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             out.push(diff("Units", label("spells"), fmt(&sa), fmt(&sb)));
         }
     }
@@ -465,7 +526,12 @@ pub fn diff_units(a: &[Unit], b: &[Unit]) -> Vec<Difference> {
 /// Differences between two convoy rows, paired by row number.
 pub fn diff_convoy(a: &[(u32, u16)], b: &[(u32, u16)], ids: &Ids) -> Vec<Difference> {
     let mut out = Vec::new();
-    let name = |id: u32| ids.items.get(&id).cloned().unwrap_or_else(|| format!("item {id:08x}"));
+    let name = |id: u32| {
+        ids.items
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| format!("item {id:08x}"))
+    };
     for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
         if x.0 != y.0 {
             out.push(diff(
@@ -538,10 +604,7 @@ pub fn diff_flags(a: &[Flag], b: &[Flag]) -> Vec<Difference> {
 }
 
 /// Differences between two support tables, paired by row (and pair hash).
-pub fn diff_supports(
-    a: &[super::SupportPoint],
-    b: &[super::SupportPoint],
-) -> Vec<Difference> {
+pub fn diff_supports(a: &[super::SupportPoint], b: &[super::SupportPoint]) -> Vec<Difference> {
     let mut out = Vec::new();
     for pa in a {
         match b.iter().find(|pb| pb.hash == pa.hash) {
@@ -578,13 +641,28 @@ fn diff_story(a: Option<Story>, b: Option<Story>) -> Vec<Difference> {
     match (a, b) {
         (Some(x), Some(y)) => {
             if x.route != y.route {
-                out.push(diff("Story", "route", x.route.to_string(), y.route.to_string()));
+                out.push(diff(
+                    "Story",
+                    "route",
+                    x.route.to_string(),
+                    y.route.to_string(),
+                ));
             }
             if x.part != y.part {
-                out.push(diff("Story", "part", x.part.to_string(), y.part.to_string()));
+                out.push(diff(
+                    "Story",
+                    "part",
+                    x.part.to_string(),
+                    y.part.to_string(),
+                ));
             }
             if x.chapter != y.chapter {
-                out.push(diff("Story", "chapter", x.chapter.to_string(), y.chapter.to_string()));
+                out.push(diff(
+                    "Story",
+                    "chapter",
+                    x.chapter.to_string(),
+                    y.chapter.to_string(),
+                ));
             }
             if (x.year, x.month, x.day) != (y.year, y.month, y.day) {
                 out.push(diff("Story", "in-game date", x.date(), y.date()));
@@ -607,13 +685,28 @@ pub fn compare(a: &Slot, b: &Slot, ids: &Ids) -> Vec<Difference> {
     match (a.player(), b.player()) {
         (Some(x), Some(y)) => {
             if x.gold != y.gold {
-                out.push(diff("Player", "gold", x.gold.to_string(), y.gold.to_string()));
+                out.push(diff(
+                    "Player",
+                    "gold",
+                    x.gold.to_string(),
+                    y.gold.to_string(),
+                ));
             }
             if x.renown != y.renown {
-                out.push(diff("Player", "renown", x.renown.to_string(), y.renown.to_string()));
+                out.push(diff(
+                    "Player",
+                    "renown",
+                    x.renown.to_string(),
+                    y.renown.to_string(),
+                ));
             }
             if x.karma != y.karma {
-                out.push(diff("Player", "Karma Shards", x.karma.to_string(), y.karma.to_string()));
+                out.push(diff(
+                    "Player",
+                    "Karma Shards",
+                    x.karma.to_string(),
+                    y.karma.to_string(),
+                ));
             }
         }
         (x, y) if x.is_some() != y.is_some() => out.push(diff(
@@ -645,7 +738,9 @@ pub fn compare(a: &Slot, b: &Slot, ids: &Ids) -> Vec<Difference> {
             if slot.item_at == 0 {
                 continue;
             }
-            let Some(id) = c.item_id(&s.payload, i) else { continue };
+            let Some(id) = c.item_id(&s.payload, i) else {
+                continue;
+            };
             let qty_at = c.at + slot.qty_at;
             let qty = s
                 .payload
@@ -659,9 +754,8 @@ pub fn compare(a: &Slot, b: &Slot, ids: &Ids) -> Vec<Difference> {
     if a.convoy().is_some() && b.convoy().is_some() {
         out.extend(diff_convoy(&convoy_rows(a), &convoy_rows(b), ids));
     }
-    let flags = |s: &Slot| -> Vec<Flag> {
-        s.flag_maps().into_iter().flat_map(|m| m.flags).collect()
-    };
+    let flags =
+        |s: &Slot| -> Vec<Flag> { s.flag_maps().into_iter().flat_map(|m| m.flags).collect() };
     out.extend(diff_flags(&flags(a), &flags(b)));
     match (a.support_points(ids), b.support_points(ids)) {
         (Some(x), Some(y)) => out.extend(diff_supports(&x.points, &y.points)),
@@ -677,9 +771,15 @@ pub fn compare_text(a_name: &str, b_name: &str, diffs: &[Difference]) -> String 
         out.push_str("No differences in recognized fields.\n");
         return out;
     }
-    out.push_str(&format!("{} differences in recognized fields:\n", diffs.len()));
+    out.push_str(&format!(
+        "{} differences in recognized fields:\n",
+        diffs.len()
+    ));
     for d in diffs {
-        out.push_str(&format!("[{}] {}: {} -> {}\n", d.area, d.field, d.first, d.second));
+        out.push_str(&format!(
+            "[{}] {}: {} -> {}\n",
+            d.area, d.field, d.first, d.second
+        ));
     }
     out
 }
@@ -711,13 +811,26 @@ mod tests {
 
     #[test]
     fn schema_marks_editable_fields_only_as_verified_and_names_the_core_fields() {
-        assert!(SAVE_SCHEMA.iter().all(|f| !f.editable || f.confidence == Confidence::Verified));
-        for field in ["Gold, Renown, Karma Shards", "Support points", "Named flag lists", "Registered class history"] {
-            assert!(SAVE_SCHEMA.iter().any(|f| f.field == field && f.editable), "missing {field}");
+        assert!(SAVE_SCHEMA
+            .iter()
+            .all(|f| !f.editable || f.confidence == Confidence::Verified));
+        for field in [
+            "Gold, Renown, Karma Shards",
+            "Support points",
+            "Named flag lists",
+            "Registered class history",
+        ] {
+            assert!(
+                SAVE_SCHEMA.iter().any(|f| f.field == field && f.editable),
+                "missing {field}"
+            );
         }
         // Unknown data is listed read-only, never editable.
         for f in SAVE_SCHEMA {
-            if matches!(f.confidence, Confidence::Unknown | Confidence::PartiallyUnderstood) {
+            if matches!(
+                f.confidence,
+                Confidence::Unknown | Confidence::PartiallyUnderstood
+            ) {
                 assert!(!f.editable, "{} must not be editable", f.field);
             }
         }
@@ -725,7 +838,10 @@ mod tests {
 
     #[test]
     fn unit_differences_report_each_changed_field_and_unmatched_units() {
-        let a = vec![unit("Theodora", 6, 1, "Fighter"), unit("Tobias", 5, 1, "Fighter")];
+        let a = vec![
+            unit("Theodora", 6, 1, "Fighter"),
+            unit("Tobias", 5, 1, "Fighter"),
+        ];
         let mut b = a.clone();
         b[0].level = 7;
         b[0].stats[2] = 9;
@@ -733,10 +849,19 @@ mod tests {
         b[0].class = 2;
         b.remove(1);
         let d = diff_units(&a, &b);
-        assert!(d.iter().any(|x| x.area == "Units" && x.field == "Theodora: level" && x.first == "6" && x.second == "7"));
-        assert!(d.iter().any(|x| x.field == "Theodora: class" && x.first == "Fighter" && x.second == "Archer"));
-        assert!(d.iter().any(|x| x.field == "Theodora: stat Mag" && x.first == "3" && x.second == "9"));
-        assert!(d.iter().any(|x| x.field == "Tobias (only in the first save)"));
+        assert!(d.iter().any(|x| x.area == "Units"
+            && x.field == "Theodora: level"
+            && x.first == "6"
+            && x.second == "7"));
+        assert!(d
+            .iter()
+            .any(|x| x.field == "Theodora: class" && x.first == "Fighter" && x.second == "Archer"));
+        assert!(d
+            .iter()
+            .any(|x| x.field == "Theodora: stat Mag" && x.first == "3" && x.second == "9"));
+        assert!(d
+            .iter()
+            .any(|x| x.field == "Tobias (only in the first save)"));
         let same = diff_units(&a, &a);
         assert!(same.is_empty(), "a save must not differ from itself");
     }
@@ -748,7 +873,13 @@ mod tests {
         let convoy = diff_convoy(&[(0x10, 3), (0x11, 1)], &[(0x10, 5), (0x11, 1)], &ids);
         assert_eq!(convoy.len(), 1);
         assert!(convoy[0].field.contains("Vulnerary") && convoy[0].second == "5");
-        let flag = |v: i32| Flag { map: 0, hash: 0xAB, value_at: 0, wide: false, value: v };
+        let flag = |v: i32| Flag {
+            map: 0,
+            hash: 0xAB,
+            value_at: 0,
+            wide: false,
+            value: v,
+        };
         let flags = diff_flags(&[flag(1)], &[flag(2)]);
         assert_eq!(flags.len(), 1);
         assert!(flags[0].field.contains("000000ab") && flags[0].second == "2");
@@ -817,8 +948,14 @@ mod tests {
         let a = tiny_slot(100, 4, 1);
         let b = tiny_slot(200, 5, 2);
         let diffs = compare(&a, &b, &ids);
-        assert!(diffs.iter().any(|d| d.area == "Player" && d.field == "gold" && d.first == "100" && d.second == "200"));
-        assert!(diffs.iter().any(|d| d.area == "Story" && d.field == "chapter" && d.first == "4" && d.second == "5"));
+        assert!(diffs.iter().any(|d| d.area == "Player"
+            && d.field == "gold"
+            && d.first == "100"
+            && d.second == "200"));
+        assert!(diffs.iter().any(|d| d.area == "Story"
+            && d.field == "chapter"
+            && d.first == "4"
+            && d.second == "5"));
         assert!(diffs.iter().any(|d| d.area == "Flags" && d.second == "2"));
         assert!(compare(&a, &a, &ids).is_empty());
         let text = compare_text("A", "B", &diffs);
@@ -838,10 +975,14 @@ mod tests {
         assert_eq!(value["story"]["chapter"], 4);
         assert_eq!(value["story"]["route_lord"], "theodora");
         let blocks = value["blocks"].as_array().unwrap();
-        assert!(blocks.iter().any(|b| b["name"] == "Header" && b["known"] == true));
+        assert!(blocks
+            .iter()
+            .any(|b| b["name"] == "Header" && b["known"] == true));
         let schema = value["schema"].as_array().unwrap();
         assert!(schema.len() > 20);
-        assert!(schema.iter().any(|f| f["field"] == "Support points" && f["editable"] == true));
+        assert!(schema
+            .iter()
+            .any(|f| f["field"] == "Support points" && f["editable"] == true));
         let text = report_json(&slot, &ids).unwrap();
         let parsed: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["flags"][0]["flags"][0]["value"], 9);
@@ -857,13 +998,30 @@ mod tests {
         p[0x240..0x244].copy_from_slice(&((0x250usize + 32) as u32).to_le_bytes());
         let before = slot.payload.clone();
         let blocks = block_reports(&slot);
-        let unknown = blocks.iter().find(|b| b.hash == "33BD31C2").expect("unknown block listed");
+        let unknown = blocks
+            .iter()
+            .find(|b| b.hash == "33BD31C2")
+            .expect("unknown block listed");
         assert!(!unknown.known && !unknown.editable);
         assert_eq!(unknown.name, "#33BD31C2");
         // Reading the block list never touches the payload, so the unknown
         // block's bytes are preserved.
         let _ = report_value(&slot, &Ids::default());
         assert_eq!(slot.payload, before, "a report must not modify the save");
-        let _ = (Player { gold: 0, renown: 0, karma: 0 }, FlagMap { start: 0, flags: Vec::new() }, SupportTable { at: 0, points: Vec::new() });
+        let _ = (
+            Player {
+                gold: 0,
+                renown: 0,
+                karma: 0,
+            },
+            FlagMap {
+                start: 0,
+                flags: Vec::new(),
+            },
+            SupportTable {
+                at: 0,
+                points: Vec::new(),
+            },
+        );
     }
 }

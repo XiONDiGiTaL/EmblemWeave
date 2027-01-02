@@ -1151,7 +1151,10 @@ mod tests {
         report.mark_runtime_shipped();
         assert!(report.unshipped_runtime_dlls().is_empty());
         assert!(!report.needs_unshipped_runtime_dll());
-        assert!(!report.unsupported.iter().any(|u| u.contains("weavecore.dll")));
+        assert!(!report
+            .unsupported
+            .iter()
+            .any(|u| u.contains("weavecore.dll")));
         // Other findings about the same DLL stay: only the runtime-DLL line is withdrawn.
         assert!(report.unsupported.iter().any(|u| u.contains("SHELL32.dll")));
     }
@@ -1169,7 +1172,11 @@ mod tests {
             binaries: vec![
                 binary("exefs/Upper.dll", &["FEFW_RT.DLL!call_indirect"], &[]),
                 binary("lib/Other.dll", &["weavecore.dll!call_indirect"], &[]),
-                binary("exefs/sub/Nested.dll", &["weavecore.dll!call_indirect"], &[]),
+                binary(
+                    "exefs/sub/Nested.dll",
+                    &["weavecore.dll!call_indirect"],
+                    &[],
+                ),
                 binary("exefs/Dep.dll", &[], &["weavecore.dll"]),
                 binary(
                     "exefs/Clean.dll",
@@ -1188,7 +1195,11 @@ mod tests {
         let mut bare = report.clone();
         bare.components.clear();
         bare.selected_artifact.clear();
-        bare.binaries = vec![binary("exefs/Mod.dll", &["weavecore.dll!call_indirect"], &[])];
+        bare.binaries = vec![binary(
+            "exefs/Mod.dll",
+            &["weavecore.dll!call_indirect"],
+            &[],
+        )];
         assert!(bare.needs_unshipped_runtime_dll());
         bare.host_platform = "linux".into();
         assert!(!bare.needs_unshipped_runtime_dll());

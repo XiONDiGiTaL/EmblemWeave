@@ -48,7 +48,7 @@ pub enum JobResult {
     Decoded(PathBuf),
     Pipeline(Box<PipelineSummary>),
     Boot(Box<ew_boot::BootReport>, u128),
-    /// The engine built the game; the run folder holding fefw.ini.
+    /// The engine built the game; the run folder holding emblemweave.ini.
     Engine(PathBuf),
     /// Game Setup's folder check: the overlay written for a packed package, when one was needed.
     Repaired(Option<PathBuf>),
@@ -1720,37 +1720,41 @@ pub fn video_runtime() -> Job {
 pub const UPSCALER_STAGES: &[&str] = &["Download the official vendor files", "Verify and install"];
 
 pub fn upscalers(vendor: crate::upscalers::Vendor, release: usize) -> Job {
-    spawn(JobKind::Upscalers { vendor, release }, UPSCALER_STAGES, move |ctx| {
-        ctx.start(0);
-        let progress = ctx.clone();
-        let cancel = ctx.cancel.clone();
-        let label = format!("{} files", vendor.label());
-        let done = crate::upscalers::fetch_and_install_release(
-            vendor,
-            release,
-            &mut |done, total| progress.download_named(&label, done, total),
-            &|| cancel.load(Ordering::Relaxed),
-        )?;
-        if done.already {
-            ctx.end(0, StageStatus::Done, "already installed and verified");
-            ctx.end(1, StageStatus::Skipped, "nothing to replace");
-        } else {
-            ctx.end(0, StageStatus::Done, "download verified");
-            ctx.start(1);
-            let mut note = done.dir.display().to_string();
-            if done.pruned > 0 {
-                note.push_str(&format!(", {} old files removed", done.pruned));
+    spawn(
+        JobKind::Upscalers { vendor, release },
+        UPSCALER_STAGES,
+        move |ctx| {
+            ctx.start(0);
+            let progress = ctx.clone();
+            let cancel = ctx.cancel.clone();
+            let label = format!("{} files", vendor.label());
+            let done = crate::upscalers::fetch_and_install_release(
+                vendor,
+                release,
+                &mut |done, total| progress.download_named(&label, done, total),
+                &|| cancel.load(Ordering::Relaxed),
+            )?;
+            if done.already {
+                ctx.end(0, StageStatus::Done, "already installed and verified");
+                ctx.end(1, StageStatus::Skipped, "nothing to replace");
+            } else {
+                ctx.end(0, StageStatus::Done, "download verified");
+                ctx.start(1);
+                let mut note = done.dir.display().to_string();
+                if done.pruned > 0 {
+                    note.push_str(&format!(", {} old files removed", done.pruned));
+                }
+                ctx.end(1, StageStatus::Done, note);
             }
-            ctx.end(1, StageStatus::Done, note);
-        }
-        Ok(JobResult::Upscalers {
-            vendor,
-            release,
-            dir: done.dir,
-            installed: done.installed,
-            pruned: done.pruned,
-        })
-    })
+            Ok(JobResult::Upscalers {
+                vendor,
+                release,
+                dir: done.dir,
+                installed: done.installed,
+                pruned: done.pruned,
+            })
+        },
+    )
 }
 
 // ---- carried toolchain --------------------------------------------------------------

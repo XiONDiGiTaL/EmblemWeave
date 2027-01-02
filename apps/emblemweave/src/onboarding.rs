@@ -70,8 +70,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         // On a native host whose toolchain is not present yet, stay on the tools screen even before the first
         // background dependency report arrives. Otherwise a stored step 3 briefly shows the Proton path on a
         // Linux machine that is about to be told to install clang.
-        tools_screen
-            && ((native_platform && !host_builds) || (rows.is_some() && blocking > 0)),
+        tools_screen && ((native_platform && !host_builds) || (rows.is_some() && blocking > 0)),
         ready,
     );
 
@@ -1131,7 +1130,10 @@ mod tests {
         // Missing tools send a build host back to the screen that installs them.
         assert_eq!(guide_step(STEP_BUILD, true, true, true, true, false), 2);
         // With the tools present the build screen is kept.
-        assert_eq!(guide_step(STEP_BUILD, true, true, true, false, false), STEP_BUILD);
+        assert_eq!(
+            guide_step(STEP_BUILD, true, true, true, false, false),
+            STEP_BUILD
+        );
         // A ready build is the last screen whatever was stored.
         assert_eq!(guide_step(1, true, true, true, true, true), STEP_READY);
     }
@@ -1140,7 +1142,10 @@ mod tests {
     fn a_managed_player_build_skips_the_tools_screen() {
         // Zig and Python are provisioned by the release itself, so a missing tool report must not
         // stop the guide before the game files are ready to prepare.
-        assert_eq!(guide_step(STEP_BUILD, true, false, true, true, false), STEP_BUILD);
+        assert_eq!(
+            guide_step(STEP_BUILD, true, false, true, true, false),
+            STEP_BUILD
+        );
         assert_eq!(guide_step(2, true, false, true, true, false), STEP_BUILD);
         assert_eq!(guide_step(1, true, false, true, true, false), 1);
     }
@@ -1151,7 +1156,10 @@ mod tests {
         // button could never enable. The tools report is blocking here by definition, so it must not
         // matter at all.
         assert_eq!(guide_step(2, false, true, true, true, false), STEP_BUILD);
-        assert_eq!(guide_step(STEP_BUILD, false, true, true, true, false), STEP_BUILD);
+        assert_eq!(
+            guide_step(STEP_BUILD, false, true, true, true, false),
+            STEP_BUILD
+        );
         // A stored Windows step is carried to the engine screen, not dropped or reset.
         assert_eq!(guide_step(2, false, false, true, false, false), STEP_BUILD);
         // The earlier screens still work.

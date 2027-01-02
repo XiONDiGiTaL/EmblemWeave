@@ -2,7 +2,7 @@
 //! engine file so a bad change can be undone.
 //!
 //! Each snapshot is a folder holding whatever existed at the time: the
-//! launcher's `config.json`, the engine's `controls.ini` and its `fefw.ini`.
+//! launcher's `config.json`, the engine's `controls.ini` and its `emblemweave.ini`.
 //! Taking one is throttled, so dragging a slider leaves a single snapshot
 //! rather than one per frame.
 
@@ -35,7 +35,7 @@ fn files() -> Vec<PathBuf> {
     let mut out = vec![dir.join("config.json")];
     if let Some(play) = crate::engine::run_dir() {
         out.push(play.join("controls.ini"));
-        out.push(play.join("fefw.ini"));
+        out.push(play.join("emblemweave.ini"));
     }
     out
 }
@@ -127,7 +127,7 @@ pub fn restore(s: &Snapshot) -> Result<Vec<String>, String> {
     )];
     if let Some(play) = crate::engine::run_dir() {
         targets.push(("controls.ini".into(), play.join("controls.ini")));
-        targets.push(("fefw.ini".into(), play.join("fefw.ini")));
+        targets.push(("emblemweave.ini".into(), play.join("emblemweave.ini")));
     }
     for (name, to) in targets {
         let from = s.path.join(&name);

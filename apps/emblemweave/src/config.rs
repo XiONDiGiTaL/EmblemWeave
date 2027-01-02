@@ -133,11 +133,11 @@ pub struct Graphics {
     pub vsync: bool,
     pub frame_limit: u32,
     pub aspect: String,
-    /// `[fefw] ultrawide`: the game-specific hooks that widen the 3D view and
+    /// `[fortunesweave] ultrawide`: the game-specific hooks that widen the 3D view and
     /// keep the menus in the centered 16:9 area. `auto` (on) is the runtime's
     /// default; off stretches the 16:9 picture to a wide output as before.
     pub ultrawide: bool,
-    /// `[fefw] gamebanana_menu`: an opt-in host feature, not a mod. The runtime
+    /// `[WeaveCore] gamebanana_menu`: an opt-in host feature, not a mod. The runtime
     /// rewrites the title menu's DLC labels in the player's own message files
     /// and opens the fixed GameBanana page when the entry is confirmed. Off by
     /// default; the game keeps its normal DLC/eShop entry.
@@ -218,7 +218,7 @@ pub struct Graphics {
 
 /// What Safe Graphics / Reset graphics applies: every graphics setting at its
 /// default, with ReShade's Vulkan layer off. ReShade loads before the engine and
-/// a preset that fails to compile there can end the process without fefw.log
+/// a preset that fails to compile there can end the process without weavecore.log
 /// ever naming the cause, so the safe profile must not leave it on.
 pub fn safe_graphics() -> Graphics {
     let mut g = Graphics::default();
@@ -693,7 +693,7 @@ impl Graphics {
     }
 }
 
-/// The engine's optimization policy, written to `fefw.ini` before Play and
+/// The engine's optimization policy, written to `emblemweave.ini` before Play and
 /// edited live from the F1 menu. Defaults are the working systems' own defaults:
 /// adding this section to an older config changes nothing until a switch is
 /// moved.
@@ -1374,13 +1374,13 @@ pub struct Config {
     /// visible unless the player asks for this.
     pub minimize_on_play: bool,
     /// Mod safe mode: the next Play starts the game with no code-mod DLLs
-    /// loaded. The runtime switch is per launch and does not rewrite `fefw.ini`,
+    /// loaded. The runtime switch is per launch and does not rewrite `emblemweave.ini`,
     /// rename, disable or reorder mod folders.
     #[serde(default)]
     pub mod_safe_mode: bool,
     /// Show the runtime's debug console window (weavecore.exe). Off by default to
     /// avoid an unwanted console window; on displays the console for troubleshooting.
-    /// Logging to fefw.log continues regardless of this setting.
+    /// Logging to weavecore.log continues regardless of this setting.
     pub show_debug_console: bool,
     /// Built engine checkouts (as `engine.txt` records them) whose reuse offer was declined. The offer for one folder does not
     /// hide an offer for another, and a declined one stays declined across restarts.

@@ -39,7 +39,7 @@
 ---
 
 EmblemWeave is a feature-rich recompilation launcher for *Fire Emblem: Fortune's
-Weave*. It builds the game ahead of time from your own dump and plays it natively
+Weave*, built on the **WeaveCore** engine. It builds the game ahead of time from your own dump and plays it natively
 on Windows and Linux with no emulator, and it gathers everything around that into one
 application: integrated mod management, save profiles and a save editor,
 an in-game menu, and a recompilation pipeline you can watch run.
@@ -129,7 +129,8 @@ Full steps: [Install and play](docs/INSTALL.md).
 | [Building from source](docs/BUILDING.md) | The launcher, the command-line tools and the engine build. |
 | [How the recompilation works](docs/ARCHITECTURE.md#how-the-recompilation-works) | The pipeline, the stages and what each piece owns. |
 | [Engine](docs/ENGINE.md) | The engine research log and the supporting Rust crates. |
-| [Key capabilities](docs/CAPABILITIES.md) | Technical capabilities of the separate Rust research recompiler and runtime, not the shipping fefw-recomp path. |
+| [Key capabilities](docs/CAPABILITIES.md) | Technical capabilities of the separate Rust research recompiler and runtime, not the shipping WeaveCore engine path. |
+| [Naming standard](docs/NAMING.md) | EmblemWeave and WeaveCore identity, compatibility exceptions and the naming check. |
 | ⚖️ **Project and legal** |  |
 | [Legal](docs/LEGAL.md) | Not affiliated with Nintendo or Intelligent Systems; no game code, assets or keys. |
 | [Terms](docs/TERMS.md) | Disclaimer, acceptable use and contributions. |

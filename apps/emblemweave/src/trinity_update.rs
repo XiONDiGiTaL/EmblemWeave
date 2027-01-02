@@ -84,7 +84,7 @@ pub const LINUX_PAYLOAD: Payload = Payload {
 };
 
 /// The payload for a game backend: `native_linux` is ignored on Windows, where
-/// every game runtime is the Windows PE runtime. On Linux a native `fefw` needs
+/// every game runtime is the Windows PE runtime. On Linux a native `weavecore` needs
 /// the ELF shared object, while a Windows `weavecore.exe` under Proton, umu-run or
 /// Wine needs the PE DLL.
 pub fn payload_for(native_linux: bool) -> Payload {
@@ -2235,7 +2235,7 @@ fn record_check(dir: &Path) -> Result<(), String> {
 /// Parse the game's current log for evidence that Trinity was loaded by the
 /// runtime and initialized. A DLL on disk is not evidence of either.
 pub fn runtime_evidence() -> Option<RuntimeEvidence> {
-    let log = crate::engine::run_dir()?.join("fefw.log");
+    let log = crate::engine::run_dir()?.join("weavecore.log");
     let bytes = fs::read(&log).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let mut evidence = RuntimeEvidence {

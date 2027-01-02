@@ -1,7 +1,7 @@
 //! Memory facts and the Low Memory graphics profile.
 //!
 //! The facts come from the host (installed and available physical memory; on
-//! Windows also the commit limit) and from the engine's last `fefw.log` (the
+//! Windows also the commit limit) and from the engine's last `weavecore.log` (the
 //! GPU it picked,
 //! whether it is integrated and sharing system memory, its device-local heap
 //! and the OS video-memory budget). A log line is evidence, not a guarantee:
@@ -169,7 +169,7 @@ fn number_before(text: &str, unit: &str) -> Option<f64> {
         .ok()
 }
 
-/// The GPU facts the engine writes into `fefw.log`. Later lines win: the memory
+/// The GPU facts the engine writes into `weavecore.log`. Later lines win: the memory
 /// report is written every 30 s, and its budget is the newest one.
 pub fn gpu_from_log(text: &str) -> Option<Gpu> {
     let mut gpu = Gpu::default();
@@ -228,7 +228,7 @@ pub fn gpu_from_log(text: &str) -> Option<Gpu> {
 
 fn read_log() -> Option<String> {
     let dir = crate::engine::run_dir()?;
-    std::fs::read_to_string(dir.join("fefw.log")).ok()
+    std::fs::read_to_string(dir.join("weavecore.log")).ok()
 }
 
 /// The facts, cached for five seconds so a page can ask every frame without

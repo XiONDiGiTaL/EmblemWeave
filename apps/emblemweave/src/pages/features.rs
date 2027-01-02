@@ -334,9 +334,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         } else if hw.gpus.is_empty() {
             ui.label(
-                crate::i18n::text("No Vulkan GPU was detected. Components that need one cannot be evaluated.")
-                    .size(12.5)
-                    .color(p.warn),
+                crate::i18n::text(
+                    "No Vulkan GPU was detected. Components that need one cannot be evaluated.",
+                )
+                .size(12.5)
+                .color(p.warn),
             );
         }
         for (i, gpu) in hw.gpus.iter().enumerate() {
@@ -379,19 +381,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     };
 
-    let mut search: String = ui
-        .ctx()
-        .data(|d| d.get_temp(search_id).unwrap_or_default());
+    let mut search: String = ui.ctx().data(|d| d.get_temp(search_id).unwrap_or_default());
     let mut filter_idx: usize = ui.ctx().data(|d| d.get_temp(filter_id).unwrap_or(0usize));
     let filter = Filter::ALL.get(filter_idx).copied().unwrap_or(Filter::All);
 
     ui.horizontal_wrapped(|ui| {
         for (i, f) in Filter::ALL.iter().enumerate() {
-            let count = current
-                .assessments
-                .iter()
-                .filter(|a| f.matches(a))
-                .count();
+            let count = current.assessments.iter().filter(|a| f.matches(a)).count();
             let mark = if filter == *f { "●" } else { "○" };
             let text = format!("{mark} {} ({count})", f.label());
             if widgets::button(ui, &p, &text, filter != *f).clicked() {
@@ -402,7 +398,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(theme::SPACE_S);
     ui.add(
         egui::TextEdit::singleline(&mut search)
-            .hint_text(crate::i18n::tr("Search components by name, category or reason…"))
+            .hint_text(crate::i18n::tr(
+                "Search components by name, category or reason…",
+            ))
             .desired_width(340.0),
     );
     ui.add_space(theme::SPACE_M);
@@ -426,8 +424,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         shown += items.len();
         widgets::section(ui, &p, category.label(), |ui| {
             ui.add(
-                egui::Label::new(crate::i18n::text(category.blurb()).size(12.0).color(p.muted))
-                    .wrap(),
+                egui::Label::new(
+                    crate::i18n::text(category.blurb())
+                        .size(12.0)
+                        .color(p.muted),
+                )
+                .wrap(),
             );
             ui.add_space(theme::SPACE_S);
             let mut first = true;
@@ -515,7 +517,11 @@ fn card(
     };
     if releases.len() > 1 {
         ui.add_space(theme::SPACE_XS);
-        ui.label(crate::i18n::text("Available versions").size(11.5).color(p.muted));
+        ui.label(
+            crate::i18n::text("Available versions")
+                .size(11.5)
+                .color(p.muted),
+        );
         for (idx, rel) in releases.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 let marker = if Some(idx) == installed_release {
@@ -693,12 +699,7 @@ fn card(
             widgets::kv(ui, p, "Installed version", version);
         }
         widgets::kv(ui, p, "Runtime verification", &a.runtime);
-        widgets::kv(
-            ui,
-            p,
-            "Depends on",
-            &names_of(spec.depends),
-        );
+        widgets::kv(ui, p, "Depends on", &names_of(spec.depends));
         widgets::kv(ui, p, "Conflicts with", &names_of(spec.conflicts));
         ui.add_space(theme::SPACE_S);
         ui.add(egui::Label::new(crate::i18n::text(spec.details).size(12.0).color(p.body)).wrap());
@@ -745,7 +746,10 @@ mod tests {
         // Older release installed, latest selected: Update names the latest.
         let a = sample(Status::UpdateAvailable, Some(1));
         assert_eq!(action_target(&a, 0, fsr), 0);
-        assert_eq!(action_label(&a, 0, fsr), format!("Update to {}", fsr[0].name));
+        assert_eq!(
+            action_label(&a, 0, fsr),
+            format!("Update to {}", fsr[0].name)
+        );
         // The installed older release selected while an update is available:
         // the button still targets the latest release, not the installed one.
         assert_eq!(action_target(&a, 1, fsr), 0);

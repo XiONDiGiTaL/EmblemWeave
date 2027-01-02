@@ -222,11 +222,7 @@ pub fn preflight_validation(free_bytes: Option<u64>, working_bytes: u64) -> Pref
 /// document through a file descriptor and gives the existing path-based
 /// readers a stable app-private symlink that ends in `.nup`.
 pub fn link_name(display_name: &str) -> String {
-    let leaf = display_name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .trim();
+    let leaf = display_name.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let mut cleaned = String::new();
     for ch in leaf.chars() {
         if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '\0') {

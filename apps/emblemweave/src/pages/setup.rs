@@ -1259,20 +1259,20 @@ pub(crate) fn saves_section(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::
     widgets::section(ui, p, "Save data", |ui| {
         let (files, _) = crate::saves::summary(&crate::saves::account_dir(&save_dir));
         widgets::kv(ui, p, "Save folder", &save_dir.display().to_string());
-        // Show effective save_dir from fefw.ini (what the game actually uses).
+        // Show effective save_dir from emblemweave.ini (what the game actually uses).
         if let Some(effective) = crate::engine::effective_save_dir() {
             if effective != save_dir {
                 widgets::kv(
                     ui,
                     p,
-                    "Effective (fefw.ini)",
+                    "Effective (emblemweave.ini)",
                     &format!("{} (differs from above)", effective.display()),
                 );
             } else {
                 widgets::kv(
                     ui,
                     p,
-                    "Effective (fefw.ini)",
+                    "Effective (emblemweave.ini)",
                     &effective.display().to_string(),
                 );
             }

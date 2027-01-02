@@ -826,10 +826,10 @@ fn recent_logs() -> Vec<PathBuf> {
     }
     if let Some(dir) = crate::engine::run_dir() {
         for name in [
-            "fefw.log",
-            "fefw_freeze.txt",
-            "fefw_fatal.txt",
-            "fefw_crash.txt",
+            "weavecore.log",
+            "weavecore_freeze.txt",
+            "weavecore_fatal.txt",
+            "weavecore_crash.txt",
         ] {
             let path = dir.join(name);
             if path.is_file() {
@@ -838,7 +838,7 @@ fn recent_logs() -> Vec<PathBuf> {
         }
     }
     // The ReShade layer logs a preset failure beside the executable, not in the
-    // run folder's fefw.log; a crash that happens before the engine logs needs it.
+    // run folder's weavecore.log; a crash that happens before the engine logs needs it.
     if let Some(dir) = crate::engine::game_folder() {
         let path = dir.join("ReShade.log");
         if path.is_file() {

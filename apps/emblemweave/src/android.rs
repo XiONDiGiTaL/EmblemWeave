@@ -543,7 +543,8 @@ impl AndroidShell {
                 shell.saf = Some(bridge);
             }
             Err(e) => {
-                shell.source_error = Some(format!("The Android document bridge is not available: {e}"));
+                shell.source_error =
+                    Some(format!("The Android document bridge is not available: {e}"));
             }
         }
         shell.restore_source();
@@ -609,8 +610,7 @@ impl AndroidShell {
         };
         let Some(kind) = SourceKind::from_str(&saved.kind) else {
             self.source_error = Some(
-                "The saved game-data source has an unknown kind. Choose the source again."
-                    .into(),
+                "The saved game-data source has an unknown kind. Choose the source again.".into(),
             );
             return;
         };
@@ -714,13 +714,13 @@ impl AndroidShell {
         else {
             return;
         };
-        let check =
-            saf::preflight_validation(self.data_root.as_deref().and_then(free_bytes), working_bytes);
+        let check = saf::preflight_validation(
+            self.data_root.as_deref().and_then(free_bytes),
+            working_bytes,
+        );
         if !check.ok {
-            self.validation = ValidationState::Done(Err(format!(
-                "{} {}",
-                check.headline, check.detail
-            )));
+            self.validation =
+                ValidationState::Done(Err(format!("{} {}", check.headline, check.detail)));
             return;
         }
         let generation = self.validation_generation;
@@ -741,13 +741,14 @@ impl AndroidShell {
                 // The validator reports progress through a callback; the shell
                 // only needs the final answer, so the callback does nothing.
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let data = crate::gamedata::detect_with(
-                        &paths,
-                        &mut |_, _| {},
-                        &|| worker_cancel.load(Ordering::Relaxed),
-                    );
+                    let data = crate::gamedata::detect_with(&paths, &mut |_, _| {}, &|| {
+                        worker_cancel.load(Ordering::Relaxed)
+                    });
                     if worker_cancel.load(Ordering::Relaxed) {
-                        Err("Game-data validation was cancelled because the source changed.".to_string())
+                        Err(
+                            "Game-data validation was cancelled because the source changed."
+                                .to_string(),
+                        )
                     } else {
                         Ok(validation_summary(&data))
                     }
@@ -897,8 +898,7 @@ impl AndroidShell {
                             }
                         }
                     }
-                    self.message =
-                        Some("Folder selected. Checking its files and size...".into());
+                    self.message = Some("Folder selected. Checking its files and size...".into());
                     // The same poll snapshot still holds the previous folder's stage
                     // state. Stop here so it cannot be paired with the new folder.
                     return;
@@ -998,9 +998,8 @@ impl AndroidShell {
                     match self.adopt_staged_folder(&pending, &poll) {
                         Ok(()) => {
                             self.source_error = None;
-                            self.message = Some(
-                                "Folder staged in app storage. Validation started.".into(),
-                            );
+                            self.message =
+                                Some("Folder staged in app storage. Validation started.".into());
                         }
                         Err(e) => {
                             if pending.persistent {
@@ -1036,7 +1035,13 @@ impl AndroidShell {
             return Err("This provider gives a stream, not a seekable file. Put the .nup file in local device storage (for example Download) and choose it there.".into());
         }
         let size = fd_size(&fd)
-            .or_else(|| if poll.size > 0 { Some(poll.size as u64) } else { None })
+            .or_else(|| {
+                if poll.size > 0 {
+                    Some(poll.size as u64)
+                } else {
+                    None
+                }
+            })
             .ok_or("The selected .nup file is empty or its size cannot be read.")?;
         let data_root = self
             .data_root
@@ -1162,7 +1167,10 @@ impl AndroidShell {
         let files = poll.stage_files;
         let bytes = poll.stage_bytes;
         if files == 0 {
-            return Err("The staged folder contains no files. Choose the extracted game folder again.".into());
+            return Err(
+                "The staged folder contains no files. Choose the extracted game folder again."
+                    .into(),
+            );
         }
         let saved = SavedSource {
             kind: SourceKind::Folder.as_str().into(),
@@ -1176,8 +1184,7 @@ impl AndroidShell {
         let marker = data_root.join("source").join("game.staged.json");
         let text = serde_json::to_string_pretty(&saved)
             .map_err(|e| format!("encoding the staging record: {e}"))?;
-        std::fs::write(&marker, text)
-            .map_err(|e| format!("writing {}: {e}", marker.display()))?;
+        std::fs::write(&marker, text).map_err(|e| format!("writing {}: {e}", marker.display()))?;
         let previous_uri = self
             .settings
             .saved_source
@@ -1228,7 +1235,9 @@ impl AndroidShell {
                 );
             }
             Err(e) => {
-                self.message = Some(format!("Saved source cleared, but settings could not be saved: {e}"));
+                self.message = Some(format!(
+                    "Saved source cleared, but settings could not be saved: {e}"
+                ));
             }
         }
     }
@@ -1315,7 +1324,10 @@ impl AndroidShell {
         out.push_str(&format!(
             "document bridge: {}\n",
             if self.saf.is_some() {
-                format!("ready, picker state {}, folder state {}", self.poll.state, self.poll.stage_state)
+                format!(
+                    "ready, picker state {}, folder state {}",
+                    self.poll.state, self.poll.stage_state
+                )
             } else {
                 "unavailable".into()
             }
@@ -1383,20 +1395,10 @@ impl AndroidShell {
                     "App storage",
                     &format!("The app-private workspace is writable; {}.", probe.detail),
                 ),
-                Some(probe) => widgets::status_line(
-                    ui,
-                    p,
-                    Tone::Bad,
-                    "App storage",
-                    &probe.detail,
-                ),
-                None => widgets::status_line(
-                    ui,
-                    p,
-                    Tone::Neutral,
-                    "App storage",
-                    "Not checked yet.",
-                ),
+                Some(probe) => widgets::status_line(ui, p, Tone::Bad, "App storage", &probe.detail),
+                None => {
+                    widgets::status_line(ui, p, Tone::Neutral, "App storage", "Not checked yet.")
+                }
             }
             match (&self.active_source, &self.source_error) {
                 (Some(ActiveSource::Nup(n)), _) => widgets::status_line(
@@ -1715,13 +1717,11 @@ impl AndroidShell {
                                 self.poll.stage_files
                             ),
                         );
-                        ui.add(
-                            egui::ProgressBar::new(fraction).text(format!(
-                                "{} / {}",
-                                saf::format_bytes(self.poll.stage_bytes),
-                                saf::format_bytes(self.poll.stage_total)
-                            )),
-                        );
+                        ui.add(egui::ProgressBar::new(fraction).text(format!(
+                            "{} / {}",
+                            saf::format_bytes(self.poll.stage_bytes),
+                            saf::format_bytes(self.poll.stage_total)
+                        )));
                         if widgets::button(ui, p, "Cancel staging", true).clicked() {
                             cancel_worker = true;
                         }
@@ -1832,7 +1832,12 @@ impl AndroidShell {
                 }
                 return;
             };
-            kv_wrap(ui, p, "Validated path", &source.path().display().to_string());
+            kv_wrap(
+                ui,
+                p,
+                "Validated path",
+                &source.path().display().to_string(),
+            );
             kv_wrap(ui, p, "Source kind", source.kind().label());
             match &self.validation {
                 ValidationState::Idle => {
@@ -1858,12 +1863,22 @@ impl AndroidShell {
                     widgets::status_line(ui, p, Tone::Bad, "Validation failed", e);
                 }
                 ValidationState::Done(Ok(summary)) => {
-                    widgets::status_line(ui, p, tone_of(summary.worst), &summary.headline, &format!(
-                        "{} checks · readable files: {} · bootable inputs: {}",
-                        summary.checks.len(),
-                        if summary.files_readable { "yes" } else { "no" },
-                        if summary.bootable_inputs { "present" } else { "missing" }
-                    ));
+                    widgets::status_line(
+                        ui,
+                        p,
+                        tone_of(summary.worst),
+                        &summary.headline,
+                        &format!(
+                            "{} checks · readable files: {} · bootable inputs: {}",
+                            summary.checks.len(),
+                            if summary.files_readable { "yes" } else { "no" },
+                            if summary.bootable_inputs {
+                                "present"
+                            } else {
+                                "missing"
+                            }
+                        ),
+                    );
                     if let Some((title, version)) = &summary.title {
                         kv_wrap(ui, p, "Title", &format!("{title} (version {version})"));
                     }
@@ -1872,7 +1887,13 @@ impl AndroidShell {
                     }
                     ui.add_space(theme::SPACE_XS);
                     for check in &summary.checks {
-                        widgets::status_line(ui, p, tone_of(check.tone), &check.label, &check.detail);
+                        widgets::status_line(
+                            ui,
+                            p,
+                            tone_of(check.tone),
+                            &check.label,
+                            &check.detail,
+                        );
                     }
                 }
             }
@@ -2083,13 +2104,7 @@ impl AndroidShell {
                     );
                 }
                 None => {
-                    widgets::status_line(
-                        ui,
-                        p,
-                        Tone::Neutral,
-                        "Storage probe",
-                        "Not run yet.",
-                    );
+                    widgets::status_line(ui, p, Tone::Neutral, "Storage probe", "Not run yet.");
                 }
             }
             ui.add_space(theme::SPACE_S);
@@ -2148,7 +2163,12 @@ impl AndroidShell {
         let mut fewer = false;
         let mut more = false;
         widgets::section(ui, p, "Build concurrency", |ui| {
-            kv_wrap(ui, p, "Compile jobs", &self.settings.compile_jobs.to_string());
+            kv_wrap(
+                ui,
+                p,
+                "Compile jobs",
+                &self.settings.compile_jobs.to_string(),
+            );
             ui.label(
                 egui::RichText::new(
                     "Limits compiler jobs for the on-device build (milestones F and G). The limit leaves memory for Android and the launcher.",
@@ -2255,14 +2275,12 @@ impl eframe::App for AndroidShell {
         let bottom_pad = safe_bottom + 14.0;
         let side_margin = |points: f32| points.round().clamp(0.0, 127.0) as i8;
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
-                    left: side_margin(safe_left),
-                    right: side_margin(safe_right),
-                    top: 0,
-                    bottom: 0,
-                }),
-            )
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
+                left: side_margin(safe_left),
+                right: side_margin(safe_right),
+                top: 0,
+                bottom: 0,
+            }))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false; 2])
@@ -2285,14 +2303,10 @@ impl eframe::App for AndroidShell {
                             .num_columns(2)
                             .spacing([gap, gap])
                             .show(ui, |ui| {
-                                for (i, tab) in [
-                                    Tab::Home,
-                                    Tab::Storage,
-                                    Tab::Diagnostics,
-                                    Tab::Settings,
-                                ]
-                                .into_iter()
-                                .enumerate()
+                                for (i, tab) in
+                                    [Tab::Home, Tab::Storage, Tab::Diagnostics, Tab::Settings]
+                                        .into_iter()
+                                        .enumerate()
                                 {
                                     let selected = self.tab == tab;
                                     let text = egui::RichText::new(tab.label())

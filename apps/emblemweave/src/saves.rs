@@ -1076,10 +1076,12 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
-        let from_c = CString::new(from.as_os_str().as_bytes())
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        let to_c = CString::new(to.as_os_str().as_bytes())
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
+        let from_c = CString::new(from.as_os_str().as_bytes()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL")
+        })?;
+        let to_c = CString::new(to.as_os_str().as_bytes()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL")
+        })?;
         let rc = unsafe {
             libc::renameat2(
                 libc::AT_FDCWD,
@@ -1741,7 +1743,10 @@ pub fn describe_save_state(title_id: u64) -> String {
     }
     match crate::engine::effective_save_dir() {
         Some(effective) => {
-            s.push_str(&format!("effective (fefw.ini): {}\n", effective.display()));
+            s.push_str(&format!(
+                "effective (emblemweave.ini): {}\n",
+                effective.display()
+            ));
             if configured.as_ref().is_some_and(|c| c != &effective) {
                 s.push_str("status: MISMATCH (the game reads the effective path)\n");
                 s.push_str(&describe_account(&effective, "  "));
@@ -1749,7 +1754,7 @@ pub fn describe_save_state(title_id: u64) -> String {
                 s.push_str("status: in sync\n");
             }
         }
-        None => s.push_str("effective (fefw.ini): (not found)\n"),
+        None => s.push_str("effective (emblemweave.ini): (not found)\n"),
     }
     if let Some(dir) = &configured {
         let orphans = find_orphan_saves(dir);
@@ -2199,7 +2204,7 @@ pub fn save_manifest(save_dir: &Path, title_id: u64) -> String {
         ));
     }
 
-    s.push_str("\nruntime save log (end of fefw.log):\n");
+    s.push_str("\nruntime save log (end of weavecore.log):\n");
     s.push_str(&runtime_save_witness());
     s
 }
@@ -2225,7 +2230,7 @@ fn runtime_save_witness() -> String {
     let Some(dir) = crate::engine::run_dir() else {
         return "  (no run folder)\n".into();
     };
-    let path = dir.join("fefw.log");
+    let path = dir.join("weavecore.log");
     let Ok(mut file) = std::fs::File::open(&path) else {
         return format!("  (no {} yet)\n", path.display());
     };
@@ -3398,8 +3403,8 @@ pub fn restore_slot_backup(slot: &Path) -> Result<(PathBuf, PathBuf), String> {
     let meta = std::fs::metadata(&newest)
         .map_err(|e| format!("reading backup {}: {e}", newest.display()))?;
     crate::savefile::check_slot_size(meta.len())?;
-    let raw = std::fs::read(&newest)
-        .map_err(|e| format!("reading backup {}: {e}", newest.display()))?;
+    let raw =
+        std::fs::read(&newest).map_err(|e| format!("reading backup {}: {e}", newest.display()))?;
     let parsed = crate::savefile::Slot::from_bytes(&newest, raw.clone())
         .map_err(|e| format!("the backup {} cannot be restored: {e}", newest.display()))?;
     let problems = slot_problems(&parsed);
@@ -3412,12 +3417,12 @@ pub fn restore_slot_backup(slot: &Path) -> Result<(PathBuf, PathBuf), String> {
     }
     let kept = keep_slot_backup(slot)?;
     crate::savefile::replace_slot_file(slot, &raw)?;
-    let verified = crate::savefile::Slot::open(slot).ok().filter(|back| {
-        slot_problems(back).is_empty() && back.payload == parsed.payload
-    });
+    let verified = crate::savefile::Slot::open(slot)
+        .ok()
+        .filter(|back| slot_problems(back).is_empty() && back.payload == parsed.payload);
     if verified.is_none() {
-        let rollback = std::fs::read(&kept)
-            .map(|bytes| crate::savefile::replace_slot_file(slot, &bytes));
+        let rollback =
+            std::fs::read(&kept).map(|bytes| crate::savefile::replace_slot_file(slot, &bytes));
         let tail = match rollback {
             Ok(Ok(())) => "the copy it replaced was put back".to_string(),
             Ok(Err(e)) => format!("putting the copy it replaced back failed: {e}"),
@@ -3998,7 +4003,11 @@ pub fn recover_stamped_slot(path: &Path) -> Result<Option<PathBuf>, String> {
         if let Err(e) = f.write_all(&raw).and_then(|_| f.sync_all()) {
             drop(f);
             let _ = std::fs::remove_file(&tmp);
-            return Err(format!("copying {} to {}: {e}", path.display(), tmp.display()));
+            return Err(format!(
+                "copying {} to {}: {e}",
+                path.display(),
+                tmp.display()
+            ));
         }
     }
     let copy_ok = crate::savefile::Slot::open(&tmp)
@@ -4107,13 +4116,11 @@ pub fn preflight_saves(save_dir: &Path, stamp: &str) -> SavePreflight {
             // A moved damaged slot is safely in backups, so the game can start
             // without it. Only an unmovable slot, a newer backup or a failed
             // stamped-slot repair stops this Play.
-            let quarantined: Vec<SlotVerdict> = slots
-                .iter()
-                .filter(|v| v.kept.is_some())
-                .cloned()
-                .collect();
+            let quarantined: Vec<SlotVerdict> =
+                slots.iter().filter(|v| v.kept.is_some()).cloned().collect();
             let mut repaired = Vec::new();
-            let stop = if let Some(note) = backup_named_blocker(save_dir, &recoverable_saves(save_dir))
+            let stop = if let Some(note) =
+                backup_named_blocker(save_dir, &recoverable_saves(save_dir))
             {
                 Some(note)
             } else {
@@ -6553,7 +6560,10 @@ mod tests {
         assert!(note.contains("moved to backups unchanged"), "{note}");
         assert!(note.contains("The game is starting without it"), "{note}");
         assert!(!note.to_lowercase().contains("press play"), "{note}");
-        assert!(!note.contains(&root.to_string_lossy().to_string()), "{note}");
+        assert!(
+            !note.contains(&root.to_string_lossy().to_string()),
+            "{note}"
+        );
         assert!(
             quarantine_note_before_play(&[]).is_none(),
             "no notice when nothing moved"
@@ -7624,10 +7634,7 @@ mod tests {
         let err = restore_slot_backup(&slot).unwrap_err();
         assert!(err.contains("cannot be restored"), "{err}");
         assert_eq!(std::fs::read(&slot).unwrap(), active);
-        assert_eq!(
-            std::fs::read(&backup).unwrap(),
-            b"truncated and not a slot"
-        );
+        assert_eq!(std::fs::read(&backup).unwrap(), b"truncated and not a slot");
         assert_eq!(slot_backups(&slot).len(), 1, "no extra backup was made");
         let _ = std::fs::remove_dir_all(root);
     }

@@ -128,7 +128,11 @@ fn direct_start_prepares_launches_fake_engine_and_falls_back_to_game_setup() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert!(output.status.success(), "EmblemWeave exited with {:?}\n{context}", output.status);
+    assert!(
+        output.status.success(),
+        "EmblemWeave exited with {:?}\n{context}",
+        output.status
+    );
 
     // The real watcher saw the engine exit with code 1, the direct start failed,
     // and the launcher window's state puts Game Setup on screen.
@@ -149,7 +153,10 @@ fn direct_start_prepares_launches_fake_engine_and_falls_back_to_game_setup() {
     );
     assert_eq!(field(&fields, "config_saved"), "false", "{context}");
     let reason = field(&fields, "reason");
-    assert!(reason.contains("the game did not keep running"), "{reason}\n{context}");
+    assert!(
+        reason.contains("the game did not keep running"),
+        "{reason}\n{context}"
+    );
     assert!(reason.contains("exited with code 1"), "{reason}\n{context}");
     assert_eq!(
         field(&fields, "notice"),
@@ -169,12 +176,23 @@ fn direct_start_prepares_launches_fake_engine_and_falls_back_to_game_setup() {
         .iter()
         .position(|line| trace_field(line, "mode") == Some("launch"))
         .unwrap_or_else(|| panic!("no engine launch trace:\n{trace_text}\n{context}"));
-    assert!(prepare_at < launch_at, "preparation must precede launch:\n{trace_text}");
+    assert!(
+        prepare_at < launch_at,
+        "preparation must precede launch:\n{trace_text}"
+    );
     let expected_exefs = dump.join("exefs").display().to_string();
     let expected_romfs = dump.join("romfs").display().to_string();
     let prepare = lines[prepare_at];
-    assert_eq!(trace_field(prepare, "exefs"), Some(expected_exefs.as_str()), "{prepare}");
-    assert_eq!(trace_field(prepare, "romfs"), Some(expected_romfs.as_str()), "{prepare}");
+    assert_eq!(
+        trace_field(prepare, "exefs"),
+        Some(expected_exefs.as_str()),
+        "{prepare}"
+    );
+    assert_eq!(
+        trace_field(prepare, "romfs"),
+        Some(expected_romfs.as_str()),
+        "{prepare}"
+    );
     let launch = lines[launch_at];
     assert_eq!(trace_field(launch, "ini_exists"), Some("true"), "{launch}");
     let run_folder = PathBuf::from(trace_field(launch, "cwd").unwrap_or_default());
@@ -185,13 +203,14 @@ fn direct_start_prepares_launches_fake_engine_and_falls_back_to_game_setup() {
     );
     let ini = PathBuf::from(trace_field(launch, "ini").unwrap_or_default());
     assert_eq!(
-        std::fs::canonicalize(&ini).expect("fefw.ini"),
-        std::fs::canonicalize(data.join("play").join("fefw.ini")).expect("run fefw.ini"),
+        std::fs::canonicalize(&ini).expect("emblemweave.ini"),
+        std::fs::canonicalize(data.join("play").join("emblemweave.ini"))
+            .expect("run emblemweave.ini"),
         "{launch}"
     );
     // The generated run configuration must name the selected dump, not just
     // contain the words exefs and romfs.
-    let ini_text = std::fs::read_to_string(&ini).expect("the launch fefw.ini");
+    let ini_text = std::fs::read_to_string(&ini).expect("the launch emblemweave.ini");
     let flat_ini = ini_text.replace('\\', "/");
     // Windows launches from the prepared ExeFS copy made from the chosen dump;
     // Linux points at the chosen dump's ExeFS directly. Both use its RomFS.
@@ -207,27 +226,33 @@ fn direct_start_prepares_launches_fake_engine_and_falls_back_to_game_setup() {
             let line = line.trim();
             line.starts_with("exefs") && line.contains(&flat_exefs)
         }),
-        "fefw.ini does not name the launch ExeFS:\n{ini_text}"
+        "emblemweave.ini does not name the launch ExeFS:\n{ini_text}"
     );
     assert!(
         flat_ini.lines().any(|line| {
             let line = line.trim();
             line.starts_with("romfs") && line.contains(&flat_romfs)
         }),
-        "fefw.ini does not name the selected RomFS:\n{ini_text}"
+        "emblemweave.ini does not name the selected RomFS:\n{ini_text}"
     );
 
     // Preparation completed through the normal marker and the launcher logged the failure.
     let marker_text = std::fs::read_to_string(data.join("cache").join("prepare.done"))
         .expect("the preparation marker");
     let marker: Value = serde_json::from_str(&marker_text).expect("marker JSON");
-    assert_eq!(marker["game"], Value::String(dump_text.to_string()), "{marker_text}");
+    assert_eq!(
+        marker["game"],
+        Value::String(dump_text.to_string()),
+        "{marker_text}"
+    );
     assert!(
-        marker["build"].as_str().is_some_and(|stamp| !stamp.is_empty()),
+        marker["build"]
+            .as_str()
+            .is_some_and(|stamp| !stamp.is_empty()),
         "marker has no build stamp: {marker_text}"
     );
-    let log = std::fs::read_to_string(data.join("logs").join("launcher.log"))
-        .expect("launcher.log");
+    let log =
+        std::fs::read_to_string(data.join("logs").join("launcher.log")).expect("launcher.log");
     assert!(log.contains("Direct launch failed"), "{log}");
     assert!(log.contains("the game did not keep running"), "{log}");
 }

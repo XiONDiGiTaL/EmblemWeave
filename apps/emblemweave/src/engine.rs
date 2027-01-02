@@ -14,7 +14,7 @@
 //! 6. the shader translator (MIT-licensed shader code, at the engine's
 //!    pinned revision);
 //! 7. the game's shaders translated to SPIR-V;
-//! 8. `fefw.ini` in the launcher's run folder.
+//! 8. `emblemweave.ini` in the launcher's run folder.
 //!
 //! Steps whose output is already there are skipped, and every command's
 //! output goes to the job log. The dump is only read.
@@ -47,7 +47,7 @@ pub const STAGES: [&str; 8] = [
     "Build weavecore.exe",
     "Shader translator",
     "Translate the shaders",
-    "Write fefw.ini",
+    "Write emblemweave.ini",
 ];
 
 /// The file in the settings folder that remembers where the engine is, so a
@@ -466,10 +466,10 @@ pub(crate) fn find_existing(
 /// left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BuildPaths {
-    /// `NX_BUILD`: the lifted libraries (`fefw_*.lib`).
+    /// `NX_BUILD`: the lifted libraries (`fortunesweave_*.lib`).
     recompile: PathBuf,
     /// The parent of the `release` and `release-nopch` CMake folders.
-    fefw: PathBuf,
+    weavecore_build: PathBuf,
     /// The merged hook-site list handed to the lift.
     sites: PathBuf,
     /// The merged mod-patched byte ranges handed to the lift (`--plain`).
@@ -512,13 +512,11 @@ pub(crate) fn plain_path(root: &Path) -> PathBuf {
     build_paths(root).plain
 }
 
-/// The CMake project folder under `game-build`. New trees may rename it to
-/// `weavecore`; released and legacy trees keep `fefw`.
+/// The CMake project folder under `game-build`. The tree is `weavecore`; the
+/// old `fefw` folder name is recognized only for legacy release trees.
 fn game_build_name(root: &Path) -> &'static str {
     let game_build = root.join("game-build");
-    if game_build.join(weave_core::ENGINE_DIR).is_dir()
-        || !game_build.join("fefw").is_dir()
-    {
+    if game_build.join(weave_core::ENGINE_DIR).is_dir() || !game_build.join("fefw").is_dir() {
         weave_core::ENGINE_DIR
     } else {
         "fefw"
@@ -530,7 +528,7 @@ fn build_paths_with(root: &Path, launcher: bool, data: Option<&Path>) -> BuildPa
         let build = data.join("build");
         return BuildPaths {
             recompile: build.join("recompile").join("weavecore"),
-            fefw: build.join("weavecore"),
+            weavecore_build: build.join("weavecore"),
             sites: build.join("weavecore-mod-sites").join("main.sites"),
             plain: build.join("weavecore-mod-sites").join("main.plain"),
             sccache: data.join("cache").join("sccache"),
@@ -540,7 +538,7 @@ fn build_paths_with(root: &Path, launcher: bool, data: Option<&Path>) -> BuildPa
     }
     BuildPaths {
         recompile: root.join("work").join("build").join("weavecore"),
-        fefw: root
+        weavecore_build: root
             .join("game-build")
             .join(game_build_name(root))
             .join("build"),
@@ -576,13 +574,13 @@ fn game_exe_at(paths: &BuildPaths) -> PathBuf {
             }
         }
         for name in ["weavecore", "fefw"] {
-            let native = paths.fefw.join("release").join(name);
+            let native = paths.weavecore_build.join("release").join(name);
             if native.is_file() {
                 return native;
             }
         }
     }
-    let release = paths.fefw.join("release");
+    let release = paths.weavecore_build.join("release");
     for name in ["weavecore.exe", "fefw.exe"] {
         let exe = release.join(name);
         if exe.is_file() {
@@ -656,9 +654,38 @@ fn active_game_exe(root: &Path) -> PathBuf {
     game_exe_with(root, &paths)
 }
 
-/// Where the game runs: its `fefw.ini`, log, mods and album live here.
+/// Where the game runs: its `emblemweave.ini`, log, mods and album live here.
 pub fn run_dir() -> Option<PathBuf> {
-    Config::dir().map(|d| d.join("play"))
+    let dir = Config::dir().map(|d| d.join("play"))?;
+    // Compatibility: existing installations keep their run settings in fefw.ini.
+    // Migrate them to emblemweave.ini once per process and folder, keeping the
+    // original; an existing emblemweave.ini is never overwritten. run_dir() is
+    // called from UI, crash and diagnostic paths, so a malformed legacy file is
+    // reported once instead of being retried and logged on every call.
+    let first_attempt = {
+        static ATTEMPTED: std::sync::Mutex<Option<std::collections::BTreeSet<PathBuf>>> =
+            std::sync::Mutex::new(None);
+        let mut guard = ATTEMPTED.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .get_or_insert_with(std::collections::BTreeSet::new)
+            .insert(dir.clone())
+    };
+    if first_attempt {
+        match weave_core::migrate_legacy_run_config(&dir) {
+            Ok(weave_core::RunConfigMigration::Migrated { headers_rewritten }) => {
+                crate::jobs::launcher_log(format!(
+                    "[EmblemWeave::Launcher] run config: migrated fefw.ini to emblemweave.ini ({headers_rewritten} section header(s) rewritten); original fefw.ini kept"
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                crate::jobs::launcher_log(format!(
+                    "[EmblemWeave::Launcher] run config: migration failed: {e}; original fefw.ini kept"
+                ));
+            }
+        }
+    }
+    Some(dir)
 }
 
 /// The folder that holds the built `weavecore.exe`. ReShade installs its per-game
@@ -703,7 +730,7 @@ fn target_label_for(exe: &Path) -> &'static str {
 
 /// Whether this install's engine is the native Linux executable.
 ///
-/// A built engine decides by its file: an ELF `fefw` runs directly, while a
+/// A built engine decides by its file: an ELF `weavecore` runs directly, while a
 /// shipped `weavecore.exe` needs Proton, umu-run or Wine. With nothing built yet,
 /// Linux builds the native engine when its C++ toolchain is present.
 #[cfg(target_os = "linux")]
@@ -721,7 +748,7 @@ pub fn native_engine() -> bool {
 #[cfg(target_os = "linux")]
 fn native_engine_for(exe: &Path, toolchain: impl FnOnce() -> bool) -> bool {
     if exe.is_file() {
-        // An empty or truncated `fefw` is still the native target: keep its
+        // An empty or truncated `weavecore` is still the native target: keep its
         // messages native so the player is told to restore it, not to install
         // Proton or look for a Windows engine.
         let named_native = exe
@@ -734,7 +761,7 @@ fn native_engine_for(exe: &Path, toolchain: impl FnOnce() -> bool) -> bool {
 }
 
 /// The engine file name for the engine this install uses, for page messages:
-/// `fefw` on native Linux, `weavecore.exe` for the Windows engine.
+/// `weavecore` on native Linux, `weavecore.exe` for the Windows engine.
 pub fn engine_exe_name() -> &'static str {
     engine_exe_name_for(native_engine())
 }
@@ -747,7 +774,7 @@ fn engine_exe_name_for(native: bool) -> &'static str {
     }
 }
 
-/// The engine file a build on this host writes: `fefw` on Linux, where builds
+/// The engine file a build on this host writes: `weavecore` on Linux, where builds
 /// are native, and `weavecore.exe` on Windows.
 pub fn build_exe_name() -> &'static str {
     if cfg!(target_os = "linux") {
@@ -798,7 +825,7 @@ fn code_mod_library_for(native: bool) -> &'static str {
 
 /// A build is finished only when the executable `ready()` looks for is on disk. The build script can exit 0 without writing it
 /// (an up-to-date target whose output was deleted, a build folder cached for another configuration, an antivirus quarantine),
-/// and the old code then marked stage 5 done, wrote `fefw.ini`, reported "the game is built and ready to play" and left Play
+/// and the old code then marked stage 5 done, wrote `emblemweave.ini`, reported "the game is built and ready to play" and left Play
 /// disabled for ever with no reason given (issue #120).
 ///
 /// Windows builds a PE image. Linux builds a native ELF when the native toolchain is present, and falls back to a shipped
@@ -1876,7 +1903,7 @@ pub fn can_play() -> bool {
 }
 
 /// `can_play` for a caller that already evaluated `ready()` this frame, so it
-/// does not repeat the executable and `fefw.ini` checks.
+/// does not repeat the executable and `emblemweave.ini` checks.
 pub(crate) fn can_play_built(engine_ready: bool) -> bool {
     if !engine_ready {
         return false;
@@ -1899,7 +1926,9 @@ pub fn ready() -> bool {
         // here would leave Play disabled until the player found a hidden file.
         (Some(r), Some(_)) => exe_is_startable(&game_exe(&r)),
         #[cfg(not(target_os = "linux"))]
-        (Some(r), Some(d)) => exe_is_startable(&game_exe(&r)) && d.join("fefw.ini").is_file(),
+        (Some(r), Some(d)) => {
+            exe_is_startable(&game_exe(&r)) && d.join("emblemweave.ini").is_file()
+        }
         _ => false,
     }
 }
@@ -2592,8 +2621,8 @@ fn player_build_code(
         &|| ctx.canceled(),
     )?;
     ctx.log(format!("player build: Zig compiler at {}", zig.display()));
-    let out = paths.fefw.join("release").join("weavecore.exe");
-    let work = paths.fefw.join("player");
+    let out = paths.weavecore_build.join("release").join("weavecore.exe");
+    let work = paths.weavecore_build.join("player");
     let plain_list = plain_path(root);
     let plan = player_build_plan(
         root,
@@ -3377,7 +3406,7 @@ fn short_root_for_with(root: &Path, launcher: bool) -> Result<(ShortRoot, Option
     if launcher {
         return Err(format!(
             "Windows refused a path in the build as too long; under RecompLauncher the build output stays in {}",
-            build_paths(root).fefw.display()
+            build_paths(root).weavecore_build.display()
         ));
     }
     match build_dir_forced(root) {
@@ -3916,11 +3945,11 @@ const PCH_FALLBACK_CONFIG: &str = "release-nopch";
 const MAX_BUILD_ATTEMPTS: usize = 10;
 
 /// Which stage is being built. The recompile stage has no PCH or `_deps`, so
-/// those repairs are only offered for the fefw stage.
+/// those repairs are only offered for the WeaveCore stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BuildStage {
     Recompile,
-    Fefw,
+    WeaveCore,
 }
 
 /// The parts of a build invocation that automatic recovery may change. `jobs`,
@@ -3939,7 +3968,7 @@ impl BuildOptions {
             jobs: jobs.max(1),
             pch: true,
             short_path: false,
-            stage: BuildStage::Fefw,
+            stage: BuildStage::WeaveCore,
         }
     }
 
@@ -3958,10 +3987,10 @@ impl BuildOptions {
 /// script's defaults alone.
 fn weavecore_build_args(
     options: &BuildOptions,
-    fefw_root: &Path,
+    weavecore_root: &Path,
     external: Option<&Path>,
 ) -> Vec<String> {
-    weavecore_build_args_with(options, fefw_root, external, None, None)
+    weavecore_build_args_with(options, weavecore_root, external, None, None)
 }
 
 /// [`weavecore_build_args`] with the launcher's build root and lifted-library folder
@@ -3969,7 +3998,7 @@ fn weavecore_build_args(
 /// write below that folder instead of below the engine checkout.
 fn weavecore_build_args_with(
     options: &BuildOptions,
-    fefw_root: &Path,
+    weavecore_root: &Path,
     external: Option<&Path>,
     lib_dir: Option<&Path>,
     default_build: Option<&Path>,
@@ -3993,9 +4022,9 @@ fn weavecore_build_args_with(
             None
         } else {
             Some(
-                fefw_root
+                weavecore_root
                     .join("game-build")
-                    .join(game_build_name(fefw_root))
+                    .join(game_build_name(weavecore_root))
                     .join("build")
                     .join(PCH_FALLBACK_CONFIG),
             )
@@ -4016,11 +4045,11 @@ fn weavecore_build_args_with(
     args
 }
 
-/// One attempt at the fefw stage, with the short-root choice and the build
+/// One attempt at the WeaveCore stage, with the short-root choice and the build
 /// runner separated so the external fallback can be tested without a real
 /// junction or PowerShell. The production caller passes `short_root_for` and
 /// `run_env`; the test passes a refused junction and a fake on-disk build.
-fn fefw_stage_attempt(
+fn weavecore_stage_attempt(
     root: &Path,
     builds: &Path,
     build_view: &Path,
@@ -4056,7 +4085,7 @@ fn fefw_stage_attempt(
             }
         }
     }
-    let (fefw_root, external_dir): (&Path, Option<PathBuf>) =
+    let (weavecore_root, external_dir): (&Path, Option<PathBuf>) =
         match (&*short_root, options.short_path) {
             (Some(ShortRoot::Junction(view)), true) => (view.path.as_path(), None),
             (Some(ShortRoot::External(dir)), true) => {
@@ -4069,7 +4098,7 @@ fn fefw_stage_attempt(
             }
             _ => (build_view, None),
         };
-    run_build(fefw_root, external_dir.as_deref(), options)?;
+    run_build(weavecore_root, external_dir.as_deref(), options)?;
     let copy_from = if let Some(dir) = &external_dir {
         Some(dir.join("weavecore.exe"))
     } else if !options.pch {
@@ -4123,7 +4152,7 @@ enum BuildRepair {
     FewerJobs,
 }
 
-/// How one build stage stores its CMake configuration. The fefw stage has one
+/// How one build stage stores its CMake configuration. The WeaveCore stage has one
 /// folder per configuration below `builds`; the recompile stage is one build
 /// folder itself (the resolved recompile folder).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4196,10 +4225,14 @@ fn next_build_step(
         return Some(BuildStep {
             options,
             repair: BuildRepair::ShortPath,
-            note: "the build path was too long; moving the fefw build to a short location".into(),
+            note: "the build path was too long; moving the WeaveCore build to a short location"
+                .into(),
         });
     }
-    if current.stage == BuildStage::Fefw && pch_failure(failure) && current.pch && !history.pch_off
+    if current.stage == BuildStage::WeaveCore
+        && pch_failure(failure)
+        && current.pch
+        && !history.pch_off
     {
         let mut options = current.clone();
         options.pch = false;
@@ -4239,7 +4272,8 @@ fn next_build_step(
                     .into(),
         });
     }
-    if current.stage == BuildStage::Fefw && half_written_deps(failure) && !history.refetch_deps {
+    if current.stage == BuildStage::WeaveCore && half_written_deps(failure) && !history.refetch_deps
+    {
         return Some(BuildStep {
             options: current.clone(),
             repair: BuildRepair::RefetchDeps,
@@ -4376,12 +4410,12 @@ fn copy_built_sites(from_exe: &Path, to_exe: &Path) -> Result<(), String> {
 const RECOMPILE_MODULES: [&str; 6] = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "rtld"];
 
 /// Copy the six lifted libraries from an external recompile build folder back
-/// to `work/build/weavecore`, which the fefw stage reads. The normal build folder's
+/// to `work/build/weavecore`, which the WeaveCore stage reads. The normal build folder's
 /// cache and objects are not touched; only the `.lib` files are replaced.
 fn copy_recompile_libs(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("creating {}: {e}", to.display()))?;
     for module in RECOMPILE_MODULES {
-        let name = format!("fefw_{module}.lib");
+        let name = format!("fortunesweave_{module}.lib");
         let src = from.join(&name);
         let dst = to.join(&name);
         std::fs::copy(&src, &dst).map(|_| ()).map_err(|e| {
@@ -4392,7 +4426,7 @@ fn copy_recompile_libs(from: &Path, to: &Path) -> Result<(), String> {
             )
         })?;
     }
-    // The list the six libraries were lifted with. The fefw stage copies it beside the exe as weavecore.sites, which the Mods
+    // The list the six libraries were lifted with. The WeaveCore stage copies it beside the exe as weavecore.sites, which the Mods
     // and Overview pages compare installed mods' hook sites against: the destination's own copy describes the libraries it
     // just replaced, so it must travel with them (or go when the external build kept none).
     match std::fs::read(from.join("main.sites")) {
@@ -5129,7 +5163,7 @@ pub(crate) fn ensure_translator_refs(ctx: &Ctx, root: &Path) -> Result<(), Strin
     ))
 }
 
-/// Settings written to `fefw.ini`.
+/// Settings written to `emblemweave.ini`.
 pub struct RunConfig {
     pub exefs: PathBuf,
     pub romfs: PathBuf,
@@ -5160,14 +5194,14 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
             .mods
             .parent()
             .unwrap_or(run.save_dir.as_path())
-            .join("fefw_fatal.txt"))
+            .join("weavecore_fatal.txt"))
     );
     #[cfg(not(target_os = "linux"))]
     let fatal_report = String::new();
     let (shader_cache, bc7_cache) = (shader_paths(root).1, bc7_cache_dir(root));
     format!(
         "; Written by EmblemWeave. Every key is described in engine/weavecore/runtime/docs/CONFIG.md.\n\
-         [log]\npath = fefw.log\n\
+         [log]\npath = weavecore.log\n\
          [fs]\nexefs = {}\nromfs = {}\nsave_dir = {}\nmods = {}\n\
          [aoc]\ndir = {}\nexclude = {}\n\
          [nvn]\nshader_cache = {}\nbc7_cache = {}\n\
@@ -5175,7 +5209,7 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
          [dlss]\nupscaler = auto\n\
          [diag]\nwatchdog_seconds = 30\n\
          {fatal_report}\
-         [fefw]\nfps60 = 1\n\
+         [fortunesweave]\nfps60 = 1\n\
          [engine]\nbuilt_by = {}\npacked_nup = 1\npacked_stream = 1\n",
         fwd(&run.exefs),
         fwd(&run.romfs),
@@ -5189,7 +5223,7 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
     )
 }
 
-/// Whether a parsed `fefw.ini` names a build whose engine streams packed entries from the package.
+/// Whether a parsed `emblemweave.ini` names a build whose engine streams packed entries from the package.
 pub(crate) fn ini_streams_packed(ini: &std::collections::HashMap<String, String>) -> bool {
     ini.get("engine.packed_stream")
         .is_some_and(|v| v.trim() == "1")
@@ -5200,12 +5234,12 @@ pub(crate) fn text_streams_packed(text: &str) -> bool {
     ini_streams_packed(&ini_parse(text))
 }
 
-/// The launcher version the game folder was built with, from the `[engine] built_by` this launcher writes into `fefw.ini`. A build from an
+/// The launcher version the game folder was built with, from the `[engine] built_by` this launcher writes into `emblemweave.ini`. A build from an
 /// older release keeps its old engine, and an old engine can still refuse what the newer launcher has learned to handle (#24), so the
 /// Overview names the version instead of leaving the player to guess why a fresh launcher behaves like the old one.
 pub fn built_by() -> Option<String> {
     let dir = run_dir()?;
-    ini_map(&dir.join("fefw.ini"))
+    ini_map(&dir.join("emblemweave.ini"))
         .get("engine.built_by")
         .cloned()
 }
@@ -5219,7 +5253,7 @@ pub fn built_by() -> Option<String> {
 ///
 /// Returns the old and new stamp when it changed the file.
 pub fn refresh_build_stamp() -> Option<(String, String)> {
-    let ini = run_dir()?.join("fefw.ini");
+    let ini = run_dir()?.join("emblemweave.ini");
     // The active layout's executable: a launcher-managed copy builds under `{data}/build`, an independent copy
     // under the engine checkout's `game-build`.
     let root = root()?;
@@ -5264,7 +5298,7 @@ fn refresh_build_stamp_in(ini: &Path, exe: &Path, now: &str) -> Option<(String, 
 /// How the game folder relates to the launcher that is running it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildFreshness {
-    /// The release that wrote `fefw.ini`, or `None` for a build older than the stamp itself.
+    /// The release that wrote `emblemweave.ini`, or `None` for a build older than the stamp itself.
     pub built: Option<String>,
     /// The release that deliberately carried this build across an in-place update, when one did.
     pub carried_by: Option<String>,
@@ -5303,7 +5337,7 @@ pub fn build_freshness() -> Option<BuildFreshness> {
 /// a rebuild merely because `built_by` names the release that compiled it (issue #56). `built_by` itself stays intact for
 /// reports and for the packed-package guard, which needs the engine's real age.
 fn build_freshness_in(dir: &Path, now: &'static str) -> BuildFreshness {
-    let ini = ini_map(&dir.join("fefw.ini"));
+    let ini = ini_map(&dir.join("emblemweave.ini"));
     BuildFreshness {
         built: ini.get("engine.built_by").cloned(),
         carried_by: ini.get("engine.carried_by").cloned(),
@@ -5313,7 +5347,7 @@ fn build_freshness_in(dir: &Path, now: &'static str) -> BuildFreshness {
 
 /// A game folder the launcher can play but that was built by another release and was not carried across by this
 /// launcher's updater. The Overview offers one press that rebuilds it and writes the packed-file overlay in the same
-/// run, so a manually mixed folder is not left behind (#24, #34). `built` is the release that wrote `fefw.ini`, or
+/// run, so a manually mixed folder is not left behind (#24, #34). `built` is the release that wrote `emblemweave.ini`, or
 /// `None` for a build older than the stamp itself. An in-place update writes `carried_by`, which suppresses this notice
 /// because the updater deliberately kept the existing build (issue #56).
 pub fn stale_build() -> Option<(Option<String>, &'static str)> {
@@ -5393,7 +5427,7 @@ fn adopt_quiver_carried_build_in(install: &Path, engine: &Path, dir: &Path, rele
     if version.trim().trim_start_matches(['v', 'V']) != release {
         return false;
     }
-    let ini = ini_map(&dir.join("fefw.ini"));
+    let ini = ini_map(&dir.join("emblemweave.ini"));
     if ini
         .get("engine.carried_by")
         .is_some_and(|v| v.trim() == release)
@@ -5415,9 +5449,9 @@ fn adopt_quiver_carried_build_in(install: &Path, engine: &Path, dir: &Path, rele
     carry_build_forward(dir, release).is_ok()
 }
 
-/// The write behind [`mark_build_carried`]: replaces `carried_by` in `dir`'s `fefw.ini`, preserving every other key.
+/// The write behind [`mark_build_carried`]: replaces `carried_by` in `dir`'s `emblemweave.ini`, preserving every other key.
 fn carry_build_forward(dir: &Path, release: &str) -> Result<(), String> {
-    let ini = dir.join("fefw.ini");
+    let ini = dir.join("emblemweave.ini");
     let text =
         std::fs::read_to_string(&ini).map_err(|e| format!("reading {}: {e}", ini.display()))?;
     let updated = set_ini_value(&text, "engine", "carried_by", release);
@@ -5434,7 +5468,7 @@ pub fn clean_runtime_build() -> Result<(), String> {
     if crate::cheats::find_game().is_some() {
         return Err("Close the game before repairing the build".into());
     }
-    let build = build_paths(&root).fefw;
+    let build = build_paths(&root).weavecore_build;
     if build.is_dir() {
         std::fs::remove_dir_all(&build)
             .map_err(|e| format!("clearing {}: {e}", build.display()))?;
@@ -5445,7 +5479,7 @@ pub fn clean_runtime_build() -> Result<(), String> {
 /// Whether `dir` was built by a release older than `major.minor.patch`. A folder with no `built_by` predates the key itself,
 /// which every build has written since 0.1.20, so it counts as old.
 fn build_is_older_than(dir: &Path, major: u32, minor: u32, patch: u32) -> bool {
-    let Some(text) = ini_map(&dir.join("fefw.ini"))
+    let Some(text) = ini_map(&dir.join("emblemweave.ini"))
         .get("engine.built_by")
         .cloned()
     else {
@@ -5459,7 +5493,7 @@ fn build_is_older_than(dir: &Path, major: u32, minor: u32, patch: u32) -> bool {
 /// reader, or one whose rebuild reused an old `weavecore.exe`. `built_by` alone cannot tell those apart: it records the launcher
 /// that wrote the ini, not which engine binary is beside it. None means this guard has nothing to say; Play's other checks run.
 fn play_blocker_in(dir: &Path) -> Option<String> {
-    let ini = ini_map(&dir.join("fefw.ini"));
+    let ini = ini_map(&dir.join("emblemweave.ini"));
     let pkg = ini_host_path(ini.get("fs.romfs")?);
     if !pkg.is_file() || crate::gamedata::packed_romfs(&pkg).is_none() {
         return None;
@@ -5523,7 +5557,7 @@ fn packed_package_without_overlay_with(
     config: Option<&Config>,
     root: Option<&Path>,
 ) -> Option<PathBuf> {
-    let ini = dir.join("fefw.ini");
+    let ini = dir.join("emblemweave.ini");
     let written = ini_map(&ini);
     if ini_streams_packed(&written) {
         return None;
@@ -5560,7 +5594,7 @@ fn packed_package_without_overlay_with(
     Some(path)
 }
 
-/// A path from `fefw.ini` as this host can open it. On Linux the runtime's
+/// A path from `emblemweave.ini` as this host can open it. On Linux the runtime's
 /// configuration uses `Z:` paths; engine-side checks still have to inspect the
 /// package and overlay with the host filesystem.
 fn ini_host_path(value: &str) -> PathBuf {
@@ -5593,7 +5627,7 @@ fn path_style_for(exe: &Path) -> fn(&Path) -> String {
     }
 }
 
-/// Whether a path named in `fefw.ini` is readable on this host. Relative
+/// Whether a path named in `emblemweave.ini` is readable on this host. Relative
 /// paths are resolved from the run folder, which is the engine's working folder.
 fn run_path_exists(run: &Path, value: &str) -> bool {
     let raw = value.trim();
@@ -5609,7 +5643,7 @@ fn run_path_exists(run: &Path, value: &str) -> bool {
     path.exists()
 }
 
-/// Rewrite stale install-derived paths in an existing `fefw.ini` before the game
+/// Rewrite stale install-derived paths in an existing `emblemweave.ini` before the game
 /// starts. A game folder built or moved on another drive keeps the old absolute
 /// paths: the launcher then rewrites only some keys (mods, save_dir) while
 /// `[fs] exefs`, the caches and the upscaler DLL keep pointing at the missing
@@ -5624,7 +5658,7 @@ fn reconcile_run_paths(
     config: &Config,
     style: fn(&Path) -> String,
 ) -> Result<bool, String> {
-    let ini_path = run.join("fefw.ini");
+    let ini_path = run.join("emblemweave.ini");
     let mut updated = std::fs::read_to_string(&ini_path)
         .map_err(|e| format!("reading {}: {e}", ini_path.display()))?;
     let current = ini_parse(&updated);
@@ -5720,9 +5754,10 @@ fn reconcile_run_paths(
         // The runtime reads packed entries directly. Drop a key that names the launcher's old extracted overlay (or a path that no
         // longer exists); a custom overlay that still exists is kept.
         let managed = style(&overlay);
-        if current.get("fs.romfs_overlay").is_some_and(|v| {
-            same_path_text(v, &managed) || !run_path_exists(run, v)
-        }) {
+        if current
+            .get("fs.romfs_overlay")
+            .is_some_and(|v| same_path_text(v, &managed) || !run_path_exists(run, v))
+        {
             changed |= remove(&mut updated, "fs", "romfs_overlay");
         }
     } else if overlay.is_dir() {
@@ -5837,8 +5872,8 @@ fn reconcile_run_paths(
 }
 
 /// Game Setup's "Check my game folder": fixes a game folder that was built by an older release without compiling anything. For an older
-/// engine it reads the package, writes the zstd-packed files into `work/romfs-overlay`, and points the existing `fefw.ini` at that folder.
-/// A streaming build needs no overlay, so it removes a leftover managed overlay and clears its key from `fefw.ini`.
+/// engine it reads the package, writes the zstd-packed files into `work/romfs-overlay`, and points the existing `emblemweave.ini` at that folder.
+/// A streaming build needs no overlay, so it removes a leftover managed overlay and clears its key from `emblemweave.ini`.
 pub const REPAIR_STAGES: &[&'static str] = &[
     "Read the package",
     "Write the files it cannot serve",
@@ -5879,7 +5914,7 @@ fn repair_in(
         ),
     );
 
-    let streaming = match dir.as_ref().map(|d| d.join("fefw.ini")) {
+    let streaming = match dir.as_ref().map(|d| d.join("emblemweave.ini")) {
         Some(ini) if ini.is_file() => std::fs::read_to_string(&ini)
             .map(|text| text_streams_packed(&text))
             .unwrap_or(false),
@@ -5921,7 +5956,7 @@ fn repair_in(
             ctx.end(2, StageStatus::Skipped, "no run folder yet");
             return Ok(JobResult::Repaired(None));
         };
-        let ini_path = dir.join("fefw.ini");
+        let ini_path = dir.join("emblemweave.ini");
         if !ini_path.is_file() {
             ctx.end(
                 2,
@@ -5968,7 +6003,7 @@ fn repair_in(
         ctx.end(2, StageStatus::Skipped, "no run folder yet");
         return Ok(JobResult::Repaired(Some(dest)));
     };
-    let ini_path = dir.join("fefw.ini");
+    let ini_path = dir.join("emblemweave.ini");
     if !ini_path.is_file() {
         ctx.end(
             2,
@@ -6162,7 +6197,7 @@ pub fn build(
             .then(root)
             .flatten()
             .and_then(|r| {
-                let build_folder = build_paths(&r).fefw;
+                let build_folder = build_paths(&r).weavecore_build;
                 launcher_path_too_long_line(&e, &build_folder)
             });
         let Some(line) = line else { return e };
@@ -6250,7 +6285,7 @@ fn build_steps(
     if paths.launcher {
         ctx.log(format!(
             "build output: {} (RecompLauncher-managed data folder)",
-            paths.fefw.display()
+            paths.weavecore_build.display()
         ));
     }
 
@@ -7015,11 +7050,11 @@ fn build_steps(
             ("NX_LIFT_JOBS", jobs_text.as_str()),
             ("WEAVECORE_CPU_VARIANT", variant.key()),
             ("NX_ENV_READY", "1"),
-            ("FEFW_SITES", site_text.as_str()),
+            ("WEAVECORE_SITES", site_text.as_str()),
             ("SCCACHE_DIR", sccache_dir.as_str()),
         ];
         if let Some(plain) = &plain_text {
-            envs.push(("FEFW_PLAIN", plain.as_str()));
+            envs.push(("WEAVECORE_PLAIN", plain.as_str()));
         }
         if let Some(vc) = &vc_env {
             envs.push(("NX_VCVARS", vc));
@@ -7031,7 +7066,7 @@ fn build_steps(
             ctx,
             source_root,
             "cmd",
-            &["/C", "recomp\\scripts\\build_game.cmd", "fefw"],
+            &["/C", "recomp\\scripts\\build_game.cmd", "fortunesweave"],
             &envs,
         )?;
         if let Some(from) = external_build {
@@ -7085,14 +7120,14 @@ fn build_steps(
         return Err(e);
     }
     // A step that reports success without writing its libraries leaves the
-    // next one failing over a missing `fefw_main.lib`, which says nothing
+    // next one failing over a missing `fortunesweave_main.lib`, which says nothing
     // about why. Name the real problem here instead. (The player build links one
     // executable in stage 3 and produces no per-module libraries.)
     if player_rt.is_none() {
         let libs = game_build.clone();
         let absent: Vec<&str> = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "rtld"]
             .into_iter()
-            .filter(|m| !libs.join(format!("fefw_{m}.lib")).is_file())
+            .filter(|m| !libs.join(format!("fortunesweave_{m}.lib")).is_file())
             .collect();
         if !absent.is_empty() {
             event_emitter
@@ -7180,13 +7215,13 @@ fn build_steps(
 
     // 5. weavecore.exe.
     event_emitter
-        .stage_started("fefw_exe", "Build weavecore.exe", 5, 8)
+        .stage_started("weavecore_exe", "Build weavecore.exe", 5, 8)
         .ok();
     ctx.start(4);
     if let Some(rt) = &player_rt {
         // Player build: stage 3 already compiled the lifted game code and linked weavecore.exe against the prebuilt runtime
         // library. Put the runtime DLL, fonts and supporting DLLs beside the executable, brand it, and verify it.
-        let release = paths.fefw.join("release");
+        let release = paths.weavecore_build.join("release");
         let exe = release.join("weavecore.exe");
         crate::player_build::stage_runtime(&exe, rt)?;
         let renhdrum = root
@@ -7209,7 +7244,7 @@ fn build_steps(
         let _ = brand_game();
         if let Err(e) = verify_game_exe(&root) {
             event_emitter
-                .stage_failed("fefw_exe", "weavecore.exe is missing or damaged")
+                .stage_failed("weavecore_exe", "weavecore.exe is missing or damaged")
                 .ok();
             return Err(e);
         }
@@ -7219,9 +7254,11 @@ fn build_steps(
             ));
         }
         let detail = "weavecore.exe linked against the bundled runtime";
-        event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
         event_emitter
-            .stage_completed("fefw_exe", true, Some(detail.to_string()))
+            .stage_progress("weavecore_exe", 1.0, detail)
+            .ok();
+        event_emitter
+            .stage_completed("weavecore_exe", true, Some(detail.to_string()))
             .ok();
         ctx.end(4, StageStatus::Done, detail);
     } else {
@@ -7229,14 +7266,14 @@ fn build_steps(
         // build after this one needs no network and a failed download fails here with the URL instead of inside CMake's
         // output. `build_weavecore.ps1` passes tools\cache\deps as NXRT_DEPS_DIR when it exists.
         event_emitter
-            .stage_progress("fefw_exe", 0.02, "checking pinned CMake sources")
+            .stage_progress("weavecore_exe", 0.02, "checking pinned CMake sources")
             .ok();
         ctx.log(
             "checking the six pinned CMake sources (SDL3, zstd, ImGui, Vulkan-Headers, volk, VMA)",
         );
         let fetch_deps = crate::portable::ensure_fetchcontent_archives(&|frac, line| {
             event_emitter
-                .stage_progress("fefw_exe", 0.02 + frac * 0.03, &line)
+                .stage_progress("weavecore_exe", 0.02 + frac * 0.03, &line)
                 .ok();
             ctx.log(line);
         })?;
@@ -7245,10 +7282,10 @@ fn build_steps(
         // recovery may compile through a short spelling of the checkout, but the
         // files are the same ones below this real path. Under RecompLauncher this is
         // the data folder's build tree, not the install's engine checkout.
-        let builds = paths.fefw.clone();
+        let builds = paths.weavecore_build.clone();
         // A short view made after a path failure has to live for every later retry,
         // so all attempts configure and compile from the same spelling. If Windows
-        // refuses the junction, the fefw stage builds in a short external folder and
+        // refuses the junction, the WeaveCore stage builds in a short external folder and
         // copies only the executable back; the normal release folder, including its
         // PCH cache, is never configured or built in.
         let mut short_root: Option<ShortRoot> = None;
@@ -7256,45 +7293,46 @@ fn build_steps(
         let launcher_build_dir = paths.launcher.then(|| builds.clone());
         let lib_dir = paths.launcher.then(|| paths.recompile.clone());
         let sccache_dir = paths.sccache.display().to_string();
-        let fefw = |options: &BuildOptions, active_builds: &mut PathBuf| -> Result<(), String> {
-            fefw_stage_attempt(
-                &root,
-                &builds,
-                build_view.path.as_path(),
-                &mut short_root,
-                active_builds,
-                options,
-                short_root_for,
-                |fefw_root, external_dir, options| {
-                    // The launcher already ran vcvars64 through toolchain::init and
-                    // passes its INCLUDE, LIB and PATH to this step. NX_ENV_READY stops
-                    // build_weavecore.ps1's env.cmd from running vcvars64 again: on a long
-                    // inherited environment that second run crosses cmd.exe's
-                    // 8191-character line limit. NX_JOBS is explicit so a recovery
-                    // retry really changes the number of workers.
-                    let jobs = options.jobs.to_string();
-                    let mut envs: Vec<(&str, &str)> = vec![
-                        ("NX_ENV_READY", "1"),
-                        ("NX_JOBS", &jobs),
-                        ("WEAVECORE_CPU_VARIANT", variant.key()),
-                        ("SCCACHE_DIR", sccache_dir.as_str()),
-                    ];
-                    if let Some(vc) = &vc_env {
-                        envs.push(("NX_VCVARS", vc));
-                    }
-                    let args = weavecore_build_args_with(
-                        options,
-                        fefw_root,
-                        external_dir,
-                        lib_dir.as_deref(),
-                        launcher_build_dir.as_deref(),
-                    );
-                    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                    run_env(ctx, fefw_root, shell(), &refs, &envs)
-                },
-                |m| ctx.log(m),
-            )
-        };
+        let run_weavecore_build =
+            |options: &BuildOptions, active_builds: &mut PathBuf| -> Result<(), String> {
+                weavecore_stage_attempt(
+                    &root,
+                    &builds,
+                    build_view.path.as_path(),
+                    &mut short_root,
+                    active_builds,
+                    options,
+                    short_root_for,
+                    |weavecore_root, external_dir, options| {
+                        // The launcher already ran vcvars64 through toolchain::init and
+                        // passes its INCLUDE, LIB and PATH to this step. NX_ENV_READY stops
+                        // build_weavecore.ps1's env.cmd from running vcvars64 again: on a long
+                        // inherited environment that second run crosses cmd.exe's
+                        // 8191-character line limit. NX_JOBS is explicit so a recovery
+                        // retry really changes the number of workers.
+                        let jobs = options.jobs.to_string();
+                        let mut envs: Vec<(&str, &str)> = vec![
+                            ("NX_ENV_READY", "1"),
+                            ("NX_JOBS", &jobs),
+                            ("WEAVECORE_CPU_VARIANT", variant.key()),
+                            ("SCCACHE_DIR", sccache_dir.as_str()),
+                        ];
+                        if let Some(vc) = &vc_env {
+                            envs.push(("NX_VCVARS", vc));
+                        }
+                        let args = weavecore_build_args_with(
+                            options,
+                            weavecore_root,
+                            external_dir,
+                            lib_dir.as_deref(),
+                            launcher_build_dir.as_deref(),
+                        );
+                        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                        run_env(ctx, weavecore_root, shell(), &refs, &envs)
+                    },
+                    |m| ctx.log(m),
+                )
+            };
         for dir in std::fs::read_dir(&builds).into_iter().flatten().flatten() {
             if let Some(resolved) = &resolved {
                 if let Some(why) = crate::toolchain::cache_mismatch_in(
@@ -7312,18 +7350,18 @@ fn build_steps(
             }
         }
         event_emitter
-            .stage_progress("fefw_exe", 0.2, "checking build cache")
+            .stage_progress("weavecore_exe", 0.2, "checking build cache")
             .ok();
         build_with_repairs(
             &mut active_builds,
             BuildLayout::Configurations,
             jobs,
             build_view.link.is_some(),
-            fefw,
+            run_weavecore_build,
             |m| ctx.log(m),
         )?;
         event_emitter
-            .stage_progress("fefw_exe", 0.8, "cleaning up linker temps")
+            .stage_progress("weavecore_exe", 0.8, "cleaning up linker temps")
             .ok();
         // lld keeps its scratch files when a link is interrupted (a canceled build, a
         // crash). They are never read again and one build folder had eight of them at
@@ -7356,7 +7394,7 @@ fn build_steps(
         // Only a file the launcher can actually start counts as a built game.
         if let Err(e) = verify_game_exe(&root) {
             event_emitter
-                .stage_failed("fefw_exe", "weavecore.exe is missing or damaged")
+                .stage_failed("weavecore_exe", "weavecore.exe is missing or damaged")
                 .ok();
             return Err(e);
         }
@@ -7370,9 +7408,11 @@ fn build_steps(
             ));
         }
         let detail = "weavecore.exe built";
-        event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
         event_emitter
-            .stage_completed("fefw_exe", true, Some(detail.to_string()))
+            .stage_progress("weavecore_exe", 1.0, detail)
+            .ok();
+        event_emitter
+            .stage_completed("weavecore_exe", true, Some(detail.to_string()))
             .ok();
         ctx.end(4, StageStatus::Done, detail);
     }
@@ -7702,9 +7742,9 @@ fn build_steps(
         ctx.end(6, StageStatus::Done, detail);
     }
 
-    // 8. fefw.ini.
+    // 8. emblemweave.ini.
     event_emitter
-        .stage_started("fefw_ini", "Write fefw.ini", 8, 8)
+        .stage_started("emblemweave_ini", "Write emblemweave.ini", 8, 8)
         .ok();
     ctx.start(7);
     let dir = run_dir().ok_or(crate::platform::NO_DATA_DIR)?;
@@ -7726,11 +7766,14 @@ fn build_steps(
             mods: dir.join("mods"),
         },
     );
-    std::fs::write(dir.join("fefw.ini"), ini).map_err(|e| format!("writing fefw.ini: {e}"))?;
-    let detail = format!("{}", dir.join("fefw.ini").display());
-    event_emitter.stage_progress("fefw_ini", 1.0, &detail).ok();
+    std::fs::write(dir.join("emblemweave.ini"), ini)
+        .map_err(|e| format!("writing emblemweave.ini: {e}"))?;
+    let detail = format!("{}", dir.join("emblemweave.ini").display());
     event_emitter
-        .stage_completed("fefw_ini", true, Some(detail.clone()))
+        .stage_progress("emblemweave_ini", 1.0, &detail)
+        .ok();
+    event_emitter
+        .stage_completed("emblemweave_ini", true, Some(detail.clone()))
         .ok();
     ctx.end(7, StageStatus::Done, detail);
     // The executable is current only after the whole build succeeded. Recording
@@ -8107,11 +8150,11 @@ fn sdk_for_dirs(dirs: &[PathBuf]) -> Sdk {
     }
 }
 
-/// Vendor DLLs in the paths `fefw.ini` already names (`[upscale] fsr_dll, dlss_dll, xess_dll`)
+/// Vendor DLLs in the paths `emblemweave.ini` already names (`[upscale] fsr_dll, dlss_dll, xess_dll`)
 /// that cannot load on Windows x86-64. An existing path is kept as a custom choice, so an ini
 /// that points at an ARM64 SDK folder must still be named on the Graphics page (#160).
 fn configured_rejected_dlls(run: &Path) -> Vec<RejectedDll> {
-    let values = ini_map(&run.join("fefw.ini"));
+    let values = ini_map(&run.join("emblemweave.ini"));
     let mut out = Vec::new();
     for key in ["upscale.fsr_dll", "upscale.dlss_dll", "upscale.xess_dll"] {
         let Some(raw) = values.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()) else {
@@ -8540,21 +8583,21 @@ fn carry_save_across(current: &Path, intended: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| {
             format!(
-                "the game's save is in {}, but copying it to {} failed: {e}; fefw.ini was left pointing at the save",
+                "the game's save is in {}, but copying it to {} failed: {e}; emblemweave.ini was left pointing at the save",
                 current.display(),
                 intended.display()
             )
         })
 }
 
-/// Reconcile the `[fs] save_dir` in fefw.ini with the launcher's configured save directory.
+/// Reconcile the `[fs] save_dir` in emblemweave.ini with the launcher's configured save directory.
 /// This fixes issue #79 where a mismatch between the ini and the launcher's config causes
 /// saves to not be read. Called before every Play to ensure the runtime mounts the correct folder.
 pub fn sync_save_dir(run_dir: &Path) -> Result<(), String> {
     use crate::config::Config;
-    let ini_path = run_dir.join("fefw.ini");
+    let ini_path = run_dir.join("emblemweave.ini");
     let text = std::fs::read_to_string(&ini_path)
-        .map_err(|e| format!("reading fefw.ini for save_dir sync: {e}"))?;
+        .map_err(|e| format!("reading emblemweave.ini for save_dir sync: {e}"))?;
 
     // Get the launcher's intended save directory
     let Some(intended) = Config::save_dir() else {
@@ -8638,7 +8681,7 @@ pub fn sync_save_dir(run_dir: &Path) -> Result<(), String> {
     // Update the ini with the correct save_dir
     let updated = set_ini_key(&text, "fs", "save_dir", &intended_str);
     std::fs::write(&ini_path, updated)
-        .map_err(|e| format!("writing fefw.ini for save_dir sync: {e}"))
+        .map_err(|e| format!("writing emblemweave.ini for save_dir sync: {e}"))
 }
 
 /// Whether two folders are the same one, tolerating Windows' case and slash differences. Reconciliation must not copy a
@@ -8652,7 +8695,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
             .eq_ignore_ascii_case(&b.to_string_lossy().replace('/', "\\"))
 }
 
-/// The engine's `[fefw] output` for a resolution label: the size the game
+/// The engine's `[fortunesweave] output` for a resolution label: the size the game
 /// renders its picture, UI and post effects at. "Native display" leaves that to
 /// the game, whose own config is `console` (docked 2560×1440, handheld 1080p).
 pub fn output_mode(label: &str) -> &'static str {
@@ -8687,7 +8730,7 @@ pub fn aspect_ratio(label: &str) -> Option<f64> {
     })
 }
 
-/// The `[fefw] output` size a wide aspect needs at `height`: the game's own
+/// The `[fortunesweave] output` size a wide aspect needs at `height`: the game's own
 /// height with the width an ultrawide panel of that height has.
 ///
 /// This is the part F1's 21:9 entries set and the launcher's old aspect key
@@ -8789,7 +8832,7 @@ pub fn upscale_label(mode: &str) -> &'static str {
 /// wish.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Live {
-    /// `[fefw] output`, how the engine names the picture size.
+    /// `[fortunesweave] output`, how the engine names the picture size.
     pub output: String,
     /// The effective `[upscale] mode`, after play mode's merge.
     pub upscaling: String,
@@ -8804,16 +8847,16 @@ pub struct Live {
     pub volume: f32,
     /// `[audio] out_latency_ms`, or the runtime's 30 ms default when absent.
     pub latency_ms: u32,
-    /// Every key the two files carry, by `section.key` (fefw.ini wins where
+    /// Every key the two files carry, by `section.key` (emblemweave.ini wins where
     /// both have one, as play mode's merge does).
     pub values: std::collections::BTreeMap<String, String>,
 }
 
-/// Read the effective `[fs] save_dir` from fefw.ini at the run directory.
-/// Returns `None` if fefw.ini doesn't exist, the key is missing, or parsing fails.
+/// Read the effective `[fs] save_dir` from emblemweave.ini at the run directory.
+/// Returns `None` if emblemweave.ini doesn't exist, the key is missing, or parsing fails.
 pub fn effective_save_dir() -> Option<PathBuf> {
     let dir = run_dir()?;
-    let ini_path = dir.join("fefw.ini");
+    let ini_path = dir.join("emblemweave.ini");
     let text = std::fs::read_to_string(&ini_path).ok()?;
     let map = ini_parse(&text);
     map.get("fs.save_dir").cloned().map(PathBuf::from)
@@ -8877,7 +8920,7 @@ fn parse_latency_ms(text: &str) -> Option<u32> {
 
 /// Read the two files in `dir`; `None` when neither of them is there yet.
 pub fn live_in(dir: &Path) -> Option<Live> {
-    let game = ini_map(&dir.join("fefw.ini"));
+    let game = ini_map(&dir.join("emblemweave.ini"));
     let controls = ini_map(&dir.join("controls.ini"));
     if game.is_empty() && controls.is_empty() {
         return None;
@@ -8901,17 +8944,17 @@ pub fn live_in(dir: &Path) -> Option<Live> {
     let mut values: std::collections::BTreeMap<String, String> =
         controls.clone().into_iter().collect();
     values.extend(game.clone());
-    // `audio.out_latency_ms` is read by nxrt from its --ini file (fefw.ini) only;
+    // `audio.out_latency_ms` is read by nxrt from its --ini file (emblemweave.ini) only;
     // a stale copy in controls.ini must not look live.
     if !game.contains_key("audio.out_latency_ms") {
         values.remove("audio.out_latency_ms");
     }
     Some(Live {
         output: game
-            .get("fefw.output")
+            .get("fortunesweave.output")
             .cloned()
             .unwrap_or_else(|| "console".into()),
-        // merge_env(): fefw.ini's [upscale] wins over the F1 menu's own copy.
+        // merge_env(): emblemweave.ini's [upscale] wins over the F1 menu's own copy.
         upscaling: game
             .get("upscale.mode")
             .or_else(|| controls.get("upscale.mode"))
@@ -9010,12 +9053,12 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
     let mut d = Values::new();
     let sdk = sdk();
     // A wide aspect is a wide *output*: that is what F1's 21:9 / 32:9 entries
-    // set, and what `[fefw] ultrawide` reads to widen the 3D view. Writing only
+    // set, and what `[fortunesweave] ultrawide` reads to widen the 3D view. Writing only
     // `[display] aspect` left the game at its 16:9 output, where the hooks have
     // nothing to do.
     let wide = wide_output_size(g);
     d.insert(
-        "fefw.output".into(),
+        "fortunesweave.output".into(),
         match wide {
             Some((w, h)) => format!("{w}x{h}"),
             None => output_mode(&g.resolution).into(),
@@ -9024,7 +9067,7 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
     // The game-specific ultrawide hooks. `auto` is the runtime's own default;
     // `off` is the switch F1 exposes, and it is never forced back on here.
     d.insert(
-        "fefw.ultrawide".into(),
+        "fortunesweave.ultrawide".into(),
         if g.ultrawide { "auto" } else { "off" }.into(),
     );
     // Never ask the engine for an upscaler whose DLLs are not there: the run
@@ -9061,7 +9104,12 @@ pub fn desired_values(g: &crate::config::Graphics, a: &crate::config::Audio) -> 
     // Windows config cannot switch unavailable features on there.
     d.insert(
         "display.windows_hdr".into(),
-        if cfg!(windows) { windows_hdr_word(&g.windows_hdr) } else { "preserve" }.into(),
+        if cfg!(windows) {
+            windows_hdr_word(&g.windows_hdr)
+        } else {
+            "preserve"
+        }
+        .into(),
     );
     d.insert(
         "upscale.sharpness".into(),
@@ -9428,7 +9476,7 @@ fn compile_priority_word(label: &str) -> &'static str {
     }
 }
 
-/// The page's label for the engine's `[fefw] output`.
+/// The page's label for the engine's `[fortunesweave] output`.
 fn output_label(mode: &str) -> Option<&'static str> {
     Some(match mode {
         "720p" => "1280 \u{00d7} 720",
@@ -9514,7 +9562,7 @@ fn adopt_from(
             changed |= put(&mut g.sharpening, label.to_string());
         }
     }
-    if let Some(v) = take_back(desired, applied, on_file, "fefw.output") {
+    if let Some(v) = take_back(desired, applied, on_file, "fortunesweave.output") {
         if let Some(label) = output_label(v) {
             changed |= put(&mut g.resolution, label.to_string());
         }
@@ -9524,7 +9572,7 @@ fn adopt_from(
             changed |= put(&mut g.display_mode, label.to_string());
         }
     }
-    if let Some(v) = take_back(desired, applied, on_file, "fefw.ultrawide") {
+    if let Some(v) = take_back(desired, applied, on_file, "fortunesweave.ultrawide") {
         changed |= put(&mut g.ultrawide, !v.trim().eq_ignore_ascii_case("off"));
     }
     if let Some(v) = take_back(desired, applied, on_file, "display.aspect") {
@@ -9865,8 +9913,8 @@ pub fn adopt(
 /// that changed since the launcher last wrote them.
 ///
 /// The picture size, the upscaler and the output buffer latency (`audio.out_latency_ms`,
-/// which nxrt reads from its `--ini` file) go into `fefw.ini`: play mode merges
-/// that file's `[upscale]` keys over its own, and `[fefw] output` is the game's
+/// which nxrt reads from its `--ini` file) go into `emblemweave.ini`: play mode merges
+/// that file's `[upscale]` keys over its own, and `[fortunesweave] output` is the game's
 /// picture size. The window mode, aspect, vsync, frame cap, render size and
 /// volume go into `controls.ini`, along with the game language under `[tweaks]`.
 /// A key the game's own menu has changed since the last
@@ -9885,19 +9933,19 @@ fn write_settings(
     proton: bool,
     applied: &mut Values,
 ) -> Result<bool, String> {
-    let fefw_path = dir.join("fefw.ini");
-    let mut fefw = std::fs::read_to_string(&fefw_path)
-        .map_err(|e| format!("reading {}: {e}", fefw_path.display()))?;
+    let run_ini_path = dir.join("emblemweave.ini");
+    let mut ini_cur = std::fs::read_to_string(&run_ini_path)
+        .map_err(|e| format!("reading {}: {e}", run_ini_path.display()))?;
     // The game writes controls.ini on its first start; a file made here is
     // filled with the factory settings by play mode, which keeps these keys.
     let ctl_path = dir.join("controls.ini");
     let mut ctl = std::fs::read_to_string(&ctl_path)
         .unwrap_or_else(|_| "[meta]\ndefaults_rev = 1\n".to_string());
-    let original_fefw = fefw.clone();
+    let original_ini = ini_cur.clone();
     let original_ctl = ctl.clone();
 
     let mut touched = false;
-    // The runtime reads `audio.out_latency_ms` from fefw.ini through nxrt's
+    // The runtime reads `audio.out_latency_ms` from emblemweave.ini through nxrt's
     // --ini file. An older launcher build put it in controls.ini, where nxrt
     // never sees it; remove that copy on the next start.
     if ini_parse(&ctl).contains_key("audio.out_latency_ms") {
@@ -9917,8 +9965,8 @@ fn write_settings(
     };
     #[cfg(not(target_os = "linux"))]
     let mods = mods_path.display().to_string().replace('\\', "/");
-    if ini_parse(&fefw).get("fs.mods") != Some(&mods) {
-        fefw = set_ini_key(&fefw, "fs", "mods", &mods);
+    if ini_parse(&ini_cur).get("fs.mods") != Some(&mods) {
+        ini_cur = set_ini_key(&ini_cur, "fs", "mods", &mods);
         touched = true;
     }
     let mut desired = desired_values(g, a);
@@ -9941,21 +9989,21 @@ fn write_settings(
     // wrote is removed, so the file agrees with the Engine memory page and the port status page.
     if proton {
         desired.remove("memory.heap_import_private");
-        if ini_parse(&fefw).contains_key("memory.heap_import_private") {
-            fefw = remove_ini_key(&fefw, "memory", "heap_import_private");
+        if ini_parse(&ini_cur).contains_key("memory.heap_import_private") {
+            ini_cur = remove_ini_key(&ini_cur, "memory", "heap_import_private");
             touched = true;
         }
     }
-    touched |= apply_desired(&mut fefw, &mut ctl, desired, false, applied);
+    touched |= apply_desired(&mut ini_cur, &mut ctl, desired, false, applied);
     if !touched {
         return Ok(false);
     }
     write_settings_files(
-        &fefw_path,
-        &fefw,
+        &run_ini_path,
+        &ini_cur,
         &ctl_path,
         &ctl,
-        &original_fefw,
+        &original_ini,
         &original_ctl,
     )?;
     Ok(true)
@@ -9967,22 +10015,22 @@ fn write_settings(
 /// a graphics setting from one file with the old value from the other is a
 /// configuration the player never chose.
 fn write_settings_files(
-    fefw_path: &Path,
-    fefw: &str,
+    run_ini_path: &Path,
+    ini_cur: &str,
     ctl_path: &Path,
     ctl: &str,
-    original_fefw: &str,
+    original_ini: &str,
     original_ctl: &str,
 ) -> Result<(), String> {
-    replace_text_file(fefw_path, fefw)?;
+    replace_text_file(run_ini_path, ini_cur)?;
     if let Err(e) = replace_text_file(ctl_path, ctl) {
-        let restored = replace_text_file(fefw_path, original_fefw).is_ok();
+        let restored = replace_text_file(run_ini_path, original_ini).is_ok();
         let _ = replace_text_file(ctl_path, original_ctl);
         return Err(if restored {
             format!("{e}; the previous graphics files were restored and the game was not started")
         } else {
             format!(
-                "{e}; restoring the previous fefw.ini also failed. Do not start the game; check the run folder permissions"
+                "{e}; restoring the previous emblemweave.ini also failed. Do not start the game; check the run folder permissions"
             )
         });
     }
@@ -10007,24 +10055,24 @@ fn replace_text_file(path: &Path, text: &str) -> Result<(), String> {
 /// Reset graphics path, where the player is asking for the defaults precisely
 /// because the current picture does not work.
 fn apply_desired(
-    fefw: &mut String,
+    ini_cur: &mut String,
     ctl: &mut String,
     desired: Values,
     force: bool,
     applied: &mut Values,
 ) -> bool {
-    let on_disk = (ini_parse(fefw), ini_parse(ctl));
+    let on_disk = (ini_parse(ini_cur), ini_parse(ctl));
     let mut touched = false;
     for (id, value) in desired {
         let (section, key) = id.split_once('.').unwrap_or(("", ""));
-        let (in_fefw, in_ctl) = match section {
+        let (in_ini, in_ctl) = match section {
             "audio" if key == "out_latency_ms" => (true, false),
-            "fefw" => (true, false),
+            "fortunesweave" => (true, false),
             "display" | "audio" | "tweaks" => (false, true),
             "nvn" | "dlss" | "gfx" | "media" | "perf" | "memory" => (true, false),
             _ => (true, true),
         };
-        let current = if in_fefw {
+        let current = if in_ini {
             on_disk.0.get(&id)
         } else {
             on_disk.1.get(&id)
@@ -10039,8 +10087,8 @@ fn apply_desired(
             // the game's F1 menu changed it since, and that choice stands.
             continue;
         }
-        if in_fefw {
-            *fefw = set_ini_key(fefw, section, key, &value);
+        if in_ini {
+            *ini_cur = set_ini_key(ini_cur, section, key, &value);
         }
         if in_ctl {
             *ctl = set_ini_key(ctl, section, key, &value);
@@ -10188,7 +10236,7 @@ pub fn graphics_cache_files() -> Vec<PathBuf> {
     let Some(run) = run_dir() else {
         return Vec::new();
     };
-    let ini = std::fs::read_to_string(run.join("fefw.ini"))
+    let ini = std::fs::read_to_string(run.join("emblemweave.ini"))
         .map(|text| ini_parse(&text))
         .unwrap_or_default();
     derived_graphics_files(&run, root().as_deref(), &ini)
@@ -10203,16 +10251,16 @@ pub fn reset_graphics_on_disk() -> Result<usize, String> {
     let Some(dir) = run_dir() else {
         return Ok(0);
     };
-    let fefw_path = dir.join("fefw.ini");
-    if !fefw_path.is_file() {
+    let run_ini_path = dir.join("emblemweave.ini");
+    if !run_ini_path.is_file() {
         return Ok(0);
     }
-    let mut fefw = std::fs::read_to_string(&fefw_path)
-        .map_err(|e| format!("reading {}: {e}", fefw_path.display()))?;
+    let mut ini_cur = std::fs::read_to_string(&run_ini_path)
+        .map_err(|e| format!("reading {}: {e}", run_ini_path.display()))?;
     let ctl_path = dir.join("controls.ini");
     let mut ctl = std::fs::read_to_string(&ctl_path)
         .unwrap_or_else(|_| "[meta]\ndefaults_rev = 1\n".to_string());
-    let original_fefw = fefw.clone();
+    let original_ini = ini_cur.clone();
     let original_ctl = ctl.clone();
     let desired = desired_values(
         &crate::config::Graphics::default(),
@@ -10220,22 +10268,22 @@ pub fn reset_graphics_on_disk() -> Result<usize, String> {
     );
     for (section, key) in OPTIONAL_GRAPHICS_KEYS {
         if !desired.contains_key(&format!("{section}.{key}")) {
-            fefw = remove_ini_key(&fefw, section, key);
+            ini_cur = remove_ini_key(&ini_cur, section, key);
             ctl = remove_ini_key(&ctl, section, key);
         }
     }
     let mut applied = applied_values();
-    apply_desired(&mut fefw, &mut ctl, desired, true, &mut applied);
+    apply_desired(&mut ini_cur, &mut ctl, desired, true, &mut applied);
     write_settings_files(
-        &fefw_path,
-        &fefw,
+        &run_ini_path,
+        &ini_cur,
         &ctl_path,
         &ctl,
-        &original_fefw,
+        &original_ini,
         &original_ctl,
     )?;
     save_applied(&applied);
-    Ok(clear_derived_graphics_files(&dir, root().as_deref(), &ini_parse(&fefw)).len())
+    Ok(clear_derived_graphics_files(&dir, root().as_deref(), &ini_parse(&ini_cur)).len())
 }
 
 // One line the launcher shows after a launch that did not draw anything. The
@@ -10414,7 +10462,7 @@ fn last_error_since(log: &Path, from: u64) -> Option<String> {
 
 /// The newest error ReShade wrote after this launch, if any. A shader preset
 /// that fails to compile is ReShade's failure, not the engine's: the layer logs
-/// it in `ReShade.log` beside `weavecore.exe`, where fefw.log never sees it. The
+/// it in `ReShade.log` beside `weavecore.exe`, where weavecore.log never sees it. The
 /// caller records the file's length before starting the game, so only text
 /// appended by this launch is read; a stale preset error from a previous session
 /// cannot be blamed for this one, even when timestamps are coarse or the clock
@@ -10496,7 +10544,7 @@ struct LaunchWatch {
     /// How long the wrapper's exit waits for the game process it started. The
     /// unit tests shorten it; Play uses the production grace period.
     follow_grace: std::time::Duration,
-    /// After the game process ends, run `fefw --restore-display` when a display snapshot is still beside fefw.ini (an
+    /// After the game process ends, run `weavecore --restore-display` when a display snapshot is still beside emblemweave.ini (an
     /// abnormal exit). Off in the unit test so the fake weavecore.exe is not started.
     recover_display: bool,
     /// Test seam for the game process lookup. Production leaves this `None` and
@@ -10531,11 +10579,11 @@ fn artifact_is_new(
         .any(|t| t >= launched)
 }
 
-/// After the game process ends, restore a display snapshot that is still beside fefw.ini. A normal exit removes the
+/// After the game process ends, restore a display snapshot that is still beside emblemweave.ini. A normal exit removes the
 /// snapshot itself (the runtime restores after releasing exclusive display ownership); one left behind means the
 /// runtime was killed or crashed before it could restore. The helper returns at once when there is no snapshot.
 fn recover_display_after_exit(input: &LaunchWatch) {
-    let ini = input.run_dir.join("fefw.ini");
+    let ini = input.run_dir.join("emblemweave.ini");
     let snapshot = PathBuf::from(format!("{}.display-state", ini.display()));
     if !snapshot.is_file() {
         return;
@@ -10569,11 +10617,17 @@ fn recover_display_after_exit(input: &LaunchWatch) {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
             crate::crash::note(&format!(
                 "display restore after game exit: {} {}",
-                if out.status.success() { "done" } else { "still pending" },
+                if out.status.success() {
+                    "done"
+                } else {
+                    "still pending"
+                },
                 text
             ));
         }
-        Err(e) => crate::crash::note(&format!("display restore after game exit could not run: {e}")),
+        Err(e) => crate::crash::note(&format!(
+            "display restore after game exit could not run: {e}"
+        )),
     }
 }
 
@@ -10678,7 +10732,7 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
             break;
         }
         if offset == input.from && input.from > 0 {
-            // The engine truncates fefw.log on start. Start from byte 0 when it was rewritten, even
+            // The engine truncates weavecore.log on start. Start from byte 0 when it was rewritten, even
             // if the new run already wrote as many bytes as the old file (issue #160).
             if crate::crash_report::this_run_log_from(&input.log, input.launched, input.from)
                 == Some(0)
@@ -10724,12 +10778,12 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
     let crash_artifact = artifact_is_new(
         &input.run_dir,
         &input.game_dir,
-        "fefw_crash.txt",
+        "weavecore_crash.txt",
         input.launched,
     ) || artifact_is_new(
         &input.run_dir,
         &input.game_dir,
-        "fefw_fatal.txt",
+        "weavecore_fatal.txt",
         input.launched,
     );
     let event = if input.native_evidence {
@@ -10742,11 +10796,11 @@ It is running on {gpu}. Try Windowed or Borderless on Graphics, update that card
     } else if crate::crash_report::dumps_enabled() {
         crate::crash_report::find_dump_since_wait(
             input.launched,
-            "fefw",
+            "weavecore",
             std::time::Duration::from_secs(4),
         )
     } else {
-        crate::crash_report::find_dump_since(input.launched, "fefw")
+        crate::crash_report::find_dump_since(input.launched, "weavecore")
     };
     let evidence = crate::crash_report::Evidence {
         exit_code,
@@ -11322,7 +11376,7 @@ pub const REPAIR_SHADER_STAGES: [&str; 3] = [
 /// first as the engine wrote it. `None` when the run said nothing about it, so a healthy run
 /// never offers a repair.
 pub fn missing_shaders_in_log() -> Option<(usize, String)> {
-    let log = run_dir()?.join("fefw.log");
+    let log = run_dir()?.join("weavecore.log");
     missing_shaders_in(&std::fs::read_to_string(log).ok()?)
 }
 
@@ -11381,7 +11435,7 @@ pub const PREPARE_STAGES: [&str; 4] = [
     "Prepare the main",
     "Shader translator",
     "Translate the shaders",
-    "Write fefw.ini",
+    "Write emblemweave.ini",
 ];
 
 /// Whether this start needs the first-start preparation: an uncompressed `main` the engine can
@@ -11442,7 +11496,7 @@ pub fn prepare_play(ctx: &Ctx, config: &crate::config::Config) -> Result<JobResu
 /// Environment overrides a launch passes to the game process. Normal Play
 /// passes none, so an existing `[fs] dll_mods` or environment setting stands.
 /// Mod safe mode adds the runtime's per-process DLL switch; it never rewrites
-/// `fefw.ini` or a mod folder.
+/// `emblemweave.ini` or a mod folder.
 pub fn launch_env(config: &crate::config::Config) -> Vec<(&'static str, &'static str)> {
     if config.mod_safe_mode {
         vec![crate::mods::SAFE_MODE_ENV]
@@ -11472,7 +11526,7 @@ fn sync_dlc_ini(dir: &Path, config: &crate::config::Config) -> Result<(), String
     if !dlc.is_dir() {
         return Ok(());
     }
-    let ini = dir.join("fefw.ini");
+    let ini = dir.join("emblemweave.ini");
     let Ok(mut text) = std::fs::read_to_string(&ini) else {
         return Ok(());
     };
@@ -11480,7 +11534,7 @@ fn sync_dlc_ini(dir: &Path, config: &crate::config::Config) -> Result<(), String
     let exclude = crate::dlc::disabled_ids_any(&dlc).join(",");
     text = set_ini_key(&text, "aoc", "dir", &path);
     text = set_ini_key(&text, "aoc", "exclude", &exclude);
-    let tmp = dir.join("fefw.ini.tmp");
+    let tmp = dir.join("emblemweave.ini.tmp");
     if let Err(e) = crate::config::write_file_synced(&tmp, text.as_bytes()) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("writing {}: {e}", tmp.display()));
@@ -11525,8 +11579,13 @@ fn same_contents(x: &Path, y: &Path) -> bool {
 
 /// Create or refresh the run configuration up to path reconciliation, without starting a game.
 /// This is the first configuration step of normal Play.
-fn prepare_run_configuration(root: &Path, dir: &Path, exe: &Path, config: &Config) -> Result<(), String> {
-    // Linux has two launch paths. A native `fefw` reads real Linux paths; a
+fn prepare_run_configuration(
+    root: &Path,
+    dir: &Path,
+    exe: &Path,
+    config: &Config,
+) -> Result<(), String> {
+    // Linux has two launch paths. A native `weavecore` reads real Linux paths; a
     // shipped or rebuilt `weavecore.exe` runs under Proton and needs `Z:` paths. The
     // executable header decides which configuration and which launch command
     // this call uses.
@@ -11536,7 +11595,7 @@ fn prepare_run_configuration(root: &Path, dir: &Path, exe: &Path, config: &Confi
     } else {
         crate::linux::ensure_run_config(root, dir, config)?;
     }
-    if !dir.join("fefw.ini").is_file() {
+    if !dir.join("emblemweave.ini").is_file() {
         return Err("the game is not built yet: run Build the game on Game Setup".into());
     }
     // Reconcile [fs] save_dir with launcher config before launch (issue #79).
@@ -11604,7 +11663,14 @@ pub(crate) fn prepare_play_config(
     prepare_run_configuration(root, dir, exe, config)?;
     let mut graphics = config.graphics.clone();
     graphics.normalize();
-    apply_play_settings(dir, exe, config, &graphics, &config.audio, &config.performance)
+    apply_play_settings(
+        dir,
+        exe,
+        config,
+        &graphics,
+        &config.audio,
+        &config.performance,
+    )
 }
 
 /// Start the game from the run folder. It runs on its own; the launcher
@@ -11727,7 +11793,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     // first presented frame (window, then the GPU device, then the swap chain and
     // the shader preload). Left alone every launch logs a FREEZE dump that is
     // not a freeze. 30 s still catches a real stall; a run started outside the
-    // launcher gets the same value from the [diag] section of fefw.ini.
+    // launcher gets the same value from the [diag] section of emblemweave.ini.
     // The picture size, window mode, frame cap and upscaler are the Graphics
     // settings the game can act on today; it reads them from its own ini files
     // at start. Validate first, then require both files to be committed; starting
@@ -11749,7 +11815,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     if performance.reshade_theme {
         let _ = crate::performance::apply_reshade_theme();
     }
-    let log = dir.join("fefw.log");
+    let log = dir.join("weavecore.log");
     let from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
     let launched = std::time::SystemTime::now();
     let game_dir = game_folder().unwrap_or_else(|| dir.clone());
@@ -11759,7 +11825,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         .map(|m| m.len())
         .unwrap_or(0);
     #[cfg(not(target_os = "linux"))]
-    let ini_path = dir.join("fefw.ini");
+    let ini_path = dir.join("emblemweave.ini");
     // A native Linux executable starts directly. A Windows `weavecore.exe` keeps the
     // existing Proton/umu/Wine path; the two commands are separate branches so a
     // native build never inherits Wine path translation or a prefix.
@@ -11768,7 +11834,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         let mut cmd = Command::new(&exe);
         cmd.current_dir(&dir)
             .arg("--ini")
-            .arg(dir.join("fefw.ini"))
+            .arg(dir.join("emblemweave.ini"))
             .env("NXRT_LAUNCHER_DIR", &root)
             .env("NXRT_DIAG_WATCHDOG_SECONDS", "30")
             .env("NXRT_GFX_LOG_FPS", "1");
@@ -11827,7 +11893,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
             let _ = allow_plain_shortcuts(&dir.join("ReShade.ini"));
         }
         // Hide the console window unless the user explicitly enabled it.
-        // Logging to fefw.log continues regardless.
+        // Logging to weavecore.log continues regardless.
         #[cfg(windows)]
         if !config.show_debug_console {
             cmd.creation_flags(CREATE_NO_WINDOW);
@@ -11934,17 +12000,19 @@ mod tests {
             "Nintendo Switch 2 · native Linux engine"
         );
         assert_eq!(
-            target_label_for(Path::new("/a/game-build/weavecore/build/release/weavecore.exe")),
+            target_label_for(Path::new(
+                "/a/game-build/weavecore/build/release/weavecore.exe"
+            )),
             "Nintendo Switch 2 · Windows engine through Proton"
         );
         assert_eq!(
-            target_label_for(Path::new("/a/release/FEFW.EXE")),
+            target_label_for(Path::new("/a/release/weavecore.exe")),
             "Nintendo Switch 2 · Windows engine through Proton",
             "a shipped Windows image is a Windows image whatever its case"
         );
     }
 
-    /// Page messages follow the engine in use: native Linux names `fefw` and
+    /// Page messages follow the engine in use: native Linux names `weavecore` and
     /// Linux `.so` code mods, while the Windows engine names `weavecore.exe` and `.dll`.
     #[test]
     fn native_wording_helpers_follow_the_engine() {
@@ -11969,7 +12037,7 @@ mod tests {
 
     /// A built ELF decides native Linux; a built Windows image or a missing
     /// engine with no toolchain falls back to the Windows path. A damaged
-    /// native `fefw` stays native so the page asks to restore it.
+    /// native `weavecore` stays native so the page asks to restore it.
     #[cfg(target_os = "linux")]
     #[test]
     fn native_engine_follows_the_built_file() {
@@ -12003,7 +12071,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let run = d.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
-        std::fs::write(run.join("fefw.ini"), "[fs]\nmods = mods\n").unwrap();
+        std::fs::write(run.join("emblemweave.ini"), "[fs]\nmods = mods\n").unwrap();
         let mods = run.join("mods");
         let written = |proton: bool| {
             let mut applied = Values::new();
@@ -12017,7 +12085,7 @@ mod tests {
                 &mut applied,
             )
             .unwrap();
-            super::ini_parse(&std::fs::read_to_string(run.join("fefw.ini")).unwrap())
+            super::ini_parse(&std::fs::read_to_string(run.join("emblemweave.ini")).unwrap())
                 .get("fs.mods")
                 .cloned()
         };
@@ -12060,13 +12128,19 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         let paths = super::build_paths_with(&root, true, Some(&data));
         if crate::linux::native_exe().is_none_or(|p| !p.is_file()) {
-            assert_eq!(super::game_exe_with(&root, &paths), release.join("weavecore"));
+            assert_eq!(
+                super::game_exe_with(&root, &paths),
+                release.join("weavecore")
+            );
         }
 
         // A Windows archive still answers with weavecore.exe.
         std::fs::remove_file(release.join("weavecore")).unwrap();
         std::fs::write(release.join("weavecore.exe"), b"MZ").unwrap();
-        assert_eq!(super::install_game_exe(&root), release.join("weavecore.exe"));
+        assert_eq!(
+            super::install_game_exe(&root),
+            release.join("weavecore.exe")
+        );
     }
 
     /// A portable copy keeps its data in `<install>/data` and RecompLauncher does not start it, so
@@ -12547,7 +12621,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = verify_game_exe(dir.path()).unwrap_err();
         assert!(
-            err.contains("weavecore.exe") && err.contains("does not exist") && err.contains("Rebuild"),
+            err.contains("weavecore.exe")
+                && err.contains("does not exist")
+                && err.contains("Rebuild"),
             "{err}"
         );
         let exe = write_exe(dir.path(), &minimal_pe());
@@ -12713,7 +12789,7 @@ mod tests {
     #[test]
     fn a_previous_runs_crash_is_not_reported_for_a_new_one() {
         let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("fefw.log");
+        let log = dir.path().join("weavecore.log");
         std::fs::write(&log, "[1] E crash: old\n").unwrap();
         let from = std::fs::metadata(&log).unwrap().len();
         use std::io::Write as _;
@@ -12888,7 +12964,9 @@ mod tests {
 
         // A legacy-only folder is refused: the retired engine is not selectable.
         let legacy_install = dir.join("OldInstall");
-        let legacy = legacy_install.join("engine").join(weave_core::LEGACY_ENGINE_DIR);
+        let legacy = legacy_install
+            .join("engine")
+            .join(weave_core::LEGACY_ENGINE_DIR);
         for marker in [
             "recomp/CMakeLists.txt",
             "runtime/CMakeLists.txt",
@@ -13004,7 +13082,10 @@ mod tests {
         let exe = root.join("game-build/weavecore/build/release/weavecore.exe");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, "built").unwrap();
-        assert_eq!(super::build_paths_with(&root, false, None).fefw, exe.parent().unwrap().parent().unwrap());
+        assert_eq!(
+            super::build_paths_with(&root, false, None).weavecore_build,
+            exe.parent().unwrap().parent().unwrap()
+        );
         assert_eq!(super::game_exe(&root), exe);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -13110,9 +13191,14 @@ mod tests {
         std::fs::write(&legacy_exe, "built").unwrap();
         let legacy_settings = dir.join("legacy-data");
         std::fs::create_dir_all(&legacy_settings).unwrap();
-        std::fs::write(legacy_settings.join("engine.txt"), legacy.display().to_string()).unwrap();
-        assert!(find_existing(&here, &[legacy_settings], None)
-            .is_none_or(|found| found.root != legacy));
+        std::fs::write(
+            legacy_settings.join("engine.txt"),
+            legacy.display().to_string(),
+        )
+        .unwrap();
+        assert!(
+            find_existing(&here, &[legacy_settings], None).is_none_or(|found| found.root != legacy)
+        );
 
         // An engine.txt pointing at this copy's own unbuilt checkout is not an offer. A copy with no siblings is used here, so
         // the built engine above cannot be found instead.
@@ -13376,13 +13462,13 @@ mod tests {
 
     #[test]
     fn the_repair_writes_its_key_into_the_section_it_belongs_to() {
-        let before = "[log]\npath = fefw.log\n[fs]\nexefs = C:/e\nromfs = E:/g.nup\nsave_dir = C:/s\n[nvn]\nshader_cache = C:/c\n";
+        let before = "[log]\npath = weavecore.log\n[fs]\nexefs = C:/e\nromfs = E:/g.nup\nsave_dir = C:/s\n[nvn]\nshader_cache = C:/c\n";
         let after = set_ini_value(before, "fs", "romfs_overlay", "C:/w/romfs-overlay");
         // Anywhere inside [fs] is a key the engine reads; the file stays a flat list of lines.
         let fs = after.split("[nvn]").next().unwrap_or_default();
         assert!(fs.contains("romfs_overlay = C:/w/romfs-overlay"), "{after}");
         assert!(
-            after.starts_with("[log]\npath = fefw.log\n[fs]\n"),
+            after.starts_with("[log]\npath = weavecore.log\n[fs]\n"),
             "{after}"
         );
         assert!(after.contains("[nvn]\nshader_cache = C:/c\n"), "{after}");
@@ -13391,7 +13477,12 @@ mod tests {
         assert_eq!(again.matches("romfs_overlay").count(), 1, "{again}");
         assert!(again.contains("romfs_overlay = D:/other"), "{again}");
         // A file with no [fs] section at all gets one.
-        let plain = set_ini_value("[log]\npath = fefw.log\n", "fs", "romfs_overlay", "C:/w");
+        let plain = set_ini_value(
+            "[log]\npath = weavecore.log\n",
+            "fs",
+            "romfs_overlay",
+            "C:/w",
+        );
         assert!(plain.contains("[fs]\nromfs_overlay = C:/w\n"), "{plain}");
     }
 
@@ -13457,10 +13548,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ew-play-guard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let nup = dir.join("FEFW.nup");
+        let nup = dir.join("FortunesWeave.nup");
         write_packed_nup(&nup);
         std::fs::write(
-            dir.join("fefw.ini"),
+            dir.join("emblemweave.ini"),
             format!(
                 "[engine]\nbuilt_by = 0.1.10\n[fs]\nromfs = {}\n",
                 nup.display()
@@ -13472,7 +13563,7 @@ mod tests {
         assert!(note.contains("Press Build the game"), "{note}");
         // The same folder, built by this release, is not refused by this guard.
         std::fs::write(
-            dir.join("fefw.ini"),
+            dir.join("emblemweave.ini"),
             format!(
                 "[engine]\nbuilt_by = 0.1.33\npacked_nup = 1\n[fs]\nromfs = {}\n",
                 nup.display()
@@ -13482,7 +13573,7 @@ mod tests {
         assert_eq!(play_blocker_in(&dir), None);
         // A newer built_by with no marker is a rebuild that reused the old engine; it is refused too (the #34 report).
         std::fs::write(
-            dir.join("fefw.ini"),
+            dir.join("emblemweave.ini"),
             format!(
                 "[engine]\nbuilt_by = 0.1.32\n[fs]\nromfs = {}\n",
                 nup.display()
@@ -13498,7 +13589,7 @@ mod tests {
         std::fs::create_dir_all(&overlay).unwrap();
         for version in ["0.1.32", "0.1.48-beta.1"] {
             std::fs::write(
-                dir.join("fefw.ini"),
+                dir.join("emblemweave.ini"),
                 format!(
                     "[engine]\nbuilt_by = {version}\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
                     nup.display(),
@@ -13529,7 +13620,7 @@ mod tests {
         .unwrap();
         std::fs::write(install.join("version.txt"), "v0.1.43\n").unwrap();
         std::fs::write(
-            play.join("fefw.ini"),
+            play.join("emblemweave.ini"),
             "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         )
         .unwrap();
@@ -13537,7 +13628,7 @@ mod tests {
         assert!(adopt_quiver_carried_build_in(
             &install, &engine, &play, "0.1.43"
         ));
-        let text = std::fs::read_to_string(play.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(play.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains("built_by = 0.1.42"),
             "the build's own stamp is kept: {text}"
@@ -13555,14 +13646,14 @@ mod tests {
         // A hand overlay has no Quiver install record, so the mixed-folder warning still applies.
         std::fs::remove_file(install.join("installed-build.txt")).unwrap();
         std::fs::write(
-            play.join("fefw.ini"),
+            play.join("emblemweave.ini"),
             "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         )
         .unwrap();
         assert!(!adopt_quiver_carried_build_in(
             &install, &engine, &play, "0.1.43"
         ));
-        assert!(!std::fs::read_to_string(play.join("fefw.ini"))
+        assert!(!std::fs::read_to_string(play.join("emblemweave.ini"))
             .unwrap()
             .contains("carried_by"));
 
@@ -13582,7 +13673,7 @@ mod tests {
     #[test]
     fn a_branding_only_rewrite_does_not_restamp_a_current_build() {
         let dir = tempfile::tempdir().unwrap();
-        let ini = dir.path().join("fefw.ini");
+        let ini = dir.path().join("emblemweave.ini");
         let exe = dir.path().join("weavecore.exe");
         let old = "0.1.46";
         let now = "0.1.47";
@@ -13629,7 +13720,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("fefw.ini"),
+            dir.join("emblemweave.ini"),
             "[engine]\nbuilt_by = 0.1.39\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         )
         .unwrap();
@@ -13649,7 +13740,7 @@ mod tests {
             !carried.needs_rebuild(),
             "the carried build is ready to play"
         );
-        let text = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(dir.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains("built_by = 0.1.39"),
             "the build's own stamp is kept for reports: {text}"
@@ -13989,7 +14080,7 @@ mod tests {
     }
 
     #[test]
-    fn an_arm64_path_kept_in_fefw_ini_is_reported_as_rejected() {
+    fn an_arm64_path_kept_in_emblemweave_ini_is_reported_as_rejected() {
         let root = tempfile::tempdir().unwrap();
         let run = root.path().join("play");
         let arm = run.join("vendor").join("streamline-arm64");
@@ -14004,7 +14095,7 @@ mod tests {
             0xaa64,
         );
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
                 "[upscale]\ndlss_dll = {}\nfsr_dll = {}\n",
                 arm.display(),
@@ -14033,7 +14124,7 @@ mod tests {
         let x64 = x64_run.join("vendor").join("streamline-x64");
         write_pe_dlls(&x64, DLSS_FILES, 0x8664);
         std::fs::write(
-            x64_run.join("fefw.ini"),
+            x64_run.join("emblemweave.ini"),
             format!(
                 "[upscale]\ndlss_dll = {}\nxess_dll = {}\n",
                 x64.display(),
@@ -14278,7 +14369,10 @@ mod tests {
             "tools\\textures\\scripts\\fetch_third_party.ps1"
         );
         assert_eq!(
-            super::step_name("cmd", &["/C", "recomp\\scripts\\build_game.cmd", "fefw"]),
+            super::step_name(
+                "cmd",
+                &["/C", "recomp\\scripts\\build_game.cmd", "fortunesweave"]
+            ),
             "/C"
         );
     }
@@ -14429,7 +14523,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let sites = root.join("hook sites").join("main.sites");
         std::fs::create_dir_all(sites.parent().unwrap()).unwrap();
-        std::fs::write(&sites, "fefw:main\n").unwrap();
+        std::fs::write(&sites, "fortunesweave:main\n").unwrap();
         std::fs::write(root.join("main.c"), "int main(void) { return 0; }\n").unwrap();
         // The parts of the engine's build this exercises: a Ninja project, the hook-site list embedded in a command
         // ninja runs through cmd.exe, and an absolute path from the folder cmd.exe would split.
@@ -14437,20 +14531,20 @@ mod tests {
             root.join("CMakeLists.txt"),
             r#"cmake_minimum_required(VERSION 3.25)
 project(ew_special_path_probe C)
-if(DEFINED ENV{FEFW_SITES} AND NOT "$ENV{FEFW_SITES}" STREQUAL "")
-    set(FEFW_SITES "$ENV{FEFW_SITES}")
+if(DEFINED ENV{WEAVECORE_SITES} AND NOT "$ENV{WEAVECORE_SITES}" STREQUAL "")
+    set(WEAVECORE_SITES "$ENV{WEAVECORE_SITES}")
 endif()
-if(NOT DEFINED FEFW_SITES OR FEFW_SITES STREQUAL "")
-    message(FATAL_ERROR "FEFW_SITES is not set")
+if(NOT DEFINED WEAVECORE_SITES OR WEAVECORE_SITES STREQUAL "")
+    message(FATAL_ERROR "WEAVECORE_SITES is not set")
 endif()
-configure_file("${FEFW_SITES}" "${CMAKE_BINARY_DIR}/main.sites" COPYONLY)
+configure_file("${WEAVECORE_SITES}" "${CMAKE_BINARY_DIR}/main.sites" COPYONLY)
 add_executable(probe main.c)
 # The engine's lift rule (NxRecomp.cmake): an absolute working directory and the hook-site list in a command ninja runs
 # through cmd.exe. CMake writes both as absolute paths, which is where the long spelling of the checkout used to be cut.
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/lift.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEFW_SITES}" "${CMAKE_BINARY_DIR}/lift.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WEAVECORE_SITES}" "${CMAKE_BINARY_DIR}/lift.txt"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    DEPENDS "${FEFW_SITES}")
+    DEPENDS "${WEAVECORE_SITES}")
 add_custom_target(lift ALL DEPENDS "${CMAKE_BINARY_DIR}/lift.txt")
 add_dependencies(lift probe)
 "#,
@@ -14498,7 +14592,7 @@ add_dependencies(lift probe)
                 "-DCMAKE_C_COMPILER={}",
                 toolchain.compiler.display()
             ))
-            .env("FEFW_SITES", &safe_sites);
+            .env("WEAVECORE_SITES", &safe_sites);
         // The environment every build step gets, from the same toolchain probe (INCLUDE, LIB and PATH from vcvars).
         crate::toolchain::scrub(&mut configure);
         for (k, v) in &toolchain.env {
@@ -14544,7 +14638,7 @@ add_dependencies(lift probe)
         assert_eq!(
             std::fs::read_to_string(build_root.join(&build).join("lift.txt"))
                 .expect("the lift-shaped command did not run"),
-            "fefw:main\n"
+            "fortunesweave:main\n"
         );
         // The end-to-end point: CMake wrote the whole build with the short spelling. A long path in this file is what
         // cmd.exe splits before the linker runs (`CMakeFiles\G_\Games\PC_Ports_`).
@@ -14711,7 +14805,7 @@ add_dependencies(lift probe)
         #[cfg(target_os = "linux")]
         assert!(ini.contains("[fatal]\nreport_path ="), "{ini}");
         #[cfg(target_os = "linux")]
-        assert!(ini.contains("fefw_fatal.txt"), "{ini}");
+        assert!(ini.contains("weavecore_fatal.txt"), "{ini}");
     }
 
     #[test]
@@ -14786,9 +14880,9 @@ add_dependencies(lift probe)
         assert!(patched.contains("upscaler = auto"));
         assert!(patched.contains("watchdog_seconds = 30"));
         // A file without the section gets one instead of losing the key.
-        let bare = set_ini_key("[log]\npath = fefw.log\n", "upscale", "mode", "fsr1");
+        let bare = set_ini_key("[log]\npath = weavecore.log\n", "upscale", "mode", "fsr1");
         assert!(bare.contains("[upscale]\nmode = fsr1"));
-        assert!(bare.contains("path = fefw.log"));
+        assert!(bare.contains("path = weavecore.log"));
         // A hand-edited ini keeps its shape: comments and other keys stay.
         let edited = set_ini_key(
             "; mine\n[upscale]\nsharpness = 0.5\n",
@@ -14826,7 +14920,7 @@ add_dependencies(lift probe)
         // when it picks a card. Both are read, not invented.
         let text = "I gfx: using GPU 0: NVIDIA GeForce RTX 4070 (discrete, Vulkan 1.3.280, driver 0x1234, 12.0 GiB)\n\
 I gfx: fps 59.9, present pass GPU 1.204 ms avg\n\
-I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 10 s\n";
+I WeaveCore: gameplay at 60 fps ([fortunesweave] fps60 = 1, fps120 = 0), game clock log every 10 s\n";
         assert_eq!(super::presented_fps(text), Some(59.9));
         assert_eq!(
             super::gpu_name(text).as_deref(),
@@ -14835,7 +14929,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         // A start-up line that names a frame rate is not evidence of a frame.
         assert_eq!(
             super::presented_fps(
-                "I gfx: using GPU 0: a card\nI fefw: gameplay at 60 fps ([fefw] fps60 = 1)\n"
+                "I gfx: using GPU 0: a card\nI WeaveCore: gameplay at 60 fps ([fortunesweave] fps60 = 1)\n"
             ),
             None,
             "a run that never presented has no present line"
@@ -15472,7 +15566,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         std::fs::create_dir_all(dir.join("CMakeFiles")).unwrap();
         std::fs::write(dir.join("CMakeCache.txt"), b"cache").unwrap();
         std::fs::write(dir.join("CMakeFiles").join("object.obj"), b"object").unwrap();
-        std::fs::write(dir.join("fefw_main.lib"), b"library").unwrap();
+        std::fs::write(dir.join("fortunesweave_main.lib"), b"library").unwrap();
 
         let mut active = dir.clone();
         let mut calls = 0;
@@ -15497,7 +15591,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         assert!(!dir.join("CMakeFiles").exists());
         // Only the generated configuration goes; the build folder and the
         // library it already produced stay until the retry replaces them.
-        assert!(dir.join("fefw_main.lib").exists());
+        assert!(dir.join("fortunesweave_main.lib").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -15509,7 +15603,11 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         let to = root.join("normal").join("weavecore");
         std::fs::create_dir_all(&from).unwrap();
         for module in super::RECOMPILE_MODULES {
-            std::fs::write(from.join(format!("fefw_{module}.lib")), module.as_bytes()).unwrap();
+            std::fs::write(
+                from.join(format!("fortunesweave_{module}.lib")),
+                module.as_bytes(),
+            )
+            .unwrap();
         }
 
         std::fs::write(
@@ -15527,7 +15625,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         );
         for module in super::RECOMPILE_MODULES {
             assert_eq!(
-                std::fs::read(to.join(format!("fefw_{module}.lib"))).unwrap(),
+                std::fs::read(to.join(format!("fortunesweave_{module}.lib"))).unwrap(),
                 module.as_bytes()
             );
         }
@@ -16032,10 +16130,12 @@ exit /b 0
             paths.recompile,
             data.join("build").join("recompile").join("weavecore")
         );
-        assert_eq!(paths.fefw, data.join("build").join("weavecore"));
+        assert_eq!(paths.weavecore_build, data.join("build").join("weavecore"));
         assert_eq!(
             paths.sites,
-            data.join("build").join("weavecore-mod-sites").join("main.sites")
+            data.join("build")
+                .join("weavecore-mod-sites")
+                .join("main.sites")
         );
         assert_eq!(paths.sccache, data.join("cache").join("sccache"));
         assert_eq!(paths.lock, data.join("build"));
@@ -16062,7 +16162,7 @@ exit /b 0
             root.join("work").join("build").join("weavecore")
         );
         assert_eq!(
-            paths.fefw,
+            paths.weavecore_build,
             root.join("game-build").join("weavecore").join("build")
         );
         assert_eq!(
@@ -16088,7 +16188,7 @@ exit /b 0
     }
 
     #[test]
-    fn launcher_fefw_args_use_the_data_build_and_lib_dirs() {
+    fn launcher_fortunesweave_args_use_the_data_build_and_lib_dirs() {
         use super::{build_paths_with, weavecore_build_args_with, BuildOptions};
 
         let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\weavecore");
@@ -16099,7 +16199,7 @@ exit /b 0
             root,
             None,
             Some(&paths.recompile),
-            Some(&paths.fefw),
+            Some(&paths.weavecore_build),
         );
 
         let build = args
@@ -16108,7 +16208,7 @@ exit /b 0
             .expect("the launcher gets an explicit build folder");
         assert_eq!(
             args[build + 1],
-            paths.fefw.join("release").display().to_string()
+            paths.weavecore_build.join("release").display().to_string()
         );
         let libs = args
             .iter()
@@ -16116,7 +16216,9 @@ exit /b 0
             .expect("the launcher gets an explicit lifted-library folder");
         assert_eq!(args[libs + 1], paths.recompile.display().to_string());
         assert!(
-            !args.iter().any(|a| a.contains("game-build\\weavecore\\build")),
+            !args
+                .iter()
+                .any(|a| a.contains("game-build\\weavecore\\build")),
             "no launcher build may point into the engine checkout: {args:?}"
         );
     }
@@ -16140,7 +16242,9 @@ exit /b 0
             "PCH stays on in the external normal build: {args:?}"
         );
         assert!(
-            !args.iter().any(|a| a.contains("game-build\\weavecore\\build")),
+            !args
+                .iter()
+                .any(|a| a.contains("game-build\\weavecore\\build")),
             "the normal release folder is not the build dir: {args:?}"
         );
 
@@ -16163,8 +16267,8 @@ exit /b 0
     }
 
     #[test]
-    fn a_refused_junction_builds_fefw_externally_and_copies_only_the_exe() {
-        use super::{fefw_stage_attempt, BuildOptions, ShortRoot};
+    fn a_refused_junction_builds_fortunesweave_externally_and_copies_only_the_exe() {
+        use super::{weavecore_stage_attempt, BuildOptions, ShortRoot};
 
         let root = std::env::temp_dir().join(format!("ew-ext-stage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -16183,7 +16287,7 @@ exit /b 0
         options.short_path = true;
         let mut built_in: Option<PathBuf> = None;
         let mut messages = Vec::new();
-        let result = fefw_stage_attempt(
+        let result = weavecore_stage_attempt(
             &root,
             &builds,
             &root,
@@ -16196,9 +16300,9 @@ exit /b 0
                     Some("forced junction refusal".into()),
                 ))
             },
-            |fefw_root, external_dir, options| {
+            |weavecore_root, external_dir, options| {
                 assert_eq!(
-                    fefw_root,
+                    weavecore_root,
                     root.as_path(),
                     "the source is still the checkout"
                 );
@@ -16249,7 +16353,10 @@ exit /b 0
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["CMakeCache.txt", "cmake_pch.cxx.obj", "weavecore.exe"]);
+        assert_eq!(
+            names,
+            ["CMakeCache.txt", "cmake_pch.cxx.obj", "weavecore.exe"]
+        );
         assert!(
             external_release.join("object.obj").exists(),
             "the external build is left in place"
@@ -16338,7 +16445,10 @@ exit /b 0
     fn a_fallback_executable_carries_its_site_list() {
         let root = std::env::temp_dir().join(format!("ew-ext-sites-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let from = root.join("external").join("release-nopch").join("weavecore.exe");
+        let from = root
+            .join("external")
+            .join("release-nopch")
+            .join("weavecore.exe");
         let to = root.join("normal").join("release").join("weavecore.exe");
         std::fs::create_dir_all(from.parent().unwrap()).unwrap();
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -16348,7 +16458,11 @@ exit /b 0
             "inline 0x7100000200\n\nentryhook 0x71010a2280\n",
         )
         .unwrap();
-        std::fs::write(to.with_file_name("weavecore.sites"), "inline 0x7100000200\n").unwrap();
+        std::fs::write(
+            to.with_file_name("weavecore.sites"),
+            "inline 0x7100000200\n",
+        )
+        .unwrap();
 
         super::copy_built_exe(&from, &to).expect("the executable is copied back");
         super::copy_built_sites(&from, &to).expect("its site list is copied with it");
@@ -16370,7 +16484,11 @@ exit /b 0
         std::fs::create_dir_all(from.parent().unwrap()).unwrap();
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::write(&from, b"built").unwrap();
-        std::fs::write(to.with_file_name("weavecore.sites"), "inline 0x7100000200\n").unwrap();
+        std::fs::write(
+            to.with_file_name("weavecore.sites"),
+            "inline 0x7100000200\n",
+        )
+        .unwrap();
 
         super::copy_built_exe(&from, &to).expect("the executable is copied back");
         super::copy_built_sites(&from, &to).expect("no marker to copy is not an error");
@@ -16722,9 +16840,9 @@ exit /b 0
     #[test]
     fn play_applies_game_setup_language_and_respects_later_f1_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let game = dir.path().join("fefw.ini");
+        let game = dir.path().join("emblemweave.ini");
         let controls = dir.path().join("controls.ini");
-        std::fs::write(&game, "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(&game, "[log]\npath = weavecore.log\n").unwrap();
         let mut applied = Values::new();
         let mut play = |language: &str| {
             write_settings(
@@ -16759,7 +16877,11 @@ exit /b 0
         let dir = std::env::temp_dir().join(format!("ew-proton-heap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("fefw.ini"), "[memory]\nheap_import_private = 1\n").unwrap();
+        std::fs::write(
+            dir.join("emblemweave.ini"),
+            "[memory]\nheap_import_private = 1\n",
+        )
+        .unwrap();
         let g = crate::config::Graphics {
             heap_import_private: true,
             ..crate::config::Graphics::default()
@@ -16778,7 +16900,7 @@ exit /b 0
             .unwrap(),
             "the key an older launcher wrote is taken out"
         );
-        let text = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(dir.join("emblemweave.ini")).unwrap();
         assert!(
             !text.contains("heap_import_private"),
             "a Proton run keeps the section heap, and its ini must not claim otherwise"
@@ -16798,7 +16920,7 @@ exit /b 0
             .unwrap(),
             "a native run writes it"
         );
-        let text = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(dir.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains("heap_import_private = 1"),
             "the native engine reads the flag, so it goes back in"
@@ -16810,7 +16932,7 @@ exit /b 0
         let dir = std::env::temp_dir().join(format!("ew-native-fx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("fefw.ini"), "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(dir.join("emblemweave.ini"), "[log]\npath = weavecore.log\n").unwrap();
         std::fs::write(dir.join("controls.ini"), "[meta]\ndefaults_rev = 1\n").unwrap();
         let mut g = crate::config::Graphics::default();
         g.postfx_effect = "retro_crt".into();
@@ -16830,14 +16952,14 @@ exit /b 0
             &mut applied
         )
         .unwrap());
-        let fefw = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        let ini_cur = std::fs::read_to_string(dir.join("emblemweave.ini")).unwrap();
         let ctl = std::fs::read_to_string(dir.join("controls.ini")).unwrap();
-        assert!(fefw.contains("effect = retro_crt"), "{fefw}");
-        assert!(fefw.contains("scanline_strength = 0.550"), "{fefw}");
-        assert!(fefw.contains("scanline_count = 720"), "{fefw}");
-        assert!(fefw.contains("contrast = 1.100"), "{fefw}");
-        assert!(fefw.contains("saturation = 1.200"), "{fefw}");
-        assert!(fefw.contains("black = -0.020"), "{fefw}");
+        assert!(ini_cur.contains("effect = retro_crt"), "{ini_cur}");
+        assert!(ini_cur.contains("scanline_strength = 0.550"), "{ini_cur}");
+        assert!(ini_cur.contains("scanline_count = 720"), "{ini_cur}");
+        assert!(ini_cur.contains("contrast = 1.100"), "{ini_cur}");
+        assert!(ini_cur.contains("saturation = 1.200"), "{ini_cur}");
+        assert!(ini_cur.contains("black = -0.020"), "{ini_cur}");
         assert!(ctl.contains("effect = retro_crt"), "{ctl}");
 
         // The game's F1 page changed the effect and one parameter; adoption brings them back to the page.
@@ -16868,7 +16990,7 @@ exit /b 0
         // quietly cap the value at 100%.
         let dir = std::env::temp_dir().join(format!("ew-audio-boost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("fefw.ini"), "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(dir.join("emblemweave.ini"), "[log]\npath = weavecore.log\n").unwrap();
         std::fs::write(dir.join("controls.ini"), "[meta]\ndefaults_rev = 1\n").unwrap();
 
         let g = crate::config::Graphics::default();
@@ -16916,7 +17038,7 @@ exit /b 0
         let dir = std::env::temp_dir().join(format!("ew-audio-latency-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("fefw.ini"), "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(dir.join("emblemweave.ini"), "[log]\npath = weavecore.log\n").unwrap();
         std::fs::write(dir.join("controls.ini"), "[meta]\ndefaults_rev = 1\n").unwrap();
 
         let g = crate::config::Graphics::default();
@@ -16935,7 +17057,7 @@ exit /b 0
             &mut applied
         )
         .unwrap());
-        let game = std::fs::read_to_string(dir.join("fefw.ini")).unwrap();
+        let game = std::fs::read_to_string(dir.join("emblemweave.ini")).unwrap();
         assert_eq!(
             ini_parse(&game)
                 .get("audio.out_latency_ms")
@@ -16947,14 +17069,12 @@ exit /b 0
         assert_eq!(
             ini_parse(&controls).get("audio.out_latency_ms"),
             None,
-            "the runtime reads the key from fefw.ini, not controls.ini: {controls}"
+            "the runtime reads the key from emblemweave.ini, not controls.ini: {controls}"
         );
         let live = live_in(&dir).unwrap();
         assert_eq!(live.latency_ms, 55);
         assert_eq!(
-            live.values
-                .get("audio.out_latency_ms")
-                .map(String::as_str),
+            live.values.get("audio.out_latency_ms").map(String::as_str),
             Some("55")
         );
 
@@ -17052,9 +17172,9 @@ exit /b 0
         ));
         assert_eq!(adopt_a.buffer_ms, 100);
 
-        // Without the key in fefw.ini the runtime uses 30 ms; a stale copy in
+        // Without the key in emblemweave.ini the runtime uses 30 ms; a stale copy in
         // controls.ini does not count.
-        std::fs::write(dir.join("fefw.ini"), "[log]\npath = fefw.log\n").unwrap();
+        std::fs::write(dir.join("emblemweave.ini"), "[log]\npath = weavecore.log\n").unwrap();
         std::fs::write(
             dir.join("controls.ini"),
             "[meta]\ndefaults_rev = 1\n[audio]\nout_latency_ms = 120\n",
@@ -17064,14 +17184,14 @@ exit /b 0
 
         // Hex and out-of-range values parse the way the runtime's config_get_int does.
         std::fs::write(
-            dir.join("fefw.ini"),
-            "[log]\npath = fefw.log\n[audio]\nout_latency_ms = 0x64\n",
+            dir.join("emblemweave.ini"),
+            "[log]\npath = weavecore.log\n[audio]\nout_latency_ms = 0x64\n",
         )
         .unwrap();
         assert_eq!(live_in(&dir).unwrap().latency_ms, 100);
         std::fs::write(
-            dir.join("fefw.ini"),
-            "[log]\npath = fefw.log\n[audio]\nout_latency_ms = 500\n",
+            dir.join("emblemweave.ini"),
+            "[log]\npath = weavecore.log\n[audio]\nout_latency_ms = 500\n",
         )
         .unwrap();
         assert_eq!(live_in(&dir).unwrap().latency_ms, 200);
@@ -17097,10 +17217,10 @@ exit /b 0
     fn play_writes_the_graphics_settings_into_the_run_folders_ini_files() {
         let dir = std::env::temp_dir().join(format!("ew-graphics-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let game = dir.join("fefw.ini");
+        let game = dir.join("emblemweave.ini");
         std::fs::write(
             &game,
-            "[log]\npath = fefw.log\n[fefw]\nfps60 = 1\n[upscale]\nmode = off\n",
+            "[log]\npath = weavecore.log\n[fortunesweave]\nfps60 = 1\n[upscale]\nmode = off\n",
         )
         .unwrap();
         let controls = dir.join("controls.ini");
@@ -17245,7 +17365,7 @@ exit /b 0
         let desired = desired_values(&adopt_g, &adopt_au);
         let mut file = desired.clone();
         file.insert("upscale.mode".into(), "fsr1".into());
-        file.insert("fefw.output".into(), "1080p".into());
+        file.insert("fortunesweave.output".into(), "1080p".into());
         file.insert("display.window_mode".into(), "exclusive".into());
         file.insert("display.vsync".into(), "0".into());
         file.insert("display.fps_limit".into(), "120".into());
@@ -17339,8 +17459,8 @@ exit /b 0
         let dir = std::env::temp_dir().join(format!("ew-live-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("fefw.ini"),
-            "[fefw]\nfps60 = 1\noutput = 1080p\n[upscale]\nmode = fsr3\n",
+            dir.join("emblemweave.ini"),
+            "[fortunesweave]\nfps60 = 1\noutput = 1080p\n[upscale]\nmode = fsr3\n",
         )
         .unwrap();
         std::fs::write(
@@ -17351,7 +17471,7 @@ exit /b 0
         .unwrap();
         let l = live_in(&dir).unwrap();
         assert_eq!(l.output, "1080p");
-        // fefw.ini wins over the F1 menu's own copy, as merge_env does.
+        // emblemweave.ini wins over the F1 menu's own copy, as merge_env does.
         assert_eq!(l.upscaling, "fsr3");
         assert_eq!(upscale_label(&l.upscaling), "FSR 3.1");
         assert_eq!(l.window_mode, "borderless");
@@ -17362,9 +17482,13 @@ exit /b 0
         assert_eq!(l.picture, (1440, 810));
         assert!((l.volume - 0.4).abs() < 1e-6);
 
-        // Without fefw.ini's key the file play mode reads decides, and a picture
+        // Without emblemweave.ini's key the file play mode reads decides, and a picture
         // with no fixed size is the window at render_scale.
-        std::fs::write(dir.join("fefw.ini"), "[fefw]\noutput = console\n").unwrap();
+        std::fs::write(
+            dir.join("emblemweave.ini"),
+            "[fortunesweave]\noutput = console\n",
+        )
+        .unwrap();
         std::fs::write(
             dir.join("controls.ini"),
             "[display]\nwindow_mode = windowed\nvsync = 1\nwidth = 1920\nheight = 1080\nrender_scale = 75\n[upscale]\nmode = nis\n",
@@ -17470,7 +17594,7 @@ exit /b 0
     }
 
     /// The launcher's aspect setting and F1's wide Output sizes must reach the
-    /// engine as the same thing: a wide `[fefw] output`. A forced aspect with a
+    /// engine as the same thing: a wide `[fortunesweave] output`. A forced aspect with a
     /// 16:9 output is what did not work.
     #[test]
     fn a_wide_aspect_writes_a_wide_output_like_f1() {
@@ -17482,15 +17606,15 @@ exit /b 0
 
         // 16:9 keeps the engine's named mode and the plain window size.
         let d = desired_values(&g, &audio);
-        assert_eq!(d.get("fefw.output").unwrap(), "1440p");
+        assert_eq!(d.get("fortunesweave.output").unwrap(), "1440p");
         assert_eq!(d.get("display.width").unwrap(), "2560");
-        assert_eq!(d.get("fefw.ultrawide").unwrap(), "auto");
+        assert_eq!(d.get("fortunesweave.ultrawide").unwrap(), "auto");
 
         // 21:9: the 3440 x 1440 panel shape, and the same ratio in the
         // play-mode key F1's Aspect ratio writes.
         g.aspect = "21:9".into();
         let d = desired_values(&g, &audio);
-        assert_eq!(d.get("fefw.output").unwrap(), "3440x1440");
+        assert_eq!(d.get("fortunesweave.output").unwrap(), "3440x1440");
         // The window stays the size the page picked: the engine letterboxes the
         // wider picture into it rather than making a window wider than the screen.
         assert_eq!(d.get("display.width").unwrap(), "2560");
@@ -17500,24 +17624,28 @@ exit /b 0
         g.resolution = "1920 × 1080".into();
         g.aspect = "32:9".into();
         let d = desired_values(&g, &audio);
-        assert_eq!(d.get("fefw.output").unwrap(), "3840x1080");
+        assert_eq!(d.get("fortunesweave.output").unwrap(), "3840x1080");
         assert_eq!(d.get("display.width").unwrap(), "1920");
 
         // 2160p: 5120 x 2160 for 21:9 and the engine's 7680 limit for 32:9.
         g.resolution = "3840 × 2160".into();
         g.aspect = "21:9".into();
         let d = desired_values(&g, &audio);
-        assert_eq!(d.get("fefw.output").unwrap(), "5120x2160");
+        assert_eq!(d.get("fortunesweave.output").unwrap(), "5120x2160");
         g.aspect = "32:9".into();
         assert_eq!(
-            desired_values(&g, &audio).get("fefw.output").unwrap(),
+            desired_values(&g, &audio)
+                .get("fortunesweave.output")
+                .unwrap(),
             "7680x2160"
         );
 
         // F1's switch is written, not ignored.
         g.ultrawide = false;
         assert_eq!(
-            desired_values(&g, &audio).get("fefw.ultrawide").unwrap(),
+            desired_values(&g, &audio)
+                .get("fortunesweave.ultrawide")
+                .unwrap(),
             "off"
         );
 
@@ -17526,7 +17654,9 @@ exit /b 0
         g.aspect = "16:10".into();
         g.ultrawide = true;
         assert_eq!(
-            desired_values(&g, &audio).get("fefw.output").unwrap(),
+            desired_values(&g, &audio)
+                .get("fortunesweave.output")
+                .unwrap(),
             "1440p"
         );
         assert_eq!(wide_output("16:10", 1440), None);
@@ -17586,7 +17716,7 @@ exit /b 0
         let a = crate::config::Audio::default();
         let desired = desired_values(&g, &a);
         let mut on_file = desired.clone();
-        on_file.insert("fefw.ultrawide".into(), "off".into());
+        on_file.insert("fortunesweave.ultrawide".into(), "off".into());
         on_file.insert("display.aspect".into(), "1.7777777777777777".into());
         assert!(adopt_from(
             &mut g,
@@ -17615,8 +17745,8 @@ exit /b 0
     /// not undo a resolution-related crash).
     #[test]
     fn a_graphics_reset_overwrites_f1_changes_and_removes_old_fixed_sizes() {
-        let mut fefw =
-            "[log]\npath = fefw.log\n[fefw]\noutput = 2160p\n[upscale]\nmode = fsr3\n".to_string();
+        let mut ini_cur =
+            "[log]\npath = weavecore.log\n[fortunesweave]\noutput = 2160p\n[upscale]\nmode = fsr3\n".to_string();
         let mut ctl = "[meta]\ndefaults_rev = 1\n[display]\nwindow_mode = exclusive\nvsync = 0\nwidth = 3840\nheight = 2160\nrender_width = 3840\nrender_height = 2160\n[audio]\nvolume = 0.35\n".to_string();
         let old = crate::config::Graphics {
             resolution: "3840 \u{00d7} 2160".into(),
@@ -17628,7 +17758,7 @@ exit /b 0
             &crate::config::Audio::default(),
         );
         assert!(apply_desired(
-            &mut fefw,
+            &mut ini_cur,
             &mut ctl,
             desired.clone(),
             false,
@@ -17642,12 +17772,12 @@ exit /b 0
         // force every default over whatever the files carry.
         for (section, key) in OPTIONAL_GRAPHICS_KEYS {
             if !desired.contains_key(&format!("{section}.{key}")) {
-                fefw = remove_ini_key(&fefw, section, key);
+                ini_cur = remove_ini_key(&ini_cur, section, key);
                 ctl = remove_ini_key(&ctl, section, key);
             }
         }
         assert!(apply_desired(
-            &mut fefw,
+            &mut ini_cur,
             &mut ctl,
             desired,
             true,
@@ -17659,7 +17789,7 @@ exit /b 0
         );
         assert!(ctl.contains("window_mode = borderless"));
         assert!(ctl.contains("volume = 1.00"));
-        assert!(fefw.contains("output = console"));
+        assert!(ini_cur.contains("output = console"));
         assert!(
             !ctl.lines().any(|l| {
                 let l = l.trim();
@@ -17893,7 +18023,7 @@ exit /b 0
     fn watched_child(dir: &Path) -> LaunchWatch {
         let exe = dir.join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
-        let log = dir.join("fefw.log");
+        let log = dir.join("weavecore.log");
         std::fs::write(&log, "gfx: start\n").unwrap();
         LaunchWatch {
             log,
@@ -17955,7 +18085,7 @@ exit /b 0
         );
     }
 
-    /// The engine truncates fefw.log on start. When a start-up failure writes
+    /// The engine truncates weavecore.log on start. When a start-up failure writes
     /// exactly as many bytes as the old log, the watcher still must quote the new
     /// run's error line, not ignore the log as unchanged (issue #160).
     #[cfg(windows)]
@@ -17967,8 +18097,8 @@ exit /b 0
             .spawn()
             .unwrap();
         let mut input = watched_child(dir.path());
-        let old = "gfx: using GPU 0: Old GPU\n[ 1.000] E fefw: old error line here\n";
-        let new = "gfx: using GPU 0: New GPU\n[ 1.000] E fefw: new error line here\n";
+        let old = "gfx: using GPU 0: Old GPU\n[ 1.000] E WeaveCore: old error line here\n";
+        let new = "gfx: using GPU 0: New GPU\n[ 1.000] E WeaveCore: new error line here\n";
         assert_eq!(old.len(), new.len(), "the test needs the same byte count");
         std::fs::write(&input.log, old).unwrap();
         input.from = old.len() as u64;
@@ -18003,7 +18133,7 @@ exit /b 0
 
     /// A wrapper can exit 0 before the process list shows the game it started.
     /// Keeping that 0 classifies the wrapper as a normal exit and hides the
-    /// game's only crash evidence: an error line in fefw.log. The watcher must
+    /// game's only crash evidence: an error line in weavecore.log. The watcher must
     /// poll for the game, discard the wrapper's code once it adopts it, and
     /// report that log error.
     #[cfg(windows)]
@@ -18037,7 +18167,7 @@ exit /b 0
         // artifact: the log line is the only evidence that this run failed.
         input.from = std::fs::metadata(&input.log).unwrap().len();
         let mut log = std::fs::read_to_string(&input.log).unwrap();
-        log.push_str("[  1.500] E fefw: runtime error: the game stopped after launch\n");
+        log.push_str("[  1.500] E WeaveCore: runtime error: the game stopped after launch\n");
         std::fs::write(&input.log, log).unwrap();
 
         let result = watch_game(wrapper, input);
@@ -18129,16 +18259,16 @@ exit /b 0
     #[test]
     fn a_failed_second_settings_write_rolls_the_first_file_back() {
         let dir = tempfile::tempdir().unwrap();
-        let fefw = dir.path().join("fefw.ini");
+        let ini_path = dir.path().join("emblemweave.ini");
         let blocked = dir.path().join("blocked.ini");
-        std::fs::write(&fefw, "old graphics\n").unwrap();
+        std::fs::write(&ini_path, "old graphics\n").unwrap();
         // A directory is a reliable rename target failure on Windows and Unix,
         // without depending on read-only permissions (which an elevated test
         // process can bypass).
         std::fs::create_dir(&blocked).unwrap();
 
         let error = write_settings_files(
-            &fefw,
+            &ini_path,
             "new graphics\n",
             &blocked,
             "new controls\n",
@@ -18147,19 +18277,22 @@ exit /b 0
         )
         .unwrap_err();
         assert!(error.contains("restored"), "{error}");
-        assert_eq!(std::fs::read_to_string(&fefw).unwrap(), "old graphics\n");
-        assert!(!dir.path().join("fefw.ini.tmp").exists());
+        assert_eq!(
+            std::fs::read_to_string(&ini_path).unwrap(),
+            "old graphics\n"
+        );
+        assert!(!dir.path().join("emblemweave.ini.tmp").exists());
     }
 
     #[test]
     fn both_settings_files_are_committed_before_the_launch_continues() {
         let dir = tempfile::tempdir().unwrap();
-        let fefw = dir.path().join("fefw.ini");
+        let ini_path = dir.path().join("emblemweave.ini");
         let controls = dir.path().join("controls.ini");
-        std::fs::write(&fefw, "old graphics\n").unwrap();
+        std::fs::write(&ini_path, "old graphics\n").unwrap();
         std::fs::write(&controls, "old controls\n").unwrap();
         write_settings_files(
-            &fefw,
+            &ini_path,
             "new graphics\n",
             &controls,
             "new controls\n",
@@ -18167,12 +18300,15 @@ exit /b 0
             "old controls\n",
         )
         .unwrap();
-        assert_eq!(std::fs::read_to_string(&fefw).unwrap(), "new graphics\n");
+        assert_eq!(
+            std::fs::read_to_string(&ini_path).unwrap(),
+            "new graphics\n"
+        );
         assert_eq!(
             std::fs::read_to_string(&controls).unwrap(),
             "new controls\n"
         );
-        assert!(!dir.path().join("fefw.ini.tmp").exists());
+        assert!(!dir.path().join("emblemweave.ini.tmp").exists());
         assert!(!dir.path().join("controls.ini.tmp").exists());
     }
 
@@ -18216,9 +18352,9 @@ exit /b 0
         std::fs::write(&romfs, b"package").unwrap();
         let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
-                "[log]\npath = fefw.log\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = {}\nbc7_cache = {}\n[upscale]\nsharpness = 0.8\nfsr_dll = {}\nmode = fsr1\n[media]\nffmpeg_dir = {}\n[fefw]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
+                "[log]\npath = weavecore.log\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = {}\nbc7_cache = {}\n[upscale]\nsharpness = 0.8\nfsr_dll = {}\nmode = fsr1\n[media]\nffmpeg_dir = {}\n[fortunesweave]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
                 fwd(&stale.join("engine/weavecore/game/dump/exefs")),
                 fwd(&romfs),
                 fwd(&stale.join("engine/weavecore/work/romfs-overlay")),
@@ -18235,7 +18371,7 @@ exit /b 0
         config.paths.romfs = romfs.display().to_string();
         let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
         assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert!(text.contains(&format!("exefs = {}", fwd(&exefs))), "{text}");
         assert!(
             text.contains(&format!("romfs_overlay = {}", fwd(&overlay))),
@@ -18270,7 +18406,10 @@ exit /b 0
         );
         // A second launch sees the repaired file and leaves it alone.
         assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
-        assert_eq!(std::fs::read_to_string(run.join("fefw.ini")).unwrap(), text);
+        assert_eq!(
+            std::fs::read_to_string(run.join("emblemweave.ini")).unwrap(),
+            text
+        );
     }
 
     #[test]
@@ -18333,7 +18472,7 @@ exit /b 0
 
         let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
                 "[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\n[aoc]\ndir = {}\nexclude = 0100000000001001\n[nvn]\nshader_cache = {}\nbc7_cache = {}\n[upscale]\nfsr_dll = {}\ndlss_dll = {}\nxess_dll = {}\n[media]\nffmpeg_dir = {}\n",
                 fwd(&custom_exefs),
@@ -18352,7 +18491,7 @@ exit /b 0
 
         let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
         assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         for expected in [
             format!("exefs = {}", fwd(&custom_exefs)),
             format!("romfs = {}", fwd(&custom_romfs)),
@@ -18371,7 +18510,10 @@ exit /b 0
         assert!(!text.contains(&fwd(&stale)), "{text}");
         // A second launch sees working paths and leaves the file alone.
         assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
-        assert_eq!(std::fs::read_to_string(run.join("fefw.ini")).unwrap(), text);
+        assert_eq!(
+            std::fs::read_to_string(run.join("emblemweave.ini")).unwrap(),
+            text
+        );
     }
 
     #[test]
@@ -18385,7 +18527,7 @@ exit /b 0
         write_pe_dlls(&sdk, FSR_FILES, 0x8664);
         let loader = sdk.join("amd_fidelityfx_loader_vk.dll");
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
                 "[upscale]\nmode = fsr3\nfsr_dll = {}\n",
                 stale
@@ -18399,7 +18541,7 @@ exit /b 0
         let config = crate::config::Config::default();
         let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
         assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains(&format!(
                 "fsr_dll = {}",
@@ -18427,7 +18569,7 @@ exit /b 0
         std::fs::write(exefs.join("rtld"), b"rtld").unwrap();
         std::fs::write(&built, b"compiled game").unwrap();
         std::fs::write(
-            play.join("fefw.ini"),
+            play.join("emblemweave.ini"),
             format!(
                 "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = game.nup\n",
                 stale
@@ -18439,7 +18581,7 @@ exit /b 0
         )
         .unwrap();
         mark_build_carried_in(&engine, &play, "0.1.48");
-        let text = std::fs::read_to_string(play.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(play.join("emblemweave.ini")).unwrap();
         let want = path_style_for(&built)(&exefs);
         assert!(text.contains(&format!("exefs = {want}")), "{text}");
         assert!(text.contains("carried_by = 0.1.48"), "{text}");
@@ -18461,7 +18603,7 @@ exit /b 0
         let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
         // A streaming build never asks Play to write or check an overlay, even when one is left over from an older build.
         std::fs::write(
-            dir.join("fefw.ini"),
+            dir.join("emblemweave.ini"),
             format!(
                 "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
                 fwd(&nup),
@@ -18472,7 +18614,7 @@ exit /b 0
         assert_eq!(packed_package_without_overlay_in(&dir), None);
         // An engine build without the marker still needs the extracted overlay for a packed package.
         std::fs::write(
-            dir.join("fefw.ini"),
+            dir.join("emblemweave.ini"),
             format!(
                 "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nromfs = {}\n",
                 fwd(&nup),
@@ -18486,7 +18628,7 @@ exit /b 0
         let id = crate::gamedata::overlay_identity(&nup).unwrap();
         std::fs::write(overlay.join(".written"), id.key).unwrap();
         std::fs::write(
-            dir.join("fefw.ini"),
+            dir.join("emblemweave.ini"),
             format!(
                 "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nromfs = {}\nromfs_overlay = {}\n",
                 fwd(&nup),
@@ -18519,21 +18661,27 @@ exit /b 0
             Some(nup.clone())
         );
         crate::linux::ensure_run_config_native(&root, &native, &config).unwrap();
-        let text = std::fs::read_to_string(native.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(native.join("emblemweave.ini")).unwrap();
         assert!(
             !text.contains("packed_stream"),
             "a fresh native config must not opt an old engine into streaming: {text}"
         );
-        assert_eq!(packed_package_without_overlay_in(&native), Some(nup.clone()));
+        assert_eq!(
+            packed_package_without_overlay_in(&native),
+            Some(nup.clone())
+        );
 
         let proton = d.path().join("proton");
         crate::linux::ensure_run_config(&root, &proton, &config).unwrap();
-        let text = std::fs::read_to_string(proton.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(proton.join("emblemweave.ini")).unwrap();
         assert!(
             !text.contains("packed_stream"),
             "a fresh Proton config must not opt an old engine into streaming: {text}"
         );
-        assert_eq!(packed_package_without_overlay_in(&proton), Some(nup.clone()));
+        assert_eq!(
+            packed_package_without_overlay_in(&proton),
+            Some(nup.clone())
+        );
 
         // A check run before any configuration exists also writes the overlay for that old engine, and the next fresh
         // configuration points at that current overlay.
@@ -18551,7 +18699,7 @@ exit /b 0
         );
         let after_check = d.path().join("after-check");
         crate::linux::ensure_run_config_native(&root, &after_check, &config).unwrap();
-        let text = std::fs::read_to_string(after_check.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(after_check.join("emblemweave.ini")).unwrap();
         assert!(!text.contains("packed_stream"), "{text}");
         assert!(
             text.contains(&format!("romfs_overlay = {}", overlay.display())),
@@ -18574,9 +18722,9 @@ exit /b 0
         }
         let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
-                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = {}\nmods = {}\n[fortunesweave]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
                 fwd(&exefs),
                 fwd(&nup),
                 fwd(&mods),
@@ -18588,20 +18736,28 @@ exit /b 0
         assert!(matches!(result, crate::jobs::JobResult::Repaired(Some(_))));
         let overlay = root.join("work/romfs-overlay");
         assert_eq!(std::fs::read(overlay.join("data.bin")).unwrap(), b"VOICE\n");
-        let fields = ini_map(&run.join("fefw.ini"));
-        let overlay_value = fields.get("fs.romfs_overlay").expect("the old engine gets its overlay key");
+        let fields = ini_map(&run.join("emblemweave.ini"));
+        let overlay_value = fields
+            .get("fs.romfs_overlay")
+            .expect("the old engine gets its overlay key");
         assert_eq!(ini_host_path(overlay_value), overlay);
         assert!(!fields.contains_key("engine.packed_stream"));
-        assert_eq!(fields.get("fefw.fps60").map(String::as_str), Some("0"));
+        assert_eq!(
+            fields.get("fortunesweave.fps60").map(String::as_str),
+            Some("0")
+        );
         assert_eq!(fields.get("upscale.mode").map(String::as_str), Some("fsr1"));
         let mods_value = fwd(&mods);
-        assert_eq!(fields.get("fs.mods").map(String::as_str), Some(mods_value.as_str()));
+        assert_eq!(
+            fields.get("fs.mods").map(String::as_str),
+            Some(mods_value.as_str())
+        );
 
         // A streaming build removes the managed overlay and its key, while leaving the F1 and mod settings alone.
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
-                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fortunesweave]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
                 fwd(&exefs),
                 fwd(&nup),
                 overlay_value,
@@ -18611,11 +18767,24 @@ exit /b 0
         .unwrap();
         let result = repair_in(&ctx, &root, Some(&run), nup.clone()).unwrap();
         assert!(matches!(result, crate::jobs::JobResult::Repaired(None)));
-        assert!(!overlay.exists(), "the streaming repair removes the managed overlay");
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        assert!(
+            !overlay.exists(),
+            "the streaming repair removes the managed overlay"
+        );
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert!(!text.contains("romfs_overlay"), "{text}");
-        assert_eq!(ini_map(&run.join("fefw.ini")).get("fefw.fps60").map(String::as_str), Some("0"));
-        assert_eq!(ini_map(&run.join("fefw.ini")).get("upscale.mode").map(String::as_str), Some("fsr1"));
+        assert_eq!(
+            ini_map(&run.join("emblemweave.ini"))
+                .get("fortunesweave.fps60")
+                .map(String::as_str),
+            Some("0")
+        );
+        assert_eq!(
+            ini_map(&run.join("emblemweave.ini"))
+                .get("upscale.mode")
+                .map(String::as_str),
+            Some("fsr1")
+        );
     }
 
     #[test]
@@ -18638,9 +18807,9 @@ exit /b 0
         let style: fn(&Path) -> String = |p| p.display().to_string().replace('\\', "/");
         let fwd = |p: &Path| p.display().to_string().replace('\\', "/");
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
-                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fortunesweave]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
                 fwd(&exefs),
                 fwd(&nup),
                 fwd(&overlay),
@@ -18649,19 +18818,25 @@ exit /b 0
         )
         .unwrap();
         assert!(reconcile_run_paths(&root, &run, &config, style).unwrap());
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert!(!text.contains("romfs_overlay"), "{text}");
         assert!(text.contains("packed_stream = 1"), "{text}");
         assert!(text.contains(&format!("mods = {}", fwd(&mods))), "{text}");
-        assert!(text.contains("fps60 = 0"), "the F1 frame-rate choice stays: {text}");
-        assert!(text.contains("mode = fsr1"), "the F1 upscaler choice stays: {text}");
+        assert!(
+            text.contains("fps60 = 0"),
+            "the F1 frame-rate choice stays: {text}"
+        );
+        assert!(
+            text.contains("mode = fsr1"),
+            "the F1 upscaler choice stays: {text}"
+        );
         assert!(!reconcile_run_paths(&root, &run, &config, style).unwrap());
 
         // A working custom overlay is the player's choice and stays.
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
-                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                "[engine]\nbuilt_by = 0.1.48\npacked_nup = 1\npacked_stream = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fortunesweave]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
                 fwd(&exefs),
                 fwd(&nup),
                 fwd(&custom),
@@ -18670,7 +18845,7 @@ exit /b 0
         )
         .unwrap();
         let _ = reconcile_run_paths(&root, &run, &config, style);
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains(&format!("romfs_overlay = {}", fwd(&custom))),
             "{text}"
@@ -18680,9 +18855,9 @@ exit /b 0
         // An older engine without the streaming marker still uses the extracted overlay fallback; Play asks for it and
         // keeps the overlay key, mods, and F1 settings.
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!(
-                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fefw]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
+                "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nmods = {}\n[fortunesweave]\nfps60 = 0\n[upscale]\nmode = fsr1\n",
                 fwd(&exefs),
                 fwd(&nup),
                 fwd(&overlay),
@@ -18692,7 +18867,7 @@ exit /b 0
         .unwrap();
         assert_eq!(packed_package_without_overlay_in(&run), Some(nup.clone()));
         let _ = reconcile_run_paths(&root, &run, &config, style);
-        let text = std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let text = std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         assert!(
             text.contains(&format!("romfs_overlay = {}", fwd(&overlay))),
             "the fallback keeps its overlay key: {text}"

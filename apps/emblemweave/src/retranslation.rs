@@ -1041,7 +1041,7 @@ mod tests {
     /// `EW_UNBURGER_HONORIFICS` and `EW_UNBURGER_NOHONORIFICS`. The launcher's
     /// own unpacker needs its data folder, so the archives are read with the
     /// `zip` crate here, and everything from `prepare` onward runs for real.
-    /// With `EW_FEFW_ROMFS` set to the user's extracted RomFS, every file the
+    /// With `EW_FORTUNESWEAVE_ROMFS` set to the user's extracted RomFS, every file the
     /// patch ships must replace a game file at the same path.
     #[test]
     fn the_real_release_archives_install_and_check_out() {
@@ -1116,7 +1116,7 @@ mod tests {
                 .is_file());
             assert!(m.path.join("romfs/Sound/V_EN.bin").is_file());
             assert!(m.path.join(format!("exefs/{BID}.ips")).is_file());
-            if let Ok(romfs) = std::env::var("EW_FEFW_ROMFS") {
+            if let Ok(romfs) = std::env::var("EW_FORTUNESWEAVE_ROMFS") {
                 let base = Path::new(&romfs);
                 let mut files = Vec::new();
                 walk(&m.path.join("romfs"), &m.path.join("romfs"), &mut files);

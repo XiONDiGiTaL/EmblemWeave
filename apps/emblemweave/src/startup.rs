@@ -106,16 +106,16 @@ pub(crate) fn apply_game_arg_with(
         let detail = found
             .checks
             .iter()
-            .find(|c| {
-                c.severity == crate::gamedata::Severity::Error && c.label == "ExeFS"
-            })
+            .find(|c| c.severity == crate::gamedata::Severity::Error && c.label == "ExeFS")
             .map(|c| c.detail.clone())
             .unwrap_or_else(|| format!("{} has no readable main module", exefs.display()));
         return Err(format!("--game {game}: ExeFS: {detail}"));
     }
-    if let Some(blocking) = found.checks.iter().find(|c| {
-        c.severity == crate::gamedata::Severity::Error && c.label != "Decoded module"
-    }) {
+    if let Some(blocking) = found
+        .checks
+        .iter()
+        .find(|c| c.severity == crate::gamedata::Severity::Error && c.label != "Decoded module")
+    {
         return Err(format!(
             "--game {game}: {}: {}",
             blocking.label, blocking.detail
@@ -190,8 +190,12 @@ mod tests {
 
         // A Windows path after `--game` is kept as written.
         assert_eq!(
-            game_arg(&args(&["EmblemWeave.exe", "--game", r"C:\Games\FEFW.nup"])),
-            Some(r"C:\Games\FEFW.nup".to_string())
+            game_arg(&args(&[
+                "EmblemWeave.exe",
+                "--game",
+                r"C:\Games\FortunesWeave.nup"
+            ])),
+            Some(r"C:\Games\FortunesWeave.nup".to_string())
         );
         assert_eq!(game_arg(&args(&["EmblemWeave.exe"])), None);
         assert_eq!(game_arg(&args(&["EmblemWeave.exe", "--game"])), None);

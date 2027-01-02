@@ -11,7 +11,7 @@ public class W {
 }
 "@
 Start-Sleep -Milliseconds $WaitMs
-$p = Get-Process fefw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+$p = Get-Process weavecore -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $p) { Write-Output "no game window"; exit 1 }
 [W]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
 [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null

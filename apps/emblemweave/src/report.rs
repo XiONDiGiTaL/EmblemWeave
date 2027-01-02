@@ -492,7 +492,7 @@ pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String
 
     s.push_str("\n== last game launch ==\n");
     if let Some(dir) = crate::engine::run_dir() {
-        let log = dir.join("fefw.log");
+        let log = dir.join("weavecore.log");
         match std::fs::read_to_string(&log) {
             Ok(text) => {
                 s.push_str(&format!("game log: {}\n", log.display()));
@@ -503,11 +503,11 @@ pub fn diagnostic_summary(app: &App, profiles: &[crate::gpu::Profile]) -> String
                 ));
                 let lines: Vec<&str> = text.lines().collect();
                 let from = lines.len().saturating_sub(30);
-                s.push_str("last 30 lines of fefw.log:\n");
+                s.push_str("last 30 lines of weavecore.log:\n");
                 s.push_str(&lines[from..].join("\n"));
                 s.push('\n');
             }
-            Err(_) => s.push_str("game log: no fefw.log in the run folder yet\n"),
+            Err(_) => s.push_str("game log: no weavecore.log in the run folder yet\n"),
         }
     } else {
         s.push_str("game log: no run folder yet\n");
@@ -661,19 +661,19 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
     if let Some(dir) = crate::engine::run_dir() {
         let dst = work.join("game");
         for name in [
-            "fefw.log",
-            "fefw.ini",
+            "weavecore.log",
+            "emblemweave.ini",
             "perf_status.json",
             "controls.ini",
-            "fefw_freeze.txt",
-            "fefw_fatal.txt",
-            "fefw_crash.txt",
+            "weavecore_freeze.txt",
+            "weavecore_fatal.txt",
+            "weavecore_crash.txt",
         ] {
             copy_file(&dir.join(name), &dst.join(name));
         }
     }
     // ReShade writes beside weavecore.exe, not in the run folder. Its log names a
-    // preset that failed to compile, which is invisible to fefw.log: the shader
+    // preset that failed to compile, which is invisible to weavecore.log: the shader
     // error happens in the layer before the engine gets a frame (#121).
     if let Some(dir) = crate::engine::game_folder() {
         let dst = work.join("game");

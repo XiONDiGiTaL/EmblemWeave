@@ -61,7 +61,7 @@ pub fn page_subtitle(page: Page) -> &'static str {
         Page::Appearance => "Theme, language, fonts and interface mode",
         Page::Diagnostics => "Runtime checks and reports",
         Page::Troubleshoot => "Fixes for common problems",
-        Page::Log => "Read fefw.log",
+        Page::Log => "Read weavecore.log",
         Page::About => "Version, updates and credits",
         Page::Requirements => "Build tools and dependencies",
         Page::Handheld => "Device, Steam, profiles and extensions",
@@ -1348,7 +1348,7 @@ fn steam_section(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, device:
         ui.add_space(4.0);
         ui.label(
             crate::i18n::text(
-                "Launch option notes: the game shortcut passes --ini fefw.ini from its run folder. The launcher shortcut passes --handheld so it opens controller-first even if the environment is not recognised; remove that flag in Steam's shortcut properties to follow the saved Auto/On/Off mode instead. The launcher remains the game's parent process, so closing the game returns to the launcher window (restore it from Steam or the taskbar if Minimize on play is enabled).",
+                "Launch option notes: the game shortcut passes --ini emblemweave.ini from its run folder. The launcher shortcut passes --handheld so it opens controller-first even if the environment is not recognised; remove that flag in Steam's shortcut properties to follow the saved Auto/On/Off mode instead. The launcher remains the game's parent process, so closing the game returns to the launcher window (restore it from Steam or the taskbar if Minimize on play is enabled).",
             )
             .size(12.0)
             .color(pal.body),

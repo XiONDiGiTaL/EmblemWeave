@@ -214,14 +214,14 @@ def build_appdir(
     if needed is None:
         fail(
             f"the staged native engine {engine_rel} is not a readable x86-64 ELF; cannot verify its "
-            "libdav1d dependency (#177). Stage a native engine built with build_game.sh fefw"
+            "libdav1d dependency (#177). Stage a native engine built with build_game.sh fortunesweave"
         )
     dav1d = [name for name in needed if name.startswith("libdav1d.so")]
     if not dav1d:
         fail(
             f"the staged native engine {engine_rel} does not link libdav1d.so; Fortune's Weave's "
             "Obelisk Chamber crashes when its AV1 movie cannot open (#177). Rebuild the engine "
-            "with recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and stage the package again"
+            "with recomp/scripts/build_game.sh fortunesweave (NXRT_DAV1D=ON) and stage the package again"
         )
     unsupported = [name for name in dav1d if name != DAV1D_SONAME]
     if unsupported:

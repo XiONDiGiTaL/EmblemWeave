@@ -343,7 +343,7 @@ pub fn compose(
         .arg("--asset")
         .arg(asset)
         .arg("--game")
-        .arg("fefw");
+        .arg("fortunesweave");
     for (name, file) in mods {
         cmd.arg("--mod").arg(format!("{name}={}", file.display()));
     }

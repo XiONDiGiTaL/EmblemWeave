@@ -638,7 +638,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(theme::SPACE_S);
                 ui.label(
             crate::i18n::text(
-                "By hand, `[gfx] present_guard = on` in fefw.ini (or present_mode = mailbox) does the same. The game log line `the present-mode guard replaced immediate with ...` says when the engine acted.",
+                "By hand, `[gfx] present_guard = on` in emblemweave.ini (or present_mode = mailbox) does the same. The game log line `the present-mode guard replaced immediate with ...` says when the engine acted.",
             )
             .size(12.0)
             .color(p.muted),
@@ -658,15 +658,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(theme::SPACE_S);
         ui.label(
             crate::i18n::text(
-                "This release makes the next report answer the question: the engine's freeze file now records private commit, working set, the host memory guard's footprint and limit, system RAM/commit, and presented frames. If it happens again, create a report below. Do not delete fefw_freeze.txt: it is copied into the bundle automatically.",
+                "This release makes the next report answer the question: the engine's freeze file now records private commit, working set, the host memory guard's footprint and limit, system RAM/commit, and presented frames. If it happens again, create a report below. Do not delete weavecore_freeze.txt: it is copied into the bundle automatically.",
             )
             .size(12.5)
             .color(p.body),
         );
         ui.add_space(theme::SPACE_S);
         ui.horizontal_wrapped(|ui| {
-            widgets::pill(ui, &p, "Freeze report: run/fefw_freeze.txt", Tone::Neutral);
-            widgets::pill(ui, &p, "Game log: run/fefw.log", Tone::Neutral);
+            widgets::pill(
+                ui,
+                &p,
+                "Freeze report: run/weavecore_freeze.txt",
+                Tone::Neutral,
+            );
+            widgets::pill(ui, &p, "Game log: run/weavecore.log", Tone::Neutral);
             if widgets::button(ui, &p, "Open the run folder", true).clicked() {
                 if let Some(dir) = crate::engine::run_dir() {
                     let _ = crate::platform::open_folder(&dir);

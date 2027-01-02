@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Turn a gameplay run's fefw.log (and its driver artifacts) into measurements.
+"""Turn a gameplay run's weavecore.log (and its driver artifacts) into measurements.
 
     python tools/qa/analyze_gameplay_log.py RUN.log [--meta RUN.json] [--gpu RUN_gpu.csv]
                                          [--procs RUN_procs.csv] [--json OUT.json]

@@ -165,7 +165,11 @@ fn game_key(config: &Config) -> String {
     if !root.is_empty() {
         return root.to_string();
     }
-    format!("{}|{}", config.paths.exefs.trim(), config.paths.romfs.trim())
+    format!(
+        "{}|{}",
+        config.paths.exefs.trim(),
+        config.paths.romfs.trim()
+    )
 }
 
 fn file_stamp(path: &Path) -> String {
@@ -354,8 +358,7 @@ fn fake_engine_enabled() -> bool {
 /// small outputs the real readiness checks look for. The rest of `prepare_work` still
 /// runs its launch check, readiness check, marker write and progress lines.
 fn prepare_with_fake_engine(config: &Config, exefs: &Path, romfs: &Path) -> Result<(), String> {
-    let root = crate::engine::root()
-        .ok_or("the test fake engine needs an engine root")?;
+    let root = crate::engine::root().ok_or("the test fake engine needs an engine root")?;
     let exe = crate::engine::game_exe(&root);
     if !exe.is_file() {
         return Err(format!(
@@ -410,9 +413,8 @@ fn prepare_with_fake_engine(config: &Config, exefs: &Path, romfs: &Path) -> Resu
             mods,
         },
     );
-    let ini_path = dir.join("fefw.ini");
-    std::fs::write(&ini_path, ini)
-        .map_err(|e| format!("writing {}: {e}", ini_path.display()))?;
+    let ini_path = dir.join("emblemweave.ini");
+    std::fs::write(&ini_path, ini).map_err(|e| format!("writing {}: {e}", ini_path.display()))?;
     #[cfg(target_os = "linux")]
     write_fake_linux_shader_cache(&root, romfs)?;
     Ok(())
@@ -438,7 +440,10 @@ fn write_fake_linux_shader_cache(root: &Path, romfs: &Path) -> Result<(), String
     )?;
     write(&shaders.join("programs.bin"), b"fake shader programs\n")?;
     let hash = "00000000000000000000000000000001";
-    write(&corpus.join("unique.tsv"), format!("hash\n{hash}\n").as_bytes())?;
+    write(
+        &corpus.join("unique.tsv"),
+        format!("hash\n{hash}\n").as_bytes(),
+    )?;
     write(
         &spirv.join("results.tsv"),
         format!("hash\tgroup\tstage\tuses\tstatus\tms\tbytes\n{hash}\tgrp\tvert\t1\tok\t1\t20\n")
@@ -472,8 +477,8 @@ fn prepare_work(config: &Config, force: bool) -> Result<(), String> {
     } else {
         #[cfg(not(target_os = "linux"))]
         {
-            let dlc = Some(PathBuf::from(config.paths.dlc.trim()))
-                .filter(|p| !p.as_os_str().is_empty());
+            let dlc =
+                Some(PathBuf::from(config.paths.dlc.trim())).filter(|p| !p.as_os_str().is_empty());
             let ctx = crate::jobs::console(&crate::engine::STAGES);
             with_reporter(&ctx, 0.18, 0.88, || {
                 crate::engine::build(&ctx, exefs.clone(), romfs.clone(), dlc.clone(), None)
@@ -770,12 +775,7 @@ fn with_reporter<T>(
     result
 }
 
-fn reporter_loop(
-    ctx: &crate::jobs::Ctx,
-    start: f32,
-    end: f32,
-    stop: Arc<AtomicBool>,
-) {
+fn reporter_loop(ctx: &crate::jobs::Ctx, start: f32, end: f32, stop: Arc<AtomicBool>) {
     let mut last_percent = -1;
     let mut last_message = String::new();
     let mut highest = start;
@@ -790,10 +790,7 @@ fn reporter_loop(
                 .iter()
                 .filter(|s| matches!(s.status, StageStatus::Done | StageStatus::Skipped))
                 .count();
-            let active = p
-                .stages
-                .iter()
-                .find(|s| s.status == StageStatus::Active);
+            let active = p.stages.iter().find(|s| s.status == StageStatus::Active);
             let step = active
                 .map(|s| {
                     if s.detail.trim().is_empty() {
@@ -887,14 +884,8 @@ mod tests {
     #[test]
     fn startup_intent_distinguishes_recomplauncher_from_standalone() {
         let path = args(&["--game", "my dump.nup"]);
-        assert_eq!(
-            startup_intent(&args(&[]), false),
-            StartupIntent::Launcher
-        );
-        assert_eq!(
-            startup_intent(&args(&[]), true),
-            StartupIntent::Launcher
-        );
+        assert_eq!(startup_intent(&args(&[]), false), StartupIntent::Launcher);
+        assert_eq!(startup_intent(&args(&[]), true), StartupIntent::Launcher);
         assert_eq!(
             startup_intent(&path, false),
             StartupIntent::Launcher,
@@ -944,11 +935,8 @@ mod tests {
     fn direct_config_rejects_bad_input_without_changing_the_saved_selection() {
         let mut config = Config::default();
         let missing = std::env::temp_dir().join("emblemweave-not-a-real-dump-path");
-        let err = resolve_direct_config(
-            &mut config,
-            &args(&["--game", missing.to_str().unwrap()]),
-        )
-        .unwrap_err();
+        let err = resolve_direct_config(&mut config, &args(&["--game", missing.to_str().unwrap()]))
+            .unwrap_err();
         assert!(err.contains("is not there"), "{err}");
         assert_eq!(config.paths.game_root, "");
 
@@ -1025,8 +1013,7 @@ mod tests {
             || {
                 let n = failure_calls.get() + 1;
                 failure_calls.set(n);
-                (n == 1)
-                    .then(|| "the game did not keep running: crash during startup".to_string())
+                (n == 1).then(|| "the game did not keep running: crash during startup".to_string())
             },
         );
         let err = result.unwrap_err();
@@ -1063,7 +1050,10 @@ mod tests {
 
     #[test]
     fn progress_text_is_one_short_line() {
-        assert_eq!(concise("Building\n  the game\tnow"), "Building the game now");
+        assert_eq!(
+            concise("Building\n  the game\tnow"),
+            "Building the game now"
+        );
         assert_eq!(concise("   "), "Building the game");
         let long = "x".repeat(200);
         let short = concise(&long);
@@ -1073,7 +1063,10 @@ mod tests {
 
     #[test]
     fn wrong_input_reason_is_on_one_line() {
-        assert_eq!(one_line("that path\ris not\nthere"), "that path is not there");
+        assert_eq!(
+            one_line("that path\ris not\nthere"),
+            "that path is not there"
+        );
     }
 
     #[test]

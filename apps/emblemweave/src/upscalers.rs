@@ -1031,7 +1031,6 @@ pub fn prepare_release(
     })
 }
 
-
 struct StagedFile {
     name: String,
     source: PathBuf,
@@ -1123,7 +1122,13 @@ pub fn install(prepared: &Prepared) -> Result<Outcome, String> {
         .vendor
         .releases()
         .get(prepared.release)
-        .ok_or_else(|| format!("{} has no release index {}", prepared.vendor.label(), prepared.release))?;
+        .ok_or_else(|| {
+            format!(
+                "{} has no release index {}",
+                prepared.vendor.label(),
+                prepared.release
+            )
+        })?;
     let mut files = Vec::new();
     for (name, cached) in &prepared.files {
         let Some(pinned) = rel.files.iter().find(|f| f.name == name) else {
@@ -1296,7 +1301,12 @@ mod tests {
                 let mut names = std::collections::HashSet::new();
                 for file in rel.files {
                     assert!(file.name.ends_with(".dll"), "{}", file.name);
-                    assert!(names.insert(file.name), "duplicate file {} in {}", file.name, rel.name);
+                    assert!(
+                        names.insert(file.name),
+                        "duplicate file {} in {}",
+                        file.name,
+                        rel.name
+                    );
                     assert!(is_sha256(file.sha256), "{} has no SHA-256 pin", file.name);
                     assert!(file.bytes > 0, "{} has no size pin", file.name);
                 }
@@ -1343,11 +1353,28 @@ mod tests {
             let mut ids = std::collections::HashSet::new();
             for (idx, rel) in releases.iter().enumerate() {
                 assert!(!rel.id.is_empty() && !rel.name.is_empty() && !rel.detail.is_empty());
-                assert_eq!(rel.date.len(), 10, "{} {} has no ISO date", vendor.label(), rel.id);
-                assert!(ids.insert(rel.id), "{} duplicate release {}", vendor.label(), rel.id);
+                assert_eq!(
+                    rel.date.len(),
+                    10,
+                    "{} {} has no ISO date",
+                    vendor.label(),
+                    rel.id
+                );
+                assert!(
+                    ids.insert(rel.id),
+                    "{} duplicate release {}",
+                    vendor.label(),
+                    rel.id
+                );
                 assert!(!rel.files.is_empty());
                 for f in rel.files {
-                    assert!(is_sha256(f.sha256) && f.bytes > 0, "{} {} {}", vendor.label(), rel.id, f.name);
+                    assert!(
+                        is_sha256(f.sha256) && f.bytes > 0,
+                        "{} {} {}",
+                        vendor.label(),
+                        rel.id,
+                        f.name
+                    );
                 }
                 if idx > 0 {
                     assert!(
@@ -1357,7 +1384,10 @@ mod tests {
                     );
                 }
             }
-            assert_eq!(vendor.release_index(&releases[0].id.to_uppercase()), Some(0));
+            assert_eq!(
+                vendor.release_index(&releases[0].id.to_uppercase()),
+                Some(0)
+            );
             assert_eq!(vendor.release_index("no-such-release"), None);
         }
         // DLSS and DLSS Frame Generation releases line up by index, so a
@@ -1367,10 +1397,10 @@ mod tests {
         assert_eq!(dlss.len(), fg.len());
         for (a, b) in dlss.iter().zip(fg.iter()) {
             assert_eq!(a.id, b.id);
-            assert!(a
+            assert!(a.files.iter().all(|f| b
                 .files
                 .iter()
-                .all(|f| b.files.iter().any(|g| g.name == f.name && g.sha256 == f.sha256)));
+                .any(|g| g.name == f.name && g.sha256 == f.sha256)));
         }
         assert_eq!(Vendor::Dlss.sibling(), Some(Vendor::DlssFg));
         assert_eq!(Vendor::DlssFg.sibling(), Some(Vendor::Dlss));
@@ -1396,10 +1426,8 @@ mod tests {
 
     #[test]
     fn status_reports_no_release_when_files_are_missing_or_unverified() {
-        let root = std::env::temp_dir().join(format!(
-            "emblemweave-release-status-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("emblemweave-release-status-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let xess = root.join(Vendor::Xess.dir());
         std::fs::create_dir_all(&xess).unwrap();
@@ -1417,10 +1445,8 @@ mod tests {
 
     #[test]
     fn removal_covers_every_release_of_a_vendor() {
-        let dir = std::env::temp_dir().join(format!(
-            "emblemweave-remove-release-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("emblemweave-remove-release-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // FSR has two releases but three distinct file names in total.

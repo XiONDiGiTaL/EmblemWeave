@@ -222,8 +222,8 @@ class PackageLinuxTests(unittest.TestCase):
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
             (engine / "tools/shaders/scripts").mkdir(parents=True)
             (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
-            (engine / "recomp/games/fefw").mkdir(parents=True)
-            (engine / "recomp/games/fefw/main.sites").write_text("site 0x1000 0x0\n")
+            (engine / "recomp/games/fortunesweave").mkdir(parents=True)
+            (engine / "recomp/games/fortunesweave/main.sites").write_text("site 0x1000 0x0\n")
             out = base / "out"
             result = subprocess.run(
                 [
@@ -310,8 +310,8 @@ class PackageLinuxTests(unittest.TestCase):
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
             (engine / "tools/shaders/scripts").mkdir(parents=True)
             (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
-            (engine / "recomp/games/fefw").mkdir(parents=True)
-            (engine / "recomp/games/fefw/main.sites").write_text("site 0x1000 0x0\n")
+            (engine / "recomp/games/fortunesweave").mkdir(parents=True)
+            (engine / "recomp/games/fortunesweave/main.sites").write_text("site 0x1000 0x0\n")
             result = subprocess.run(
                 [
                     sys.executable,
@@ -379,8 +379,8 @@ class PackageLinuxTests(unittest.TestCase):
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
             (engine / "tools/shaders/scripts").mkdir(parents=True)
             (engine / "tools/shaders/scripts/setup_ryujinx.sh").write_bytes(b"#!/bin/sh\n")
-            (engine / "recomp/games/fefw").mkdir(parents=True)
-            (engine / "recomp/games/fefw/main.sites").write_text("site 0x1000 0x0\n")
+            (engine / "recomp/games/fortunesweave").mkdir(parents=True)
+            (engine / "recomp/games/fortunesweave/main.sites").write_text("site 0x1000 0x0\n")
             wheels = base / "wheels"
             wheels.mkdir()
             (wheels / "capstone-5.0.9-py3-none-any.whl").write_bytes(b"wheel")
@@ -491,7 +491,7 @@ class PackageLinuxTests(unittest.TestCase):
             site_path = (
                 "EmblemWeave-v9.9.9-linux-x64/engine/weavecore/game-build/weavecore/build/release/weavecore.sites"
             )
-            fallback = engine / "recomp" / "games" / "fefw" / "main.sites"
+            fallback = engine / "recomp" / "games" / "fortunesweave" / "main.sites"
             fallback.parent.mkdir(parents=True)
             fallback.write_text("fallback-site 0x1000 0x0\n", encoding="utf-8", newline="\n")
             out = base / "fallback-out"

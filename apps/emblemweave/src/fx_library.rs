@@ -105,7 +105,7 @@ impl NativeEffect {
         }
     }
 
-    /// The `[picture] effect` value in `fefw.ini`; Vivid uses the generic
+    /// The `[picture] effect` value in `emblemweave.ini`; Vivid uses the generic
     /// colour controls instead of a single-pass effect.
     pub fn config_word(self) -> &'static str {
         match self {

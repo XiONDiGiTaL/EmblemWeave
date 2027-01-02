@@ -534,7 +534,7 @@ pub fn overlay_identity(nup_path: &Path) -> Result<OverlayIdentity, String> {
             nup_path.display()
         ));
     };
-    // fefw.ini spells the path with `/`, the build with `\`; both must give one key, or Play re-checks the overlay forever.
+    // emblemweave.ini spells the path with `/`, the build with `\`; both must give one key, or Play re-checks the overlay forever.
     let shown = nup_path
         .components()
         .collect::<PathBuf>()
@@ -2796,7 +2796,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let package = dir.path().join("game.nup");
         let dest = dir.path().join("work/romfs-overlay");
-        write_overlay_nup(&package, &[("voice.bin", b"VOICE\n"), ("movie.bin", b"MOVIE\n")]);
+        write_overlay_nup(
+            &package,
+            &[("voice.bin", b"VOICE\n"), ("movie.bin", b"MOVIE\n")],
+        );
         assert_eq!(packed_romfs(&package), Some((2, 12)));
         let written = write_romfs_overlay(&package, &dest, &mut |_| {}).unwrap();
         assert!(!written.reused);
@@ -2974,7 +2977,7 @@ mod tests {
         let mut config = crate::config::Config::default();
         config.paths.exefs = root.display().to_string();
         config.paths.romfs = package.display().to_string();
-        let read_ini = || std::fs::read_to_string(run.join("fefw.ini")).unwrap();
+        let read_ini = || std::fs::read_to_string(run.join("emblemweave.ini")).unwrap();
         crate::linux::ensure_run_config_native(root, &run, &config).unwrap();
         let ini = read_ini();
         assert!(ini.contains(&format!("romfs = {}\n", package.display())));
@@ -3188,7 +3191,7 @@ done
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Play reads the package path from fefw.ini (`/`); the build wrote the marker for the `\` path.
+    /// Play reads the package path from emblemweave.ini (`/`); the build wrote the marker for the `\` path.
     #[cfg(windows)]
     #[test]
     fn an_overlay_written_for_a_backslash_path_is_current_for_the_slash_path() {
@@ -3204,7 +3207,7 @@ done
         assert_ne!(slashed.as_os_str(), nup.as_os_str());
         assert!(
             overlay_is_current(&slashed, &dest),
-            "the overlay the build wrote did not count for the path fefw.ini holds"
+            "the overlay the build wrote did not count for the path emblemweave.ini holds"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4772,7 +4775,7 @@ done
         }
 
         fn nsp_form(dir: &Path, title: u64) -> PathBuf {
-            let path = dir.join(format!("FEFW-{title:016X}.nsp"));
+            let path = dir.join(format!("FortunesWeave-{title:016X}.nsp"));
             let program = nsp_game_nca(
                 &[("main", main_module()), ("main.npdm", npdm())],
                 "GameData.bin",
@@ -4784,7 +4787,7 @@ done
         }
 
         fn xci_form(dir: &Path, title: u64) -> PathBuf {
-            let path = dir.join(format!("FEFW-{title:016X}.xci"));
+            let path = dir.join(format!("FortunesWeave-{title:016X}.xci"));
             let program = nsp_game_nca(
                 &[("main", main_module()), ("main.npdm", npdm())],
                 "GameData.bin",
@@ -4796,7 +4799,7 @@ done
         }
 
         fn nx_form(dir: &Path, title: u64) -> PathBuf {
-            let path = dir.join(format!("FEFW-{title:016X}.nx"));
+            let path = dir.join(format!("FortunesWeave-{title:016X}.nx"));
             std::fs::write(
                 &path,
                 nx_archive(
@@ -4818,7 +4821,7 @@ done
         /// the same work folder.
         fn forms(dir: &Path, ids: [u64; 4]) -> Vec<(&'static str, PathBuf)> {
             let folder = write_dump(&dir.join("dump"));
-            let nup = dir.join("FEFW.nup");
+            let nup = dir.join("FortunesWeave.nup");
             write_nup(
                 &nup,
                 ids[0],

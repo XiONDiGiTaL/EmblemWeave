@@ -1260,7 +1260,7 @@ fn install_to(
 }
 
 /// The part of [`install`] that runs before the restart, with the running launcher's paths passed in so a test can drive
-/// the same sequence against a temporary install. `play` is the folder holding the kept build's `fefw.ini`; when there is
+/// the same sequence against a temporary install. `play` is the folder holding the kept build's `emblemweave.ini`; when there is
 /// none, the release is still written but no carry is recorded. Returns the staged launcher the swap script replaces
 /// `target` with.
 fn install_into(
@@ -2138,7 +2138,7 @@ mod tests {
         );
         let play = root.join("data/play");
         write(
-            &play.join("fefw.ini"),
+            &play.join("emblemweave.ini"),
             "[engine]\nbuilt_by = 0.9.8\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         );
 
@@ -2200,13 +2200,13 @@ mod tests {
         // No legacy build is carried forward; Play builds WeaveCore from the kept source tree.
         let next_play = root.join("data/play-next");
         write(
-            &next_play.join("fefw.ini"),
+            &next_play.join("emblemweave.ini"),
             "[engine]\nbuilt_by = 0.9.8\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         );
         crate::engine::mark_build_carried_in(&new_engine, &next_play, "0.9.9");
-        let next_ini = read(&next_play.join("fefw.ini"));
+        let next_ini = read(&next_play.join("emblemweave.ini"));
         assert!(!next_ini.contains("carried_by"), "{next_ini}");
-        let ini = read(&play.join("fefw.ini"));
+        let ini = read(&play.join("emblemweave.ini"));
         assert!(!ini.contains("carried_by"), "{ini}");
         assert!(ini.contains("built_by = 0.9.8"), "{ini}");
         // The new launcher started and wrote its marker beside itself.
@@ -2361,7 +2361,7 @@ mod tests {
             b"#!/bin/sh\n",
         );
         write_bytes(
-            &engine.join("recomp/games/fefw/main.sites"),
+            &engine.join("recomp/games/fortunesweave/main.sites"),
             b"site 0x1000 0x0\n",
         );
         write_bytes(&engine.join("runtime/README.md"), b"runtime marker\n");
@@ -2399,7 +2399,11 @@ mod tests {
 
         let archive = out.join("EmblemWeave-v9.9.9-linux-x64.tar.gz");
         let manifest_path = out.join("release-manifest-linux.json");
-        assert!(archive.is_file(), "the packager wrote {}", archive.display());
+        assert!(
+            archive.is_file(),
+            "the packager wrote {}",
+            archive.display()
+        );
         assert!(
             manifest_path.is_file(),
             "the packager wrote {}",
@@ -2413,8 +2417,14 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
         assert_eq!(manifest["archive"]["name"].as_str(), Some(name));
         assert_eq!(manifest["archive"]["sha256"].as_str(), Some(sha.as_str()));
-        assert_eq!(manifest["archive"]["size"].as_u64(), Some(bytes.len() as u64));
-        assert_eq!(manifest["build"]["launcher"]["commit"].as_str(), Some(stamp.as_str()));
+        assert_eq!(
+            manifest["archive"]["size"].as_u64(),
+            Some(bytes.len() as u64)
+        );
+        assert_eq!(
+            manifest["build"]["launcher"]["commit"].as_str(),
+            Some(stamp.as_str())
+        );
         assert_eq!(manifest["source"]["commit"].as_str(), Some(stamp.as_str()));
         let port = serve_files(vec![bytes.clone(), manifest_bytes]);
         // The release itself publishes no independent hash or size: download must consume the
@@ -2452,7 +2462,7 @@ mod tests {
         write_bytes(&legacy_build, b"my build");
         let play = root.join("data/play");
         write_bytes(
-            &play.join("fefw.ini"),
+            &play.join("emblemweave.ini"),
             b"[engine]\nbuilt_by = 0.9.8\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         );
         let old_versions = root.join("Old versions");
@@ -2494,7 +2504,7 @@ mod tests {
             "the packaged WeaveCore game-build tree is installed"
         );
         assert_eq!(
-            read(&new_engine.join("recomp/games/fefw/main.sites")),
+            read(&new_engine.join("recomp/games/fortunesweave/main.sites")),
             "site 0x1000 0x0\n",
             "the packaged hook-site list is installed"
         );
@@ -2532,7 +2542,7 @@ mod tests {
             expected_weave_build,
             "the new tree never falls back to the retired legacy build"
         );
-        let ini = read(&play.join("fefw.ini"));
+        let ini = read(&play.join("emblemweave.ini"));
         assert!(!ini.contains("carried_by"), "{ini}");
         assert!(ini.contains("built_by = 0.9.8"), "{ini}");
         let _ = std::fs::remove_dir_all(root);
@@ -2615,10 +2625,7 @@ mod tests {
             &release.join("engine/weavecore/tools/.venv/pyvenv.cfg"),
             "release venv",
         );
-        write(
-            &release.join("engine/weavecore/work/cache"),
-            "release work",
-        );
+        write(&release.join("engine/weavecore/work/cache"), "release work");
         write(
             &release.join("engine/weavecore/tools/textures/third_party/lib.txt"),
             "release fetched",
@@ -2662,7 +2669,9 @@ mod tests {
         assert_eq!(read(&install.join("data/save/Auto")), "save");
         assert!(!install.join("data/save/Other").exists());
         assert_eq!(
-            read(&install.join("engine/weavecore/game-build/weavecore/build/release/weavecore.exe")),
+            read(
+                &install.join("engine/weavecore/game-build/weavecore/build/release/weavecore.exe")
+            ),
             "built game"
         );
         assert_eq!(
@@ -2679,7 +2688,7 @@ mod tests {
     }
 
     /// An in-place update keeps the compiled game, so the restarted launcher must not treat it as a build from another
-    /// release: the install path records `carried_by` in `fefw.ini` while never writing the build folder (issue #56).
+    /// release: the install path records `carried_by` in `emblemweave.ini` while never writing the build folder (issue #56).
     #[test]
     fn an_in_place_update_records_the_carried_build_and_keeps_the_compiled_game() {
         let root = std::env::temp_dir().join(format!("ew-update-carried-{}", std::process::id()));
@@ -2702,7 +2711,7 @@ mod tests {
         let built = engine.join("game-build/weavecore/build/release/weavecore.exe");
         write(&built, "compiled game");
         write(
-            &play.join("fefw.ini"),
+            &play.join("emblemweave.ini"),
             "[engine]\nbuilt_by = 0.1.39\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         );
 
@@ -2718,7 +2727,7 @@ mod tests {
         .unwrap();
 
         // The build was deliberately carried: its own stamp stays and the update is recorded.
-        let ini = read(&play.join("fefw.ini"));
+        let ini = read(&play.join("emblemweave.ini"));
         assert!(
             ini.contains("built_by = 0.1.39"),
             "the build's own stamp is kept: {ini}"
@@ -2892,7 +2901,10 @@ mod tests {
             let cache = root.join(layout);
             let release = cache.join(format!("EmblemWeave-v{major}.{minor}.{patch}"));
             write(&release.join("docs/PACKAGE.md"), "release manifest");
-            write(&release.join(format!("engine/{layout}/README.md")), "engine");
+            write(
+                &release.join(format!("engine/{layout}/README.md")),
+                "engine",
+            );
             assert_eq!(
                 release_of_this_version(&cache).as_deref(),
                 Some(release.as_path()),
@@ -2948,7 +2960,8 @@ mod tests {
 
     #[test]
     fn a_legacy_only_release_layout_is_refused() {
-        let root = std::env::temp_dir().join(format!("ew-update-legacy-layout-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("ew-update-legacy-layout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let release = root.join("EmblemWeave-v1.0.0");
         let install = root.join("EmblemWeave");

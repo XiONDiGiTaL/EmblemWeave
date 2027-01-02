@@ -112,7 +112,7 @@ impl Sandbox {
         std::fs::create_dir_all(play.join("cheats")).unwrap();
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(play.join("fefw.ini"), "[fefw]\n").unwrap();
+        std::fs::write(play.join("emblemweave.ini"), "[fortunesweave]\n").unwrap();
         Sandbox {
             gate: temp.path().join("go"),
             _temp: temp,
@@ -150,7 +150,7 @@ impl Sandbox {
     fn engine(&self, probe: &Path) -> Command {
         let mut cmd = Command::new(probe);
         cmd.arg("--ini")
-            .arg(self.play_dir().join("fefw.ini"))
+            .arg(self.play_dir().join("emblemweave.ini"))
             .arg("--rounds")
             .arg(ROUNDS.to_string())
             .arg("--gate")

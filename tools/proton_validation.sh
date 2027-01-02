@@ -9,8 +9,8 @@
 # the launcher, starts it, and afterwards pulls the three things that show the
 # run happened into a report a maintainer can read:
 #
-#   1. fefw.ini        the run configuration the launcher wrote for the game
-#   2. fefw.log        the `gfx: first frame presented: ...` line, plus fps and
+#   1. emblemweave.ini        the run configuration the launcher wrote for the game
+#   2. weavecore.log        the `gfx: first frame presented: ...` line, plus fps and
 #                      every error line
 #   3. data/save       a before/after manifest of the save folder, so a save
 #                      made in game is visible as a changed or new file
@@ -318,6 +318,7 @@ preflight() {
         game_exe=""
         for candidate in \
             "$ENGINE/game-build/weavecore/build/release/weavecore.exe" \
+            "$ENGINE/game-build/weavecore/build/release/weavecore.exe" \
             "$ENGINE/game-build/weavecore/build/release/fefw.exe" \
             "$ENGINE/game-build/fefw/build/release/weavecore.exe" \
             "$ENGINE/game-build/fefw/build/release/fefw.exe"; do
@@ -408,8 +409,8 @@ collect() {
     local dir=$1
     local data=$dir/install/data
     local play=$data/play
-    local ini=$play/fefw.ini
-    local log=$play/fefw.log
+    local ini=$play/emblemweave.ini
+    local log=$play/weavecore.log
     local save=$data/save
     local report=$dir/report.md
     local rc
@@ -422,7 +423,7 @@ collect() {
     local have_ini=no save_dir_raw='' built_by='' host_save
     if [ -f "$ini" ]; then
         have_ini=yes
-        cp -- "$ini" "$dir/fefw.ini" 2>/dev/null || true
+        cp -- "$ini" "$dir/emblemweave.ini" 2>/dev/null || true
         save_dir_raw=$(ini_value "$ini" fs save_dir)
         built_by=$(ini_value "$ini" engine built_by)
     fi
@@ -431,13 +432,13 @@ collect() {
     local have_log=no first_frame='' fps_last='' fps_count=0 err_count=0
     if [ -s "$log" ]; then
         have_log=yes
-        gzip -c -- "$log" >"$dir/fefw.log.gz" 2>/dev/null || cp -- "$log" "$dir/fefw.log"
+        gzip -c -- "$log" >"$dir/weavecore.log.gz" 2>/dev/null || cp -- "$log" "$dir/weavecore.log"
         first_frame=$(grep -m1 -F "$FIRST_FRAME" "$log" 2>/dev/null)
         fps_last=$(grep -F "$FPS_MARK" "$log" 2>/dev/null | tail -n 1)
         fps_count=$(grep -c -F "$FPS_MARK" "$log" 2>/dev/null || true)
         err_count=$(grep -c -E '^\[[^]]* E [^]]*\]' "$log" 2>/dev/null || true)
-        grep -E '^\[[^]]* E [^]]*\]' "$log" 2>/dev/null | head -n 20 >"$dir/fefw.log.errors.txt"
-        tail -n 30 "$log" >"$dir/fefw.log.tail.txt" 2>/dev/null
+        grep -E '^\[[^]]* E [^]]*\]' "$log" 2>/dev/null | head -n 20 >"$dir/weavecore.log.errors.txt"
+        tail -n 30 "$log" >"$dir/weavecore.log.tail.txt" 2>/dev/null
     fi
     if [ -f "$dir/launcher-stdout.log" ]; then
         grep -i -E 'proton|umu|wine|runner' "$dir/launcher-stdout.log" 2>/dev/null | head -n 10 >"$dir/launcher-runner.txt"
@@ -454,16 +455,16 @@ collect() {
     # verdicts, stated one at a time so a partial run still says what it proved
     local v_play v_frame v_save overall
     if [ "$have_log" = yes ]; then
-        v_play="PASS: the game wrote fefw.log, so Play started it"
+        v_play="PASS: the game wrote weavecore.log, so Play started it"
     elif [ "$rc" = 0 ] && [ "$have_ini" = yes ]; then
-        v_play="FAIL: the launcher exited 0 but the game wrote no fefw.log; Play never started it"
+        v_play="FAIL: the launcher exited 0 but the game wrote no weavecore.log; Play never started it"
     else
-        v_play="FAIL: no fefw.log and the launcher exited $rc; read launcher-stdout.log"
+        v_play="FAIL: no weavecore.log and the launcher exited $rc; read launcher-stdout.log"
     fi
     if [ -n "$first_frame" ]; then
         v_frame="PASS: $first_frame"
     elif [ "$have_log" = yes ]; then
-        v_frame="FAIL: fefw.log exists but has no '$FIRST_FRAME' line; the game never presented a frame"
+        v_frame="FAIL: weavecore.log exists but has no '$FIRST_FRAME' line; the game never presented a frame"
     else
         v_frame="INCOMPLETE: no log to read"
     fi
@@ -495,7 +496,7 @@ collect() {
 
         printf '## 1. Run configuration\n\n'
         if [ "$have_ini" = yes ]; then
-            printf '`fefw.ini` was written by the launcher; a copy is in this folder.\n\n'
+            printf '`emblemweave.ini` was written by the launcher; a copy is in this folder.\n\n'
             printf -- '- version that wrote it: `%s`\n' "${built_by:-unknown}"
             printf -- '- `fs.save_dir`: `%s`\n' "${save_dir_raw:-missing}"
             if [ -n "$save_dir_raw" ]; then
@@ -515,7 +516,7 @@ collect() {
                 printf -- '- `fs.save_dir` is absent from the ini\n'
             fi
         else
-            printf 'No `fefw.ini` at `%s`: the run configuration was never written.\n' "$play"
+            printf 'No `emblemweave.ini` at `%s`: the run configuration was never written.\n' "$play"
         fi
         printf '\n'
 
@@ -526,7 +527,7 @@ collect() {
         elif [ "$have_log" = yes ]; then
             printf 'No `%s` line in the log.\n\n' "$FIRST_FRAME"
         else
-            printf 'No `fefw.log` at `%s`.\n\n' "$log"
+            printf 'No `weavecore.log` at `%s`.\n\n' "$log"
         fi
         if [ "$have_log" = yes ]; then
             printf -- '- fps lines: %s\n' "$fps_count"
@@ -534,7 +535,7 @@ collect() {
             printf -- '- error-level lines: %s\n' "$err_count"
             if [ "$err_count" -gt 0 ]; then
                 printf '\nFirst error lines:\n\n```\n'
-                head -n 5 "$dir/fefw.log.errors.txt" 2>/dev/null
+                head -n 5 "$dir/weavecore.log.errors.txt" 2>/dev/null
                 printf '```\n'
             fi
             printf '\n'
@@ -564,7 +565,7 @@ collect() {
 
         printf '## What this does not prove\n\n'
         printf 'A pass covers Play, presentation and one save. It says nothing about audio, controller input, frame pacing over a long session, or Steam Deck Game Mode.\n\n'
-        printf '`fefw.ini`, `fefw.log` and this report contain your local folder paths. Read them before attaching them anywhere public.\n'
+        printf '`emblemweave.ini`, `weavecore.log` and this report contain your local folder paths. Read them before attaching them anywhere public.\n'
     } >"$report"
 
     # --- bundle
@@ -606,18 +607,18 @@ self_test() {
         printf '0\n' >"$d/exit-code"
         printf 'kernel: test\n' >"$d/env.txt"
         {
-            printf '[log]\npath = fefw.log\n[fs]\nexefs = Z:\\game\\exefs\nromfs = Z:\\game\\romfs\n'
+            printf '[log]\npath = weavecore.log\n[fs]\nexefs = Z:\\game\\exefs\nromfs = Z:\\game\\romfs\n'
             printf 'save_dir = Z:%s\n[engine]\nbuilt_by = 0.0.0-test\n' "$(sed 's#/#\\#g' <<<"$d/install/data/save")"
-        } >"$d/install/data/play/fefw.ini"
-        printf '[  0.100000 I t1 gfx] gfx: swapchain 1280x720\n' >"$d/install/data/play/fefw.log"
+        } >"$d/install/data/play/emblemweave.ini"
+        printf '[  0.100000 I t1 gfx] gfx: swapchain 1280x720\n' >"$d/install/data/play/weavecore.log"
         # The before manifest is the real pre-run state, so an untouched folder
         # must not look like a save. Only `Auto` is written by the notional game.
         manifest "$d/install/data/save" >"$d/saves-before.txt"
         if [ "$case_name" != noframe ]; then
             printf '[  1.250000 I t1 nvn-render] gfx: first frame presented: 1280x720, format 44, present mode immediate, frame 1\n' \
-                >>"$d/install/data/play/fefw.log"
+                >>"$d/install/data/play/weavecore.log"
             printf '[  2.250000 I t1 nvn-render] gfx: fps 60.0, present pass GPU 2.100 ms avg\n' \
-                >>"$d/install/data/play/fefw.log"
+                >>"$d/install/data/play/weavecore.log"
         fi
         if [ "$case_name" != nosave ]; then
             printf 'save-written\n' >"$d/install/data/save/000/Auto"
@@ -630,7 +631,7 @@ self_test() {
             noframe|nosave) want=FAIL ;;
         esac
         got=$(sed -n 's/^\*\*Verdict: \(.*\)\*\*$/\1/p' "$d/report.md")
-        if [ "$got" = "$want" ] && [ -f "$d/fefw.ini" ]; then
+        if [ "$got" = "$want" ] && [ -f "$d/emblemweave.ini" ]; then
             say "self-test $case_name: ok ($got)"
         else
             say "self-test $case_name: FAILED (wanted $want, got '${got:-nothing}')"

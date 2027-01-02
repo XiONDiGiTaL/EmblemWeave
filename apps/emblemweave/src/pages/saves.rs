@@ -933,8 +933,8 @@ fn tail_path(text: &str, max: usize) -> String {
 /// units) can be read: the one the engine was configured with, else the dump's
 /// when it is a folder.
 pub fn romfs_dir(app: &App) -> Option<PathBuf> {
-    let ini =
-        crate::engine::run_dir().and_then(|d| std::fs::read_to_string(d.join("fefw.ini")).ok());
+    let ini = crate::engine::run_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("emblemweave.ini")).ok());
     let from_ini = ini.and_then(|t| {
         t.lines().find_map(|l| {
             l.trim()
@@ -970,7 +970,12 @@ fn wanted_ids_lang(app: &App) -> &'static str {
 /// package the setup page recorded is used before that job has landed.
 fn start_ids_load(app: &mut App) {
     let want = wanted_ids_lang(app);
-    if app.saves_ui.ids.as_ref().is_some_and(|ids| ids.lang == want) {
+    if app
+        .saves_ui
+        .ids
+        .as_ref()
+        .is_some_and(|ids| ids.lang == want)
+    {
         return;
     }
     if app.saves_ui.ids_loading && app.saves_ui.ids_loading_lang.as_deref() == Some(want) {
@@ -994,9 +999,7 @@ fn start_ids_load(app: &mut App) {
     std::thread::spawn(move || {
         let ids = match dir {
             Some(dir) => Ids::from_romfs_in(&dir, want),
-            None => nup
-                .map(|p| Ids::from_nup_in(&p, want))
-                .unwrap_or_default(),
+            None => nup.map(|p| Ids::from_nup_in(&p, want)).unwrap_or_default(),
         };
         let _ = tx.send(ids);
     });
@@ -1232,22 +1235,24 @@ fn bulk_plan(
             return Err(crate::i18n::tr("A stat gain must be between 0 and 255."));
         }
         BulkField::Class if !ids.classes.contains_key(&class) => {
-            return Err(crate::i18n::tr("Pick a class that the loaded game data knows."));
+            return Err(crate::i18n::tr(
+                "Pick a class that the loaded game data knows.",
+            ));
         }
         _ => {}
     }
     let mut plan = Vec::new();
     for &i in selected {
         let Some(u) = units.get(i) else {
-            return Err(crate::i18n::tr("The selected unit is no longer in this slot."));
+            return Err(crate::i18n::tr(
+                "The selected unit is no longer in this slot.",
+            ));
         };
         if u.name == "" {
             continue;
         }
         let (set, shown) = match field {
-            BulkField::Level => {
-                (BulkSet::Level(value as u8), value.to_string())
-            }
+            BulkField::Level => (BulkSet::Level(value as u8), value.to_string()),
             BulkField::Exp => (BulkSet::Exp(value as u8), value.to_string()),
             BulkField::MaxHp => {
                 let max = if u.hp_width == 1 { 255 } else { 999 };
@@ -1486,12 +1491,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     widgets::eyebrow(ui, &p, "Save profiles");
     ui.add_space(2.0);
-    // Show effective save_dir from fefw.ini (what the game actually uses).
+    // Show effective save_dir from emblemweave.ini (what the game actually uses).
     if let Some(effective) = crate::engine::effective_save_dir() {
         if effective != save_dir {
             ui.label(
                 crate::i18n::text(format!(
-                    "Effective save folder (fefw.ini): {} (differs from configured)",
+                    "Effective save folder (emblemweave.ini): {} (differs from configured)",
                     effective.display()
                 ))
                 .size(11.0)
@@ -5110,13 +5115,15 @@ fn editor(
                     .and_then(|text| std::fs::write(&dest, text).map_err(|e| e.to_string()));
                 message = Some(match result {
                     Ok(()) => (
-                        crate::i18n::tr("Report written to {}")
-                            .replacen("{}", &dest.display().to_string(), 1),
+                        crate::i18n::tr("Report written to {}").replacen(
+                            "{}",
+                            &dest.display().to_string(),
+                            1,
+                        ),
                         Tone::Ok,
                     ),
                     Err(e) => (
-                        crate::i18n::tr("Could not write the report: {}")
-                            .replacen("{}", &e, 1),
+                        crate::i18n::tr("Could not write the report: {}").replacen("{}", &e, 1),
                         Tone::Bad,
                     ),
                 });
@@ -5927,18 +5934,43 @@ mod bulk_tests {
         assert_eq!(plan.len(), 2);
         assert!(plan[0].line.contains("Theodora — Level: 5 → 21"));
         assert_eq!(apply_bulk_plan(&mut units, &plan, &ids), 2);
-        assert_eq!((units[0].level, units[1].level, units[2].level), (21, 7, 21));
+        assert_eq!(
+            (units[0].level, units[1].level, units[2].level),
+            (21, 7, 21)
+        );
         let plan = bulk_plan(&units, &selected, BulkField::Class, 0, 0x200, "Class", &ids).unwrap();
         apply_bulk_plan(&mut units, &plan, &ids);
         assert_eq!(units[2].class, 0x200);
         assert_eq!(units[2].class_name, "Archer");
         assert_eq!(units[1].class_name, "");
-        assert_eq!(apply_bulk_plan(&mut units, &[], &ids), 0, "an empty plan writes nothing");
+        assert_eq!(
+            apply_bulk_plan(&mut units, &[], &ids),
+            0,
+            "an empty plan writes nothing"
+        );
         // Range and class checks refuse the whole plan before any write.
         assert!(bulk_plan(&units, &selected, BulkField::Level, 0, 0, "Level", &ids).is_err());
-        assert!(bulk_plan(&units, &selected, BulkField::Exp, 100, 0, "Experience", &ids).is_err());
+        assert!(bulk_plan(
+            &units,
+            &selected,
+            BulkField::Exp,
+            100,
+            0,
+            "Experience",
+            &ids
+        )
+        .is_err());
         assert!(bulk_plan(&units, &selected, BulkField::Class, 0, 0x999, "Class", &ids).is_err());
-        assert!(bulk_plan(&units, &BTreeSet::new(), BulkField::Level, 5, 0, "Level", &ids).is_err());
+        assert!(bulk_plan(
+            &units,
+            &BTreeSet::new(),
+            BulkField::Level,
+            5,
+            0,
+            "Level",
+            &ids
+        )
+        .is_err());
         units[2].hp_width = 1;
         assert!(bulk_plan(&units, &selected, BulkField::MaxHp, 300, 0, "Max HP", &ids).is_err());
         assert!(bulk_plan(&units, &selected, BulkField::MaxHp, 255, 0, "Max HP", &ids).is_ok());

@@ -197,7 +197,7 @@ pub fn report(module: &Path, folder: &Path, host_build: Option<&str>) -> Option<
         .filter(|build| !build.is_empty())
         .and_then(|build| CString::new(build).ok());
     let host_id = CString::new("emblemweave").ok()?;
-    let host_game = CString::new("fefw").ok()?;
+    let host_game = CString::new("fortunesweave").ok()?;
     let request = CompatRequest {
         size: REQUEST_SIZE,
         version: VERSION,

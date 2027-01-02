@@ -616,7 +616,7 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
         let ctx = crate::jobs::console(&crate::engine::PREPARE_STAGES);
         crate::engine::prepare_play(&ctx, &config)?;
     }
-    let log = crate::engine::run_dir().map(|dir| dir.join("fefw.log"));
+    let log = crate::engine::run_dir().map(|dir| dir.join("weavecore.log"));
     let from = log
         .as_ref()
         .and_then(|path| std::fs::metadata(path).ok())
@@ -807,7 +807,7 @@ mod tests {
     #[test]
     fn only_this_launch_s_lines_are_read() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fefw.log");
+        let path = dir.path().join("weavecore.log");
         std::fs::write(&path, "gfx: fps 59.9\n").unwrap();
         let from = std::fs::metadata(&path).unwrap().len();
         assert_eq!(new_log_text(Some(&path), from), "");

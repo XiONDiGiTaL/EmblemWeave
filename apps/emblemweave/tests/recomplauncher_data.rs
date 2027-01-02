@@ -266,7 +266,10 @@ fn prepare_reports_a_missing_game_as_wrong_input() {
         "stdout:\n{stdout}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!marker.exists(), "a failed prepare must clear an old completion marker");
+    assert!(
+        !marker.exists(),
+        "a failed prepare must clear an old completion marker"
+    );
 }
 
 /// A game input that exists but is not a complete dump is refused with a useful reason, is logged,
@@ -287,13 +290,16 @@ fn prepare_rejects_a_dump_missing_required_content_and_logs_it() {
     assert!(!output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.lines().any(|line| {
-            line.starts_with("wrong-input game ExeFS: ") && line.contains("main")
-        }),
+        stdout
+            .lines()
+            .any(|line| { line.starts_with("wrong-input game ExeFS: ") && line.contains("main") }),
         "stdout:\n{stdout}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!marker.exists(), "a failed prepare must clear an old completion marker");
+    assert!(
+        !marker.exists(),
+        "a failed prepare must clear an old completion marker"
+    );
     let log = std::fs::read_to_string(sandbox.data.join("logs").join("launcher.log"))
         .expect("launcher.log");
     assert!(
@@ -392,14 +398,13 @@ fn recomplauncher_missing_required_content_is_reported() {
     std::fs::create_dir_all(dump.join("exefs")).unwrap();
     std::fs::create_dir_all(dump.join("romfs")).unwrap();
     std::fs::write(dump.join("romfs").join("Fs.bin.zst"), b"index").unwrap();
-    let output = sandbox.run_args(&[
-        "--print-startup-intent",
-        "--game",
-        dump.to_str().unwrap(),
-    ]);
+    let output = sandbox.run_args(&["--print-startup-intent", "--game", dump.to_str().unwrap()]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("ExeFS") && stderr.contains("main"), "{stderr}");
+    assert!(
+        stderr.contains("ExeFS") && stderr.contains("main"),
+        "{stderr}"
+    );
 
     let empty_romfs = temp.path().join("empty romfs");
     synthetic_dump(&empty_romfs);
@@ -412,7 +417,10 @@ fn recomplauncher_missing_required_content_is_reported() {
     ]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("RomFS") && stderr.contains("empty"), "{stderr}");
+    assert!(
+        stderr.contains("RomFS") && stderr.contains("empty"),
+        "{stderr}"
+    );
 }
 
 /// An already registered dump resolves to the same paths on repeated launches without rewriting the

@@ -51,8 +51,7 @@ pub struct SafPoll {
 impl SafPoll {
     /// True while the picker or a folder worker needs the shell to repaint and poll again.
     pub fn busy(&self) -> bool {
-        self.state == "picking"
-            || matches!(self.stage_state.as_str(), "scanning" | "staging")
+        self.state == "picking" || matches!(self.stage_state.as_str(), "scanning" | "staging")
     }
 }
 

@@ -334,8 +334,8 @@ try {
     $rtAllowed = @('tools/build/weavecore.dll', 'tools/build/sdk/weavecore.lib')
     $sdkSources = @(
         @('weavecore_rt_api.h', 'fefw_rt_api.h'),
-        @('weavecore_stub.cpp', 'fefw_stub.cpp'),
-        @('weavecore_fma.c', 'fefw_fma.c')
+        @('weavecore_stub.cpp', 'fortunesweave_stub.cpp'),
+        @('weavecore_fma.c', 'fortunesweave_fma.c')
     )
     foreach ($pair in $sdkSources) {
         $sdkName = $pair[0]
@@ -347,9 +347,9 @@ try {
         $rtAllowed += "tools/build/sdk/$sdkName"
     }
     $resSources = @(
-        @('weavecore.rc', 'fefw.rc'),
-        @('weavecore.manifest', 'fefw.manifest'),
-        @('weavecore.ico', 'fefw.ico')
+        @('weavecore.rc', 'fortunesweave.rc'),
+        @('weavecore.manifest', 'fortunesweave.manifest'),
+        @('weavecore.ico', 'fortunesweave.ico')
     )
     foreach ($pair in $resSources) {
         $resName = $pair[0]

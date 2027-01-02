@@ -23,7 +23,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUT = "engine/weavecore/runtime/games/fefw/fefw_logo_rgba.h"
+DEFAULT_OUT = "engine/weavecore/runtime/games/fortunesweave/fortunesweave_logo_rgba.h"
 
 
 def square_artwork(image: Image.Image) -> Image.Image:
@@ -84,14 +84,14 @@ def main() -> None:
 
 #pragma once
 
-namespace nxrt::games::fefw {{
+namespace nxrt::games::fortunesweave {{
 
 inline constexpr int kLogoPx = {px};
 
 inline constexpr char kLogoRgba[] =
 {body};
 
-}}  // namespace nxrt::games::fefw
+}}  // namespace nxrt::games::fortunesweave
 """
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8", newline="\n")

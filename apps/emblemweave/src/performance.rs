@@ -1,4 +1,4 @@
-//! The performance policy written to `fefw.ini`, and the supported ReShade
+//! The performance policy written to `emblemweave.ini`, and the supported ReShade
 //! style bridge.
 //!
 //! The launcher does not reimplement the engine's optimizations. It maps its
@@ -788,8 +788,10 @@ mod tests {
         let mut after = p.clone();
         (rec.apply)(&mut after);
         assert!(after.adaptive_mip && after.controller);
-                // With adaptive detail already on the same evidence does not repeat the suggestion.
-        assert!(!recommendations(&gpu, &after).iter().any(|r| r.id == "gpu_adaptive_mip"));
+        // With adaptive detail already on the same evidence does not repeat the suggestion.
+        assert!(!recommendations(&gpu, &after)
+            .iter()
+            .any(|r| r.id == "gpu_adaptive_mip"));
         // Manual mode would block the controller, so the change names that and Apply leaves Manual mode.
         let mut manual = p.clone();
         manual.mode = "Manual".into();
@@ -797,7 +799,11 @@ mod tests {
             .into_iter()
             .find(|r| r.id == "gpu_adaptive_mip")
             .expect("GPU recommendation in Manual mode");
-        assert!(rec.change.contains("Manual mode to Automatic"), "{}", rec.change);
+        assert!(
+            rec.change.contains("Manual mode to Automatic"),
+            "{}",
+            rec.change
+        );
         assert!(rec.change.contains("+0.75"), "{}", rec.change);
         let mut after_manual = manual.clone();
         (rec.apply)(&mut after_manual);

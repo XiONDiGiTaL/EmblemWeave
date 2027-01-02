@@ -3,7 +3,7 @@
 """Prepare disposable Issue #79 save fixtures without touching a live save.
 
 The harness reads a **copy** of a save tree, copies it into a scratch run
-directory, writes a dedicated `fefw.ini` per direct-engine row, records
+directory, writes a dedicated `emblemweave.ini` per direct-engine row, records
 SHA-256 manifests of the source before and after the copy, and prints the
 matrix commands. It never launches the game.
 
@@ -327,8 +327,8 @@ def prepare_row(row: int, base_save: Path, row_root: Path, args: argparse.Namesp
             (row_root / "portable.txt").write_text("", encoding="utf-8")
             note = "portable marker beside the fixture; " + note
 
-    ini = row_root / "fefw.ini"
-    log = row_root / "fefw.log"
+    ini = row_root / "emblemweave.ini"
+    log = row_root / "weavecore.log"
     write_ini(ini, active, log, row)
 
     fixtures = [

@@ -152,12 +152,12 @@ pub struct Evidence {
     pub adopted: bool,
     pub user_stopped: bool,
     pub launcher_closing: bool,
-    /// `fefw_crash.txt` or `fefw_fatal.txt` was written after this launch.
+    /// `weavecore_crash.txt` or `weavecore_fatal.txt` was written after this launch.
     pub crash_artifact: bool,
     /// Windows recorded an Application Error / WER event for the executable
     /// after this launch.
     pub windows_event: bool,
-    /// The new part of fefw.log has an error-looking line.
+    /// The new part of weavecore.log has an error-looking line.
     pub error_line: bool,
     pub first_frame_seen: bool,
     pub ran_for: Duration,
@@ -445,7 +445,7 @@ pub fn classify(e: &Evidence) -> Verdict {
             return unexpected(
                 Confidence::High,
                 phase,
-                "the game aborted itself through svcBreak (exit code 2): the engine logs the guest abort reason to fefw.log before it ends".into(),
+                "the game aborted itself through svcBreak (exit code 2): the engine logs the guest abort reason to weavecore.log before it ends".into(),
             );
         }
         if raw == 0 {
@@ -900,10 +900,10 @@ fn read_from(path: &Path, from: u64, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Where this run's bytes start in `fefw.log`, or `None` when the file holds
+/// Where this run's bytes start in `weavecore.log`, or `None` when the file holds
 /// nothing from this run.
 ///
-/// The engine opens `fefw.log` with truncation on every start, so a log with a
+/// The engine opens `weavecore.log` with truncation on every start, so a log with a
 /// timestamp after the launch was written by this run from byte 0, even when it
 /// has exactly the same length as the earlier log (a start-up failure that stops
 /// at the same point: issue #160). A changed length also counts as new, which
@@ -1022,7 +1022,7 @@ impl RomFsState {
 
 /// A diagnostic snapshot of the configured RomFS path. It is deliberately
 /// separate from the crash verdict: a runtime crash after a successful boot is
-/// not a RomFS failure, and a stale `fefw_fatal.txt` from an earlier run must
+/// not a RomFS failure, and a stale `weavecore_fatal.txt` from an earlier run must
 /// not make it look like one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RomFsCheck {
@@ -1075,10 +1075,10 @@ fn clipped(line: &str, max: usize) -> String {
     }
 }
 
-/// Read `[fs] romfs` from fefw.ini with the same quoting and comment rules as
+/// Read `[fs] romfs` from emblemweave.ini with the same quoting and comment rules as
 /// the runtime's config parser. `None` means the key is absent, so the engine's
 /// build-time default applies.
-fn fefw_ini_romfs(ini: &Path) -> Option<String> {
+fn emblemweave_ini_romfs(ini: &Path) -> Option<String> {
     let text = std::fs::read_to_string(ini).ok()?;
     let mut section = String::new();
     let mut value = None;
@@ -1227,7 +1227,10 @@ fn romfs_diagnostic(
     const ROMFS_ENV: &str = "NXRT_FS_ROMSF";
     let (configured, configured_from) = match std::env::var(ROMFS_ENV) {
         Ok(v) => (Some(v), ROMFS_ENV),
-        Err(_) => (fefw_ini_romfs(&run_dir.join("fefw.ini")), "fefw.ini"),
+        Err(_) => (
+            emblemweave_ini_romfs(&run_dir.join("emblemweave.ini")),
+            "emblemweave.ini",
+        ),
     };
     let default_path = "game/dump/romfs";
     let mut resolved = None;
@@ -1267,7 +1270,7 @@ fn romfs_diagnostic(
                 detail =
                     "the engine's fresh fatal report says the game's files are incomplete".into();
                 engine_status.push(
-                    "fresh fefw_fatal.txt from this run reports incomplete game files".into(),
+                    "fresh weavecore_fatal.txt from this run reports incomplete game files".into(),
                 );
             } else {
                 if !matches!(state, RomFsState::Missing | RomFsState::Inaccessible) {
@@ -1276,12 +1279,13 @@ fn romfs_diagnostic(
                 detail = "the engine's fresh fatal report says the RomFS cannot be read at startup"
                     .into();
                 engine_status.push(
-                    "fresh fefw_fatal.txt from this run reports a RomFS startup failure".into(),
+                    "fresh weavecore_fatal.txt from this run reports a RomFS startup failure"
+                        .into(),
                 );
             }
         } else {
             engine_status.push(
-                "fresh fefw_fatal.txt from this run reports a different startup error (not a RomFS error)"
+                "fresh weavecore_fatal.txt from this run reports a different startup error (not a RomFS error)"
                     .into(),
             );
         }
@@ -1351,7 +1355,7 @@ fn romfs_diagnostic(
     }
     if stale_fatal {
         engine_status.push(
-            "an older fefw_fatal.txt predates this launch and was ignored; its content is not from this run"
+            "an older weavecore_fatal.txt predates this launch and was ignored; its content is not from this run"
                 .into(),
         );
     }
@@ -1573,8 +1577,8 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     r.first_frame = Some(inc.first_frame_seen);
     r.adopted = Some(inc.adopted);
 
-    let crash_file = game_artifact(inc.run_dir, inc.exe, "fefw_crash.txt");
-    let fatal_file = game_artifact(inc.run_dir, inc.exe, "fefw_fatal.txt");
+    let crash_file = game_artifact(inc.run_dir, inc.exe, "weavecore_crash.txt");
+    let fatal_file = game_artifact(inc.run_dir, inc.exe, "weavecore_fatal.txt");
     let crash_fresh = crash_file
         .as_deref()
         .is_some_and(|p| file_is_new(p, inc.launched));
@@ -1645,7 +1649,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             .unwrap_or_else(|| "unknown".into())
     ));
 
-    let game_log = inc.run_dir.join("fefw.log");
+    let game_log = inc.run_dir.join("weavecore.log");
     let game_log_len = std::fs::metadata(&game_log)
         .ok()
         .filter(|m| m.is_file())
@@ -1669,7 +1673,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             }
         }
         if !log_has_new {
-            let note = "this launch wrote no new lines to fefw.log, so these lines are from the existing log and can come from an earlier run";
+            let note = "this launch wrote no new lines to weavecore.log, so these lines are from the existing log and can come from an earlier run";
             r.gpu = Some(match r.gpu.take() {
                 Some(gpu) => format!("{note}:\n{gpu}"),
                 None => format!("{note}; the existing log has no GPU line"),
@@ -1700,7 +1704,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         }
         false if game_log_len.is_some_and(|len| len > 0) => {
             r.last_stage = Some(
-                "unknown: this launch wrote no new lines to fefw.log, so the existing log cannot name a stage for this run"
+                "unknown: this launch wrote no new lines to weavecore.log, so the existing log cannot name a stage for this run"
                     .into(),
             );
         }
@@ -1717,7 +1721,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     let reshade_ini = game_artifact(inc.run_dir, inc.exe, "ReShade.ini");
     let reshade_log = game_artifact(inc.run_dir, inc.exe, "ReShade.log");
     r.ini = ini_excerpt(&[
-        inc.run_dir.join("fefw.ini"),
+        inc.run_dir.join("emblemweave.ini"),
         inc.run_dir.join("controls.ini"),
     ]);
     r.reshade = Some(format!(
@@ -1748,7 +1752,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
 
     if log_has_new {
         r.logs.push(log_section(
-            "game log: fefw.log (this run)",
+            "game log: weavecore.log (this run)",
             &game_log,
             log_from,
             200,
@@ -1767,27 +1771,27 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
             )
         };
         r.logs.push(Section {
-            title: "game log: fefw.log (existing log; nothing new this run)".into(),
+            title: "game log: weavecore.log (existing log; nothing new this run)".into(),
             source: Some(game_log.display().to_string()),
             meta: file_meta(&game_log),
             note: Some(format!(
-                "this launch wrote no new lines to fefw.log (launch offset {} bytes, file size {len} bytes), so the report shows {what}; it was written before this launch and can come from an earlier run",
+                "this launch wrote no new lines to weavecore.log (launch offset {} bytes, file size {len} bytes), so the report shows {what}; it was written before this launch and can come from an earlier run",
                 inc.log_from
             )),
             text: text.filter(|t| !t.trim().is_empty()),
         });
     } else {
         r.logs.push(log_section(
-            "game log: fefw.log (this run)",
+            "game log: weavecore.log (this run)",
             &game_log,
             log_from,
             200,
         ));
     }
     let crash_exists = crash_file.is_some();
-    let crash_path = crash_file.unwrap_or_else(|| inc.run_dir.join("fefw_crash.txt"));
+    let crash_path = crash_file.unwrap_or_else(|| inc.run_dir.join("weavecore_crash.txt"));
     r.logs.push(Section {
-        title: "engine crash report: fefw_crash.txt".into(),
+        title: "engine crash report: weavecore_crash.txt".into(),
         source: Some(crash_path.display().to_string()),
         meta: file_meta(&crash_path),
         note: (crash_exists && !crash_fresh).then(|| {
@@ -1801,7 +1805,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         },
     });
     let fatal_exists = fatal_file.is_some();
-    let fatal_path = fatal_file.unwrap_or_else(|| inc.run_dir.join("fefw_fatal.txt"));
+    let fatal_path = fatal_file.unwrap_or_else(|| inc.run_dir.join("weavecore_fatal.txt"));
     let fatal_text = if fatal_fresh {
         read_text_capped(&fatal_path, 128 * 1024)
     } else {
@@ -1809,7 +1813,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     };
     let stale_fatal = fatal_exists && !fatal_fresh;
     r.logs.push(Section {
-        title: "engine fatal report: fefw_fatal.txt".into(),
+        title: "engine fatal report: weavecore_fatal.txt".into(),
         source: Some(fatal_path.display().to_string()),
         meta: file_meta(&fatal_path),
         note: stale_fatal.then(|| {
@@ -1832,12 +1836,12 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
         note: None,
         text: Some(romfs.render()),
     });
-    let freeze_file = game_artifact(inc.run_dir, inc.exe, "fefw_freeze.txt");
+    let freeze_file = game_artifact(inc.run_dir, inc.exe, "weavecore_freeze.txt");
     let freeze_exists = freeze_file.is_some();
-    let freeze_path = freeze_file.unwrap_or_else(|| inc.run_dir.join("fefw_freeze.txt"));
+    let freeze_path = freeze_file.unwrap_or_else(|| inc.run_dir.join("weavecore_freeze.txt"));
     let freeze_fresh = file_is_new(&freeze_path, inc.launched);
     r.logs.push(Section {
-        title: "freeze watchdog: fefw_freeze.txt".into(),
+        title: "freeze watchdog: weavecore_freeze.txt".into(),
         source: Some(freeze_path.display().to_string()),
         meta: file_meta(&freeze_path),
         note: (freeze_exists && !freeze_fresh).then(|| {
@@ -3136,7 +3140,7 @@ mod tests {
             dump: None,
         };
         let text = report_for(&inc, &verdict).render();
-        assert!(text.contains("fefw.log"), "{text}");
+        assert!(text.contains("weavecore.log"), "{text}");
         assert!(text.contains("(not available"), "{text}");
         assert!(text.contains("GPU and driver evidence"), "{text}");
         if cfg!(windows) {
@@ -3153,7 +3157,7 @@ mod tests {
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(
-            run.join("fefw.log"),
+            run.join("weavecore.log"),
             "gfx: using GPU 0: Test GPU (override)\n  GPU: Test GPU (vendor 0x10DE, device 0x1234, discrete, driver 0x12345678, Vulkan 1.3.0)\n\
              shader 9f failed to compile: pipeline creation failed\n",
         )
@@ -3211,7 +3215,7 @@ mod tests {
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
         let old_log = "gfx: using GPU 0: Old GPU (override)\n  GPU: Old GPU (vendor 0x10DE, device 0x1234, discrete, driver 0x12345678, Vulkan 1.3.0)\nboot: last line from the earlier run\n";
-        std::fs::write(run.join("fefw.log"), old_log).unwrap();
+        std::fs::write(run.join("weavecore.log"), old_log).unwrap();
         let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
@@ -3241,13 +3245,13 @@ mod tests {
             "the existing log is quoted: {text}"
         );
         assert!(
-            text.contains("== game log: fefw.log"),
+            text.contains("== game log: weavecore.log"),
             "the game log section is kept: {text}"
         );
         assert!(text.contains("nothing new this run"), "{text}");
         assert!(text.contains("from the existing log"), "{text}");
         let section = text
-            .split("== game log: fefw.log")
+            .split("== game log: weavecore.log")
             .nth(1)
             .and_then(|s| s.split("\n== ").next())
             .unwrap_or("");
@@ -3264,7 +3268,7 @@ mod tests {
         std::fs::create_dir_all(&run).unwrap();
         let old = "gfx: using GPU 0: Old GPU (override)\nboot: earlier run line\n";
         let new = "gfx: using GPU 0: New GPU (override)\nboot: this run line\n";
-        std::fs::write(run.join("fefw.log"), format!("{old}{new}")).unwrap();
+        std::fs::write(run.join("weavecore.log"), format!("{old}{new}")).unwrap();
         let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
@@ -3306,7 +3310,7 @@ mod tests {
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(
-            run.join("fefw.log"),
+            run.join("weavecore.log"),
             "gfx: using GPU 0: New GPU (override)\nboot: restarted log line\n",
         )
         .unwrap();
@@ -3333,7 +3337,10 @@ mod tests {
             dump: None,
         };
         let text = report_for(&inc, &verdict).render();
-        assert!(text.contains("game log: fefw.log (this run)"), "{text}");
+        assert!(
+            text.contains("game log: weavecore.log (this run)"),
+            "{text}"
+        );
         assert!(text.contains("restarted log line"), "{text}");
         assert!(!text.contains("nothing new this run"), "{text}");
     }
@@ -3341,7 +3348,7 @@ mod tests {
     #[test]
     fn the_run_log_offset_is_zero_for_a_rewritten_or_restarted_log() {
         let dir = temp();
-        let log = dir.path().join("fefw.log");
+        let log = dir.path().join("weavecore.log");
         let now = SystemTime::now();
         let old = now - Duration::from_secs(30);
         std::fs::write(&log, "line from this run\n").unwrap();
@@ -3401,7 +3408,7 @@ mod tests {
         // The old log is on disk when Play starts and the engine truncates and
         // rewrites the same number of bytes before the start-up failure (#160).
         let launched = SystemTime::now() - Duration::from_secs(30);
-        std::fs::write(run.join("fefw.log"), new).unwrap();
+        std::fs::write(run.join("weavecore.log"), new).unwrap();
         let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
@@ -3425,7 +3432,10 @@ mod tests {
             dump: None,
         };
         let text = report_for(&inc, &verdict).render();
-        assert!(text.contains("game log: fefw.log (this run)"), "{text}");
+        assert!(
+            text.contains("game log: weavecore.log (this run)"),
+            "{text}"
+        );
         assert!(text.contains("this run line (new run)"), "{text}");
         assert!(text.contains("using GPU 0: New GPU"), "{text}");
         assert!(
@@ -3434,7 +3444,7 @@ mod tests {
         );
         assert!(!text.contains("nothing new this run"), "{text}");
         let section = text
-            .split("== game log: fefw.log")
+            .split("== game log: weavecore.log")
             .nth(1)
             .and_then(|s| s.split("\n== ").next())
             .unwrap_or("");
@@ -3447,7 +3457,7 @@ mod tests {
     #[test]
     fn the_report_redacts_the_user_folder_and_obvious_secrets() {
         let text = format!(
-            r"C:\Users\someone\AppData\Roaming\EmblemWeave\play\fefw.log token=abcdef123456 Authorization: Bearer abcdefghijkl"
+            r"C:\Users\someone\AppData\Roaming\EmblemWeave\play\weavecore.log token=abcdef123456 Authorization: Bearer abcdefghijkl"
         );
         let out = redact(&text);
         assert!(!out.contains("abcdef123456"), "{out}");
@@ -3461,7 +3471,7 @@ mod tests {
 
     #[test]
     fn a_windows_user_path_with_forward_slashes_is_redacted() {
-        let out = redact("log: C:/Users/account-name/AppData/Roaming/EmblemWeave/fefw.log");
+        let out = redact("log: C:/Users/account-name/AppData/Roaming/EmblemWeave/weavecore.log");
         assert!(
             !out.contains("account-name"),
             "the account name leaked: {out}"
@@ -3591,7 +3601,10 @@ mod tests {
             SystemTime::now() - Duration::from_secs(60),
             "weavecore",
         );
-        assert_eq!(found.unwrap().file_name().unwrap(), "weavecore.exe.1234.dmp");
+        assert_eq!(
+            found.unwrap().file_name().unwrap(),
+            "weavecore.exe.1234.dmp"
+        );
     }
 
     #[test]
@@ -3622,7 +3635,7 @@ mod tests {
         let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         std::fs::write(
-            dir.path().join("fefw_fatal.txt"),
+            dir.path().join("weavecore_fatal.txt"),
             "old fatal: game/dump/romfs cannot be read\n",
         )
         .unwrap();
@@ -3663,7 +3676,7 @@ mod tests {
         std::fs::create_dir_all(&run).unwrap();
         let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
-        let stale = dir.path().join("fefw_fatal.txt");
+        let stale = dir.path().join("weavecore_fatal.txt");
         std::fs::write(&stale, "stale fatal beside exe\n").unwrap();
         std::fs::OpenOptions::new()
             .write(true)
@@ -3671,7 +3684,7 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_secs(3600))
             .unwrap();
-        let fresh = run.join("fefw_fatal.txt");
+        let fresh = run.join("weavecore_fatal.txt");
         std::fs::write(&fresh, "fresh fatal from this run\n").unwrap();
         let cfg = Config::default();
         let verdict = classify(&Evidence {
@@ -3709,12 +3722,12 @@ mod tests {
         std::fs::create_dir_all(external.join("System")).unwrap();
         std::fs::write(external.join("System/Version.bin"), b"v").unwrap();
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!("[fs]\nromfs = \"{}\"\n", external.display()),
         )
         .unwrap();
         std::fs::write(
-            run.join("fefw.log"),
+            run.join("weavecore.log"),
             format!(
                 "[10.0 I fs] RomFS image from {}: 252686 files, 2000 directories, 1000 bytes of data, image size 2000\n\
                  [11.0 I nvn.prewarm] prewarm so far: 3666 built ahead (0 failed)\n",
@@ -3746,7 +3759,9 @@ mod tests {
         };
         let text = report_for(&inc, &verdict).render();
         let external = external.display().to_string();
-        let expected_configured = redact(&format!("configured [fs] romfs (fefw.ini): {external}"));
+        let expected_configured = redact(&format!(
+            "configured [fs] romfs (emblemweave.ini): {external}"
+        ));
         let expected_resolved = redact(&format!("resolved path: {external}"));
         assert!(text.contains(&expected_configured), "{text}");
         assert!(text.contains(&expected_resolved), "{text}");
@@ -3785,7 +3800,7 @@ mod tests {
         );
 
         // Configured relative path that does not exist resolves against the run folder.
-        std::fs::write(run.join("fefw.ini"), "[fs]\nromfs = missing-romfs\n").unwrap();
+        std::fs::write(run.join("emblemweave.ini"), "[fs]\nromfs = missing-romfs\n").unwrap();
         let missing = check();
         assert_eq!(missing.state, RomFsState::Missing);
         assert_eq!(
@@ -3809,7 +3824,7 @@ mod tests {
         let empty = run.join("empty-romfs");
         std::fs::create_dir_all(&empty).unwrap();
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!("[fs]\nromfs = {}\n", empty.display()),
         )
         .unwrap();
@@ -3821,7 +3836,7 @@ mod tests {
         let bad = dir.path().join("not-romfs.bin");
         std::fs::write(&bad, b"plain file").unwrap();
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!("[fs]\nromfs = {}\n", bad.display()),
         )
         .unwrap();
@@ -3833,7 +3848,7 @@ mod tests {
         let nup = dir.path().join("game.nup");
         std::fs::write(&nup, b"NUP\x01rest").unwrap();
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!("[fs]\nromfs = {}\n", nup.display()),
         )
         .unwrap();
@@ -3845,7 +3860,7 @@ mod tests {
         let unrelated = romfs_diagnostic(
             &run,
             None,
-            Some("fefw cannot start on this processor.\n"),
+            Some("weavecore cannot start on this processor.\n"),
             false,
             false,
         );
@@ -3867,7 +3882,7 @@ mod tests {
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
             let denied = std::fs::read_dir(&locked).is_err();
             std::fs::write(
-                run.join("fefw.ini"),
+                run.join("emblemweave.ini"),
                 format!("[fs]\nromfs = {}\n", locked.display()),
             )
             .unwrap();
@@ -3891,13 +3906,13 @@ mod tests {
         std::fs::create_dir_all(external.join("Game")).unwrap();
         std::fs::write(external.join("Game/data.bin"), b"data").unwrap();
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             format!("[fs]\nromfs = {}\n", external.display()),
         )
         .unwrap();
         let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
-        let stale = dir.path().join("fefw_fatal.txt");
+        let stale = dir.path().join("weavecore_fatal.txt");
         std::fs::write(
             &stale,
             "STALE-ROMFS-ERROR: game/dump/romfs cannot be read\n",
@@ -3942,12 +3957,12 @@ mod tests {
             "{text}"
         );
         assert!(
-            !text.contains("fresh fefw_fatal.txt from this run reports a RomFS"),
+            !text.contains("fresh weavecore_fatal.txt from this run reports a RomFS"),
             "{text}"
         );
 
         // A fatal file written by this run is preserved and its RomFS finding is shown.
-        let fresh = run.join("fefw_fatal.txt");
+        let fresh = run.join("weavecore_fatal.txt");
         std::fs::write(
             &fresh,
             "FRESH-INCOMPLETE-MARKER: the game's files are incomplete: the RomFS folder has too few files\n",
@@ -3966,7 +3981,8 @@ mod tests {
             "{fresh_text}"
         );
         assert!(
-            fresh_text.contains("fresh fefw_fatal.txt from this run reports incomplete game files"),
+            fresh_text
+                .contains("fresh weavecore_fatal.txt from this run reports incomplete game files"),
             "{fresh_text}"
         );
     }
@@ -3977,7 +3993,7 @@ mod tests {
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(
-            run.join("fefw.ini"),
+            run.join("emblemweave.ini"),
             "[fs]\nromfs = /home/example-romfs-user/romfs\n",
         )
         .unwrap();

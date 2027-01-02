@@ -87,7 +87,11 @@ pub mod android {
         }
 
         pub fn pick_folder(self) -> Option<PathBuf> {
-            let title = self.title.as_deref().unwrap_or("choose a folder").to_string();
+            let title = self
+                .title
+                .as_deref()
+                .unwrap_or("choose a folder")
+                .to_string();
             self.unsupported_with("folder picker", &title)
         }
 

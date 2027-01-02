@@ -107,10 +107,7 @@ struct StartupUi {
 static STARTUP_UI: Mutex<Option<StartupUi>> = Mutex::new(None);
 
 fn set_startup_ui(notice: Option<LauncherNotice>, state_file: Option<PathBuf>) {
-    *STARTUP_UI.lock().unwrap_or_else(|e| e.into_inner()) = Some(StartupUi {
-        notice,
-        state_file,
-    });
+    *STARTUP_UI.lock().unwrap_or_else(|e| e.into_inner()) = Some(StartupUi { notice, state_file });
 }
 
 /// Take the launcher notice once. A successful migration notice is marked as
@@ -671,9 +668,7 @@ fn cleanup_legacy_engine(paths: &MigrationPaths) -> CleanupSummary {
             let _ = fs::remove_dir(legacy);
         }
         if inventory::legacy_engine_present(legacy) {
-            errors.push(
-                "legacy engine markers remain after the allowlisted cleanup".to_string(),
-            );
+            errors.push("legacy engine markers remain after the allowlisted cleanup".to_string());
         }
     } else {
         // New packages carry only this transition marker in the legacy folder so
@@ -726,11 +721,9 @@ fn finish_cleanup(
         cleanup_legacy_engine(paths)
     };
     let cleanup_ok = cleanup.error.is_none();
-    if let Some(record) = state
-        .records
-        .iter_mut()
-        .find(|record| record.id == ENGINE_LAYOUT_MIGRATION_ID && record.install_root == install_key)
-    {
+    if let Some(record) = state.records.iter_mut().find(|record| {
+        record.id == ENGINE_LAYOUT_MIGRATION_ID && record.install_root == install_key
+    }) {
         record.cleanup_completed = cleanup_ok;
         record.legacy_preserved = cleanup.preserved;
         record.legacy_installed |= legacy_installed;
@@ -1211,8 +1204,8 @@ fn adopt_cached_weavecore(install_root: &Path, cache_root: &Path) -> bool {
         }
         let staging = engine_dir.join(format!(".weavecore.adopt.{}", std::process::id()));
         let _ = fs::remove_dir_all(&staging);
-        let copied = copy_dir_safe(&candidate, &staging)
-            .and_then(|_| fs::rename(&staging, &target));
+        let copied =
+            copy_dir_safe(&candidate, &staging).and_then(|_| fs::rename(&staging, &target));
         if copied.is_err() {
             let _ = fs::remove_dir_all(&staging);
             continue;
@@ -1680,9 +1673,10 @@ mod tests {
             !clean_install.join("engine/fefw-recomp").exists(),
             "the package transition marker is removed on a clean install"
         );
-        let clean_state: serde_json::Value =
-            serde_json::from_slice(&fs::read(clean_data.join("migrations/weavecore.json")).unwrap())
-                .unwrap();
+        let clean_state: serde_json::Value = serde_json::from_slice(
+            &fs::read(clean_data.join("migrations/weavecore.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(clean_state["notice_pending"], false);
 
         // An old launcher leaves engine/weavecore in its update cache.
@@ -1695,10 +1689,7 @@ mod tests {
         fs::write(&user_file, b"keep-me").unwrap();
         fs::write(legacy.join("fefw.exe"), b"old-engine").unwrap();
         let cache = old.path().join("emblemweave-update");
-        write_engine(
-            &cache.join("unpacked/0.1.48/engine/weavecore"),
-            "1.0.0",
-        );
+        write_engine(&cache.join("unpacked/0.1.48/engine/weavecore"), "1.0.0");
         let exe = install.join("EmblemWeave");
         fs::write(&exe, b"new-launcher").unwrap();
         let data = old.path().join("data");
@@ -1718,7 +1709,9 @@ mod tests {
         };
         assert!(report.legacy_detected);
         assert!(report.legacy_cleaned);
-        assert!(install.join("engine/weavecore/recomp/CMakeLists.txt").is_file());
+        assert!(install
+            .join("engine/weavecore/recomp/CMakeLists.txt")
+            .is_file());
         assert_eq!(
             Path::new(fs::read_to_string(&pointer_path).unwrap().trim()),
             install.join("engine").join("weavecore")
@@ -1755,10 +1748,7 @@ mod tests {
         fs::create_dir_all(&data).unwrap();
         fs::write(
             data.join("engine.txt"),
-            install
-                .join("engine/fefw-recomp")
-                .display()
-                .to_string(),
+            install.join("engine/fefw-recomp").display().to_string(),
         )
         .unwrap();
         let data_text = data.display().to_string();
@@ -1780,9 +1770,14 @@ mod tests {
         );
         assert!(matches!(
             take_launcher_notice(),
-            Some(LauncherNotice::ActionRequired { can_retry: true, .. })
+            Some(LauncherNotice::ActionRequired {
+                can_retry: true,
+                ..
+            })
         ));
-        assert!(install.join("engine/fefw-recomp/recomp/CMakeLists.txt").is_file());
+        assert!(install
+            .join("engine/fefw-recomp/recomp/CMakeLists.txt")
+            .is_file());
     }
 
     #[test]

@@ -335,7 +335,8 @@ pub fn remove_runtime_in(dir: &Path) -> Removed {
 
 /// Remove the installed movie runtime and forget the cached SDK scan.
 pub fn remove_runtime() -> Result<Removed, String> {
-    let dir = target_dir().ok_or("the play folder is not set, so the runtime folder is not known")?;
+    let dir =
+        target_dir().ok_or("the play folder is not set, so the runtime folder is not known")?;
     let out = remove_runtime_in(&dir);
     crate::engine::forget_sdk();
     Ok(out)

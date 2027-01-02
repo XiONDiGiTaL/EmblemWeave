@@ -2,7 +2,7 @@
 //!
 //! A code mod (a DLL in a mod's `exefs/`, the engine's `runtime/include/nxrt/mod_api.h`) can only hook an instruction the game
 //! was lifted with as a site. A mod that needs sites of its own lists them in `exefs/<any name>.sites`, in the syntax of the
-//! engine's `recomp/games/fefw/main.sites`, with only the kinds that add a call into the runtime (`inline`, `midhook`,
+//! engine's `recomp/games/fortunesweave/main.sites`, with only the kinds that add a call into the runtime (`inline`, `midhook`,
 //! `entryhook`) and one `@nsobid <main build ID>` line, so sites for another version of the game are left out:
 //!
 //! ```text
@@ -12,7 +12,7 @@
 //!
 //! Before the game code is compiled, the build merges `main.sites` with the installed mods' sites (switched-off mods included:
 //! a site with no hook attached only passes through, so switching a mod needs no rebuild) and hands the list to the engine
-//! (`FEFW_SITES`). The list is rewritten only when it changes, and the engine lifts `main` again exactly then. The game build
+//! (`WEAVECORE_SITES`). The list is rewritten only when it changes, and the engine lifts `main` again exactly then. The game build
 //! puts the list it was lifted with next to `weavecore.exe` as `weavecore.sites`, which is how [`stale`] tells that installed mods
 //! need the game built again, and what the runtime checks hooks against.
 
@@ -35,7 +35,7 @@ pub struct Site {
 pub fn base_list(root: &Path) -> PathBuf {
     root.join("recomp")
         .join("games")
-        .join("fefw")
+        .join("fortunesweave")
         .join("main.sites")
 }
 
@@ -62,7 +62,7 @@ pub fn built_list(root: &Path) -> PathBuf {
 /// Write the built game's marker from the list this build was handed, after the build succeeded. The game build's CMake
 /// copies it at configure time from the lifted libraries' folder, which is not the folder a short-path or external
 /// recompile writes its merged list into: the copy then describes the previous build and the pages keep asking for a
-/// rebuild that already happened (GameBanana 743476). The list handed to `FEFW_SITES` is the one the lift reads, so it is
+/// rebuild that already happened (GameBanana 743476). The list handed to `WEAVECORE_SITES` is the one the lift reads, so it is
 /// written once more beside the executable that was just built.
 ///
 /// The marker names the main build it was lifted for (`@nsobid <build ID>`) when the list does not. The runtime reads
@@ -229,7 +229,11 @@ fn collect_for(
                     )
                 })?;
                 if bid_matches(&bid, build_id) {
-                    out.extend(sites.into_iter().filter(|s| m.enabled || !dropped.contains(&s.addr)));
+                    out.extend(
+                        sites
+                            .into_iter()
+                            .filter(|s| m.enabled || !dropped.contains(&s.addr)),
+                    );
                 }
             }
         }
@@ -239,13 +243,18 @@ fn collect_for(
 
 /// The instruction words the active ExeFS patches write, as main addresses, from the installed mods and the prepared
 /// `main`: the same inputs `patches::inspect` reads, so the hook-site checks and the build see one active set.
-fn active_patch_words(root: &Path, installed: &[crate::mods::Mod]) -> std::collections::BTreeSet<u64> {
+fn active_patch_words(
+    root: &Path,
+    installed: &[crate::mods::Mod],
+) -> std::collections::BTreeSet<u64> {
     let main = crate::engine::lifted_main(root);
     let size = std::fs::metadata(&main).ok().map(|m| m.len());
     // `patches::main_build_id`, not `sites::main_build_id`: the build checks patch file names against the 40-hex ID
     // exactly as `patches::inspect` does, and a trimmed ID would refuse a patch for this build.
     let ins = crate::patches::inspect_list(installed, crate::patches::main_build_id(&main), size);
-    crate::patches::patched_words(&ins, &main).into_iter().collect()
+    crate::patches::patched_words(&ins, &main)
+        .into_iter()
+        .collect()
 }
 
 /// One build-log line for each site a switched-off mod owns and an active ExeFS patch overrides. The patch wins over a
@@ -476,7 +485,7 @@ pub fn merged(root: &Path, sites: &[Site]) -> Result<String, String> {
 }
 
 /// The site list for this build and whether mods add to it: writes the merged list (only when it changed, so the engine
-/// lifts again only then) and returns the path to hand to the engine as `FEFW_SITES`. With no mod sites that is the
+/// lifts again only then) and returns the path to hand to the engine as `WEAVECORE_SITES`. With no mod sites that is the
 /// engine's own main.sites, so a build without code mods is the same as before.
 pub fn prepare(root: &Path, mods: &Path) -> Result<(PathBuf, Vec<Site>), String> {
     prepare_at(root, mods, &merged_path(root))
@@ -1079,6 +1088,23 @@ entryhook 0x71010a2280",
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// An older build wrote its hook-site marker as `fefw.sites`; it is still read when no current
+    /// `weavecore.sites` marker exists, and the current marker wins when both are present.
+    #[test]
+    fn reads_legacy_sites_marker_until_current_marker_exists() {
+        let root = std::env::temp_dir().join(format!("ew-sites-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exe = crate::engine::game_exe(&root);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        let legacy = exe.with_file_name("fefw.sites");
+        let current = exe.with_file_name("weavecore.sites");
+        std::fs::write(&legacy, "inline 0x7100000200\n").unwrap();
+        assert_eq!(built_list(&root), legacy);
+        std::fs::write(&current, "inline 0x7100000204\n").unwrap();
+        assert_eq!(built_list(&root), current);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn build_ids_match_like_atmosphere() {
         assert!(bid_matches(BID, BID));
@@ -1159,9 +1185,9 @@ entryhook 0x71010a2280",
     /// load on this build, so its hook sites must not lengthen the build, ask
     /// for one or hide another mod's sites. A clean DLL's sites still count.
     #[test]
-    fn a_dll_that_needs_fefw_rt_keeps_its_sites_out_of_the_build() {
+    fn a_dll_that_needs_legacy_rt_keeps_its_sites_out_of_the_build() {
         const OTHER: &str = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
-        let root = std::env::temp_dir().join(format!("ew-sites-fefw-rt-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("ew-sites-legacy-rt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let exefs = root.join("game").join("dump").join("exefs");
         std::fs::create_dir_all(&exefs).unwrap();

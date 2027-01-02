@@ -5,7 +5,7 @@
 //! nothing: AMD's Linux driver offers `VK_EXT_external_memory_host` and still refuses the
 //! game's heap. A refused pointer copies every memory pool, and the game runs at a few
 //! frames a second, so the answer belongs on the Graphics page and in a run report, not
-//! only in `fefw.log`.
+//! only in `weavecore.log`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,7 +14,7 @@ use std::sync::Mutex;
 const MARKER: &str = ", timeline semaphore, host-memory import ";
 /// The engine's line that names the device and the answer.
 const LINE: &str = "NVN back end up on ";
-/// How much of the end of `fefw.log` the launcher reads: the line is written at start-up.
+/// How much of the end of `weavecore.log` the launcher reads: the line is written at start-up.
 const TAIL_BYTES: u64 = 512 * 1024;
 
 /// The answer one run gave.
@@ -117,10 +117,10 @@ fn refused_code(text: &str) -> Option<String> {
 
 /// The game log of the last run, or `None` when no game has started here yet.
 pub fn log_path() -> Option<PathBuf> {
-    crate::engine::run_dir().map(|dir| dir.join("fefw.log"))
+    crate::engine::run_dir().map(|dir| dir.join("weavecore.log"))
 }
 
-/// The answer the last run gave, read once per write to `fefw.log`: the Graphics page asks
+/// The answer the last run gave, read once per write to `weavecore.log`: the Graphics page asks
 /// for it every frame it is open.
 pub fn last_run() -> Option<HostImport> {
     let path = log_path()?;
