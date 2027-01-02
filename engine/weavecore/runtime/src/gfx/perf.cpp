@@ -808,7 +808,7 @@ void open_history_segment(State& s) {
     std::snprintf(s.st.history_note, sizeof s.st.history_note, "Configuration changed; new session record started");
 }
 
-// A one-second snapshot next to fefw.ini for the launcher's Performance page.
+// A one-second snapshot next to emblemweave.ini for the launcher's Performance page.
 // The presenting thread writes it through a temporary file so a reader never
 // sees a half-written JSON document. This is a non-critical status file, so
 // replacement is atomic without the metadata flush used for configuration files.

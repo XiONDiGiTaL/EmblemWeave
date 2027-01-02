@@ -7,8 +7,8 @@
 namespace nxrt {
 
 struct InitOptions {
-    const char* ini_path = nullptr;     // nullptr: NXRT_INI env, else "nxrt.ini" in the current directory (missing file is fine)
-    const char* log_path = nullptr;     // nullptr: [log] path / NXRT_LOG, else "nxrt.log"
+    const char* ini_path = nullptr;     // nullptr: NXRT_INI env, else "emblemweave.ini" in the current directory (missing file is fine)
+    const char* log_path = nullptr;     // nullptr: [log] path / NXRT_LOG, else "weavecore.log"
     bool crash_handler = true;          // install the HOST EXCEPTION reporter
     bool watchdog = true;               // start the freeze watchdog ([diag] watchdog_seconds, default 10, < 0 disables)
     bool memguard = true;               // start the memory guard ([memory] limit_gb, default 8)

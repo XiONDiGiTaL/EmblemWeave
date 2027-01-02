@@ -5,7 +5,7 @@ next to `weavecore.dll` (or `weavecore.exe`, wherever the binary lives).
 
 ## Enabling a language
 
-Set `[gfx] ui_language` in `fefw.ini` to the table name without `.ini`
+Set `[gfx] ui_language` in `emblemweave.ini` to the table name without `.ini`
 (`zh` loads `locales/zh.ini`). `auto`, `en`, or an empty value keeps the
 built-in English strings.
 
@@ -68,7 +68,7 @@ touches it.
 Chinese/Japanese/Korean text needs a font that has those glyphs. The runtime
 loads the first font it finds from:
 
-1. `[gfx] ui_font` in `fefw.ini` (a path to a `.ttf`/`.ttc` font file),
+1. `[gfx] ui_font` in `emblemweave.ini` (a path to a `.ttf`/`.ttc` font file),
 2. `fonts/ui.ttf` next to the binary,
 3. `C:\Windows\Fonts\msyh.ttc` (Microsoft YaHei),
 4. `C:\Windows\Fonts\simhei.ttf`, then `Deng.ttf`.

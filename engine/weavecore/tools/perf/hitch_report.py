@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Summarise the hitch lines of a fefw.log: what the slow frames were spent on.
+"""Summarise the hitch lines of a weavecore.log: what the slow frames were spent on.
 
-    python -I tools/perf/hitch_report.py fefw.log [more logs] [--min-ms 100]
+    python -I tools/perf/hitch_report.py weavecore.log [more logs] [--min-ms 100]
 
 Streams the log (it can be large). Each "hitch: frame N took X ms" line is put in one bucket by where the frame's time went:
 the render thread busy in replay (texture uploads, BC7 cache reads and transcodes, pipeline creation, pool copies), the render thread

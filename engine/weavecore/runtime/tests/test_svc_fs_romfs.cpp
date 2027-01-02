@@ -1087,7 +1087,7 @@ NXTEST(romfs_overlay_of_an_inactive_code_mod_is_left_out) {
     }
 
     nxrt::LogOptions lo;
-    const std::string log_path = utf8(logs.root / L"fefw.log");
+    const std::string log_path = utf8(logs.root / L"weavecore.log");
     lo.path = log_path.c_str();
     lo.to_stderr = false;
     nxrt::log_init(lo);
@@ -1233,7 +1233,7 @@ bool has_line(const std::vector<std::string>& lines, const char* needle) {
 }  // namespace
 
 // #39: the startup log must say which layer is the launcher's package overlay and which is an installed mod. If the package overlay
-// is applied after a mod, it shadows the mod's files; that warning is what makes the failure visible in fefw.log.
+// is applied after a mod, it shadows the mod's files; that warning is what makes the failure visible in weavecore.log.
 NXTEST(romfs_overlay_diagnostics_separate_mods_from_package) {
     TempTree base, package, mod;
     write_host(base.root, {{"/GameData/Item.bin", false, pattern(20, 1)}});

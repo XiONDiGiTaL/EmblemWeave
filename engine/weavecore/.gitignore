@@ -23,7 +23,7 @@ romfs/
 *.map
 *.log
 *.log.prev
-fefw.ini
+emblemweave.ini
 controls.ini
 pipeline_cache.bin
 pipeline_keys.bin

@@ -361,23 +361,23 @@ void generate_override() {
     for (const std::string& overlay : split_list(config_get_str("fs", "romfs_overlay", ""))) add_source(overlay);
     if (sources.empty()) {
         s.why = "no extracted RomFS folder or RomFS overlay in [fs] romfs / [fs] romfs_overlay";
-        NXLOG_W(kTag, "[fefw] gamebanana_menu: %s; the menu text is unchanged and the browser is not opened", s.why.c_str());
+        NXLOG_W(kTag, "[WeaveCore] gamebanana_menu: %s; the menu text is unchanged and the browser is not opened", s.why.c_str());
         return;
     }
 
     std::error_code ec;
     const fs::path out = fs::temp_directory_path(ec) /
-                         ("fefw-gamebanana-" + std::to_string(platform::process_id()));
+                         ("weavecore-gamebanana-" + std::to_string(platform::process_id()));
     if (ec) {
         s.why = "no temporary folder";
-        NXLOG_W(kTag, "[fefw] gamebanana_menu: %s; the browser is not opened", s.why.c_str());
+        NXLOG_W(kTag, "[WeaveCore] gamebanana_menu: %s; the browser is not opened", s.why.c_str());
         return;
     }
     fs::remove_all(out, ec);
     fs::create_directories(out, ec);
     if (ec) {
         s.why = "the temporary folder could not be created";
-        NXLOG_W(kTag, "[fefw] gamebanana_menu: %s; the browser is not opened", s.why.c_str());
+        NXLOG_W(kTag, "[WeaveCore] gamebanana_menu: %s; the browser is not opened", s.why.c_str());
         return;
     }
 
@@ -424,18 +424,18 @@ void generate_override() {
     if (!written) {
         fs::remove_all(out, ec);
         s.why = "none of the player's Msg/<language>/System.msbt.zst files could be patched";
-        NXLOG_W(kTag, "[fefw] gamebanana_menu: %s; the browser is not opened", s.why.c_str());
+        NXLOG_W(kTag, "[WeaveCore] gamebanana_menu: %s; the browser is not opened", s.why.c_str());
         return;
     }
     s.dir = utf8_of(out);
-    NXLOG_I(kTag, "[fefw] gamebanana_menu: menu text generated from the player's own files for %zu language(s) in %s", written,
+    NXLOG_I(kTag, "[WeaveCore] gamebanana_menu: menu text generated from the player's own files for %zu language(s) in %s", written,
             s.dir.c_str());
 }
 
 }  // namespace
 
 bool enabled() {
-    return config_get_bool("fefw", "gamebanana_menu", false);
+    return config_get_bool("fortunesweave", "gamebanana_menu", false);
 }
 
 size_t patch_msbt(Bytes& file, std::string* error) {
@@ -592,7 +592,7 @@ bool open_for_shop(Opener opener) {
     const std::string text = ensure_text_override();
     if (text.empty()) {
         NXLOG_W(kTag,
-                "[fefw] gamebanana_menu: the menu text override is not available (%s); the browser was not opened and the shop "
+                "[WeaveCore] gamebanana_menu: the menu text override is not available (%s); the browser was not opened and the shop "
                 "applet stays cancelled",
                 override_state().why.c_str());
         return false;
@@ -600,10 +600,10 @@ bool open_for_shop(Opener opener) {
     if (!opener) return false;
     const bool ok = opener(kUrl);
     if (ok) {
-        NXLOG_I(kTag, "[fefw] gamebanana_menu: opened %s in the default browser; the shop applet still ends cancelled", kUrl);
+        NXLOG_I(kTag, "[WeaveCore] gamebanana_menu: opened %s in the default browser; the shop applet still ends cancelled", kUrl);
     } else {
         NXLOG_W(kTag,
-                "[fefw] gamebanana_menu: the default browser could not open %s; the dialog result is unchanged", kUrl);
+                "[WeaveCore] gamebanana_menu: the default browser could not open %s; the dialog result is unchanged", kUrl);
     }
     return ok;
 }

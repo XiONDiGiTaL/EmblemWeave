@@ -68,7 +68,7 @@ Binding binding(const char* key_name, Ctx ctx, Act act) {
 }
 
 // This checkout can be built without MPR game data (NXRT_LAUNCHER_GAME=mpr with no games/mpr
-// directory). The FEFW module supplies identity but no factory bindings, so the launcher falls
+// directory). The Fortune's Weave module supplies identity but no factory bindings, so the launcher falls
 // back to the generic settings and ten generic rows. The logic below runs on the real factory
 // when one is linked and on this local MPR-like stand-in otherwise; the assertions that are
 // specifically about MPR's factory file skip with a reason.

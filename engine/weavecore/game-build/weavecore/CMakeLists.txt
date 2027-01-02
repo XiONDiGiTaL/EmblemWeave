@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# weavecore.exe: the runtime (../../runtime) + the six lifted game libraries (built by ../../recomp/scripts/build_game.cmd fefw into ../../work/build/weavecore).
+# weavecore.exe: the runtime (../../runtime) + the six lifted game libraries (built by ../../recomp/scripts/build_game.cmd fortunesweave into ../../work/build/weavecore).
 #   pwsh game-build\scripts\build_weavecore.ps1          configure + build into game-build\weavecore\build\release
 # Nothing derived from the game lives here: the libraries are imported from the work folder; the NSOs and the RomFS are read at run time
-# where the dump is (the defaults below are baked into weavecore_paths.h; [fs] exefs / main / romfs in fefw.ini override them).
+# where the dump is (the defaults below are baked into weavecore_paths.h; [fs] exefs / main / romfs in emblemweave.ini override them).
 cmake_minimum_required(VERSION 3.25)
 # Static MSVC runtime (/MT), as the runtime and the lifted libraries are built.
 if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
@@ -35,23 +35,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 get_filename_component(WEAVECORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 if(WIN32)
-    set(_weavecore_lib_prefix "fefw_")
+    set(_weavecore_lib_prefix "fortunesweave_")
     set(_weavecore_lib_suffix ".lib")
-    set(_weavecore_lib_new "${WEAVECORE_ROOT}/work/build/weavecore")
-    set(_weavecore_lib_legacy "${WEAVECORE_ROOT}/work/build/fefw")
+    set(_weavecore_lib_default "${WEAVECORE_ROOT}/work/build/weavecore")
 else()
-    set(_weavecore_lib_prefix "libfefw_")
+    set(_weavecore_lib_prefix "libfortunesweave_")
     set(_weavecore_lib_suffix ".a")
-    set(_weavecore_lib_new "${WEAVECORE_ROOT}/work/build/weavecore-linux")
-    set(_weavecore_lib_legacy "${WEAVECORE_ROOT}/work/build/fefw-linux")
+    set(_weavecore_lib_default "${WEAVECORE_ROOT}/work/build/weavecore-linux")
 endif()
-if(EXISTS "${_weavecore_lib_legacy}/${_weavecore_lib_prefix}main${_weavecore_lib_suffix}" AND NOT EXISTS "${_weavecore_lib_new}/${_weavecore_lib_prefix}main${_weavecore_lib_suffix}")
-    set(_weavecore_lib_default "${_weavecore_lib_legacy}")
-else()
-    set(_weavecore_lib_default "${_weavecore_lib_new}")
-endif()
-set(WEAVECORE_LIB_DIR "${_weavecore_lib_default}" CACHE PATH "folder with fefw_{main,sdk,subsdk0,subsdk1,subsdk2,rtld}{.lib,.a} (recomp scripts build_game)")
-# Defaults only: fefw.ini ([fs] exefs / main / romfs, written by EmblemWeave) says where the dump is. game/dump/exefs is the copy
+# Generated libraries from older builds (work/build/fefw*) use the retired module names and are not reused.
+set(WEAVECORE_LIB_DIR "${_weavecore_lib_default}" CACHE PATH "folder with fortunesweave_{main,sdk,subsdk0,subsdk1,subsdk2,rtld}{.lib,.a} (recomp scripts build_game)")
+# Defaults only: emblemweave.ini ([fs] exefs / main / romfs, written by EmblemWeave) says where the dump is. game/dump/exefs is the copy
 # tools/nso/prepare_exefs.py makes from the dump (main uncompressed), so [fs] main can stay empty.
 set(WEAVECORE_EXEFS_DEFAULT "game/dump/exefs" CACHE PATH "default [fs] exefs")
 set(WEAVECORE_ROMFS_DEFAULT "game/dump/romfs" CACHE PATH "default [fs] romfs")
@@ -68,7 +62,7 @@ else()
 endif()
 set(WEAVECORE_RUNTIME_DIR "${WEAVECORE_ROOT}/runtime" CACHE PATH "runtime source tree compiled into weavecore.exe")
 set(NXRT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(NXRT_GAMES "fefw" CACHE STRING "" FORCE)            # runtime/games/fefw only
+set(NXRT_GAMES "fortunesweave" CACHE STRING "" FORCE)            # runtime/games/fortunesweave only
 # The product this game build reports to mods through nxp.host (Trinity's NxpHostInfoApi): the launcher that ships it, not
 # the runtime's folder name. The runtime's source is shared with other hosts, so its identity is set here, before it is added.
 set(NXRT_HOST_ID "emblemweave" CACHE STRING "product id nxp.host reports")
@@ -102,7 +96,7 @@ if(WEAVECORE_RT_DLL)
     set_target_properties(weavecore_rt PROPERTIES OUTPUT_NAME weavecore)
     target_include_directories(weavecore_rt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" src)
     target_compile_definitions(weavecore_rt PRIVATE WEAVECORE_RT_DLL=1)
-    target_link_libraries(weavecore_rt PRIVATE nxrt_game_fefw nxrt_gfx nxrt user32)
+    target_link_libraries(weavecore_rt PRIVATE nxrt_game_fortunesweave nxrt_gfx nxrt user32)
     # weavecore.pdb next to the DLL, with only its bare name recorded in the DLL (/PDBALTPATH: no build machine path, as before);
     # /DEBUG turns /OPT:REF and /OPT:ICF off unless they are named, so they are: unused code stays dropped and identical functions folded.
     # Low host allocations as for weavecore.exe (the guest ranges at 0x71_0000_0000 stay free).
@@ -125,8 +119,8 @@ foreach(m main sdk subsdk0 subsdk1 subsdk2 rtld)
     list(APPEND WEAVECORE_LIBS weavecore_lift_${m})
 endforeach()
 
-# The native routines the lifted code calls (GameConfig.inline_replace in recomp/games/fefw/config.py, such as
-# nx_hle_zstd_multiframe) live in runtime/games/fefw/fefw_hle.cpp: nxrt_game_fefw below carries them into this exe, and
+# The native routines the lifted code calls (GameConfig.inline_replace in recomp/games/fortunesweave/config.py, such as
+# nx_hle_zstd_multiframe) live in runtime/games/fortunesweave/fortunesweave_hle.cpp: nxrt_game_fortunesweave below carries them into this exe, and
 # weavecore.dll carries and exports them for the package (game-build/release/weavecore_build.py links only weavecore_stub.cpp and weavecore.lib).
 if(WIN32)
     add_executable(weavecore src/weavecore_main.cpp res/weavecore.rc)
@@ -135,7 +129,7 @@ else()
     add_executable(weavecore src/weavecore_main.cpp)
 endif()
 target_include_directories(weavecore PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(weavecore PRIVATE ${WEAVECORE_LIBS} nxrt_game_fefw nxrt_gfx nxrt nxrt_zstd)
+target_link_libraries(weavecore PRIVATE ${WEAVECORE_LIBS} nxrt_game_fortunesweave nxrt_gfx nxrt nxrt_zstd)
 # As pkp.exe: a linker map next to the exe (host frames get names), a big main stack (lifted code nests deeply), low host allocations so
 # the guest ranges at 0x71_0000_0000 and up stay free. res/weavecore.rc carries the manifest (UTF-8 code page).
 # /OPT:REF discards code nothing reaches and /OPT:ICF folds identical functions and
@@ -154,7 +148,7 @@ endif()
 
 # Test-support executable for apps/emblemweave/tests/shared_cheats_processes.rs. It links the runtime's production
 # shared-file owner (units.cpp/cheat_files.cpp) but is not part of the game or weavecore.dll and is not built by the product
-# target. The contention CI job uploads it beside fefw and runs the launcher probe against it on one sandboxed folder.
+# target. The contention CI job uploads it beside weavecore and runs the launcher probe against it on one sandboxed folder.
 add_executable(weavecore_shared_cheats_probe EXCLUDE_FROM_ALL tests/shared_cheats_probe.cpp)
 target_link_libraries(weavecore_shared_cheats_probe PRIVATE nxrt)
 if(MSVC)
@@ -169,7 +163,7 @@ endif()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fonts")
 configure_file("${WEAVECORE_RUNTIME_DIR}/assets/fonts/DejaVuSans.ttf" "${CMAKE_CURRENT_BINARY_DIR}/fonts/DejaVuSans.ttf" COPYONLY)
 configure_file("${WEAVECORE_RUNTIME_DIR}/assets/fonts/Sora.ttf" "${CMAKE_CURRENT_BINARY_DIR}/fonts/Sora.ttf" COPYONLY)
-# The processor features this build's lifted libraries need (recomp/games/fefw/CMakeLists.txt WEAVECORE_CPU_VARIANT): the stub passes the
+# The processor features this build's lifted libraries need (recomp/games/fortunesweave/CMakeLists.txt WEAVECORE_CPU_VARIANT): the stub passes the
 # them to the runtime, which checks the processor before the first game instruction (weavecore_cpu.h). EmblemWeave names the variant in
 # WEAVECORE_CPU_VARIANT (apps/emblemweave/src/cpu.rs): v3 (AVX2 + BMI2 + FMA3), fma (FMA3 + AVX, the default) or compat (SSE4.2 +
 # POPCNT).
@@ -184,7 +178,7 @@ elseif(WEAVECORE_CPU_VARIANT STREQUAL "v3")
 else()
     target_compile_definitions(weavecore PRIVATE WEAVECORE_CPU_NEEDS=WEAVECORE_CPU_NEEDS_FMA_BUILD)
 endif()
-# The site list the libraries were lifted with (recomp/games/fefw/CMakeLists.txt), as weavecore.sites for the runtime's checks of code mods.
+# The site list the libraries were lifted with (recomp/games/fortunesweave/CMakeLists.txt), as weavecore.sites for the runtime's checks of code mods.
 if(EXISTS "${WEAVECORE_LIB_DIR}/main.sites")
     configure_file("${WEAVECORE_LIB_DIR}/main.sites" "${CMAKE_CURRENT_BINARY_DIR}/weavecore.sites" COPYONLY)
 endif()

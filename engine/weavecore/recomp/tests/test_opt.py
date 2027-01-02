@@ -17,7 +17,7 @@ from nxrecomp import opt  # noqa: E402
 
 
 def lifted(body, entry=0x1000, two=False):
-    """One function as program.lift_function writes it (the fefw config's opt = ('flags', 'vstore'))."""
+    """One function as program.lift_function writes it (the fortunesweave config's opt = ('flags', 'vstore'))."""
     head = ('void %s_%x(Ctx *__restrict NX_NOESC c%s) {'
             % ('u' if two else 'f', entry, ', uint64_t rp' if two else ''))
     return '\n'.join([head, '  c->fn = 0x%xULL;' % entry] + body + ['}'])

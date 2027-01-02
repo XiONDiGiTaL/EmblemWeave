@@ -290,7 +290,7 @@ NXTEST(gamebanana_opens_only_with_the_setting_and_the_generated_text) {
         f.write(reinterpret_cast<const char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
     }
     config_set("fs", "romfs", utf8(tree.root).c_str());
-    config_set("fefw", "gamebanana_menu", "0");
+    config_set("fortunesweave", "gamebanana_menu", "0");
     gamebanana::reset_for_tests();
     g_calls = 0;
     g_url = nullptr;
@@ -298,7 +298,7 @@ NXTEST(gamebanana_opens_only_with_the_setting_and_the_generated_text) {
     CHECK(!gamebanana::open_for_shop(&record_open));
     CHECK_EQ(g_calls, 0);
 
-    config_set("fefw", "gamebanana_menu", "1");
+    config_set("fortunesweave", "gamebanana_menu", "1");
     gamebanana::reset_for_tests();
     const std::string dir = gamebanana::ensure_text_override();
     REQUIRE(!dir.empty());

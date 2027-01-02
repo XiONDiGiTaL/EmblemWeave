@@ -85,12 +85,12 @@ void frame_limiter_set_loading(bool on);
 bool frame_limiter_loading();
 
 // The display rate the game's present interval counts in (nvn_present.cpp: its frame rate is hz / interval). 0 (default): [nvn]
-// present_interval_hz. A game module that raises the game's own display rate sets it (fefw's fps120: 120). Safe from any thread.
+// present_interval_hz. A game module that raises the game's own display rate sets it (the game's fps120: 120). Safe from any thread.
 void set_present_interval_hz(double hz);
 double present_interval_hz_override();
 
 // The lowest frame rate a game module needs from the frame limit (0 = none). A numeric [display] fps_limit below it is raised to it, so a
-// game mode that runs above the shipped limit (fefw's fps120 against fps_limit = 60) works without the player editing the limit; "auto" and
+// game mode that runs above the shipped limit (the game's fps120 against fps_limit = 60) works without the player editing the limit; "auto" and
 // vsync are not touched (the display decides). Play mode re-applies the cap after the game's hooks are installed. Safe from any thread.
 void set_frame_cap_floor(double fps);
 double frame_cap_floor();

@@ -21,7 +21,7 @@ if not exist "%HERE%..\games\%GAME%\CMakeLists.txt" (
     exit /b 2
 )
 set "BUILD_NAME=%GAME%"
-if /i "%GAME%"=="fefw" set "BUILD_NAME=weavecore"
+if /i "%GAME%"=="fortunesweave" set "BUILD_NAME=weavecore"
 if not defined NX_BUILD set "NX_BUILD=%ROOT%\work\build\%BUILD_NAME%"
 if not defined NX_JOBS set /a NX_JOBS=%NUMBER_OF_PROCESSORS%-2
 if not defined NX_JOBS set "NX_JOBS=1"
@@ -58,8 +58,8 @@ if not defined NX_FORCE_CONFIGURE if exist "%NX_BUILD%\CMakeCache.txt" if exist 
 rem With the graph known current, a dry run answers "is there anything to do" without the MSVC environment that
 rem nx_env.cmd sets up (a compile needs it, an empty DAG does not). Only an exact "no work to do" from Ninja ends the build
 rem here; anything else -- work, a reconfigure Ninja wants, a missing ninja.exe -- falls through to the real build. Only for
-rem the plain invocation: an extra argument can name another target (scripts\build_game.cmd fefw fefw_sdk), which a dry run
-rem of fefw_modules would not see. With arguments the build always runs; only the configure is skipped.
+rem the plain invocation: an extra argument can name another target (scripts\build_game.cmd fortunesweave fortunesweave_sdk), which a dry run
+rem of fortunesweave_modules would not see. With arguments the build always runs; only the configure is skipped.
 if defined NX_SKIP_CONFIGURE if "%ARGS%"=="" if exist "%ROOT%\tools\bin\ninja.exe" (
     "%ROOT%\tools\bin\ninja.exe" -C "%NX_BUILD%" -n %GAME%_modules > "%NX_STAMP%.dry" 2>&1
     findstr /c:"ninja: no work to do" "%NX_STAMP%.dry" >nul 2>&1 && set "NX_NO_WORK=1"

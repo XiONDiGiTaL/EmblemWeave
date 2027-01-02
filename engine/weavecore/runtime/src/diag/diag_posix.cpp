@@ -18,7 +18,7 @@
 //     per-thread alternate signal stack (platform::install_signal_stack), so host stack exhaustion can still run it. It writes the
 //     "HOST EXCEPTION (signal N)" header, hint, host thread id, stack pointer and guest registers to the report file before host
 //     frames are collected, then exits with the configured code. The default report path matches Windows (<exe>_crash.txt next to
-//     the executable), falling back to fefw_crash.txt in the working folder when the executable's folder is read-only. The report
+//     the executable), falling back to weavecore_crash.txt in the working folder when the executable's folder is read-only. The report
 //     names the faulting host address and fault address, names host stack exhaustion when the fault is next to the stack pointer,
 //     and appends host frames as addresses plus module offsets (execinfo); symbolize them with addr2line. It has no map file.
 //   * symbols_load_map / symbols_map_path: the input is link.exe's /MAP format. Nothing produces it on Linux, so no map is loaded
@@ -214,7 +214,7 @@ void on_signal(int sig, siginfo_t* info, void* context) {
         if (g_report_path[0] != '\0') {
             int fd = ::open(g_report_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
             if (fd < 0 && g_report_fallback) {
-                fd = ::open("fefw_crash.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+                fd = ::open("weavecore_crash.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
             }
             if (fd >= 0) {
                 write_all(fd, buf, len);
@@ -354,7 +354,7 @@ std::string diag_last_zstd_error() {
 
 // The Windows handler defaults to <exe path without extension>_crash.txt next to the
 // executable. Match that on POSIX instead of writing no file: the launcher's crash
-// reporting looks for fefw_crash.txt beside the executable or in the run folder.
+// reporting looks for weavecore_crash.txt beside the executable or in the run folder.
 std::string default_crash_report_path() {
     std::string p = platform::module_path();
     const size_t slash = p.find_last_of("\\/");

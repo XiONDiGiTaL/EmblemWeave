@@ -53,10 +53,10 @@ fs::path make_dir(const char* tag) {
     std::error_code ec;
     fs::create_directories(dir / "cheats", ec);
     {
-        std::ofstream f(dir / "fefw.ini");
-        f << "[fefw]\n";
+        std::ofstream f(dir / "emblemweave.ini");
+        f << "[fortunesweave]\n";
     }
-    CHECK(nxrt::config_load_file((dir / "fefw.ini").string().c_str()));
+    CHECK(nxrt::config_load_file((dir / "emblemweave.ini").string().c_str()));
     units::clear();
     return dir;
 }
@@ -249,10 +249,10 @@ NXTEST(rescan_keeps_the_highest_hp_seen_for_each_unit) {
     const fs::path dir = fs::temp_directory_path() / ("nxrt-units-test-" + std::to_string(static_cast<unsigned long>(std::rand())));
     std::error_code ec;
     fs::create_directories(dir / "cheats", ec);
-    const fs::path ini = dir / "fefw.ini";
+    const fs::path ini = dir / "emblemweave.ini";
     {
         std::ofstream f(ini);
-        f << "[fefw]\n";
+        f << "[fortunesweave]\n";
     }
     CHECK(nxrt::config_load_file(ini.string().c_str()));
     units::clear();
@@ -317,10 +317,10 @@ NXTEST(find_units_keeps_a_defeated_unit_and_a_level_one_unit) {
     const fs::path dir = fs::temp_directory_path() / ("nxrt-units-zero-" + std::to_string(static_cast<unsigned long>(std::rand())));
     std::error_code ec;
     fs::create_directories(dir / "cheats", ec);
-    const fs::path ini = dir / "fefw.ini";
+    const fs::path ini = dir / "emblemweave.ini";
     {
         std::ofstream f(ini);
-        f << "[fefw]\n";
+        f << "[fortunesweave]\n";
     }
     CHECK(nxrt::config_load_file(ini.string().c_str()));
     units::clear();
@@ -386,15 +386,15 @@ NXTEST(a_held_999_is_never_recorded_as_maximum_hp) {
     std::error_code ec;
     fs::create_directories(dir / "cheats", ec);
     {
-        std::ofstream f(dir / "fefw.ini");
-        f << "[fefw]\n";
+        std::ofstream f(dir / "emblemweave.ini");
+        f << "[fortunesweave]\n";
     }
     {
         // The launcher's table gives Theodora the save's maximum HP (34) under her person id (0x2a).
         std::ofstream f(dir / "cheats" / "units-meta.txt");
         f << "# person-id max-hp name\n0x2a 34 Theodora\n";
     }
-    CHECK(nxrt::config_load_file((dir / "fefw.ini").string().c_str()));
+    CHECK(nxrt::config_load_file((dir / "emblemweave.ini").string().c_str()));
     units::clear();
     CHECK(units::rescan());
     for (int waited = 0; waited < 1000 && units::scanning(); ++waited)
@@ -1218,7 +1218,7 @@ NXTEST(concurrent_switches_across_processes_keep_every_person_and_switch) {
     const fs::path dir = make_dir("procmerge");
     setup_process_merge_units();
     const uint64_t a_record = object_at(0x1800) + units::kRecord;
-    const fs::path ini = dir / "fefw.ini";
+    const fs::path ini = dir / "emblemweave.ini";
 
     CHECK(SetEnvironmentVariableA(kProcessMergeEnv, ini.string().c_str()));
     ChildProcess child{};

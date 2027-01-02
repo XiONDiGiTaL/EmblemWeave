@@ -33,7 +33,7 @@ Palette palette_from_name(const std::string& name);
 // changed the palette does not keep the previous scheme's widget colours.
 void apply_palette(Palette value, int hue);
 
-// Read [menu] palette and [menu] hue from fefw.ini and apply them. Called once
+// Read [menu] palette and [menu] hue from emblemweave.ini and apply them. Called once
 // when the overlay starts; the menu calls the setters directly after that.
 void load_from_config();
 

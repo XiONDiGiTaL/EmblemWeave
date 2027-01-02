@@ -1,11 +1,11 @@
 @echo off
 setlocal EnableExtensions
 rem Build the current Windows game executable and runtime test binaries for a baseline.
-rem Environment overrides: REPO_ROOT, GAME_BUILD_DIR (or FEFW_BUILD_DIR), RUNTIME_BUILD_DIR,
+rem Environment overrides: REPO_ROOT, GAME_BUILD_DIR (or WEAVECORE_BUILD_DIR), RUNTIME_BUILD_DIR,
 rem LOG_DIR, CMAKE, VCVARS64, JOBS, GAME_TARGET, RUNTIME_TARGETS.
 
 if not defined REPO_ROOT for %%I in ("%~dp0..\..\..\..") do set "REPO_ROOT=%%~fI"
-if not defined GAME_BUILD_DIR if defined FEFW_BUILD_DIR set "GAME_BUILD_DIR=%FEFW_BUILD_DIR%"
+if not defined GAME_BUILD_DIR if defined WEAVECORE_BUILD_DIR set "GAME_BUILD_DIR=%WEAVECORE_BUILD_DIR%"
 if not defined GAME_BUILD_DIR set "GAME_BUILD_DIR=%REPO_ROOT%\build\baseline\weavecore"
 if not defined RUNTIME_BUILD_DIR set "RUNTIME_BUILD_DIR=%REPO_ROOT%\build\baseline\runtime"
 if not defined LOG_DIR set "LOG_DIR=%REPO_ROOT%\work\bench\logs"

@@ -314,7 +314,7 @@ bool lower_f64_for_module(const std::vector<uint32_t>& words, const char* what, 
     }
     if (first)
         NXLOG_W(kTag, "shader %s uses 64-bit floats, which this GPU does not support (no shaderFloat64); it may hang the GPU. "
-                       "The module has a shape the 32-bit lowering does not cover; run Set up with FEFW_NO_FLOAT64=1", name);
+                       "The module has a shape the 32-bit lowering does not cover; run Set up with WEAVECORE_NO_FLOAT64=1", name);
     return false;
 }
 
@@ -532,7 +532,7 @@ bool hdr_gt_shader(const ShaderInfo* fs) {
 // [hdr] grade_*: the replacement tone map (GraphicsKey::grade), one module for every key.
 static VkShaderModule hdr_grade_module() {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (!g_grade_mod) g_grade_mod = create_module(extras::hdr_gt_grade_words(), "fefw_gt_grade");
+    if (!g_grade_mod) g_grade_mod = create_module(extras::hdr_gt_grade_words(), "fortunesweave_gt_grade");
     return g_grade_mod;
 }
 
@@ -606,7 +606,7 @@ static VkShaderModule post_module(const ShaderInfo* fs) {
 
 static VkShaderModule sharpen_module() {
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
-    if (!g_sharpen_mod) g_sharpen_mod = create_module(extras::sharpen_words(), "fefw_sharpen");
+    if (!g_sharpen_mod) g_sharpen_mod = create_module(extras::sharpen_words(), "fortunesweave_sharpen");
     return g_sharpen_mod;
 }
 

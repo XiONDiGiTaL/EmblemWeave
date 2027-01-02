@@ -76,7 +76,7 @@ std::size_t page_size() {
 }
 
 bool ensure_main_stack_limit(std::size_t, std::size_t* actual) {
-    // The main stack reserve is fixed by the linker (/STACK:134217728 in fefw's build); no runtime call changes it.
+    // The main stack reserve is fixed by the linker (/STACK:134217728 in weavecore's build); no runtime call changes it.
     if (actual) *actual = 0;
     return true;
 }

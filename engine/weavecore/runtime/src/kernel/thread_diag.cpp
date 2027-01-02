@@ -157,7 +157,7 @@ void avail(::Ctx* c) {
 }
 
 // [sched] core_number_at = <return address>:<core> (experiment, notes/threads.md): nn::os::GetCurrentCoreNumber called from that return
-// address answers <core>. fefw: 0x710197d0d8:5 makes its Basic job pool (sized from the cores of 0x1f other than the caller's) start
+// address answers <core>. the game at 0x710197d0d8:5 makes its Basic job pool (sized from the cores of 0x1f other than the caller's) start
 // five workers on cores 0..4 instead of four on 1..4.
 uint64_t g_core_at_ret = 0;
 int g_core_at_val = 0;

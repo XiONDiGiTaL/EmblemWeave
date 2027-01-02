@@ -3,7 +3,7 @@
 Turns the code of a Nintendo Switch program (NSO modules, or any static AArch64 ELF) into C++ that builds natively on Windows
 x64 with clang-cl. The translation is done by deterministic code. There is no inline assembly and no
 interpreter. It is the CPU half of this port; nothing here
-is specific to the game except `games/fefw/`.
+is specific to the game except `games/fortunesweave/`.
 
 Licence: GPL-3.0-or-later (`LICENSE`). Borrowed code and its licenses: `THIRD_PARTY.md`.
 
@@ -25,9 +25,9 @@ version is `NXRECOMP_ABI_VERSION` (3).
 Python is `tools\.venv\Scripts\python.exe` at the repository root (3.13; packages in `requirements.txt`). Build tools: LLVM
 23 clang-cl, CMake, Ninja, sccache; `scripts\nx_env.cmd <command>` runs a command with the MSVC environment set up.
 
-    python -m nxrecomp lift  <module.nso|prog.elf> <outdir> [--game fefw] [--base 0x7100000000] [--name main] [--index N]
+    python -m nxrecomp lift  <module.nso|prog.elf> <outdir> [--game fortunesweave] [--base 0x7100000000] [--name main] [--index N]
                              [--shards 16] [--jobs 8] [--patches FILE] [--sites FILE]
-    python -m nxrecomp cover <module.nso|prog.elf> [--game fefw]      per-instruction-word translation coverage of .text
+    python -m nxrecomp cover <module.nso|prog.elf> [--game fortunesweave]      per-instruction-word translation coverage of .text
     python -m nxrecomp.funcs <module> --out functions.tsv             function boundaries and the evidence for each
 
 In a CMake build (the game, or an oracle), `cmake/NxRecomp.cmake` gives `nxrecomp_add_module(<target> INPUT <file> ...)`, which
@@ -56,4 +56,4 @@ lifts as a build step and builds the result as a static library (flags: C++20, `
 | Known answers | `python oracle/ka/run_ka.py` | 108 cases of the rEden / dynarmic A64 tests (through ScarletNX), no emulator involved: 89 pass, 0 fail, 7 skipped, 6 need FPSR flags and 5 need FPCR (both documented gaps) |
 | Corpus | `python oracle/difftest/gen_corpus.py` | regenerates `corpus.json` (deterministic) |
 
-Lifting and compiling Fortune's Weave itself (`scripts\build_game.cmd fefw`, or `scripts/build_game.sh fefw` on Linux) is described in `../docs/BUILDING.md` and the repository's [build guide](../../../docs/BUILDING.md). Gaps that remain are listed with numbers in `docs/GAPS.md`. The S1 and S1b files are historical development logs (S1b covers Metroid Prime Remastered, not Fortune's Weave); numbered bug notes are in `docs/debug/`.
+Lifting and compiling Fortune's Weave itself (`scripts\build_game.cmd fortunesweave`, or `scripts/build_game.sh fortunesweave` on Linux) is described in `../docs/BUILDING.md` and the repository's [build guide](../../../docs/BUILDING.md). Gaps that remain are listed with numbers in `docs/GAPS.md`. The S1 and S1b files are historical development logs (S1b covers Metroid Prime Remastered, not Fortune's Weave); numbered bug notes are in `docs/debug/`.

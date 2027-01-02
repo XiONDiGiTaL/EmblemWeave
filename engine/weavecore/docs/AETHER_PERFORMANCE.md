@@ -28,7 +28,7 @@ The benchmark validates returned function pointers and reports:
 - Oracle synthetic frame count, time per frame, decisions, and rollbacks;
 - hardware capability values and computed policy defaults.
 
-The benchmark implementation is included in the test executable, not the production `fefw` runtime.
+The benchmark implementation is included in the test executable, not the production `weavecore` runtime.
 
 ### Guest dispatch cache methodology
 

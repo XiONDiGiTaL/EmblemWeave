@@ -1,6 +1,6 @@
 #requires -Version 5.1
 <#
-Real-game mod integration harness for EmblemWeave / fefw-recomp.
+Real-game mod integration harness for EmblemWeave / WeaveCore.
 
 Stages fixture mods into a temporary mods folder, starts the real game with
 --max-seconds for each scenario, and checks the runtime mods report and log.
@@ -11,7 +11,7 @@ missing (SKIP).
 #>
 [CmdletBinding()]
 param(
-    [string]$FefwExe = "",
+    [string]$WeaveCoreExe = "",
     [string]$Exefs = "",
     [string]$Romfs = "",
     [string]$UncompressedMain = "",
@@ -32,9 +32,9 @@ function Fail-Skip([string]$message) {
     exit 2
 }
 
-if (-not $FefwExe) { Fail-Skip "-FefwExe was not given (path to the built game executable)." }
-if (-not (Test-Path -LiteralPath $FefwExe -PathType Leaf)) { Fail-Skip "game executable not found: $FefwExe" }
-$FefwExe = (Resolve-Path -LiteralPath $FefwExe).Path
+if (-not $WeaveCoreExe) { Fail-Skip "-WeaveCoreExe was not given (path to the built game executable)." }
+if (-not (Test-Path -LiteralPath $WeaveCoreExe -PathType Leaf)) { Fail-Skip "game executable not found: $WeaveCoreExe" }
+$WeaveCoreExe = (Resolve-Path -LiteralPath $WeaveCoreExe).Path
 
 if (-not $Exefs) { Fail-Skip "-Exefs was not given (real game dump ExeFS folder)." }
 if (-not (Test-Path -LiteralPath $Exefs -PathType Container)) { Fail-Skip "ExeFS folder not found: $Exefs" }
@@ -63,7 +63,7 @@ if (-not $BuildDir) { $BuildDir = Join-Path $runtimeDir "build\release" }
 if (-not (Test-Path -LiteralPath $BuildDir -PathType Container)) { Fail-Skip "fixture build folder not found: $BuildDir" }
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
 
-$isWindowsExe = $FefwExe.ToLowerInvariant().EndsWith(".exe")
+$isWindowsExe = $WeaveCoreExe.ToLowerInvariant().EndsWith(".exe")
 if ($isWindowsExe) {
     $compatLib = Join-Path $BuildDir "nxrt_test_mod.dll"
     $exceptionLib = Join-Path $BuildDir "nxrt_test_exception_mod.dll"
@@ -138,10 +138,10 @@ function Add-Mod([string]$modsDir, [string]$folder, [string]$library, [string]$m
 
 function Invoke-GameRun([string]$runDir, [string]$modsDir, [bool]$startsWithMods) {
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
-    $ini = Join-Path $runDir "fefw.ini"
+    $ini = Join-Path $runDir "emblemweave.ini"
     $lines = @(
         "[log]",
-        "path = fefw.log",
+        "path = weavecore.log",
         "[fs]",
         "exefs = $Exefs",
         "romfs = $Romfs",
@@ -158,10 +158,10 @@ function Invoke-GameRun([string]$runDir, [string]$modsDir, [bool]$startsWithMods
     $marker = Join-Path $runDir "shutdown-marker.txt"
     if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
     $env:NXRT_TEST_SHUTDOWN_MARKER = $marker
-    $fefwArgs = @("--ini", $ini, "--log", (Join-Path $runDir "fefw.log"), "--max-seconds", "$Seconds")
-    if ($Headless) { $fefwArgs += "--headless" } else { $fefwArgs += "--window" }
-    $quotedArgs = @($fefwArgs | ForEach-Object { if ([string]$_ -match '\s') { '"' + ([string]$_ -replace '"', '\"') + '"' } else { [string]$_ } })
-    $process = Start-Process -FilePath $FefwExe -ArgumentList $quotedArgs -WorkingDirectory $runDir -PassThru
+    $weavecoreArgs = @("--ini", $ini, "--log", (Join-Path $runDir "weavecore.log"), "--max-seconds", "$Seconds")
+    if ($Headless) { $weavecoreArgs += "--headless" } else { $weavecoreArgs += "--window" }
+    $quotedArgs = @($weavecoreArgs | ForEach-Object { if ([string]$_ -match '\s') { '"' + ([string]$_ -replace '"', '\"') + '"' } else { [string]$_ } })
+    $process = Start-Process -FilePath $WeaveCoreExe -ArgumentList $quotedArgs -WorkingDirectory $runDir -PassThru
     if (-not $process.WaitForExit($Seconds * 1000 + 60000)) {
         try { $process.Kill() } catch { }
         Write-Host "    FAIL: game did not exit within the harness timeout"
@@ -170,8 +170,8 @@ function Invoke-GameRun([string]$runDir, [string]$modsDir, [bool]$startsWithMods
     $exitCode = $process.ExitCode
     Remove-Item Env:\NXRT_TEST_SHUTDOWN_MARKER -ErrorAction SilentlyContinue
 
-    $reportPath = Join-Path $runDir "fefw.mods.json"
-    $logPath = Join-Path $runDir "fefw.log"
+    $reportPath = Join-Path $runDir "weavecore.mods.json"
+    $logPath = Join-Path $runDir "weavecore.log"
     $report = $null
     if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
         try { $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json } catch { }

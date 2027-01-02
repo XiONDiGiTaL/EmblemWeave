@@ -11,12 +11,12 @@ staging behaviour match; the two packages still do not share staged files.
 `scripts/android/build-game.sh` runs CMake with the NDK r28c (`28.2.13676358`) toolchain for `arm64-v8a` and then
 Gradle:
 
-* `libnxrt.a`, `libnxrt_gfx.a`, `libnxrt_game_fefw.a` and `libSDL3.a` (SDL3 3.4.20 static, Android video/audio/JNI;
+* `libnxrt.a`, `libnxrt_gfx.a`, `libnxrt_game_fortunesweave.a` and `libSDL3.a` (SDL3 3.4.20 static, Android video/audio/JNI;
   OpenGL ES and the SDL Java copy step are off).
-* **PC-assisted lifted game:** when `work/lift/fefw` (or `--lifted DIR`) holds the six generated module folders from
+* **PC-assisted lifted game:** when `work/lift/fortunesweave` (or `--lifted DIR`) holds the six generated module folders from
   the PC lifter (`main` 153 translation units, `sdk` 50, `subsdk0` 5, `subsdk1` 14, `subsdk2` 3, `rtld` 1), each
   module is compiled into a static library for the AArch64 baseline and linked with
-  `game-build/weavecore/src/weavecore_main.cpp`, `weavecore_cpu.h` (no x86 CPUID check; `WEAVECORE_CPU_NEEDS=0`) and `nxrt_game_fefw`.
+  `game-build/weavecore/src/weavecore_main.cpp`, `weavecore_cpu.h` (no x86 CPUID check; `WEAVECORE_CPU_NEEDS=0`) and `nxrt_game_fortunesweave`.
   The generated C++ is not committed and no x86 flags (`-mcx16`, FMA/AVX) are passed.
 * Without lifted sources the same project builds the milestone C/D graphics-shell test scene; `--scene` forces it.
 * `libmain.so`: SDL3 + runtime + graphics shell (+ lifted modules and `weavecore_main.cpp` when present) + `SDL_main` +
@@ -222,13 +222,13 @@ implementation is Android-only: the shared runtime, desktop CMake and desktop bu
 
 `native/src/main_android.cpp` (`SDL_main`) locates staged game data in the app-private internal or app-specific
 external files folder. It checks `EmblemWeave/source/game`, `EmblemWeave/game`, `EmblemWeave` and the folder itself;
-`FEFW_ANDROID_GAME_DIR` overrides the search when set. The folder must contain `exefs/` and one of `romfs/`
+`WEAVECORE_ANDROID_GAME_DIR` overrides the search when set. The folder must contain `exefs/` and one of `romfs/`
 (directory), `romfs` (file) or `romfs.nup` (file). The runtime reads a `.nup` package directly as the RomFS image.
 `exefs/main` must be the uncompressed NSO, not the dump's ZBIC-compressed copy.
 
-`SDL_main` builds the command line `fefw --exefs <dir>/exefs --romfs <dir>/romfs[.nup] --ini <app files>/EmblemWeave/fefw.ini
---log <app files>/EmblemWeave/nxrt_android.log` and installs the logcat sink before calling `fefw_android_main()`;
-`fefw_android_log_hook()` reapplies it after `nxrt::init()` opens the log file, so init and fatal-boot lines reach
+`SDL_main` builds the command line `weavecore --exefs <dir>/exefs --romfs <dir>/romfs[.nup] --ini <app files>/EmblemWeave/emblemweave.ini
+--log <app files>/EmblemWeave/nxrt_android.log` and installs the logcat sink before calling `weavecore_android_main()`;
+`weavecore_android_log_hook()` reapplies it after `nxrt::init()` opens the log file, so init and fatal-boot lines reach
 logcat tag `EmblemWeaveGame` as well as the file. If no data is found, the host logs every checked path and writes
 `files/EmblemWeave/nxrt_android_error.txt`; it does not run the test scene as a silent fallback.
 
@@ -278,7 +278,7 @@ safe circle at the outer wing tips) and density-specific legacy icons (`mipmap-*
 
 ```bash
 export ANDROID_SDK_ROOT="$PWD/tmp/android-sdk"   # or android-game/local.properties with sdk.dir=...
-scripts/android/build-game.sh                    # native + debug APK (lifted when work/lift/fefw exists)
+scripts/android/build-game.sh                    # native + debug APK (lifted when work/lift/fortunesweave exists)
 scripts/android/build-game.sh --native-only      # libmain.so only
 scripts/android/build-game.sh --scene            # force the graphics-shell test scene
 scripts/android/build-game.sh --lifted DIR       # require generated sources in DIR
@@ -303,9 +303,9 @@ To keep both APKs under `app/build/outputs/apk/`, run the other variant's Gradle
 
 * PC-assisted lifted build with touch controls and GPU capability check (2026-12-31, NDK r28c, `JOBS=10`): all
   six lifted modules (226 shards + 6 module descriptors) compile for `arm64-v8a` and link with `weavecore_main.cpp`,
-  `import_android.cpp`, `touch_android.cpp`, `gpu_android.cpp` and `nxrt_game_fefw` into `libmain.so` (172,851,664
+  `import_android.cpp`, `touch_android.cpp`, `gpu_android.cpp` and `nxrt_game_fortunesweave` into `libmain.so` (172,851,664
   bytes). It is ELF64 AArch64 `DYN`, every `LOAD` segment is 0x4000 (16 KB) aligned, and it exports `SDL_main`,
-  `fefw_android_main`, `fefw_android_log_hook`, `JNI_OnLoad`, the four `Java_com_emblemweave_game_GameDataNative_*`
+  `weavecore_android_main`, `weavecore_android_log_hook`, `JNI_OnLoad`, the four `Java_com_emblemweave_game_GameDataNative_*`
   functions, the five `Java_com_emblemweave_game_TouchPadNative_*` functions (`nativeIsReady`, `nativeSetActive`,
   `nativeSetButton`, `nativeSetStick`, `nativeReset`), `Java_com_emblemweave_game_GpuCapabilityNative_nativeProbe`,
   `nx_hle_zstd_multiframe` and all six `nxmod_*` descriptors and `nxmod_*_abi` values. The build log ends with
@@ -328,8 +328,8 @@ To keep both APKs under `app/build/outputs/apk/`, run the other variant's Gradle
   release signing is not configured. `--release` ran with Gradle `clean`; `assembleDebug` then ran without `clean` so
   both APKs remain. No desktop build scripts, desktop CMake or shared runtime sources were changed for touch controls
   or the Android-only GPU capability check.
-* PC ExeFS staging (2026-12-31): `prepare_exefs.py --exefs "X:/FEFW/FEFW ROM/131072/exefs" --out tmp/fefw-exefs
-  --game fefw` with Python 3.14, `zbic 1.0.1.post1` and `lz4 4.4.5` exited 0, reported build
+* PC ExeFS staging (2026-12-31): `prepare_exefs.py --exefs "X:/Dump/FortunesWeave/131072/exefs" --out tmp/fortunesweave-exefs
+  --game fortunesweave` with Python 3.14, `zbic 1.0.1.post1` and `lz4 4.4.5` exited 0, reported build
   `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` (version 131072), and wrote an uncompressed `main` of 35,345,176 bytes
   starting with `NSO0` (the source `main` is 12,025,628 bytes).
 * The import screen's native `.nup`/ExeFS/RomFS validation helpers, Java bridge, folder staging, live-link setup,

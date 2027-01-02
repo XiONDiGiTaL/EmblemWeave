@@ -22,7 +22,7 @@ What was verified in this initial port snapshot:
   initialises the runtime with Windows-only diagnostics disabled, prints ABI 3 and shuts down cleanly. This proves
   the portable runtime links; it is not a game executable.
 - **Native game executable**: the full runtime, `nxrt_gfx`, the SDL3 audio sink, the ASTC-to-BC7 transcoder and the six
-  lifted archives link into `fefw` (186 MB ELF64 PIE on WSL2/clang 21). It starts headlessly, enumerates Vulkan through
+  lifted archives link into `weavecore` (186 MB ELF64 PIE on WSL2/clang 21). It starts headlessly, enumerates Vulkan through
   lavapipe and reaches runtime boot; a real RomFS is still needed for gameplay.
 - **Native audio**: `AudioSink` now has an SDL3 backend (`src/services/audio_sdl.cpp`) with SDL playback-device
   enumeration, device selection by id or name, 2/6 channels, the master volume and limiter, a bounded queue, drop and
@@ -185,7 +185,7 @@ builds a real audio driver; the runtime-only configuration disables SDL video so
 | Runtime tests | yes | 61/61 groups; link/start smoke passes (WSL2, Clang 21) |
 | Window + Vulkan | yes | builds and enumerates a device; no presented window/frame yet |
 | Audio device | yes (XAudio2) | SDL3 sink; no-server fallback tested, real playback not run |
-| Guest execution | yes | six modules link into `fefw`; headless boot stops at the missing RomFS |
+| Guest execution | yes | six modules link into `weavecore`; headless boot stops at the missing RomFS |
 
 "Compiles" is not "works": a subsystem is called working here only after it has run. Steam Deck gameplay is
 confirmed by a player report for the 0.1.47 Linux release (apenguin44, issue #7, 18 December 2026), with occasional
@@ -195,7 +195,7 @@ per-feature Steam Deck matrix.
 ## Roadmap
 
 1. **Core link on Linux**: done; the portable runtime, `nxrt_gfx`, the ASTC transcoder and the six lifted archives
-   link into `fefw`. The test suite runs, and a headless start reaches the RomFS check.
+   link into `weavecore`. The test suite runs, and a headless start reaches the RomFS check.
 2. **Graphics shell**: the shell and SDL3/Vulkan surface compile; the remaining work is a real window/frame capture,
    the Linux display-mode/crash-shortcut equivalents, and vendor upscaler gating.
 3. **Audio**: SDL3 `AudioSink`, device selection, SDL device enumeration and the XAudio2 queue/underrun contract are

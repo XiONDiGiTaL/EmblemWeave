@@ -1435,7 +1435,10 @@ void make_mod_api(::NxModApi* out, uint64_t base) {
     ::NxModApi api{};
     api.version = NXMOD_API_VERSION;
     api.size = sizeof(::NxModApi);
-    api.game_id = game::info().id;
+    // External code mods compiled against NxModApi compare `game_id` with the
+    // published token "fefw" (docs/MOD_COMPATIBILITY.md). Keep that compatibility
+    // value at the external API boundary; internal identity is game::info().id.
+    api.game_id = "fefw";
     api.main_base = base;
     api.log = &api_log;
     api.hook_inline = &api_hook_inline;

@@ -1,4 +1,4 @@
-# Creates the six imported lifted-module libraries as CI-only placeholders. The real fefw_*.lib files are produced from a
+# Creates the six imported lifted-module libraries as CI-only placeholders. The real fortunesweave_*.lib files are produced from a
 # game dump and are not in the repository, but weavecore.exe needs their nxmod_* descriptors at link time. These placeholders let
 # CI compile the whole runtime and link the complete executable; the resulting exe is a link check, not a playable build.
 #
@@ -51,12 +51,12 @@ $object = Join-Path $out 'nxmods_ci_stub.obj'
 & $clang /nologo /std:c++20 "/I$runtimeInclude" "/I$recompInclude" /c $source "/Fo$object"
 if ($LASTEXITCODE -ne 0) { throw "compiling the CI link fixture failed ($LASTEXITCODE)" }
 
-$mainLib = Join-Path $out 'fefw_main.lib'
+$mainLib = Join-Path $out 'fortunesweave_main.lib'
 & $llvmLib /nologo "/out:$mainLib" $object
 if ($LASTEXITCODE -ne 0) { throw "archiving $mainLib failed ($LASTEXITCODE)" }
 
 foreach ($name in 'sdk', 'subsdk0', 'subsdk1', 'subsdk2', 'rtld') {
-    $emptyLib = Join-Path $out "fefw_$name.lib"
+    $emptyLib = Join-Path $out "fortunesweave_$name.lib"
     & $llvmLib /nologo /llvmlibempty "/out:$emptyLib"
     if ($LASTEXITCODE -ne 0) { throw "archiving $emptyLib failed ($LASTEXITCODE)" }
 }

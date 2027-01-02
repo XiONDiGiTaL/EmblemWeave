@@ -40,12 +40,12 @@ Example (Linux/WSL without scripted test tooling; fixed 45-75 s wall window, 85 
     --gfx-tests /root/ew-build/runtime-gfx-head/nxrt_gfx_tests \\
     --micro-repeats 3 --scene-mode wall --scene-max-seconds 85 \\
     --scene-wall-start 45 --scene-wall-end 75 \\
-    --scene-exe /root/ew-native/build/game/fefw \\
+    --scene-exe /root/ew-native/build/game/weavecore \\
     --scene-template /root/ew-native/run --scene-repeats 3 --scene-tag linux-scene
 
 Add `--sampler-hz 200 --sampler-label BENCH` to capture folded stacks over the same wall window.
 
-The Linux deadline path ends fefw with `_Exit(124)`, which skips stdio flushes; `csv_linebuf.c`
+The Linux deadline path ends weavecore with `_Exit(124)`, which skips stdio flushes; `csv_linebuf.c`
 line-buffers `.csv` files opened for writing so the wall window rows are present. The capture is
 still successful when the report's `capture.exit_code` is 124. See docs/SCENE_BENCHMARK.md.
 
@@ -663,12 +663,12 @@ def _set_ini_key(text: str, section: str, key: str, value: str) -> str:
 def stage_scene(template: Path, run_dir: Path, route: Path | None):
     template = template.resolve()
     run_dir = run_dir.resolve()
-    if not (template / "fefw.ini").exists() or not (template / "controls.ini").exists():
-        raise BaselineError(f"scene template needs fefw.ini and controls.ini: {template}")
+    if not (template / "emblemweave.ini").exists() or not (template / "controls.ini").exists():
+        raise BaselineError(f"scene template needs emblemweave.ini and controls.ini: {template}")
     if run_dir.exists():
         shutil.rmtree(run_dir)
     run_dir.mkdir(parents=True)
-    for name in ("fefw.ini", "controls.ini", "pipeline_cache.bin", "pipeline_keys.bin",
+    for name in ("emblemweave.ini", "controls.ini", "pipeline_cache.bin", "pipeline_keys.bin",
                  "pipeline_keys.usage.bin", "shader_order.txt"):
         source = template / name
         if source.exists():
@@ -680,7 +680,7 @@ def stage_scene(template: Path, run_dir: Path, route: Path | None):
     if route is not None:
         shutil.copy2(route.resolve(), run_dir / route.name)
     save_dir = (run_dir / "save").resolve().as_posix()
-    ini = run_dir / "fefw.ini"
+    ini = run_dir / "emblemweave.ini"
     text = ini.read_text(encoding="utf-8", errors="replace")
     if re.search(r"(?m)^\s*save_dir\s*=", text):
         text = re.sub(r"(?m)^\s*save_dir\s*=.*$", f"save_dir = {save_dir}", text, count=1)
@@ -702,7 +702,7 @@ def _scene_summary(report: dict):
         "capture": {key: capture.get(key) for key in
                     ("capture_mode", "wall_start_s", "wall_end_s", "start_s", "end_s", "duration_s",
                      "frame_range", "exit_code", "max_seconds", "script", "route_sha256",
-                     "fefw_ini_sha256", "controls_sha256")},
+                     "emblemweave_ini_sha256", "controls_sha256")},
         "frame": {key: frame.get(key) for key in
                   ("mean_fps", "fps_1pct_low", "fps_0_1pct_low", "presents", "intervals")},
         "frame_ms": frame.get("frame_ms", {}),
@@ -898,8 +898,8 @@ def main(argv=None) -> int:
     parser.add_argument("--nxrt-tests", default=None, help="path to nxrt_tests executable")
     parser.add_argument("--gfx-tests", default=None, help="path to nxrt_gfx_tests executable")
     parser.add_argument("--micro-repeats", type=int, default=3)
-    parser.add_argument("--scene-exe", default=None, help="path to fefw executable")
-    parser.add_argument("--scene-template", default=None, help="warm run folder with fefw.ini, controls.ini, save and caches")
+    parser.add_argument("--scene-exe", default=None, help="path to weavecore executable")
+    parser.add_argument("--scene-template", default=None, help="warm run folder with emblemweave.ini, controls.ini, save and caches")
     parser.add_argument("--scene-mode", choices=("script", "wall"), default="script",
                         help="script: Windows-only BENCH markers; wall: fixed log-time window (Linux)")
     parser.add_argument("--scene-route", default=None, help="scripted .nxs route with BENCH markers (script mode)")
@@ -942,7 +942,7 @@ def main(argv=None) -> int:
     host["binaries"] = {
         "nxrt_tests": binary_info(Path(args.nxrt_tests)) if args.nxrt_tests else None,
         "nxrt_gfx_tests": binary_info(Path(args.gfx_tests)) if args.gfx_tests else None,
-        "fefw": binary_info(Path(args.scene_exe)) if args.scene_exe else None,
+        "weavecore": binary_info(Path(args.scene_exe)) if args.scene_exe else None,
     }
     _write_json(out_dir / "host.json", host)
 

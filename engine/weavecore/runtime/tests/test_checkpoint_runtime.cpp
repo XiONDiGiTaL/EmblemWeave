@@ -163,7 +163,7 @@ bool setup_coordinator(ss::SnapshotCoordinator& coord, std::string* err) {
 ss::CaptureSpec make_spec() {
     ss::CaptureSpec s;
     s.runtime_version = "checkpoint-test-1";
-    s.game_id = "fefw";
+    s.game_id = "fortunesweave";
     s.game_build = "checkpoint-fixture-build";
 #ifdef _WIN32
     s.platform = "windows-x64";
@@ -285,13 +285,13 @@ struct TestEnv {
         dir = std::filesystem::temp_directory_path() / ("ew_checkpoint_" + std::to_string(stamp));
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-        ini_path = dir / "nxrt.ini";
+        ini_path = dir / "emblemweave.ini";
         state_path = dir / "state.ewstate";
         {
             std::ofstream f(ini_path);
             f << "[execution]\nmode = " << mode << "\n[threads]\nhost_stack_mb = 8\n";
         }
-        inited = setup_runtime(ini_path.string(), (dir / "nxrt.log").string());
+        inited = setup_runtime(ini_path.string(), (dir / "weavecore.log").string());
     }
     ~TestEnv() {
         if (inited) teardown_runtime();

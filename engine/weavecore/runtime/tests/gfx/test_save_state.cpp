@@ -96,7 +96,7 @@ ss::SlotInfo info_for(int slot, const std::string& name) {
     i.last_loaded = "2026-12-26T08:00:00";
     i.playtime_seconds = 3725.5;
     i.scene = "Chapter 7 - \"Ashfield\"\nNorth gate";
-    i.game_build = "fefw-1.0.0+abc123";
+    i.game_build = "fortunesweave-1.0.0+abc123";
     i.runtime_version = "0.1.48";
     i.mod_fingerprint = "mods:none";
     i.captured_frame = 4242;
@@ -661,8 +661,8 @@ namespace {
 ss::ReaderSupport reader_for_tests() {
     ss::ReaderSupport r;
     r.runtime_abi = ss::kSnapshotAbi;
-    r.runtime_version = "fefw-recomp+test";
-    r.game_id = "fefw";
+    r.runtime_version = "weavecore+test";
+    r.game_id = "fortunesweave";
     r.game_build = "exefs:0123456789abcdef";
     r.platform = "windows-x64";
     r.mod_fingerprint = "mods:none";
@@ -946,7 +946,7 @@ NXTEST(game_build_identity_reaches_current_support_and_unknown_is_rejected) {
     nxrt::game_identity::set_current_for_tests(id);
     const ss::ReaderSupport cur = ss::current_support();
     CHECK_EQ(cur.game_build, id.build);
-    CHECK_EQ(cur.game_id, std::string("fefw"));
+    CHECK_EQ(cur.game_id, std::string("fortunesweave"));
     const std::vector<ss::Section> payload = payload_for_tests();
     ss::ReaderSupport r = reader_for_tests();
     r.game_build = cur.game_build;
@@ -1012,7 +1012,7 @@ NXTEST(validation_rejects_incompatible_incomplete_and_corrupt_snapshots) {
     }
     {
         ss::ReaderSupport other = r;
-        other.runtime_version = "fefw-recomp+other";
+        other.runtime_version = "weavecore+other";
         expect_reject(good, other, ss::Reject::RuntimeVersionMismatch, "runtime build mismatch");
     }
     {
@@ -1029,6 +1029,13 @@ NXTEST(validation_rejects_incompatible_incomplete_and_corrupt_snapshots) {
         ss::ReaderSupport other = r;
         other.game_id = "other";
         expect_reject(good, other, ss::Reject::GameMismatch, "game id mismatch");
+    }
+    {
+        // Legacy compatibility: a snapshot captured before the module rename has
+        // the old game id and stays loadable when the build matches.
+        ss::Manifest legacy = m;
+        legacy.game_id = "fefw";
+        CHECK(ss::validate_snapshot(sections_with_manifest(legacy, payload), r).ok());
     }
     {
         ss::ReaderSupport other = r;
@@ -1501,8 +1508,8 @@ struct BlockingBarrier : ss::ExecutionBarrier {
 ss::CaptureSpec coordinator_spec() {
     ss::CaptureSpec s;
     s.runtime_abi = ss::kSnapshotAbi;
-    s.runtime_version = "fefw-recomp+test";
-    s.game_id = "fefw";
+    s.runtime_version = "weavecore+test";
+    s.game_id = "fortunesweave";
     s.game_build = "exefs:0123456789abcdef";
     s.platform = "windows-x64";
     s.mod_fingerprint = "mods:none";

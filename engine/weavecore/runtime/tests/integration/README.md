@@ -1,7 +1,7 @@
 # Mod integration harness
 
 This folder holds the real-game integration harness. It drives an actual `weavecore.exe`
-(or a Linux `fefw` build) against a real game dump and a staged mods folder, then
+(or a Linux `weavecore` build) against a real game dump and a staged mods folder, then
 checks the runtime mods report and the log. It does not modify the game dump:
 the run folder and the staged mods live in a temporary work directory.
 
@@ -33,7 +33,7 @@ Every scenario also checks that report meta `game_build` is a valid identity
 
 ## Requirements
 
-- A built game executable (`weavecore.exe` on Windows, `fefw` on Linux) with its
+- A built game executable (`weavecore.exe` on Windows, `weavecore` on Linux) with its
   runtime dependencies beside it.
 - A real game dump: ExeFS folder with `main`, and a RomFS folder. An
   uncompressed `main` NSO is needed when the ExeFS `main` is ZBIC-compressed
@@ -50,7 +50,7 @@ Every scenario also checks that report meta `game_build` is a valid identity
 
 ```powershell
 pwsh -File runtime/tests/integration/run_real_game_integration.ps1 `
-  -FefwExe <run-folder>/weavecore.exe `
+  -WeaveCoreExe <run-folder>/weavecore.exe `
   -Exefs <dump>/exefs `
   -Romfs <dump>/romfs `
   -UncompressedMain <dump>/main.nso `
@@ -60,8 +60,8 @@ pwsh -File runtime/tests/integration/run_real_game_integration.ps1 `
 
 Options:
 
-- `-ExtraIni <file>`: text appended to each generated `fefw.ini` (for `[nvn]`
-  shader caches, `[fefw]` options and so on).
+- `-ExtraIni <file>`: text appended to each generated `emblemweave.ini` (for `[nvn]`
+  shader caches, `[fortunesweave]` options and so on).
 - `-Headless`: pass `--headless` instead of `--window`.
 - `-WorkDir <dir>`: keep the staged runs in a chosen folder instead of a new
   folder under the system temp directory.

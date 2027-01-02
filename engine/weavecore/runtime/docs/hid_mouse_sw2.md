@@ -112,7 +112,7 @@ Wheel units: *inferred* 120 per notch (the game clamps its sum at ±600).
 
 ## Fortune's Weave (main of update 131072)
 
-Read in main (`work`-side scripts, not shipped); `runtime/games/fefw/fefw_mouse.cpp` reads the same fields for the log and the F1 menu.
+Read in main (`work`-side scripts, not shipped); `runtime/games/fortunesweave/fortunesweave_mouse.cpp` reads the same fields for the log and the F1 menu.
 
 - Setup (0x6509e8): `InitializeNmouse(buf, 0xC000, 1920, 1080)` and the two button configs (0x1c5cd10, 0x1c5cd18). No Jcms.
 - Every frame (0x19c6ea0, from the input update 0x650280; the input object is `[GOT 0x216a4b0]`, the mouse manager at +0x2c8): for each
@@ -156,7 +156,7 @@ Read in main (`work`-side scripts, not shipped); `runtime/games/fefw/fefw_mouse.
   the picture, clicks or scrolls; cleared at once by any key or pad input (`jc2_mouse_other_input`, from play.cpp's key and pad
   handling), so the last device used wins and a still or jittery mouse never switches the game. `on`: always set while the window has
   focus. Motion while lifted only counts toward waking it.
-- Fortune's Weave (`games/fefw/fefw_mouse.cpp`, `[fefw] mouse_switch_now`): with the game's switching method on automatic, the game's
+- Fortune's Weave (`games/fortunesweave/fortunesweave_mouse.cpp`, `[fortunesweave] mouse_switch_now`): with the game's switching method on automatic, the game's
   mode follows the attribute at once (on: +0x50 = +0xc8; off: +0x5e = 0) instead of its 30-frame flat-on-the-table wait (which a PC
   never satisfies) and 120-frame tail. When mode starts, the game's pointer is put where the Windows pointer was (picture u, v to
   1920 x 1080 UI units through the centred 16:9 region when ultrawide is active); while it runs, its position is handed back so play
@@ -164,13 +164,13 @@ Read in main (`work`-side scripts, not shipped); `runtime/games/fefw/fefw_mouse.
 - While it is on its surface play mode captures the mouse (`[mouse] jc2_capture`): relative raw motion, no Windows pointer (the game
   draws its own), no window edge. Released when it is lifted, on focus loss and while the F1 menu is open. Left / right click are npad
   R / ZR while it is on its surface (held 50 ms at least), as the Joy-Con 2 (R)'s own buttons; the click that puts it down is not a press.
-- Pointing with the Windows pointer (fefw `[fefw] map_pointer` / `menu_pointer`): while the map cursor or a menu follows the pointer the
+- Pointing with the Windows pointer (the game's `[fortunesweave] map_pointer` / `menu_pointer`): while the map cursor or a menu follows the pointer the
   game layer calls `jc2_mouse_request(true)` (no capture, the Windows pointer shown; kept 3 s after), `jc2_mouse_hold_motion(true)` (the
   PC mouse's motion still wakes the mouse but no longer reaches the game) and sends motion of its own with `jc2_mouse_inject`. With
   `jc2_mouse_defer_clicks(true)` (what is under the pointer is not the game's selection yet) a new left click is held back, both as npad
   R and as the mouse's own left button, and pressed once the flag clears (at most 600 ms later). When a capture ends for the request the
   Windows pointer comes back at the game layer's return point (the map cursor or the selected entry).
-- Pad input from the game layer (fefw `games/fefw/fefw_menumouse.cpp`, `fefw_mapmouse.cpp`, `[fefw] mouse_style = pc`):
+- Pad input from the game layer (the game's `games/fortunesweave/fortunesweave_menumouse.cpp`, `fortunesweave_mapmouse.cpp`, `[fortunesweave] mouse_style = pc`):
   `jc2_mouse_hold_buttons` keeps mouse buttons from the game (right, middle, Back, Forward) where the layer uses them;
   `jc2_mouse_layer_buttons` adds pad buttons to player 1's input and `jc2_mouse_layer_stick` adds a right stick (-1..1), both until
   cleared. A pad button pressed while the mouse is on its surface goes unseen (the game's mouse controls read R / ZR as the clicks), so
@@ -183,7 +183,7 @@ Read in main (`work`-side scripts, not shipped); `runtime/games/fefw/fefw_mouse.
     switch; 30 frames before another.
   - Middle click on the world map (`map_middle_pin`): the left stick click, the game's Pin ON/OFF.
 - Logs: InitializeNmouse/InitializeJcms with the block address, the device listing, the first three StartJcms and SetNmousePointerPosition
-  calls, every on-surface / lifted change (first 200), the first three samples with movement, buttons or wheel, and (fefw) `game mouse
+  calls, every on-surface / lifted change (first 200), the first three samples with movement, buttons or wheel, and (game module) `game mouse
   controls ON/off` with the counts and the game's own thresholds once.
 - cmd 214 is `SendVibrationValues` in its Switch 2 form (the SDK uses it unless the Switch 1 compatible mode is on; 206 otherwise):
   same two buffers plus a u16 (2). It is stored and forwarded to the pad rumble like 206.

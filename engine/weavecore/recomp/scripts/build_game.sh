@@ -19,11 +19,11 @@
 # Environment:
 #   NX_PYTHON   Python with the nxrecomp requirements (default: tools/.venv/bin/python,
 #               else the python3 on PATH)
-#   NX_BUILD    build directory (default: <root>/work/build/<game>-linux; fefw uses weavecore-linux)
+#   NX_BUILD    build directory (default: <root>/work/build/<game>-linux; fortunesweave uses weavecore-linux)
 #   NX_JOBS     compile jobs (default: CPU count, capped at 16)
-#   FEFW_EXEFS  prepared modules (default: <root>/game/dump/exefs)
-#   FEFW_GEN    generated source directory (default: <root>/work/lift/<game>)
-#   FEFW_LIFT_JOBS  lifter processes (default: 4)
+#   WEAVECORE_EXEFS  prepared modules (default: <root>/game/dump/exefs)
+#   WEAVECORE_GEN    generated source directory (default: <root>/work/lift/<game>)
+#   WEAVECORE_LIFT_JOBS  lifter processes (default: 4)
 #   CC, CXX     C and C++ compilers (default: clang/clang++)
 
 set -eu
@@ -36,9 +36,9 @@ case "${1:-}" in
         exit 0
         ;;
 esac
-game=${1:-fefw}
+game=${1:-fortunesweave}
 build_project=$game
-if [ "$build_project" = "fefw" ]; then build_project=weavecore; fi
+if [ "$build_project" = "fortunesweave" ]; then build_project=weavecore; fi
 case "$game" in
     -*) echo "build_game.sh: the game id must be the first argument" >&2; exit 2 ;;
 esac
@@ -101,8 +101,8 @@ if [ -z "${NX_JOBS:-}" ]; then
 fi
 [ "$NX_JOBS" -ge 1 ] 2>/dev/null || NX_JOBS=1
 [ "$NX_JOBS" -le 16 ] || NX_JOBS=16
-FEFW_LIFT_JOBS=${FEFW_LIFT_JOBS:-4}
-[ "$FEFW_LIFT_JOBS" -ge 1 ] 2>/dev/null || FEFW_LIFT_JOBS=1
+WEAVECORE_LIFT_JOBS=${WEAVECORE_LIFT_JOBS:-4}
+[ "$WEAVECORE_LIFT_JOBS" -ge 1 ] 2>/dev/null || WEAVECORE_LIFT_JOBS=1
 
 # lld gives the same linker on every supported distribution and is what the
 # runtime CI installs. Fall back to the compiler's default when it is absent.
@@ -118,13 +118,13 @@ set -- -S "$root/recomp/games/$game" -B "$NX_BUILD" -G Ninja \
     -DCMAKE_CXX_COMPILER="$cxx" \
     -DNX_ROOT="$root" \
     -DNX_PYTHON="$NX_PYTHON" \
-    -DFEFW_LIFT_JOBS="$FEFW_LIFT_JOBS" \
+    -DWEAVECORE_LIFT_JOBS="$WEAVECORE_LIFT_JOBS" \
     -DCMAKE_EXE_LINKER_FLAGS="$linker_flags"
-if [ -n "${FEFW_EXEFS:-}" ]; then
-    set -- "$@" "-DFEFW_EXEFS=$FEFW_EXEFS"
+if [ -n "${WEAVECORE_EXEFS:-}" ]; then
+    set -- "$@" "-DWEAVECORE_EXEFS=$WEAVECORE_EXEFS"
 fi
-if [ -n "${FEFW_GEN:-}" ]; then
-    set -- "$@" "-DFEFW_GEN=$FEFW_GEN"
+if [ -n "${WEAVECORE_GEN:-}" ]; then
+    set -- "$@" "-DWEAVECORE_GEN=$WEAVECORE_GEN"
 fi
 
 mkdir -p "$NX_BUILD"
@@ -132,10 +132,10 @@ echo "== native lifted-module build =="
 echo "root:       $root"
 echo "game:       $game"
 echo "build:      $NX_BUILD"
-echo "generated:  ${FEFW_GEN:-$root/work/lift/$game}"
+echo "generated:  ${WEAVECORE_GEN:-$root/work/lift/$game}"
 echo "python:     $NX_PYTHON"
 echo "compilers:  $cc / $cxx"
-echo "jobs:       $NX_JOBS (lift: $FEFW_LIFT_JOBS)"
+echo "jobs:       $NX_JOBS (lift: $WEAVECORE_LIFT_JOBS)"
 echo
 
 "$cmake" "$@"

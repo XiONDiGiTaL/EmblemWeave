@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Copy the ExeFS of your own dump to game/dump/exefs, the folder the lifter and weavecore.exe read, with `main` written uncompressed.
 
-    python -I tools/nso/prepare_exefs.py --exefs <dump>/exefs [--out game/dump/exefs] [--game fefw]
+    python -I tools/nso/prepare_exefs.py --exefs <dump>/exefs [--out game/dump/exefs] [--game fortunesweave]
 
 Checks first that main is the build the game's recomp config supports (recomp/games/<game>/config.py, BUILDS), so a different
 version is reported in seconds instead of failing an hour into the lift. The dump is only read. `source.txt` in the output records
@@ -70,7 +70,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--exefs', required=True, help="the dump's exefs folder (main, sdk, subsdk0..2, rtld)")
     ap.add_argument('--out', default=os.path.join(ROOT, 'game', 'dump', 'exefs'))
-    ap.add_argument('--game', default='fefw')
+    ap.add_argument('--game', default='fortunesweave')
     a = ap.parse_args()
 
     missing = [f for f in FILES if not os.path.isfile(os.path.join(a.exefs, f))]

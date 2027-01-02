@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Display state capture and restoration (display_state.h, Issue #78). A play session records every monitor's desktop mode,
-// Windows HDR (advanced colour) state and SDR white level before it changes anything, writes that snapshot beside fefw.ini,
+// Windows HDR (advanced colour) state and SDR white level before it changes anything, writes that snapshot beside emblemweave.ini,
 // and puts back only what EmblemWeave itself changed:
 //
 //   * Mode: exclusive fullscreen changed the desktop mode. Only a monitor whose mode differs right after the switch is owned.
@@ -114,7 +114,7 @@ struct RestoreReport {
 // EmblemWeave since it was applied is left untouched. A legacy snapshot (per_monitor false) keeps the old aggregate rule.
 RestoreReport restore_display_state(const DisplayState& captured, const DisplayChanges& changed, DisplayBackend& backend);
 
-// The snapshot file beside fefw.ini. A single line per monitor, so a half-written file is detected instead of applied.
+// The snapshot file beside emblemweave.ini. A single line per monitor, so a half-written file is detected instead of applied.
 // The current format is nxdisplay 2; nxdisplay 1 snapshots still load.
 bool save_display_state(const DisplayState& state, const DisplayChanges& changed, const std::string& path, std::string* err);
 bool load_display_state(DisplayState* state, DisplayChanges* changed, const std::string& path, std::string* err);

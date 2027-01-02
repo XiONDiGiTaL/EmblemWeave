@@ -16,7 +16,7 @@ The tool is `tools/perf/scene_bench.py`. It does not add a second profiler and d
 
 Use one dedicated run folder (for example `work/bench/dagsion`) with:
 
-- `fefw.ini` and `controls.ini` for the build under test;
+- `emblemweave.ini` and `controls.ini` for the build under test;
 - the save the route starts from;
 - a warm shader / BC7 / pipeline cache. Run the route once without capture, then keep that cache for the
   comparison runs.
@@ -24,7 +24,7 @@ Use one dedicated run folder (for example `work/bench/dagsion`) with:
 Keep the same GPU, driver, resolution, frame cap, route and save for every run. If the cap changes, frame intervals
 change even when the renderer does not. Use `--fps-cap 0` when the goal is CPU/GPU headroom rather than pacing at 60.
 The route still runs at the game's own logic rate. Point `--save-dir` at a disposable copy when the route can write to
-its save; otherwise the run starts from whatever save `fefw.ini` names.
+its save; otherwise the run starts from whatever save `emblemweave.ini` names.
 
 ## 2. Add markers to the route
 
@@ -60,7 +60,7 @@ python -I tools/perf/scene_bench.py capture \
   --max-seconds 180
 ```
 
-The capture command sets the instrumentation through `NXRT_*` variables, so it does not rewrite `fefw.ini`:
+The capture command sets the instrumentation through `NXRT_*` variables, so it does not rewrite `emblemweave.ini`:
 
 - `[nvn] replay_stats`, `frame_csv`, `rt_check = 0`;
 - `[prof] renderer_profiling`, `renderer_csv`, `gpu_stats`, `gpu_passes = 0`;
@@ -81,7 +81,7 @@ On native Linux the `[test]` script runner is a Windows-only build, so a route c
 `--wall-start S --wall-end S` (in log seconds from process start) instead of `--script`:
 
 ```bash
-python3 -I tools/perf/scene_bench.py capture --run-dir /root/run --exe /root/fefw \
+python3 -I tools/perf/scene_bench.py capture --run-dir /root/run --exe /root/weavecore \
   --max-seconds 85 --wall-start 45 --wall-end 75 --tag linux-wall
 ```
 
@@ -98,7 +98,7 @@ look empty. Build and preload the small capture-only helper before running (it c
 ```bash
 cc -shared -fPIC -O2 tools/perf/csv_linebuf.c -o /tmp/ew-csv-linebuf.so -ldl
 LD_PRELOAD=/tmp/ew-csv-linebuf.so python3 -I tools/perf/scene_bench.py capture \
-  --run-dir /root/run --exe /root/fefw --max-seconds 85 --wall-start 45 --wall-end 75 --tag linux-wall
+  --run-dir /root/run --exe /root/weavecore --max-seconds 85 --wall-start 45 --wall-end 75 --tag linux-wall
 ```
 
 The helper line-buffers `.csv` files opened for writing by the capture process. The report's

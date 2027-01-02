@@ -62,17 +62,17 @@ put these four files in a folder named `upscalers\streamline` next to `weavecore
 sl.interposer.dll   sl.common.dll   sl.dlss.dll   nvngx_dlss.dll
 ```
 
-Then choose **DLSS** (or **Automatic**, which picks DLSS when the files and an RTX GPU are there) in **Graphics > Upscaling**, and restart the game. `fefw.log` says `Streamline ... started` and `DLSS (Streamline)` when it works. The folder can be somewhere else:
-set `[upscale] dlss_dll` in `fefw.ini` (or `NXRT_UPSCALE_DLSS_DLL`); the launcher's **Graphics** page finds the files and writes the key.
+Then choose **DLSS** (or **Automatic**, which picks DLSS when the files and an RTX GPU are there) in **Graphics > Upscaling**, and restart the game. `weavecore.log` says `Streamline ... started` and `DLSS (Streamline)` when it works. The folder can be somewhere else:
+set `[upscale] dlss_dll` in `emblemweave.ini` (or `NXRT_UPSCALE_DLSS_DLL`); the launcher's **Graphics** page finds the files and writes the key.
 
 For DLSS frame generation (RTX 40 or newer, with Windows' hardware-accelerated GPU scheduling on) add five more files from the same
 folder: `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` and `NvLowLatencyVk.dll`.
 
 On an RTX 30 or older GPU, NVIDIA's own files refuse frame generation. Some community mods replace some of these files to run it on
 older GPUs. We don't ship or support them. If you use one, put its files in the same `upscalers\streamline` folder, replacing the
-originals as the mod says, and set `frame_gen_any_gpu = 1` under `[dlss]` in `fefw.ini` in the run folder (or the environment
+originals as the mod says, and set `frame_gen_any_gpu = 1` under `[dlss]` in `emblemweave.ini` in the run folder (or the environment
 variable `NXRT_DLSS_FRAME_GEN_ANY_GPU=1`). The game then no longer turns frame generation off just because Streamline says the GPU
-is too old, and the mod's own answer decides. `fefw.log` shows the outcome on its `framegen` and `dlss` lines.
+is too old, and the mod's own answer decides. `weavecore.log` shows the outcome on its `framegen` and `dlss` lines.
 
 ### FSR 4 / 3 (AMD FidelityFX)
 
@@ -90,7 +90,7 @@ amd_fidelityfx_vk.dll                                            FSR 3.1 alone o
 Choose the AMD FSR upscaler and/or **AMD FSR 3 frame generation** in **Graphics > Frame generation** (Advanced mode), then restart the game. Frame generation adds one generated frame between two real ones; the HUD and text are taken from the real frames, so they
 stay sharp. It works best with VSync off on a 120 Hz or faster display: with VSync on the game renders at most half the refresh
 rate, and on a display slower than twice the game's frame rate generation pauses. EmblemWeave's **Graphics > Upscaler files** panel
-shows whether the files are found; `[upscale] fsr_dll` in `fefw.ini` (or `NXRT_UPSCALE_FSR_DLL`) can point to another folder. If a file is missing, `fefw.log` names it and the game carries on with TAAU (or without frame generation).
+shows whether the files are found; `[upscale] fsr_dll` in `emblemweave.ini` (or `NXRT_UPSCALE_FSR_DLL`) can point to another folder. If a file is missing, `weavecore.log` names it and the game carries on with TAAU (or without frame generation).
 
 ### XeSS (any GPU, best on Intel Arc)
 
@@ -98,7 +98,7 @@ XeSS needs Intel's `libxess.dll`. In EmblemWeave, open **Graphics > Upscaler fil
 fetches the official file from the [XeSS SDK 3.0.2](https://github.com/intel/xess/releases/tag/v3.0.2) release over HTTPS and verifies
 it. For a direct source build, put `libxess.dll` from `bin/` of that release in `upscalers\xess` next to
 `weavecore.exe` in the run folder (create the folder). It also needs the
-[Microsoft Visual C++ 2015-2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe). Then choose **Intel XeSS** in **Graphics > Upscaling** and restart the game. If the file or the runtime is missing, `fefw.log` says so and the game uses TAAU.
+[Microsoft Visual C++ 2015-2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe). Then choose **Intel XeSS** in **Graphics > Upscaling** and restart the game. If the file or the runtime is missing, `weavecore.log` says so and the game uses TAAU.
 
 ### Keyboard and controller
 
@@ -183,11 +183,11 @@ Use EmblemWeave's updater or install a newer release into the same folder; your 
 - **"These game files are a different version"**: only update 131072 is supported. Check that you dumped the update, not only the
   base game.
 - **Build stopped or failed**: press **Build the game** again to continue where it stopped. The status bar, **Diagnostics** (activity log and last task log) and **Troubleshooter** show what went wrong.
-- **The game closes or freezes**: look at `fefw.log` in EmblemWeave's run folder, and update your GPU driver.
+- **The game closes or freezes**: look at `weavecore.log` in EmblemWeave's run folder, and update your GPU driver.
 
 ## Reporting problems
 
-Open an [issue](https://github.com/XiONDiGiTaL/EmblemWeave/issues) with `fefw.log`, your operating system, GPU, driver and the release you used. Please do not attach
+Open an [issue](https://github.com/XiONDiGiTaL/EmblemWeave/issues) with `weavecore.log`, your operating system, GPU, driver and the release you used. Please do not attach
 game files or anything made from them.
 
 ## Building from source
@@ -204,13 +204,13 @@ This project stands on the work of others. Thank you.
 - [nxnative-penis6](https://git.eden-emu.dev/penis6/nxnative-penis6) by seedds (MIT): the movie decoder front end, its dav1d copy and
   several hardware facts (notices in `runtime/THIRD_PARTY_NOTICES.md`).
 - [metrist38/fefw-recomp](https://github.com/metrist38/fefw-recomp): the frame-rate fixes; the movie decoder's thread priority, automatic
-  thread count and decode-ahead work; and the frame-fix site map `[fefw] frame_fixes` follows.
+  thread count and decode-ahead work; and the frame-fix site map `[fortunesweave] frame_fixes` follows.
 - [xinthefreefallxai/ObeliskChamber](https://github.com/xinthefreefallxai/ObeliskChamber): another fork based on fefw-recomp, with updates
   beyond 0.2.0; its import-freeze write-watch race fix, and the performance, stability and frame-pacing findings reviewed while adapting this engine.
 - [Kompas9's Switch-Game-Patches](https://github.com/Kompas9/Switch-Game-Patches) (MIT): the Fortune's Weave ultrawide patch, whose sites and
-  findings `[fefw] ultrawide` re-implements as runtime hooks; also the alpha-test shader variant, shader preparation and quieter logs.
+  findings `[fortunesweave] ultrawide` re-implements as runtime hooks; also the alpha-test shader variant, shader preparation and quieter logs.
 - [Fortune's Eden](https://github.com/TheSneakyBadger/Fortunes-Eden) by TheSneakyBadger (GPL-3.0-or-later), whose map started from Jbuck7's
-  60 FPS cheat: the per-frame sites and scaling rule `[fefw] frame_fixes` re-implements as runtime hooks.
+  60 FPS cheat: the per-frame sites and scaling rule `[fortunesweave] frame_fixes` re-implements as runtime hooks.
 - [CheezerWheezer/CheezyEmu](https://github.com/CheezerWheezer/CheezyEmu): an independent Switch 2 emulator; its frame-pacing and
   shader-stutter diagnostics were reviewed for this work, with no code copied.
 - [Eglantine](https://github.com/Eglantine-Community/Eglantine) (GPL-3.0-or-later): an emulator whose renderer, texture and upscaler work

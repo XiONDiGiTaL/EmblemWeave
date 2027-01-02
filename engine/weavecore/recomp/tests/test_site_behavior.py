@@ -4,7 +4,7 @@
 The lifter writes a site check before the instruction at its address (`inline`: nx_site_inline; `midhook`:
 if (nx_site_midhook(...)) return; `entryhook`: if (nx_hook_entry(...)) return;). This test lifts small AArch64
 functions made of hand-encoded words with no site list (the unmodified lift) and with a site list, once with
-nxrecomp/opt.py enabled as the fefw config runs it (`flags`, `vstore`), once without optimization, and once with
+nxrecomp/opt.py enabled as the fortunesweave config runs it (`flags`, `vstore`), once without optimization, and once with
 the opt-in `tregs` mode (x8..x17 in locals, whose non-ABI sync exists for pieces of hooked loops). It builds
 them against the same ctx.h and a stub runtime that records, at every hook call, the guest state the hook sees
 (x0..x3, x9, x10, NZCV) and returns 0, runs them from the same initial context and memory, and requires:

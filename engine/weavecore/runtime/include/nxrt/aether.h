@@ -57,7 +57,7 @@ struct GpuInfo {
 };
 
 // Automatic budgets derived from detected capabilities. Explicit user or
-// launcher configuration in fefw.ini still wins in each consuming subsystem.
+// launcher configuration in emblemweave.ini still wins in each consuming subsystem.
 struct Policy {
     std::uint32_t background_workers = 2;
     std::uint32_t prewarm_queue_limit = 5000;

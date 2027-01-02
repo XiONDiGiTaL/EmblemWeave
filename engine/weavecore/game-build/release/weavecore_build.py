@@ -54,16 +54,16 @@ ZIG = os.path.join(HERE, 'zig', 'zig.exe' if WINDOWS else 'zig')
 FORMAT = 2          # bump when the build layout or the stamp changes: older builds (partial or done) are then started over
 # the lifter as game-build/scripts/make-release.ps1 ships it: paths under RECOMP, the same in the zip (tools/build/recomp/...)
 # and in the repo (recomp/...)
-LIFTER = ['nxrecomp', 'include/nxrecomp', 'games/fefw/CMakeLists.txt', 'games/fefw/config.py',
-          'games/fefw/hot.txt', 'games/fefw/inline.txt']
-SITES = 'games/fefw/main.sites'
+LIFTER = ['nxrecomp', 'include/nxrecomp', 'games/fortunesweave/CMakeLists.txt', 'games/fortunesweave/config.py',
+          'games/fortunesweave/hot.txt', 'games/fortunesweave/inline.txt']
+SITES = 'games/fortunesweave/main.sites'
 # ranges of mod-patched bytes in main (hex `lo hi` per line, module offsets), passed by EmblemWeave when it applied exefs patches;
 # empty for an unpatched main. The functions holding them are lifted without the flags and tregs optimizations.
 PLAIN = ''
 # what the link takes from sdk/ besides the lifted objects and weavecore.lib (stamped on its own, as 'runtime')
 SDK_FILES = ['weavecore_stub.cpp', 'weavecore_rt_api.h', 'weavecore_fma.c', 'weavecore.rc', 'weavecore.manifest', 'weavecore.ico']
 
-# name, NSO file, guest base, NxModule.index, translation units (as recomp/games/fefw/CMakeLists.txt)
+# name, NSO file, guest base, NxModule.index, translation units (as recomp/games/fortunesweave/CMakeLists.txt)
 MODULES = [
     ('main', 'main', 0x7100000000, 0, 153),
     ('sdk', 'sdk', 0x7500000000, 1, 50),
@@ -95,7 +95,7 @@ CPU_VARIANTS = {
 CPU_ORDER = ('v3', 'fma', 'compat')             # auto: the fastest first
 CPU_LABELS = {'v3': 'AVX2 + BMI2 + FMA3', 'fma': 'FMA3 + AVX', 'compat': 'SSE4.2 + POPCNT (no FMA3)'}
 # recomp/cmake/NxRecomp.cmake flags for the lifted code, in clang (not clang-cl) syntax, plus NX_INLINE_INDIRECT
-# (recomp/games/fefw/CMakeLists.txt); -mcpu per variant. -ffp-contract=off: no multiply and add is fused that the guest kept apart.
+# (recomp/games/fortunesweave/CMakeLists.txt); -mcpu per variant. -ffp-contract=off: no multiply and add is fused that the guest kept apart.
 # -O2 matches NX_OPT and #47: the release package is the path players actually build with, so leaving this at /O1 would
 # have kept the slow occlusion-culler code even after the CMake migration. The build stamp includes these flags, so an
 # existing weavecore.exe is rebuilt once on the first launch after the update.
@@ -212,9 +212,9 @@ def host_features():
 
 def pick_variant(want):
     """--cpu (v3 / fma / compat / auto) -> (variant, None), or (None, why) when this processor runs none of them. auto:
-    FEFW_BUILD_CPU when set to a variant, else the fastest one this processor runs; fma when the processor cannot be read."""
+    WEAVECORE_BUILD_CPU when set to a variant, else the fastest one this processor runs; fma when the processor cannot be read."""
     if want in (None, '', 'auto'):
-        want = os.environ.get('FEFW_BUILD_CPU', '').strip().lower() or 'auto'
+        want = os.environ.get('WEAVECORE_BUILD_CPU', '').strip().lower() or 'auto'
     if want in CPU_VARIANTS:
         return want, None
     if want != 'auto':
@@ -373,7 +373,7 @@ class Runner:
 
 def lift(runner, exefs, gen, jobs):
     """One lifter process per module (the lifter itself runs `jobs` worker processes)."""
-    sites = SITES if os.path.isabs(SITES) else os.path.join(RECOMP, 'games', 'fefw', 'main.sites')
+    sites = SITES if os.path.isabs(SITES) else os.path.join(RECOMP, 'games', 'fortunesweave', 'main.sites')
     for k, (name, nso, base, index, shards) in enumerate(MODULES):
         out = os.path.join(gen, name)
         marker = os.path.join(out, '.lifted')
@@ -384,7 +384,7 @@ def lift(runner, exefs, gen, jobs):
             shutil.rmtree(out)
         os.makedirs(out)
         args = ['lift', os.path.join(exefs, nso), out, '--name', name, '--base', hex(base), '--shards', str(shards),
-                '--jobs', str(jobs), '--game', 'fefw', '--index', str(index)]
+                '--jobs', str(jobs), '--game', 'fortunesweave', '--index', str(index)]
         if name == 'main':
             args += ['--sites', sites]
             if PLAIN:

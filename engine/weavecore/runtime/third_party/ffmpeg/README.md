@@ -18,7 +18,7 @@ LGPL-2.1-or-later, which is compatible with this runtime's GPL-3.0-or-later lice
 The shipped DLLs are the GPL shared build `N-123619-g44ad73031d` (libavcodec 62.29.101, libavutil 60.29.100,
 swresample 6.4.100), pinned for this release. Its GPLv3 text, SHA-256 hashes, source links and component notices are in
 the release's `upscalers\ffmpeg` folder. That GPL build is compatible with this runtime's
-GPL-3.0-or-later licence; no FFmpeg library is linked into `fefw.exe`.
+GPL-3.0-or-later licence; no FFmpeg library is linked into `weavecore.exe`.
 
 The hardware path uses FFmpeg's native `av1` decoder with D3D11VA. FFmpeg's native AV1 decoder has no software path, so
 the software path uses FFmpeg's bundled `libdav1d` decoder. The engine's own dav1d remains the default decoder.

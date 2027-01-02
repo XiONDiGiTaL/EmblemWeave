@@ -117,7 +117,7 @@ raw:
     return (cc & 1) ? !r : r;
 }
 
-// ---- native routines outside the lifted code (runtime/games/fefw/fefw_hle.cpp; in weavecore.dll for the package), for GameConfig.inline_replace bodies --
+// ---- native routines outside the lifted code (runtime/games/fortunesweave/fortunesweave_hle.cpp; in weavecore.dll for the package), for GameConfig.inline_replace bodies --
 // `orig` is the lifted original (NX_ORIG in the body): the routine hands the call to it when it cannot give the same result.
 extern "C" void nx_hle_zstd_multiframe(Ctx *NX_NOESC c, void (*orig)(Ctx *));
 
@@ -817,7 +817,7 @@ NX_INLINE void hle_strcmp(Ctx *c) {
 // (runtime core/dispatch.cpp nx_fn_flat; one entry per 4-byte slot from 0x7100000000, nxrt::mem::kMainBase, as an offset from
 // nx_fn_flat_host) is read at the call site, so every site has its own indirect branch for the host to predict. The rotate puts a
 // misaligned address out of range. Other modules, HLE thunks and empty entries go through call_indirect; the target is the same
-// either way. A game turns it on with NX_INLINE_INDIRECT when its runtime has the table (nxrt does; fefw: games/fefw).
+// either way. A game turns it on with NX_INLINE_INDIRECT when its runtime has the table (nxrt does; fortunesweave: games/fortunesweave).
 #ifdef NX_INLINE_INDIRECT
 extern "C" uint32_t *nx_fn_flat;
 extern "C" uint64_t nx_fn_flat_n;

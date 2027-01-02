@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Local performance-session history for the adaptive controller (WeaveCore).
 //
-// Each measured game session appends one record to a bounded file beside fefw.ini. Records compare against the median of
+// Each measured game session appends one record to a bounded file beside emblemweave.ini. Records compare against the median of
 // up to kBaselineWindow prior sessions with the same effective configuration, render path, GPU and driver, so a regression
 // is reported as a measured change rather than a guess and a driver update is not mistaken for one. The data stays on the
 // local machine and contains no personal information: session ids are the diagnostic CSPRNG ids, configuration is

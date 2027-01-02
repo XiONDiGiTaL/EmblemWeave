@@ -1,6 +1,6 @@
 # nxrt
 
-nxrt is the game-independent OS and HLE runtime that the recompiled game runs on (here: Fortune's Weave, `games/fefw`). It runs on native Windows x64 and Linux x86-64, is written in C++20 and builds with clang-cl or clang++. It is licensed GPL-3.0-or-later. Third-party material is listed in THIRD_PARTY_NOTICES.md.
+nxrt is the game-independent OS and HLE runtime that the recompiled game runs on (here: Fortune's Weave, `games/fortunesweave`). It runs on native Windows x64 and Linux x86-64, is written in C++20 and builds with clang-cl or clang++. It is licensed GPL-3.0-or-later. Third-party material is listed in THIRD_PARTY_NOTICES.md.
 
 ## Layout
 
@@ -94,7 +94,7 @@ Address space (`include/nxrt/memory.h`):
 
 ## Configuration
 
-Settings come from an ini file (`nxrt.ini` in the working directory, or the path in `NXRT_INI`) and from environment variables. An environment variable wins over the ini value, and the ini value wins over the default. Every key and variable is listed in docs/CONFIG.md.
+Settings come from an ini file (`emblemweave.ini` in the working directory, or the path in `NXRT_INI`) and from environment variables. An environment variable wins over the ini value, and the ini value wins over the default. Every key and variable is listed in docs/CONFIG.md.
 
 ## Provenance
 

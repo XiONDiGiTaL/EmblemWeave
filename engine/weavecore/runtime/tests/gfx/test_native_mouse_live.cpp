@@ -37,7 +37,7 @@ namespace play = nxrt::play;
 namespace mm = nxrt::play::mm;
 
 constexpr uint64_t kBase = 0x5B00000000ull;
-constexpr uint64_t kUpdate = 0x5d170;   // fefw_game.cpp: kPresentWrapper (GamePlay::frame_update)
+constexpr uint64_t kUpdate = 0x5d170;   // fortunesweave_game.cpp: kPresentWrapper (GamePlay::frame_update)
 
 struct Pad {
     SDL_JoystickID id = 0;

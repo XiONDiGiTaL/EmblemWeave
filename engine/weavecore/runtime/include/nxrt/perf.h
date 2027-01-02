@@ -87,7 +87,7 @@ struct Status {
     char events[6][160] = {};
     int event_count = 0;
 
-    // Local session history (perf_history.h): bounded sessions beside fefw.ini, compared against the median of
+    // Local session history (perf_history.h): bounded sessions beside emblemweave.ini, compared against the median of
     // comparable prior sessions (same effective configuration, render path, GPU and driver). The saved record covers every
     // measured gameplay frame of the current configuration segment; avg_fps/low*_fps/p*_ms above stay the rolling 300-frame window.
     bool history_available = false;
@@ -102,7 +102,7 @@ struct Status {
 };
 
 // Reads [perf] from nxrt's configuration (the launcher writes those keys to
-// fefw.ini). Safe to call again after the F1 page writes a key: the controller
+// emblemweave.ini). Safe to call again after the F1 page writes a key: the controller
 // releases its mip offset before adopting the new policy.
 void reload();
 

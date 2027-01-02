@@ -8,14 +8,14 @@
 .NOTES
     Requires: pass -InstallDir or set EMBLEMWEAVE_INSTALL_DIR to your EmblemWeave
     install folder. The defaults are <InstallDir>\data\play for the game files
-    and <InstallDir>\benchmarks for output. Override -FefwPath, -PlayDir,
+    and <InstallDir>\benchmarks for output. Override -WeaveCorePath, -PlayDir,
     -OutputDir or -EngineDir when using a different layout.
-    Game data must be configured in fefw.ini
+    Game data must be configured in emblemweave.ini
 #>
 
 param(
     [string]$InstallDir = $env:EMBLEMWEAVE_INSTALL_DIR,
-    [string]$FefwPath = '',
+    [string]$WeaveCorePath = '',
     [string]$PlayDir = '',
     [string]$OutputDir = '',
     [string]$EngineDir = '',
@@ -31,7 +31,7 @@ if (-not $InstallDir) {
 }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $PlayDir) { $PlayDir = Join-Path $InstallDir 'data\play' }
-if (-not $FefwPath) { $FefwPath = Join-Path $PlayDir 'weavecore.exe' }
+if (-not $WeaveCorePath) { $WeaveCorePath = Join-Path $PlayDir 'weavecore.exe' }
 if (-not $OutputDir) { $OutputDir = Join-Path $InstallDir 'benchmarks' }
 if (-not $EngineDir) { $EngineDir = Join-Path $repo 'engine\weavecore' }
 
@@ -96,15 +96,15 @@ function Write-Log {
 function Check-Prerequisites {
     Write-Log "Checking prerequisites..."
 
-    if (-not (Test-Path $FefwPath)) {
-        throw "weavecore.exe not found at $FefwPath"
+    if (-not (Test-Path $WeaveCorePath)) {
+        throw "weavecore.exe not found at $WeaveCorePath"
     }
-    Write-Log "Found weavecore.exe: $FefwPath"
+    Write-Log "Found weavecore.exe: $WeaveCorePath"
 
-    if (-not (Test-Path (Join-Path $PlayDir "fefw.ini"))) {
-        throw "fefw.ini not found in $PlayDir"
+    if (-not (Test-Path (Join-Path $PlayDir "emblemweave.ini"))) {
+        throw "emblemweave.ini not found in $PlayDir"
     }
-    Write-Log "Found fefw.ini"
+    Write-Log "Found emblemweave.ini"
 
     if (-not (Test-Path $OutputDir)) {
         New-Item -ItemType Directory -Path $OutputDir | Out-Null
@@ -112,7 +112,7 @@ function Check-Prerequisites {
     }
 
     # Check for game data
-    $ini = Get-Content (Join-Path $PlayDir "fefw.ini")
+    $ini = Get-Content (Join-Path $PlayDir "emblemweave.ini")
     $romfs = ($ini | Select-String 'romfs\s*=').Line -replace '.*romfs\s*=\s*', ''
     if (-not (Test-Path $romfs.Trim())) {
         Write-Log "WARNING: RomFS path not accessible: $romfs" -Level "WARN"
@@ -139,9 +139,9 @@ function Run-Scenario {
     New-Item -ItemType Directory -Path $scenarioDir | Out-Null
 
     # Backup current logs
-    $logFile = Join-Path $PlayDir "fefw.log"
+    $logFile = Join-Path $PlayDir "weavecore.log"
     $perfFile = Join-Path $PlayDir "perf_status.json"
-    $prevLog = Join-Path $scenarioDir "fefw.log.prev"
+    $prevLog = Join-Path $scenarioDir "weavecore.log.prev"
     $prevPerf = Join-Path $scenarioDir "perf_status.json.prev"
     if (Test-Path $logFile) { Copy-Item $logFile $prevLog -Force }
     if (Test-Path $perfFile) { Copy-Item $perfFile $prevPerf -Force }
@@ -157,7 +157,7 @@ function Run-Scenario {
 
     # Start the game
     Write-Log "Launching weavecore.exe..."
-    $process = Start-Process -FilePath $FefwPath -WorkingDirectory $PlayDir -PassThru -WindowStyle Hidden
+    $process = Start-Process -FilePath $WeaveCorePath -WorkingDirectory $PlayDir -PassThru -WindowStyle Hidden
 
     # Wait for game to initialize (give it time to reach menu/gameplay)
     Write-Log "Waiting for game initialization (15s)..."
@@ -231,7 +231,7 @@ function Run-Scenario {
 
     # Copy logs
     if (Test-Path $logFile) {
-        Copy-Item $logFile (Join-Path $scenarioDir "fefw.log") -Force
+        Copy-Item $logFile (Join-Path $scenarioDir "weavecore.log") -Force
         # Extract FPS lines
         $fpsLines = Get-Content $logFile | Select-String 'gfx: fps'
         $result.FpsSamples = $fpsLines.Count
@@ -279,8 +279,8 @@ function Generate-Report {
     $md += "# EmblemWeave Performance Benchmark Report"
     $md += ""
     $md += "**Date:** $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-    $md += "**weavecore.exe:** $FefwPath"
-    $md += "**Engine:** $(Get-Content (Join-Path $PlayDir 'fefw.ini') | Select-String '\[engine\]' -Context 0,5 | ForEach-Object { $_.Context.PostContext })"
+    $md += "**weavecore.exe:** $WeaveCorePath"
+    $md += "**Engine:** $(Get-Content (Join-Path $PlayDir 'emblemweave.ini') | Select-String '\[engine\]' -Context 0,5 | ForEach-Object { $_.Context.PostContext })"
     $md += ""
     $md += "## Summary"
     $md += ""

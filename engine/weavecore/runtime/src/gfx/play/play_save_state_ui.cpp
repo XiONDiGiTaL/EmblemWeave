@@ -412,7 +412,7 @@ void draw_save_state_menu(gfx::Overlay& overlay) {
     ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
     const ImGuiWindowFlags wf = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
-    if (ImGui::Begin("##fefw_save_states", nullptr, wf)) {
+    if (ImGui::Begin("##fortunesweave_save_states", nullptr, wf)) {
         const bool dialog_open = s.rename_open || s.confirm_overwrite || s.confirm_delete || s.confirm_load || s.hotkeys_open;
         // Esc / B closes the top-most dialog first (each dialog handles its own Esc), then rebind capture, then the manager.
         if ((ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) && !dialog_open && !ss::rebind_active()) {

@@ -72,8 +72,17 @@ struct Found {
 Found lookup(const std::string& section, const std::string& key) {
     std::string env = config_env_name(section.c_str(), key.c_str());
     if (const char* e = std::getenv(env.c_str()); e && *e) return {true, e, "env"};
+    // Compatibility: installations written before the WeaveCore rename used the
+    // [fefw] section and NXRT_FEFW_* environment variables. New names win; the
+    // old names are read only for the game section and are never written back.
+    const bool legacy_section = lower(trim(section)) == "fortunesweave";
+    if (legacy_section) {
+        const std::string legacy_env = config_env_name("fefw", key.c_str());
+        if (const char* e = std::getenv(legacy_env.c_str()); e && *e) return {true, e, "env"};
+    }
     std::lock_guard<std::mutex> g(g_mu);
     auto it = g_ini.find(canon_id(section, key));
+    if (it == g_ini.end() && legacy_section) it = g_ini.find(canon_id("fefw", key));
     if (it != g_ini.end()) return {true, it->second, "ini"};
     return {false, std::string(), "default"};
 }

@@ -89,7 +89,7 @@ Put "$root\tools\nso\nso_unpack.py" 'tools\build\nso_unpack.py'
 Put "$root\recomp\LICENSE" 'tools\build\recomp\LICENSE'
 Mirror "$root\recomp\nxrecomp" 'tools\build\recomp\nxrecomp' @('*__pycache__*', '*.pyc')
 Mirror "$root\recomp\include\nxrecomp" 'tools\build\recomp\include\nxrecomp'
-foreach ($f in 'CMakeLists.txt', 'config.py', 'main.sites', 'hot.txt', 'inline.txt') { Put "$root\recomp\games\fefw\$f" "tools\build\recomp\games\fefw\$f" }
+foreach ($f in 'CMakeLists.txt', 'config.py', 'main.sites', 'hot.txt', 'inline.txt') { Put "$root\recomp\games\fortunesweave\$f" "tools\build\recomp\games\fortunesweave\$f" }
 Put "$root\tools\shaders\ampere\extract_corpus.py" 'tools\shaders\extract_corpus.py'
 (Get-Content -Raw "$root\game-build\release\README.txt").Replace('@VERSION@', $Version) | Set-Content -NoNewline (Join-Path $pkg 'README.txt')
 Put "$root\LICENSE" 'LICENSE.txt'
@@ -147,7 +147,7 @@ function Magic([IO.FileInfo]$f) {
 $bad = Get-ChildItem $pkg -Recurse -Force | Where-Object {
     $rel = $_.FullName.Substring($pkg.Length + 1)
     $_.Name -match '\.(nso|nro|nca|nsp|xci|nup|nsz|xcz|spv|keys|sav)$' -or
-    $_.Name -in 'exefs', 'romfs', 'shader_cache', 'save', 'saves', 'weavecore.exe', 'fefw.ini', 'controls.ini' -or
+    $_.Name -in 'exefs', 'romfs', 'shader_cache', 'save', 'saves', 'weavecore.exe', 'emblemweave.ini', 'controls.ini' -or
     $rel -match '(^|\\)(updates|work|nup_dump)(\\|$)' -or
     (-not $_.PSIsContainer -and (Magic $_) -in 'NSO0', 'NRO0', 'NCA3', 'PFS0', 'HFS0', 'BNSH', 'SARC', 'NUP')
 }

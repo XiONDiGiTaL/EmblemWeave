@@ -142,7 +142,7 @@ typedef void (*NxModPanelFn)(const NxModUi* ui, void* user);
 typedef struct NxModApi {
     uint32_t version;            /* NXMOD_API_VERSION of the runtime */
     uint32_t size;               /* sizeof(NxModApi) of the runtime */
-    const char* game_id;         /* the game module's id, e.g. "fefw" */
+    const char* game_id;         /* published compatibility game id ("fefw") expected by existing code mods */
     uint64_t main_base;          /* guest address of main's image */
 
     /* a log line under the tag "mod", naming the mod: pass the api pointer the mod was given (each mod gets its own table).

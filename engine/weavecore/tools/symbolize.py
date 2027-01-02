@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Name the weavecore.dll frames of a crash report, freeze report or log.
 
-    python -I tools/symbolize.py fefw_crash.txt --symbols <folder>
-    python -I tools/symbolize.py nxrt.log fefw_freeze.txt --symbols <folder> > named.txt
+    python -I tools/symbolize.py weavecore_crash.txt --symbols <folder>
+    python -I tools/symbolize.py weavecore.log weavecore_freeze.txt --symbols <folder> > named.txt
 
 <folder> holds weavecore.dll and weavecore.pdb from weavecore-<version>-win64-symbols.zip (a release asset) of the version the report
 came from: a PDB of another build names the wrong functions. Every "weavecore.dll+0x..." in the input gets " = function file:line"

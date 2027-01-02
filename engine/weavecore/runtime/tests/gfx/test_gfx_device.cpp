@@ -81,8 +81,8 @@ NXTEST(gpu_rule_on_fake_lists) {
     CHECK(!matched);
 }
 
-// A graphics device picker can write [gfx] gpu = <index> into fefw.ini (EmblemWeave's Graphics page,
-// gpu_setting_is_written_to_fefw_ini). This is that text, parsed by the engine, with the same adapter list the scan prints.
+// A graphics device picker can write [gfx] gpu = <index> into emblemweave.ini (EmblemWeave's Graphics page,
+// gpu_setting_is_written_to_emblemweave_ini). This is that text, parsed by the engine, with the same adapter list the scan prints.
 NXTEST(gpu_setting_selects_the_adapter) {
     EnvOverride no_env("NXRT_GFX_GPU", "");   // the environment wins over the ini; this test is about the ini value
     nxrt::config_load_string("[gfx]\n; Graphics device, chosen by the player\ngpu = 1\n");

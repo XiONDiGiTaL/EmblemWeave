@@ -43,6 +43,8 @@ void clear_env() {
     _putenv_s("NXRT_LOG_LEVEL", "");
     _putenv_s("NXRT_LOG_PATH", "");
     _putenv_s("NXRT_DIAG_WATCHDOG_SECONDS", "");
+    _putenv_s("NXRT_FEFW_FPS60", "");
+    _putenv_s("NXRT_FORTUNESWEAVE_FPS60", "");
 }
 
 // Log to nothing but the sink: no file, no stderr, empty config.
@@ -531,6 +533,28 @@ NXTEST(config_set_and_load_replace) {
     config_set("x", "k", "9");
     config_clear();
     CHECK(config_get_int("x", "k", 0) == 0);  // clear empties everything
+}
+
+NXTEST(config_legacy_game_section_and_env_aliases) {
+    clear_env();
+    // A configuration written before the rename has [fefw] keys: the game section
+    // still reads them, and the new section wins when both exist.
+    config_load_string("[fefw]\nfps60 = 1\noutput = 1080p\n");
+    CHECK(config_get_bool("fortunesweave", "fps60", false));
+    CHECK(config_get_str("fortunesweave", "output", "") == "1080p");
+    CHECK(config_get_str("fortunesweave", "output", "") == "1080p");
+    config_load_string("[fortunesweave]\nfps60 = 0\noutput = 1440p\n[fefw]\nfps60 = 1\noutput = 1080p\n");
+    CHECK(!config_get_bool("fortunesweave", "fps60", false));
+    CHECK(config_get_str("fortunesweave", "output", "") == "1440p");
+    config_load_string("");
+    // The old environment variable spelling is read as a fallback; the new one wins.
+    _putenv_s("NXRT_FEFW_FPS60", "1");
+    CHECK(config_get_bool("fortunesweave", "fps60", false));
+    _putenv_s("NXRT_FORTUNESWEAVE_FPS60", "0");
+    CHECK(!config_get_bool("fortunesweave", "fps60", false));
+    _putenv_s("NXRT_FEFW_FPS60", "");
+    _putenv_s("NXRT_FORTUNESWEAVE_FPS60", "");
+    config_clear();
 }
 
 NXTEST(config_env_name_examples) {

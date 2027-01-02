@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// GameConfig.inline_replace (fefw): cxx.h's hle_memmove / hle_memset / hle_strlen / hle_memcmp / hle_strcmp against the guest's
+// GameConfig.inline_replace (fortunesweave): cxx.h's hle_memmove / hle_memset / hle_strlen / hle_memcmp / hle_strcmp against the guest's
 // own routines as the lifter translates them (guest_fns.inc, made by hle_libc_extract.py from a local lift: nnSdk 22.2.0's __memcpy_aarch64, memmove, memset, strlen, memcmp,
 // strcmp, lifted without opt, renamed g_<addr>), on random sizes, alignments, overlaps and contents in host memory (guest pointers
 // are host pointers). Checks x0 and every byte of the buffers.

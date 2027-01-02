@@ -1,7 +1,7 @@
 # AETHER
 
 AETHER is the Adaptive Engine Throughput and Hardware Efficiency Runtime of the EmblemWeave native engine.
-It is compiled into `libnxrt` and linked into the game executable (`fefw` on Windows and Linux). It is not a
+It is compiled into `libnxrt` and linked into the game executable (`weavecore` on Windows and Linux). It is not a
 separate application, plugin, injected library, downloadable module, or launcher feature. It starts with normal
 runtime initialisation, works without user setup, and falls back to existing engine behaviour when a capability
 is unavailable.

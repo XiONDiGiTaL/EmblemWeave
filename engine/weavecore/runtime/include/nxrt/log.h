@@ -11,7 +11,7 @@ namespace nxrt {
 enum class LogLevel : int { Error = 0, Warn = 1, Info = 2, Debug = 3, Trace = 4 };
 
 struct LogOptions {
-    const char* path = nullptr;      // null: "nxrt.log" in the current directory ("" = no file)
+    const char* path = nullptr;      // null: "weavecore.log" in the current directory ("" = no file)
     LogLevel level = LogLevel::Info;
     bool to_stderr = true;           // mirror lines at Warn and above to stderr (everything with stderr_all)
     bool stderr_all = false;

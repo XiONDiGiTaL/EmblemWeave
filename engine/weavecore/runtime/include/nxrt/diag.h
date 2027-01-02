@@ -61,7 +61,7 @@ std::string diag_last_file();                                  // newest entry f
 void diag_clear_recent_files();
 
 // ---- last zstd error ----------------------------------------------------------------------------------------------------
-// The last native zstd failure (runtime/games/fefw/fefw_hle.cpp): the newest recent-file entry for the failing thread (or the
+// The last native zstd failure (runtime/games/fortunesweave/fortunesweave_hle.cpp): the newest recent-file entry for the failing thread (or the
 // newest overall when that thread has none; normally the file being decoded), then ZSTD_getErrorName with the code, source size
 // and destination capacity, or "".
 // The crash report prints it: the game may then copy the error code (-20) as a length and fault in an unrelated memcpy (#77).
@@ -93,7 +93,7 @@ void crash_uninstall();
 //   threads: one line per registered thread (name, guest tid, lr)
 //   recent runtime events (oldest first): ...           (diag_note_event ring, including module and mod activity)
 //   last files opened (oldest first): ...
-//   last zstd error: ...                             (fefw_hle.cpp's last native zstd failure: newest recent-file entry, error, sizes)
+//   last zstd error: ...                             (fortunesweave_hle.cpp's last native zstd failure: newest recent-file entry, error, sizes)
 std::string crash_build_report(void* exception_pointers /* EXCEPTION_POINTERS* */);
 // The file the crash report goes to: the path given to crash_install, else "<exe name>_crash.txt" next to the exe ("" = no file). The memory guard
 // writes its report there too.

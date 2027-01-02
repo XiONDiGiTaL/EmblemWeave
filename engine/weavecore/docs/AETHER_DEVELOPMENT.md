@@ -29,7 +29,7 @@ commands assume that `<build-dir>` is the configured build directory containing 
 
 ```bash
 cmake --build <build-dir> --target nxrt_tests
-cmake --build <build-dir> --target fefw
+cmake --build <build-dir> --target weavecore
 ```
 
 The repository build system remains the source of truth for Windows and Linux configuration. Windows builds use
@@ -130,7 +130,7 @@ What the tests cover:
 - Preserve fallbacks: incompatible memory type masks, VMA creation failure, missing detection, disabled AETHER,
   pressure, and measured rollback must all use the existing allocator or coherent host memory.
 - Run `nxrt_tests aether_bar` and `nxrt_tests aether` after policy changes. Run `nxrt_gfx_tests gfx_bar`
-  when the graphics test target is configured. The real headless probe is `fefw --headless --romfs <empty dir>
+  when the graphics test target is configured. The real headless probe is `weavecore --headless --romfs <empty dir>
   --exefs <empty dir> --log <file>`; it should log BAR capabilities after `device ready` and stop at the
   expected missing `rtld` file.
 
@@ -160,7 +160,7 @@ What the tests cover:
    stable whole-process CPU difference. Extend them to Windows, active combat and
    traversal scenes, cold caches, loading, and Oracle throttle behavior under active shader work before
    expanding policy aggressiveness.
-2. **Windows validation**: compile and run `nxrt_tests`, `aether`, and `fefw` startup on Windows, including Win32
+2. **Windows validation**: compile and run `nxrt_tests`, `aether`, and `weavecore` startup on Windows, including Win32
    memory and power queries.
 3. **Vault**: connect memory budgets and pressure signals to VMA pool sizing and texture residency where safe,
    with allocation and VRAM tests.

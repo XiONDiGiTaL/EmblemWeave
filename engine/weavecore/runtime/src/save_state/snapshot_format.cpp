@@ -232,7 +232,7 @@ ReaderSupport current_support() {
 #if defined(NXRT_HOST_ID)
     r.runtime_version = NXRT_HOST_ID;
 #else
-    r.runtime_version = "fefw-recomp";
+    r.runtime_version = "weavecore";
 #endif
 #if defined(NXRT_BUILD_COMMIT)
     if (*NXRT_BUILD_COMMIT) {
@@ -331,7 +331,11 @@ Validation validate_snapshot(const std::vector<Section>& sections, const ReaderS
         return rej(Reject::RuntimeVersionMismatch, "state runtime '" + m.runtime_version + "' does not match runtime build '" + reader.runtime_version + "'");
     if (reader.game_build.empty())
         return rej(Reject::GameBuildUnknown, "runtime game build identity is unknown; state build '" + m.game_build + "' cannot be verified");
-    if (m.game_id != reader.game_id || m.game_build != reader.game_build)
+    // Legacy compatibility: snapshots captured before the game module rename
+    // carry the old game id. Only the renamed id accepts that alias; a different
+    // game id is still rejected, and the game build must match exactly.
+    const bool legacy_game_id = reader.game_id == "fortunesweave" && m.game_id == "fefw";
+    if ((m.game_id != reader.game_id && !legacy_game_id) || m.game_build != reader.game_build)
         return rej(Reject::GameMismatch, "state game '" + m.game_id + "' build '" + m.game_build + "' does not match '" + reader.game_id + "' build '" + reader.game_build + "'");
     if (m.mod_fingerprint != reader.mod_fingerprint)
         return rej(Reject::ModMismatch, "state mods '" + m.mod_fingerprint + "' do not match runtime mods '" + reader.mod_fingerprint + "'");

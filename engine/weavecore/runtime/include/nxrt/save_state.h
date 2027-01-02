@@ -205,7 +205,7 @@ struct Manifest {
     uint32_t format_version = kManifestFormat;
     uint32_t runtime_abi = kSnapshotAbi;
     std::string runtime_version;   // host id + build commit (non-empty)
-    std::string game_id;           // nxrt::game::Info::id, e.g. "fefw" (non-empty)
+    std::string game_id;           // nxrt::game::Info::id, e.g. "fortunesweave" (non-empty)
     std::string game_build;        // executable/build identity of the game data (non-empty when a real identity exists)
     std::string platform;          // "windows-x64", "linux-x86_64", ...
     std::string mod_fingerprint;   // loaded mods, in load order ("mods:none" when none)

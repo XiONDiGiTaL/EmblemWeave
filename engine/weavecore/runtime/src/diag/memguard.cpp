@@ -200,7 +200,7 @@ void log_system_memory() {
         const bool now_over = v.exact && v.budget != 0 && v.usage * 20 > v.budget * 19;
         if (now_over && !over)
             NXLOG_W("memory", "video memory is at %.0f%% of the OS budget: past it Windows moves video memory to system memory and the frame rate "
-                              "drops. [gfx] texture_detail = half or a smaller [fefw] output use less", 100.0 * static_cast<double>(v.usage) / static_cast<double>(v.budget));
+                              "drops. [gfx] texture_detail = half or a smaller [fortunesweave] output use less", 100.0 * static_cast<double>(v.usage) / static_cast<double>(v.budget));
         over = now_over;
     }
 }

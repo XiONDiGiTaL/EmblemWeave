@@ -988,7 +988,7 @@ NXTEST(real_loader_dependency_order_events_and_cleanup) {
     place("C_Missing", "Missing");
     place("D_Broken", "Broken");
     place("E_Dependent", "Dependent");
-    const fs::path log = root.path / "fefw.log";
+    const fs::path log = root.path / "weavecore.log";
     const fs::path trace = root.path / "trace.txt";
     nxrt::LogOptions lo;
     const std::string log_text = log.string();

@@ -36,7 +36,7 @@ const std::vector<SubsystemState>& subsystem_matrix() {
          "src/diag/config.cpp; src/services/mods_dll.cpp; src/services/mod_info.cpp",
          "Resolved config values and the deterministic mod order are readable; mod_fingerprint() publishes an FNV-1a identity of enabled mods in load order (folder, manifest/plugin, code libraries/sites, RomFS path/size tree) for the snapshot gate. Disabled mods do not contribute"},
         {"game.metadata", "Scene, chapter, map, playtime and frame number", StateClass::DirectlySerializable, false,
-         "games/fefw/*.cpp (no scene/playtime publication path yet)",
+         "games/fortunesweave/*.cpp (no scene/playtime publication path yet)",
          "Needs a game hook that publishes a stable scene id and session playtime; current slot metadata fields are never filled by capture"},
         {"thread.host_stacks", "Native host stacks and lifted-call continuations", StateClass::Unsupported, false,
          "src/kernel/thread.cpp host_thread_main; src/platform/win32/platform_win32.cpp thread_start; src/platform/posix/platform_posix.cpp thread_start",

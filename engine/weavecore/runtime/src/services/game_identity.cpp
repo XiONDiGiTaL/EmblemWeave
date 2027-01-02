@@ -240,7 +240,7 @@ Identity detect_impl(const std::string& main_path, const std::string& exefs_dir,
 }
 
 std::string env_exefs_name() {
-    std::string id = game::info().id ? game::info().id : "fefw";
+    std::string id = game::info().id ? game::info().id : "fortunesweave";
     std::string out;
     for (char c : id) {
         if (std::isalnum(static_cast<unsigned char>(c))) out += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));

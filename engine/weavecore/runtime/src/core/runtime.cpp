@@ -46,12 +46,12 @@ bool init(const InitOptions& opt) {
     if (g_up) return true;
     g_init_started = true;
     const char* ini = opt.ini_path ? opt.ini_path : std::getenv("NXRT_INI");
-    config_load_file(ini && *ini ? ini : "nxrt.ini");
+    config_load_file(ini && *ini ? ini : "emblemweave.ini");
     LogOptions lo;
     lo.path = opt.log_path;
     log_init(lo);
     diag_session_begin();
-    NXLOG_I("runtime", "nxrt starting (ABI %s, session %s)", abi_source(), diag_session_id());
+    NXLOG_I("runtime", "WeaveCore starting (ABI %s, session %s)", abi_source(), diag_session_id());
     diag_note_event("runtime", "initialisation started");
     {
         // The Windows build links with a 128 MiB main stack (/STACK:134217728). Linux starts with the shell's

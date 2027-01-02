@@ -4,7 +4,7 @@ name: Engine Windows (ASTC2BC7)
 # launcher tests: launcher-tests.yml configures NXRT_ASTC2BC7=OFF and builds mpr_launcher_tests, so it cannot catch a broken
 # ASTC configure, a runtime object that no longer compiles, or a weavecore.exe link regression such as PR #146.
 #
-# The real fefw_*.lib lifted modules come from a game dump and are not in the repository. The build job links an executable
+# The real fortunesweave_*.lib lifted modules come from a game dump and are not in the repository. The build job links an executable
 # against CI-only placeholder libraries instead, which compiles every runtime object and proves the weavecore.exe link; the uploaded
 # exe is a link-check artifact, not a playable game build. The units job builds nxrt_tests with the same pinned clang-cl and runs
 # only the units group, covering the Windows LockFileEx/MoveFileExW branch that the Linux build cannot compile or run.
@@ -134,7 +134,7 @@ jobs:
           This weavecore.exe was produced by the Windows engine CI job with NXRT_ASTC2BC7=ON.
 
           It is a LINK-CHECK ARTIFACT, not a playable build. The six lifted module libraries
-          (fefw_main, fefw_sdk, fefw_subsdk0, fefw_subsdk1, fefw_subsdk2, fefw_rtld) are
+          (fortunesweave_main, fortunesweave_sdk, fortunesweave_subsdk0, fortunesweave_subsdk1, fortunesweave_subsdk2, fortunesweave_rtld) are
           CI-only placeholders because the game-derived libraries are not in the repository.
           The real runtime objects and weavecore.exe were compiled and linked, but the executable
           cannot run the game without the real lifted modules.

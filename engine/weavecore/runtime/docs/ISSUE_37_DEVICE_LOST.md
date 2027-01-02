@@ -120,7 +120,7 @@ then asserts the last line carries the process memory fields and the GPU gauges,
 that at least one sample saw a non-zero `vk.images`. That is a repeatable check that
 the soak records what a long session needs; it is not a multi-hour stability run.
 
-For a real long session, set the same two keys in `fefw.ini` (or
+For a real long session, set the same two keys in `emblemweave.ini` (or
 `NXRT_DIAG_SOAK_CSV` / `NXRT_DIAG_SOAK_INTERVAL_S`) and read the file with
 `soak_report.py`. A device loss writes the final snapshot into the crash report even
 when the soak file is not enabled.

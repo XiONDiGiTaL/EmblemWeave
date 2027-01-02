@@ -286,7 +286,7 @@ NXTEST(status_json_carries_audio_telemetry) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() /
         ("ew-perf-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(dir);
-    const std::filesystem::path ini = dir / "fefw.ini";
+    const std::filesystem::path ini = dir / "emblemweave.ini";
     nxrt::config_load_file(ini.string().c_str());
     policy("manual");
 
@@ -357,7 +357,7 @@ NXTEST(status_json_escapes_sink_text_and_replaces_snapshot) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() /
         ("ew-perf-escape-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(dir);
-    const std::filesystem::path ini = dir / "fefw.ini";
+    const std::filesystem::path ini = dir / "emblemweave.ini";
     nxrt::config_load_file(ini.string().c_str());
     policy("manual");
 
@@ -402,10 +402,10 @@ std::filesystem::path make_history_dir() {
         ("ew-perf-history-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(dir);
     {
-        std::ofstream ini(dir / "fefw.ini", std::ios::binary | std::ios::trunc);
+        std::ofstream ini(dir / "emblemweave.ini", std::ios::binary | std::ios::trunc);
         ini << "[perf]\nenabled = 1\nmode = manual\ntarget_fps = 60\nadaptive_mip = 0\n";
     }
-    nxrt::config_load_file((dir / "fefw.ini").string().c_str());
+    nxrt::config_load_file((dir / "emblemweave.ini").string().c_str());
     return dir;
 }
 
@@ -420,7 +420,7 @@ NXTEST(session_history_records_and_detects_regression) {
     feed(300, 1000.0 / 60.0, 8.0);
     perf::flush_status();
     perf::Status st = perf::status();
-    CHECK_MSG(st.history_available, "history must be available beside fefw.ini");
+    CHECK_MSG(st.history_available, "history must be available beside emblemweave.ini");
     CHECK_EQ(st.history_sessions, 1);
     CHECK_EQ(st.history_interrupted, 0);
     CHECK_EQ(st.baseline_count, 0);

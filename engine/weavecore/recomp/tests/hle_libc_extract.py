@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Writes guest_fns.inc for hle_libc_test.cpp: the guest's own C string routines (the inline_replace targets of games/fefw/config.py,
+"""Writes guest_fns.inc for hle_libc_test.cpp: the guest's own C string routines (the inline_replace targets of games/fortunesweave/config.py,
 plus the memcpy forwarders memmove tail-calls) from a lift WITHOUT opt / inline_replace, renamed g_<addr>. The functions are game
 code: generate the file locally from your own dump's lift, never commit it.
 

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- fefw-recomp Android game host (milestones C/D): SDL3 activity + Vulkan graphics shell, separate from the launcher app. -->
+<!-- EmblemWeave Android game host (WeaveCore runtime, milestones C/D): SDL3 activity + Vulkan graphics shell, separate from the launcher app. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- The runtime requires Vulkan 1.3 (no OpenGL ES path). The runtime probe in gpu_android.cpp gates startup

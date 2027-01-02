@@ -257,7 +257,7 @@ void main() {
 # [hdr] sharpen: Fortune's Weave's sharpen pass (filter.bfsha, fs e14b86c9fc0181d1), term for term: a 5-tap cross with the centre weight
 # (1 + k/3) and the neighbours -k/12, k = c1.x. The strength multiplier, the [hdr] ui_nits scene gain (this draw is the scene's last pass
 # before the UI, where hdr_gain_shader would put it) and the compare split come from the push constant.
-FEFW_SHARPEN_FRAG = r"""#version 450
+WEAVECORE_SHARPEN_FRAG = r"""#version 450
 layout(set = 0, binding = 22, std140) uniform fp_c3 { vec4 c[4096]; } cb;
 layout(set = 2, binding = 128) uniform sampler2D u_src;
 layout(location = 0) in vec4 v_tc;
@@ -291,7 +291,7 @@ void main() {
 }
 """
 
-FEFW_GT_GRADE_FRAG = r"""#version 450
+WEAVECORE_GT_GRADE_FRAG = r"""#version 450
 layout(set = 0, binding = 22, std140) uniform fp_c3 { vec4 c[4096]; } cb;
 layout(set = 2, binding = 128) uniform sampler2D u_scene;
 layout(location = 0) in vec4 v_tc;
@@ -574,8 +574,8 @@ void main() {
 SHADERS = [
     ("kOutVert", "out_encode.vert", OUT_VERT),
     ("kOutEncodeFrag", "out_encode.frag", OUT_ENCODE_FRAG),
-    ("kFefwGtGradeFrag", "fefw_gt_grade.frag", FEFW_GT_GRADE_FRAG),
-    ("kFefwSharpenFrag", "fefw_sharpen.frag", FEFW_SHARPEN_FRAG),
+    ("kWeaveCoreGtGradeFrag", "weavecore_gt_grade.frag", WEAVECORE_GT_GRADE_FRAG),
+    ("kWeaveCoreSharpenFrag", "weavecore_sharpen.frag", WEAVECORE_SHARPEN_FRAG),
     ("kOverlayCompositeFrag", "overlay_composite.frag", OVERLAY_COMPOSITE_FRAG),
     ("kFsrEasuComp", "fsr_easu.comp", FSR_EASU_COMP),
     ("kFsrRcasComp", "fsr_rcas.comp", FSR_RCAS_COMP),

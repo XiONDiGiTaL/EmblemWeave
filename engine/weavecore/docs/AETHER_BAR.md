@@ -137,7 +137,7 @@ the expected missing `rtld` module):
 
 ```bash
 mkdir -p /tmp/bar_romfs /tmp/bar_exefs
-target/engine-build/game/fefw --headless --romfs /tmp/bar_romfs --exefs /tmp/bar_exefs \
+target/engine-build/game/weavecore --headless --romfs /tmp/bar_romfs --exefs /tmp/bar_exefs \
   --max-seconds 1 --log /tmp/bar_probe.log
 ```
 

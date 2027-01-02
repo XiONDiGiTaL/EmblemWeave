@@ -406,7 +406,7 @@ NXTEST(render_grade_reaches_a_bound_sink) {
 
 // nxp.host: Trinity's NXP_INTERFACE_HOST. The launcher's interface documentation listed this name among the ones a code mod
 // can ask for, but nothing registered it, so get_interface answered NULL for a name the shared contract says is available.
-// A mod could not tell which host it was running in (EmblemWeave, fefw-recomp, ObeliskChamber) except by guessing.
+// A mod could not tell which host it was running in (EmblemWeave, WeaveCore, ObeliskChamber) except by guessing.
 NXTEST(host_info_is_served_and_describes_this_runtime) {
     const void* raw = get_interface(nullptr, nxp::kHostName, 1);
     REQUIRE(raw != nullptr);

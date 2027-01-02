@@ -14,17 +14,17 @@
 #include <float.h>
 #include <stdint.h>
 
-static inline uint64_t fefw_asuint64(double x) {
+static inline uint64_t fortunesweave_asuint64(double x) {
     union { double f; uint64_t i; } u = {x};
     return u.i;
 }
-static inline double fefw_asdouble(uint64_t i) {
+static inline double fortunesweave_asdouble(uint64_t i) {
     union { uint64_t i; double f; } u = {i};
     return u.f;
 }
 
 /* musl src/math/scalbn.c */
-static double fefw_scalbn(double x, int n) {
+static double fortunesweave_scalbn(double x, int n) {
     double y = x;
     if (n > 1023) {
         y *= 0x1p1023;
@@ -44,24 +44,24 @@ static double fefw_scalbn(double x, int n) {
             if (n < -1022) n = -1022;
         }
     }
-    return y * fefw_asdouble((uint64_t)(0x3ff + n) << 52);
+    return y * fortunesweave_asdouble((uint64_t)(0x3ff + n) << 52);
 }
 
 #define ZEROINFNAN (0x7ff - 0x3ff - 52 - 1)
 
-struct fefw_num {
+struct fortunesweave_num {
     uint64_t m;
     int e;
     int sign;
 };
 
-static struct fefw_num fefw_normalize(double x) {
-    uint64_t ix = fefw_asuint64(x);
+static struct fortunesweave_num fortunesweave_normalize(double x) {
+    uint64_t ix = fortunesweave_asuint64(x);
     int e = (int)(ix >> 52);
     int sign = e & 0x800;
     e &= 0x7ff;
     if (!e) {
-        ix = fefw_asuint64(x * 0x1p63);
+        ix = fortunesweave_asuint64(x * 0x1p63);
         e = (int)(ix >> 52 & 0x7ff);
         e = e ? e - 63 : 0x800;
     }
@@ -69,11 +69,11 @@ static struct fefw_num fefw_normalize(double x) {
     ix |= 1ull << 52;
     ix <<= 1;
     e -= 0x3ff + 52 + 1;
-    struct fefw_num r = {ix, e, sign};
+    struct fortunesweave_num r = {ix, e, sign};
     return r;
 }
 
-static void fefw_mul(uint64_t* hi, uint64_t* lo, uint64_t x, uint64_t y) {
+static void fortunesweave_mul(uint64_t* hi, uint64_t* lo, uint64_t x, uint64_t y) {
     uint64_t t1, t2, t3;
     uint64_t xlo = (uint32_t)x, xhi = x >> 32;
     uint64_t ylo = (uint32_t)y, yhi = y >> 32;
@@ -86,7 +86,7 @@ static void fefw_mul(uint64_t* hi, uint64_t* lo, uint64_t x, uint64_t y) {
 
 double fma(double x, double y, double z) {
     /* normalize so top 10bits and last bit are 0 */
-    struct fefw_num nx = fefw_normalize(x), ny = fefw_normalize(y), nz = fefw_normalize(z);
+    struct fortunesweave_num nx = fortunesweave_normalize(x), ny = fortunesweave_normalize(y), nz = fortunesweave_normalize(z);
 
     if (nx.e >= ZEROINFNAN || ny.e >= ZEROINFNAN) return x * y + z;
     if (nz.e >= ZEROINFNAN) {
@@ -97,7 +97,7 @@ double fma(double x, double y, double z) {
 
     /* mul: r = x*y */
     uint64_t rhi, rlo, zhi, zlo;
-    fefw_mul(&rhi, &rlo, nx.m, ny.m);
+    fortunesweave_mul(&rhi, &rlo, nx.m, ny.m);
     /* either top 20 or 21 bits of rhi and last 2 bits of rlo are 0 */
 
     /* align exponents */
@@ -210,7 +210,7 @@ double fma(double x, double y, double z) {
             r = (double)i;
         }
     }
-    return fefw_scalbn(r, e);
+    return fortunesweave_scalbn(r, e);
 }
 
 float fmaf(float x, float y, float z) {

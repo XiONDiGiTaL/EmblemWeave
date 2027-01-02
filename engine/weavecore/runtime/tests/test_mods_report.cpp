@@ -24,7 +24,7 @@ namespace {
 services::modapi::ModReportMeta meta() {
     services::modapi::ModReportMeta m;
     m.phase = "started";
-    m.game = "fefw";
+    m.game = "fortunesweave";
     m.dll_mods = true;
     m.sites_known = true;
     m.sites = 5441;
@@ -58,7 +58,7 @@ std::string read_file(const std::filesystem::path& p) {
 NXTEST(a_started_mod_reports_its_hooks_panels_and_sites) {
     const std::string json = services::modapi::mods_report_json(meta(), {started_row()});
     CHECK(json.find("\"phase\":\"started\"") != std::string::npos);
-    CHECK(json.find("\"game\":\"fefw\"") != std::string::npos);
+    CHECK(json.find("\"game\":\"fortunesweave\"") != std::string::npos);
     CHECK(json.find("\"dll_mods\":true") != std::string::npos);
     CHECK(json.find("\"sites_known\":true") != std::string::npos);
     CHECK(json.find("\"sites\":5441") != std::string::npos);
@@ -149,7 +149,7 @@ NXTEST(the_report_sits_beside_the_log_with_its_own_extension) {
     const std::string want = (log.parent_path() / (log.stem().string() + ".mods.json")).string();
     const std::string got = services::modapi::mods_report_path();
     log_shutdown();
-    CHECK_EQ(got, want);   // same folder, same name, .mods.json: the file a reader of fefw.log finds beside it
+    CHECK_EQ(got, want);   // same folder, same name, .mods.json: the file a reader of weavecore.log finds beside it
 }
 
 // Issue #151: a code mod nested below the mods folder is reported under its whole folder path, the name the Mods page
@@ -172,7 +172,7 @@ NXTEST(a_nested_mods_report_row_names_its_whole_folder) {
                                std::filesystem::copy_options::overwrite_existing, ec);
     REQUIRE(!ec);
     LogOptions o;
-    const std::string log_text = (root / "fefw.log").string();
+    const std::string log_text = (root / "weavecore.log").string();
     o.path = log_text.c_str();
     o.to_stderr = false;
     log_init(o);
@@ -389,12 +389,12 @@ NXTEST(windows_load_failure_names_the_missing_dll_or_symbol) {
     const std::filesystem::path missing_dll = root / "MissingImport.dll";
     {
         std::ofstream out(missing_dll, std::ios::binary | std::ios::trunc);
-        const std::vector<uint8_t> pe = pe_with_import("fefw_rt_test_absent_9f3c.dll", {"call_indirect"});
+        const std::vector<uint8_t> pe = pe_with_import("weavecore_rt_test_absent_9f3c.dll", {"call_indirect"});
         out.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
     }
     const std::string dll_text = services::modapi::windows_load_failure_text_for_tests(missing_dll.string(), 126);
     CHECK(dll_text.find("Windows error 126") != std::string::npos);
-    CHECK_MSG(dll_text.find("missing imported DLL fefw_rt_test_absent_9f3c.dll") != std::string::npos, dll_text);
+    CHECK_MSG(dll_text.find("missing imported DLL weavecore_rt_test_absent_9f3c.dll") != std::string::npos, dll_text);
 
     const std::filesystem::path missing_symbol = root / "MissingSymbol.dll";
     {

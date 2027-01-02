@@ -21,7 +21,7 @@ tools\.venv\Scripts\python -I tools\nso\prepare_exefs.py --exefs <dump-folder>\u
 
 :: 3. lift and compile the six modules into work\build\weavecore
 ::    (NX_JOBS = compile processes; EmblemWeave chooses from CPU and free RAM, a direct call uses CPUs - 2, at most 16)
-recomp\scripts\build_game.cmd fefw
+recomp\scripts\build_game.cmd fortunesweave
 
 :: 4. texture transcoder sources (optional, recommended), then weavecore.exe
 pwsh -File tools\textures\scripts\fetch_third_party.ps1
@@ -44,11 +44,11 @@ tools\.venv\Scripts\python -I tools\shaders\scripts\validate_cache.py ^
 The validation command checks every emitted `.spv` and fails on a missing,
 extra, invalid, or duplicate module; it is not a sampling step.
 
-Then make a run folder with a `fefw.ini` and start `weavecore.exe` there:
+Then make a run folder with a `emblemweave.ini` and start `weavecore.exe` there:
 
 ```ini
 [log]
-path = fefw.log
+path = weavecore.log
 [fs]
 exefs = <engine-checkout>/game/dump/exefs
 romfs = <dump-folder>/updates/131072/romfs
@@ -58,7 +58,7 @@ shader_cache = <engine-checkout>/work/shaders/spirv
 bc7_cache = <engine-checkout>/work/bc7_cache
 [dlss]
 upscaler = taau
-[fefw]
+[fortunesweave]
 fps60 = 1
 output = 1440p
 render_ratio = 1.0
@@ -79,8 +79,8 @@ signature checked) into the release package; they are never committed.
 
 | Folder | What |
 |---|---|
-| `recomp/` | nxrecomp, the AArch64 to C++ lifter (Python), its CMake glue and the per-game config (`recomp/games/fefw`) |
-| `runtime/` | the host runtime: kernel and services, NVN2 on Vulkan, audio, input, movies (`runtime/games/fefw`: this game's hooks) |
+| `recomp/` | nxrecomp, the AArch64 to C++ lifter (Python), its CMake glue and the per-game config (`recomp/games/fortunesweave`) |
+| `runtime/` | the host runtime: kernel and services, NVN2 on Vulkan, audio, input, movies (`runtime/games/fortunesweave`: this game's hooks) |
 | `game-build/` | builds `weavecore.exe` from the runtime and the lifted libraries |
 | `tools/` | `nso/` (dump preparation), `shaders/` (Maxwell/Ampere shader translator), `textures/` (ASTC to BC7), `tiling/` |
 

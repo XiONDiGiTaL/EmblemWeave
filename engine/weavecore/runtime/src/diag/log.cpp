@@ -61,7 +61,7 @@ struct Resolved {
 // Final settings: env > [log] config keys > options. Reads config, so it must be called without g_mu held.
 Resolved resolve(const LogOptions& opt) {
     Resolved r{};
-    r.path = opt.path ? opt.path : "nxrt.log";
+    r.path = opt.path ? opt.path : "weavecore.log";
     r.level = opt.level;
     r.to_stderr = opt.to_stderr;
     r.stderr_all = opt.stderr_all;

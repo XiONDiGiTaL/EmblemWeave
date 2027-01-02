@@ -231,6 +231,7 @@ NXTEST(mod_binaries) {
     CHECK_EQ(api.version, NXMOD_API_VERSION);
     CHECK_EQ(api.size, sizeof(NxModApi));
     CHECK(api.game_id != nullptr);
+    CHECK(std::string(api.game_id) == "fefw");
     CHECK(api.log && api.hook_inline && api.hook_mid && api.hook_entry && api.hook_remove);
     CHECK(api.call_guest && api.is_mapped && api.on_frame && api.is_function);
     CHECK(api.make_function && api.make_writable);
@@ -314,7 +315,7 @@ NXTEST(code_mod_inactive_names_failed_and_declined_folders_only) {
     REQUIRE(!ec);
 
     LogOptions o;
-    const std::string log_text = (root / "fefw.log").string();
+    const std::string log_text = (root / "weavecore.log").string();
     o.path = log_text.c_str();
     o.to_stderr = false;
     log_init(o);
@@ -385,7 +386,7 @@ NXTEST(a_linux_so_mod_loads_through_the_loader) {
     std::filesystem::copy_file(fixture, lib / "LibMod.so", std::filesystem::copy_options::overwrite_existing, ec);
     REQUIRE(!ec);
 
-    const std::filesystem::path log = root / "fefw.log";
+    const std::filesystem::path log = root / "weavecore.log";
     LogOptions o;
     const std::string log_text = log.string();
     o.path = log_text.c_str();
@@ -436,7 +437,7 @@ NXTEST(a_real_ported_mod_loads_through_the_loader) {
     std::filesystem::copy_file(port_path, exefs / "OneTend.so", std::filesystem::copy_options::overwrite_existing, ec);
     REQUIRE(!ec);
 
-    const std::filesystem::path log = root / "fefw.log";
+    const std::filesystem::path log = root / "weavecore.log";
     LogOptions o;
     const std::string log_text = log.string();
     o.path = log_text.c_str();
@@ -485,7 +486,7 @@ NXTEST(a_linux_so_wins_over_dll_in_the_same_mod) {
         dll << "MZ not a Linux library";
     }
 
-    const std::filesystem::path log = root / "fefw.log";
+    const std::filesystem::path log = root / "weavecore.log";
     LogOptions o;
     const std::string log_text = log.string();
     o.path = log_text.c_str();
@@ -770,7 +771,7 @@ NXTEST(linux_loader_handles_early_edits_declines_and_bad_libraries) {
     place("G_WindowsDll", early_src, "windows.dll");
 #endif
 
-    const fs::path log = root / "fefw.log";
+    const fs::path log = root / "weavecore.log";
     LogOptions o;
     const std::string log_text = log.string();
     o.path = log_text.c_str();
@@ -1143,7 +1144,7 @@ NXTEST(manifest_enforcement_rejects_before_library_load_and_propagates) {
     }
 
     LogOptions lo;
-    const std::string log_text = (root / "fefw.log").string();
+    const std::string log_text = (root / "weavecore.log").string();
     lo.path = log_text.c_str();
     lo.to_stderr = false;
     log_init(lo);
@@ -1257,7 +1258,7 @@ NXTEST(runtime_callback_exceptions_are_isolated_counted_and_disabled) {
     place("H_InvalidManifest", "frame_throw", "{ not json");
 
     LogOptions lo;
-    const std::string log_text = (root / "fefw.log").string();
+    const std::string log_text = (root / "weavecore.log").string();
     lo.path = log_text.c_str();
     lo.to_stderr = false;
     log_init(lo);
@@ -1270,7 +1271,7 @@ NXTEST(runtime_callback_exceptions_are_isolated_counted_and_disabled) {
     constexpr uint64_t kBase = 0x7100000000ull;
     constexpr uint64_t kFrameUpdate = 0x200ull;
     services::modapi::load_dll_mods(kBase, kFrameUpdate);
-    const fs::path report_path = root / "fefw.mods.json";
+    const fs::path report_path = root / "weavecore.mods.json";
     {
         std::ifstream in(report_path, std::ios::binary);
         const std::string loaded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

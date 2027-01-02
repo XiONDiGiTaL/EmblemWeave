@@ -193,16 +193,16 @@ namespace SpirvHarness
 
             HashSet<string> done = ReadJournal(c.JournalPath, false).Results.Keys.ToHashSet();
             List<Job> jobs = LoadBatchJobs(c).Where(j => !done.Contains(j.Hash) && (c.Only == null || j.Hash == c.Only)).ToList();
-            // Test hook (not documented for players): FEFW_HARNESS_TEST_CRASH=<hash>[,<hash>...] kills the worker on those
+            // Test hook (not documented for players): WEAVECORE_HARNESS_TEST_CRASH=<hash>[,<hash>...] kills the worker on those
             // blocks the way a native crash would; "<hash>~" only when it is not alone (--only), i.e. a crash that does not repeat.
-            string[] crashOn = (Environment.GetEnvironmentVariable("FEFW_HARNESS_TEST_CRASH") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+            string[] crashOn = (Environment.GetEnvironmentVariable("WEAVECORE_HARNESS_TEST_CRASH") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
             using JournalWriter journal = new(c.JournalPath);
             object console = new();
             Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = c.Jobs }, job =>
             {
                 journal.Begin(job.Hash);
                 if (crashOn.Contains(job.Hash) || (c.Only == null && crashOn.Contains(job.Hash + "~")))
-                    Environment.FailFast($"FEFW_HARNESS_TEST_CRASH: {job.Hash}");
+                    Environment.FailFast($"WEAVECORE_HARNESS_TEST_CRASH: {job.Hash}");
 
                 byte[] code = File.ReadAllBytes(job.CodePath);
                 byte[] ctrl = File.ReadAllBytes(job.CtrlPath);

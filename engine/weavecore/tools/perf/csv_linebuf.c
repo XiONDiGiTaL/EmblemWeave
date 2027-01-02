@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Line-buffer CSV files opened for writing by a child process.
  *
- * The Linux deadline path ends fefw with _Exit(124), which skips stdio buffer
+ * The Linux deadline path ends weavecore with _Exit(124), which skips stdio buffer
  * flushes.  scene_bench wall mode needs the frame CSV rows written up to the
  * deadline, and the engine has no CSV flush hook.  Preload this helper for the
  * capture process (it does not change the engine):

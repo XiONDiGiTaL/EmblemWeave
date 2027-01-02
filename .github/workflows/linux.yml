@@ -239,7 +239,7 @@ jobs:
       - name: Create the lifted-module fixture
         run: |
           set -euo pipefail
-          libs="$RUNNER_TEMP/fefw-libs"
+          libs="$RUNNER_TEMP/weavecore-libs"
           mkdir -p "$libs"
           cat > "$RUNNER_TEMP/stub.cpp" <<'EOF'
           #include <cstdint>
@@ -252,7 +252,7 @@ jobs:
           clang++ -std=c++20 -fno-exceptions -fno-rtti -I engine/weavecore/recomp/include \
             -c "$RUNNER_TEMP/stub.cpp" -o "$RUNNER_TEMP/stub.o"
           for m in main sdk subsdk0 subsdk1 subsdk2 rtld; do
-            ar rcs "$libs/libfefw_$m.a" "$RUNNER_TEMP/stub.o"
+            ar rcs "$libs/libfortunesweave_$m.a" "$RUNNER_TEMP/stub.o"
           done
           printf '# CI fixture: no lifted sites\n' > "$libs/main.sites"
       # MAKO and NIS are portable spatial upscalers. Turning them on here gives
@@ -264,7 +264,7 @@ jobs:
           cmake -S engine/weavecore/game-build/weavecore -B "$RUNNER_TEMP/weavecore-game" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DWEAVECORE_LIB_DIR="$RUNNER_TEMP/fefw-libs" \
+            -DWEAVECORE_LIB_DIR="$RUNNER_TEMP/weavecore-libs" \
             -DWEAVECORE_CPU_VARIANT=fma \
             -DNXRT_PLATFORM_ONLY=OFF -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_TESTS=OFF \
             -DNXRT_ASTC2BC7=ON -DNXRT_UPSCALER_FSR=OFF -DNXRT_UPSCALER_DLSS=OFF \

@@ -7,7 +7,7 @@
 # counting how many of each run at once.  Nothing is written outside the paths it is given.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File recomp/scripts/measure_build.ps1 `
-#       -Command "cmake --build work/bench/x/build --target fefw_modules -- -j 12" -Label "cold compile" `
+#       -Command "cmake --build work/bench/x/build --target fortunesweave_modules -- -j 12" -Label "cold compile" `
 #       -Log work/bench/x/compile.log -Out work/bench/x/compile.json
 #
 # Start it from the folder the command should run in (recomp/ or the repository root).

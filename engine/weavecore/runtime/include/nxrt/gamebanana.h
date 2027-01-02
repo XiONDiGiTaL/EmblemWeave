@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The opt-in GameBanana main-menu entry ([fefw] gamebanana_menu = 1).
+// The opt-in GameBanana main-menu entry ([WeaveCore] gamebanana_menu = 1).
 //
 // The game's DLC entry is game text from Msg/<language>/System.msbt.zst, and
 // pressing Yes asks the runtime for the eShop applet. Neither is reachable
@@ -28,7 +28,7 @@ namespace nxrt::gamebanana {
 // can be passed in, so neither the setting nor a mod can redirect the browser.
 inline constexpr const char* kUrl = "https://gamebanana.com/games/26274";
 
-// [fefw] gamebanana_menu, default false.
+// [WeaveCore] gamebanana_menu, default false.
 bool enabled();
 
 // Replace the main-menu labels in an uncompressed MSBT file.

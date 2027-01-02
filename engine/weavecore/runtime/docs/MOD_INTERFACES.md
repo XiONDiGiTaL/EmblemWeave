@@ -93,7 +93,7 @@ implements; it does not synthesize another host's names.
 | Name | Owner | Meaning |
 | --- | --- | --- |
 | `nxp.nxmod` | NXP (shared) | Version 1. The host's own `NxModApi` table. |
-| `nxp.host` | NXP (shared) | Version 1. Host id, name, build identity (the commit this build was made from, the same `NXRT_BUILD_COMMIT` the F1 menu's About page shows; empty in a source tree without git), `NxModApi` version, ABI version and capability bits. Served by this runtime (`src/services/mod_nxp_host.cpp`), so a code mod can name its host rather than infer it. The id and name are build inputs (`NXRT_HOST_ID` / `NXRT_HOST_NAME`): `game-build/weavecore/CMakeLists.txt` sets them to the launcher's product, and a plain build of the runtime tree answers `fefw-recomp`, so a build for another host does not misreport itself. An empty id means the build knows no host. Published at the long size with `game_language` set to Trinity's canonical BCP-47 tag for the game's configured language (`[system] language`, resolved by the profile: `en-US`, `ja-JP`, `zh-Hant`, …) and `NXP_CAP_GAME_LANGUAGE` set; the runtime's own settings codes are not BCP-47, so the tag comes from `language_tag()` (`src/services/mod_nxp_host.cpp`). A build whose profile names no language publishes the short size (44) without the member and leaves the bit clear, which the contract allows. |
+| `nxp.host` | NXP (shared) | Version 1. Host id, name, build identity (the commit this build was made from, the same `NXRT_BUILD_COMMIT` the F1 menu's About page shows; empty in a source tree without git), `NxModApi` version, ABI version and capability bits. Served by this runtime (`src/services/mod_nxp_host.cpp`), so a code mod can name its host rather than infer it. The id and name are build inputs (`NXRT_HOST_ID` / `NXRT_HOST_NAME`): `game-build/weavecore/CMakeLists.txt` sets them to the launcher's product, and a plain build of the runtime tree answers `weavecore`, so a build for another host does not misreport itself. An empty id means the build knows no host. Published at the long size with `game_language` set to Trinity's canonical BCP-47 tag for the game's configured language (`[system] language`, resolved by the profile: `en-US`, `ja-JP`, `zh-Hant`, …) and `NXP_CAP_GAME_LANGUAGE` set; the runtime's own settings codes are not BCP-47, so the tag comes from `language_tag()` (`src/services/mod_nxp_host.cpp`). A build whose profile names no language publishes the short size (44) without the member and leaves the bit clear, which the contract allows. |
 | `nxp.ui` | NXP (shared) | The portable panel canvas (Trinity's adapter). |
 | `nxp.settings`, `nxp.files`, `nxp.frame` | NXP (shared) | The other NXP v1 services (Trinity's adapter). |
 | `nxp.notice` | NXP (shared) | Version 1. Host-rendered, thread-safe player notices (`NxpNoticeApi { size, version, post }`). Optional; check the table before use and fall back to logging. EmblemWeave serves it and advertises `NXP_CAP_NOTICE`. |
@@ -102,7 +102,7 @@ implements; it does not synthesize another host's names.
 | `emblemweave.mods` | EmblemWeave | Version 1. Mod identity, discovery, required/optional dependencies, version minimums and dependency-ordered startup (`EmblemWeaveMods`). |
 | `emblemweave.services` | EmblemWeave | Version 1. Inter-mod services: publish, withdraw, acquire, stale-safe handles and service events (`EmblemWeaveServices`). |
 | `emblemweave.storage` | EmblemWeave | Version 1. Per-mod persistent key/value records: checksums, schema versions, atomic writes and last-known-good backup (`EmblemWeaveStorage`). |
-| `fefw-recomp.*` | fefw-recomp | Host-only interfaces and game integrations. |
+| `fefw-recomp.*` | legacy alias | Host-only interfaces and game integrations. Retained for existing mods; new interfaces use `emblemweave.*`. |
 | `obeliskchamber.*` | ObeliskChamber | Host-only interfaces, e.g. `obeliskchamber.list` version 1. |
 
 `nxp.nxmod` is the bridge to the legacy table and is registered by EmblemWeave itself. It answers the `api` pointer
@@ -111,6 +111,11 @@ its own version field; it is the one bridged table, not a new interface structur
 gets hooks, `call_guest`, guest memory and file edits through it on every host that has version 6.
 
 `get_interface(api, "nxp.nxmod", 1) == api` is the expected result. Version 2 of that name does not exist.
+
+`NxModApi.game_id` keeps the published value `fefw` because existing code mods compare it with that literal
+(`docs/MOD_COMPATIBILITY.md`). Internal game identity is `fortunesweave`; `nxp.host` reports the product id and name
+(`emblemweave` / `EmblemWeave` in EmblemWeave builds, `weavecore` / `WeaveCore` in a plain runtime build). The
+`fefw-recomp.*` interface prefix is a legacy compatibility alias for existing mods; new interfaces use `emblemweave.*`.
 
 ## Registration
 
@@ -337,7 +342,7 @@ manifest identity fields for F1 without loading code.
   `plugin.json` fallback and malformed-field warnings behave as before.
 - **Game build identity.** `game_identity::current()` (`include/nxrt/game_identity.h`) reads the `[fs] exefs` main
   executable's first bytes (or `[fs] main`) without modifying any game file and parses the authoritative 20-byte NSO
-  build ID at header offset `0x40:0x54` (`NSO0` magic) into `nso:<40 upper hex>`. The fefw game data module lists known
+  build ID at header offset `0x40:0x54` (`NSO0` magic) into `nso:<40 upper hex>`. The Fortune's Weave game data module lists known
   build IDs (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` = game version `131072`); an unlisted build is still a known
   authoritative build ID but has no version and is not supported. If `main` is not an NSO binary, a clearly labeled
   deterministic fingerprint `exefs-fnv1a64:<16 hex>` over the sorted ExeFS files (path, size, bytes) is used; its cache

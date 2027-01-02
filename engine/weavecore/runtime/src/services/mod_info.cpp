@@ -581,7 +581,7 @@ ManifestCompat manifest_compat(const InstalledManifest& mf, unsigned nxmod_versi
         for (const std::string& raw : mf.required_runtime) {
             const std::string t = lower_ascii(trim_ws(raw));
             // This project's product id is emblemweave, so a manifest that requires it also runs on a plain development
-            // build of the same runtime whose NXRT_HOST_ID is fefw-recomp; host-specific requirements still fail.
+            // build of the same runtime; host-specific requirements still fail.
             if (t == "*" || t == "any" || t == host || t == "emblemweave") ok = true;
         }
         if (!ok)

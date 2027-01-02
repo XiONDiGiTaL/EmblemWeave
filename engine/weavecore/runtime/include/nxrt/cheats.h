@@ -17,7 +17,7 @@ bool read_bytes(uint64_t addr, void* out, size_t n);
 bool write_bytes(uint64_t addr, const void* data, size_t n);
 
 // ---- Atmosphere cheat codes -----------------------------------------------------------------------------------------------------
-// `[name]` headers with hex words below them, the format the dmnt cheat VM reads. The codes live in cheats/*.txt beside fefw.ini, the
+// `[name]` headers with hex words below them, the format the dmnt cheat VM reads. The codes live in cheats/*.txt beside emblemweave.ini, the
 // same folder the launcher uses, and the switched-on names are kept in [cheats] on. A code runs once per game frame while it is on.
 struct Code {
     std::string name;
@@ -27,7 +27,7 @@ struct Code {
     std::string unsupported;   // why this build cannot run it (empty: it can)
 };
 
-std::string dir();                 // <folder of fefw.ini>/cheats
+std::string dir();                 // <folder of emblemweave.ini>/cheats
 void reload();                     // reads that folder and [cheats] on
 std::vector<Code> codes();         // a copy: the page keeps it while the list is unchanged
 size_t code_count();

@@ -66,12 +66,12 @@ bool hdr_is_gt_tonemap(const std::vector<uint32_t>& words) {
 }
 
 const std::vector<uint32_t>& hdr_gt_grade_words() {
-    static const std::vector<uint32_t> w(kFefwGtGradeFrag, kFefwGtGradeFrag + sizeof kFefwGtGradeFrag / sizeof kFefwGtGradeFrag[0]);
+    static const std::vector<uint32_t> w(kWeaveCoreGtGradeFrag, kWeaveCoreGtGradeFrag + sizeof kWeaveCoreGtGradeFrag / sizeof kWeaveCoreGtGradeFrag[0]);
     return w;
 }
 
 const std::vector<uint32_t>& sharpen_words() {
-    static const std::vector<uint32_t> w(kFefwSharpenFrag, kFefwSharpenFrag + sizeof kFefwSharpenFrag / sizeof kFefwSharpenFrag[0]);
+    static const std::vector<uint32_t> w(kWeaveCoreSharpenFrag, kWeaveCoreSharpenFrag + sizeof kWeaveCoreSharpenFrag / sizeof kWeaveCoreSharpenFrag[0]);
     return w;
 }
 

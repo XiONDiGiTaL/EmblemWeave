@@ -85,7 +85,7 @@ const char* source_name(uint8_t source);
 
 // ---- the state the launcher's Cheats page shares --------------------------------------------------------------
 // The launcher and this page must agree on the switches, or a cheat switched on in one looks off in the other. Both read and
-// write one small text file, `cheats\units.txt` beside fefw.ini: the game's pid, then one unit per line with its address, HP,
+// write one small text file, `cheats\units.txt` beside emblemweave.ini: the game's pid, then one unit per line with its address, HP,
 // max HP, level, EXP and the two switches. Each side writes it when its own state changes and reads it back a few times a
 // second. A file written for another pid is ignored: its addresses came from another run of the game.
 
@@ -146,7 +146,7 @@ size_t list_live(Row* out, size_t cap);
 /// Reads a record again. False when the pointer no longer points at a unit record.
 bool read(uint64_t record, Row* out);
 
-/// Infinite HP: every kept record stays at its max HP. The switch is [cheats] infinite_hp in fefw.ini, set from the F1 Cheats page;
+/// Infinite HP: every kept record stays at its max HP. The switch is [cheats] infinite_hp in emblemweave.ini, set from the F1 Cheats page;
 /// the frame tick calls fill_hp() while it is on. This is damage correction, not damage prevention; see docs/CHEATS.md.
 bool infinite_hp();
 void set_infinite_hp(bool on);

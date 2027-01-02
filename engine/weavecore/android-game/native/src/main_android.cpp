@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SDL_main entry of the fefw-recomp Android game host (com.emblemweave.game).
+// SDL_main entry of the EmblemWeave Android game host (WeaveCore runtime) (com.emblemweave.game).
 //
 // PC-assisted game build (NXRT_ANDROID_GAME_LIFTED): the six lifted module archives are compiled for
 // arm64-v8a with the NDK and linked into libmain.so with weavecore_main.cpp. This entry locates the
-// app-private game data (or a PC-staged dump), builds the fefw_run command line and enters the game.
+// app-private game data (or a PC-staged dump), builds the weavecore_run command line and enters the game.
 //
 // Without lifted sources the same host keeps the milestone C/D graphics-shell test scene
 // (nxrt::gfx::run_scene) so the runtime and swapchain path can still be built and checked.
@@ -25,7 +25,7 @@
 #include "nxrt/scene.h"
 
 #ifdef NXRT_ANDROID_GAME_LIFTED
-extern "C" int fefw_android_main(int argc, char** argv);
+extern "C" int weavecore_android_main(int argc, char** argv);
 #endif
 
 namespace {
@@ -87,7 +87,7 @@ bool has_game_data(const std::string& game_dir) {
 // layouts used by PC-staged dumps. The internal files folder is always writable; the external
 // app-specific folder is where `adb push` puts a dump for the separate game package.
 std::string find_game_dir(std::vector<std::string>* checked) {
-    if (const char* env = SDL_getenv("FEFW_ANDROID_GAME_DIR"); env && *env) {
+    if (const char* env = SDL_getenv("WEAVECORE_ANDROID_GAME_DIR"); env && *env) {
         std::string dir = env;
         checked->push_back(dir);
         if (has_game_data(dir)) return dir;
@@ -105,7 +105,7 @@ std::string find_game_dir(std::vector<std::string>* checked) {
     return {};
 }
 
-// Build the fefw command line and enter the lifted game. Returns the process exit code.
+// Build the weavecore command line and enter the lifted game. Returns the process exit code.
 int run_lifted_game() {
     std::string internal = SDL_GetAndroidInternalStoragePath() ? SDL_GetAndroidInternalStoragePath() : "";
     std::string data_dir = internal.empty() ? "" : internal + "/EmblemWeave";
@@ -132,16 +132,16 @@ int run_lifted_game() {
         return 2;
     }
 
-    // The ExeFS main must be the uncompressed NSO. The dump's copy is ZBIC-compressed; fefw_run
+    // The ExeFS main must be the uncompressed NSO. The dump's copy is ZBIC-compressed; weavecore_run
     // reports that clearly if a compressed file was staged, so pass the folder through unchanged.
     const std::string exefs = game_dir + "/exefs";
     std::string romfs = game_dir + "/romfs";
     if (!path_is_dir(romfs) && !path_is_file(romfs) && path_is_file(game_dir + "/romfs.nup")) romfs = game_dir + "/romfs.nup";
 
     const std::string log_path = data_dir.empty() ? "" : data_dir + "/nxrt_android.log";
-    const std::string ini_path = data_dir.empty() ? "" : data_dir + "/fefw.ini";
+    const std::string ini_path = data_dir.empty() ? "" : data_dir + "/emblemweave.ini";
 
-    std::vector<std::string> args = {"fefw", "--exefs", exefs, "--romfs", romfs};
+    std::vector<std::string> args = {"weavecore", "--exefs", exefs, "--romfs", romfs};
     if (!ini_path.empty()) {
         args.push_back("--ini");
         args.push_back(ini_path);
@@ -159,9 +159,9 @@ int run_lifted_game() {
                         "PC-assisted lifted game starting: exefs=%s romfs=%s log=%s ini=%s", exefs.c_str(), romfs.c_str(), log_path.c_str(),
                         ini_path.c_str());
     // Install the logcat sink before nxrt::init() opens the log file so init and fatal-boot lines reach
-    // logcat too; fefw_run reapplies it after init in case a future log setup replaces the sink.
+    // logcat too; weavecore_run reapplies it after init in case a future log setup replaces the sink.
     nxrt::log_set_sink(&android_log_sink, nullptr);
-    const int code = fefw_android_main(static_cast<int>(args.size()), argv.data());
+    const int code = weavecore_android_main(static_cast<int>(args.size()), argv.data());
     __android_log_print(ANDROID_LOG_INFO, "EmblemWeaveGame", "lifted game returned exit code %d", code);
     return code;
 }
@@ -170,8 +170,8 @@ int run_lifted_game() {
 }  // namespace
 
 #ifdef NXRT_ANDROID_GAME_LIFTED
-// Reapplied by fefw_run after nxrt::init(); the same sink is also installed before entry so init logs reach logcat.
-extern "C" void fefw_android_log_hook() { nxrt::log_set_sink(&android_log_sink, nullptr); }
+// Reapplied by weavecore_run after nxrt::init(); the same sink is also installed before entry so init logs reach logcat.
+extern "C" void weavecore_android_log_hook() { nxrt::log_set_sink(&android_log_sink, nullptr); }
 #endif
 
 extern "C" int SDLCALL SDL_main(int argc, char* argv[]) {
@@ -182,7 +182,7 @@ extern "C" int SDLCALL SDL_main(int argc, char* argv[]) {
     if (!check_gpu_or_report(&gpu_error)) return 3;
 
 #ifdef NXRT_ANDROID_GAME_LIFTED
-    // run_lifted_game installs the logcat sink, then fefw_run calls nxrt::init() to open the log file
+    // run_lifted_game installs the logcat sink, then weavecore_run calls nxrt::init() to open the log file
     // named by --log and enter the lifted game.
     return run_lifted_game();
 #else

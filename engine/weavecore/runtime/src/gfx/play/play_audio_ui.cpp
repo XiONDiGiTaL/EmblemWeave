@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The F1 audio controls shared by play_ui.cpp and fefw_menu.cpp. The panel deliberately draws its own glass surface and controls:
+// The F1 audio controls shared by play_ui.cpp and fortunesweave_menu.cpp. The panel deliberately draws its own glass surface and controls:
 // ImGui's stock widgets are used everywhere else, but this is the one place the launcher's XiØN glass-and-liquid language appears in
 // the game. Colours are the launcher's: near-black graphite, #3F80FF, #79A8FF and silver ink.
 #include "play_audio_ui.h"

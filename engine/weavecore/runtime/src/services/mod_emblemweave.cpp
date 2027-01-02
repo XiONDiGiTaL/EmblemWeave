@@ -1466,7 +1466,7 @@ const NxModApi* add_test_owner(const char* name, const char* dir) {
     auto* api = new NxModApi{};
     api->version = NXMOD_API_VERSION;
     api->size = sizeof(NxModApi);
-    api->game_id = "fefw";
+    api->game_id = "fortunesweave";
     api->get_interface = &::nxrt::nxmod::get_interface;
     const std::string dir_str = normalized_copy(dir);
     const std::string name_str = name && *name ? std::string(name) : std::string("Test/Test.so");

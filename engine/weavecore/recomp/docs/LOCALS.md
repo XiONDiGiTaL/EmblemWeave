@@ -2,7 +2,7 @@
 
 Status: Phase 0 (contract and observer rules) and Phase 1 (`exact` mode) are implemented. `aapcs` and `lean` are
 recognized mode names but are reserved for later phases; in this phase they run the same full-sync behavior as
-`exact`. FEFW still uses `GameConfig.reg_locals = 'off'`. The old eager modes in `nxrecomp/opt.py` (`xregs`,
+`exact`. `fortunesweave` still uses `GameConfig.reg_locals = 'off'`. The old eager modes in `nxrecomp/opt.py` (`xregs`,
 `vregs`, `tregs`, `fuse`) stay off.
 
 ## Contract

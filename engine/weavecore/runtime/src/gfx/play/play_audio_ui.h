@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shared audio controls for the F1 menus: the 100% -> 200% safety gate and the glass "Audio Enhancements" panel (master gain, EQ
-// presets, ten band sliders). Both the base settings page and fefw's own menu draw these, and both write the same AudioSettings.
+// presets, ten band sliders). Both the base settings page and the game's own menu draw these, and both write the same AudioSettings.
 #pragma once
 #include "imgui.h"
 #include "nxrt/audio_eq.h"

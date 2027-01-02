@@ -3,7 +3,7 @@
 // limiter on the presenting thread, real controller / keyboard / mouse input into the hid service, raw mouse aim, and the F1 settings page.
 //
 // Start-up order in a launcher (game-build/src/mpr_main.cpp):
-//   nxrt::init();  play::load();                     // reads controls.ini (or [play] controls) and the [play] keys of nxrt.ini
+//   nxrt::init();  play::load();                     // reads controls.ini (or [play] controls) and the [play] keys of emblemweave.ini
 //   window + gfx::Device + gfx::Renderer             // window size and present mode come from play::display()
 //   nvn::install_backend({... limiter = play::limiter(), keep_aspect = play::display().keep_aspect})
 //   play::start({...});                              // input source, hooks, overlay page; the game may run from here
@@ -12,7 +12,7 @@
 // have been lifted with entry hooks at those sites (Metroid Prime Remastered: recomp/games/mpr/main.sites). Without them the window still
 // opens but nothing is pumped (a warning says so after a few seconds).
 //
-// Configuration (nxrt.ini section [play], environment NXRT_PLAY_<KEY>):
+// Configuration (emblemweave.ini section [play], environment NXRT_PLAY_<KEY>):
 //   controls = controls.ini     the settings file (play_types.h documents the format); written with the factory settings when missing
 //   capture_mouse = 1           capture the pointer (relative mode) while the game is being played
 //   pitch_limit_deg = 0         > 0: pitch limit of the mouse aim in degrees instead of the game's tweak value
@@ -43,7 +43,7 @@ DisplayConfig display();
 FrameLimiter* limiter();                    // owned by play mode; pass to nvn::BackendDesc::limiter
 std::string settings_path();
 // Restores a display snapshot left by an earlier session (crash, forced kill, power loss) beside `ini_path` (the game's
-// fefw.ini). True when the snapshot is resolved (restored, or dropped after the last attempt / when unreadable); false when a
+// emblemweave.ini). True when the snapshot is resolved (restored, or dropped after the last attempt / when unreadable); false when a
 // failed restore kept it for another try. Used by the launcher's supervisor and the --restore-display command.
 bool recover_display_state(const std::string& ini_path);
 

@@ -156,9 +156,9 @@ std::string device_lost_text(const char* where, VkResult r, uint64_t frames) {
 
     text += frames == 0
             ? "  What to try: the first frame never finished on the GPU. Update the graphics driver; if it happens in one window mode only "
-              "(windowed, say), use another (F1 > Display) and tell us which works; [gfx] gpu in fefw.ini picks another GPU.\n"
+              "(windowed, say), use another (F1 > Display) and tell us which works; [gfx] gpu in emblemweave.ini picks another GPU.\n"
             : "  What to try: update the graphics driver; on a GPU that shares system memory (laptop, handheld) lower the render scale "
-              "or the texture quality. Please attach this file and fefw.log to an issue.\n";
+              "or the texture quality. Please attach this file and weavecore.log to an issue.\n";
     text += "\n";
     text += diag_memory_snapshot_text();   // process/VMA memory, gauges, threads, recent files (Issue #37/#41 evidence)
     text += "\n";
@@ -186,11 +186,11 @@ std::string device_lost_text(const char* where, VkResult r, uint64_t frames) {
     if (!path.empty()) {
         std::FILE* f = std::fopen(path.c_str(), "wb");
         const char* written = path.c_str();
-        if (f == nullptr && path != "fefw_crash.txt") {
+        if (f == nullptr && path != "weavecore_crash.txt") {
             // The executable may sit on a read-only AppImage/AppDir mount; the launcher
-            // starts the engine in its run folder and reads fefw_crash.txt there.
-            f = std::fopen("fefw_crash.txt", "wb");
-            written = "fefw_crash.txt";
+            // starts the engine in its run folder and reads weavecore_crash.txt there.
+            f = std::fopen("weavecore_crash.txt", "wb");
+            written = "weavecore_crash.txt";
         }
         if (f != nullptr) {
             std::fwrite(text.data(), 1, text.size(), f);

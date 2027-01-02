@@ -64,7 +64,7 @@ struct Jc2Stats {
 Jc2Stats jc2_mouse_stats();
 
 // Camera owner / game layer: the game is in a mode that wants a pointer (Fortune's Weave: its map cursor or a menu follows the Windows
-// pointer, fefw_mapmouse.cpp / fefw_menumouse.cpp).
+// pointer, fortunesweave_mapmouse.cpp / fortunesweave_menumouse.cpp).
 void jc2_mouse_request(bool want);
 // Play mode: true = do not capture the mouse for the camera (mode on, or auto with a request).
 bool jc2_mouse_wants_pointer();
@@ -79,10 +79,10 @@ bool jc2_mouse_active();
 // own (pointer-range units) to the next sample. Buttons and the wheel are not affected.
 void jc2_mouse_hold_motion(bool hold);
 void jc2_mouse_inject(float dx, float dy);
-// Game layer, turning a camera with the mouse itself (Fortune's Weave's base camera, fefw_camlook.cpp): the raw mouse counts fed since the
+// Game layer, turning a camera with the mouse itself (Fortune's Weave's base camera, fortunesweave_camlook.cpp): the raw mouse counts fed since the
 // last take (HostMouse raw_dx / raw_dy, held or not), and zero after. + = right and down, as the mouse reports them.
 void jc2_mouse_take_look(float* dx, float* dy);
-// Game layer, stepping a menu with the wheel (Fortune's Weave, fefw_menumouse.cpp): the wheel notches fed since the last take (+ = away
+// Game layer, stepping a menu with the wheel (Fortune's Weave, fortunesweave_menumouse.cpp): the wheel notches fed since the last take (+ = away
 // from the user), and zero after. The game still gets the wheel as the Joy-Con 2 mouse's.
 float jc2_mouse_take_wheel();
 // Game layer: the mouse buttons pressed since the last take (MouseButton bits: Forward 3, Back 4 ...), and zero after.

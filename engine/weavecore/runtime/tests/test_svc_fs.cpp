@@ -129,7 +129,7 @@ uint32_t fnv1_32(const uint8_t* p, size_t n) {
 
 void put_u32(std::vector<uint8_t>& b, size_t at, uint32_t v) { std::memcpy(b.data() + at, &v, sizeof v); }
 
-// One valid FEFW account save slot: the 0x124-byte container and the zstd frame the game will read from 0x108.
+// One valid account save slot: the 0x124-byte container and the zstd frame the game will read from 0x108.
 std::vector<uint8_t> slot_with_payload(const std::string& payload) {
     std::vector<uint8_t> frame(ZSTD_compressBound(payload.size()));
     const size_t n = ZSTD_compress(frame.data(), frame.size(), payload.data(), payload.size(), 3);
@@ -684,7 +684,7 @@ NXTEST(rom_storage_packed_nup_streams_with_mods_and_no_overlay) {
     Fixture::write(mods / "TestMod" / "romfs" / "d" / "extra.bin", "extra");
     // The launcher writes this configuration: the package in [fs] romfs, mods beside it, no romfs_overlay key, and the streaming
     // engine markers in [engine]. Load it through the runtime's real ini parser rather than setting keys in code.
-    const stdfs::path ini = dir / "fefw.ini";
+    const stdfs::path ini = dir / "emblemweave.ini";
     {
         std::ofstream out(ini, std::ios::binary | std::ios::trunc);
         out << "; Written by EmblemWeave.\n[fs]\nexefs = " << (dir / "exefs").string() << "\nromfs = " << nup.string()
@@ -1304,12 +1304,12 @@ NXTEST(multi_commit_manager_opens) {
     CHECK(stdfs::is_directory(f.save / "account" / "03000000000000000400000000000000" / "d"));
 }
 
-// Runs as `nxrt_tests --child play_config_probe <fefw.ini> <active add-on id> <excluded add-on id>`: loads the
+// Runs as `nxrt_tests --child play_config_probe <emblemweave.ini> <active add-on id> <excluded add-on id>`: loads the
 // launcher's normal Play configuration through the real ini parser, then checks the packed .nup, mod layer and add-on
 // content through the fsp service and that the configuration has no extracted overlay. Returns 0 only on success.
 NXTEST_CHILD(play_config_probe) {
     if (argc < 3) {
-        std::fprintf(stderr, "play-config probe: expected <fefw.ini> <active-dlc-id> <excluded-dlc-id>\n");
+        std::fprintf(stderr, "play-config probe: expected <emblemweave.ini> <active-dlc-id> <excluded-dlc-id>\n");
         return 2;
     }
     nxsvc::Env env;

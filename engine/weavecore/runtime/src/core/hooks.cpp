@@ -22,7 +22,7 @@ namespace nxrt {
 namespace {
 
 // Per-thread cache-line-aligned counter shards so hot inline sites running in parallel across
-// worker threads (e.g. fefw's cloth hooks) do not bounce a single atomic cache line across cores.
+// worker threads (e.g. the game's cloth hooks) do not bounce a single atomic cache line across cores.
 constexpr size_t kCallShards = 32;  // power of two
 
 struct alignas(64) CallShard {

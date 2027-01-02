@@ -25,7 +25,7 @@ NXTEST(unit_state_files_are_not_loaded_as_cheat_codes) {
     const fs::path dir = fs::temp_directory_path() / ("nxrt-cheats-skip-" + std::to_string(static_cast<unsigned long>(std::rand())));
     std::error_code ec;
     fs::create_directories(dir / "cheats", ec);
-    write_text(dir / "fefw.ini", "[fefw]\n");
+    write_text(dir / "emblemweave.ini", "[fortunesweave]\n");
     // The launcher and engine keep these state files beside the cheat codes. units-meta.txt holds hex ids and words, and
     // unit-config.txt holds `0x<person-id> 1 0` lines, so without a skip rule parse_file turns them into pseudo-codes and the page
     // shows them as an unsupported code type.
@@ -36,7 +36,7 @@ NXTEST(unit_state_files_are_not_loaded_as_cheat_codes) {
     write_text(dir / "cheats" / "suspend.txt", "pid 1\nsuspended 0\n");
     write_text(dir / "cheats" / "player.txt", "[Keep Unit Alive]\n04000000 00000000 00000001\n");
 
-    const fs::path ini = dir / "fefw.ini";
+    const fs::path ini = dir / "emblemweave.ini";
     CHECK(nxrt::config_load_file(ini.string().c_str()));
     cheats::reload();
     const std::vector<cheats::Code> codes = cheats::codes();

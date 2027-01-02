@@ -5,7 +5,7 @@
 # static linked into libmain.so, then the separate `com.emblemweave.game` debug APK. It does NOT touch the launcher shell
 # (android/, com.emblemweave.android, scripts/android/build-deps.sh / build-apk.sh).
 #
-# PC-assisted lifted game: when work/lift/fefw (or --lifted DIR) holds the six generated lifted module
+# PC-assisted lifted game: when work/lift/fortunesweave (or --lifted DIR) holds the six generated lifted module
 # folders from the PC lifter, they are cross-compiled with the NDK and linked with weavecore_main.cpp, so the
 # APK runs the real game. Without them the host builds the milestone C/D graphics-shell test scene.
 #
@@ -16,7 +16,7 @@
 #
 # Requirements: Android SDK with NDK 28.2.13676358, build-tools 35.0.0, platform android-35, JDK 17+, CMake, Ninja, Bash.
 # Environment: ANDROID_SDK_ROOT / ANDROID_HOME (or sdk.dir in android-game/local.properties), ANDROID_NDK_ROOT,
-#              NX_ANDROID_API (default 26), JOBS (default 4), GRADLE, FEFW_LIFT_DIR (default work/lift/fefw).
+#              NX_ANDROID_API (default 26), JOBS (default 4), GRADLE, WEAVECORE_LIFT_DIR (default work/lift/fortunesweave).
 #
 # Usage: scripts/android/build-game.sh [--native-only] [--scene] [--lifted DIR] [--release]
 
@@ -89,7 +89,7 @@ jobs="${JOBS:-4}"
 abi=arm64-v8a
 
 if [ -z "$lift_dir" ]; then
-    lift_dir="${FEFW_LIFT_DIR:-$root/engine/weavecore/work/lift/fefw}"
+    lift_dir="${WEAVECORE_LIFT_DIR:-${FEFW_LIFT_DIR:-$root/engine/weavecore/work/lift/fortunesweave}}"
 fi
 if [ "$lift_mode" = scene ]; then
     lift_dir=""
@@ -119,9 +119,9 @@ cmake -S "$game/native" -B "$native_build" -G Ninja \
     -DANDROID_ABI="$abi" \
     -DANDROID_PLATFORM="android-$api" \
     -DANDROID_STL=c++_static \
-    -DFEFW_LIFT_DIR="$lift_dir" \
-    -DFEFW_LIFT_REQUIRED="$lift_required"
-# Builds nxrt, nxrt_gfx, nxrt_game_fefw and libmain.so (the demo/tests executables are skipped on Android).
+    -DWEAVECORE_LIFT_DIR="$lift_dir" \
+    -DWEAVECORE_LIFT_REQUIRED="$lift_required"
+# Builds nxrt, nxrt_gfx, nxrt_game_fortunesweave and libmain.so (the demo/tests executables are skipped on Android).
 cmake --build "$native_build" -j "$jobs"
 
 lib="$game/app/src/main/jniLibs/$abi/libmain.so"

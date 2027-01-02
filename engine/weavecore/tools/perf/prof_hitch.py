@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Per slow frame stacks from the sampling profiler in slow-frame mode (`[prof] hitch_ms`), joined with the hitch lines of the log.
 
-    python -I tools/perf/prof_hitch.py prof_samples.folded [--log fefw.log] [--map weavecore_rt.map] [--min-ms 100] [--top 6]
+    python -I tools/perf/prof_hitch.py prof_samples.folded [--log weavecore.log] [--map weavecore_rt.map] [--min-ms 100] [--top 6]
                                                             [--threads main,nvn-render] [--frame N] [--summary]
 
 The folded file's lines are `<label>;<thread>;<outermost>;...;<leaf> <count>`; in slow-frame mode the label is `f<frame>`. Frames of

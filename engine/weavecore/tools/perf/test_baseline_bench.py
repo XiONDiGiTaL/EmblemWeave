@@ -35,7 +35,7 @@ class BaselineBenchTests(unittest.TestCase):
             root = Path(td)
             template = root / "template"
             template.mkdir()
-            (template / "fefw.ini").write_text("[log]\npath = /old/fefw.log\n[fs]\nsave_dir = old/save\n[nvn]\nprewarm = 1\n", encoding="utf-8")
+            (template / "emblemweave.ini").write_text("[log]\npath = /old/weavecore.log\n[fs]\nsave_dir = old/save\n[nvn]\nprewarm = 1\n", encoding="utf-8")
             (template / "controls.ini").write_text("[display]\nfps_cap = 0\n", encoding="utf-8")
             (template / "pipeline_cache.bin").write_bytes(b"cache")
             (template / "pipeline_keys.bin").write_bytes(b"keys")
@@ -45,10 +45,10 @@ class BaselineBenchTests(unittest.TestCase):
             route.write_text("@sleep 1000\n@log BENCH start\n@log BENCH end\n", encoding="utf-8")
             out = root / "staged"
             baseline.stage_scene(template, out, route)
-            ini = (out / "fefw.ini").read_text(encoding="utf-8")
+            ini = (out / "emblemweave.ini").read_text(encoding="utf-8")
             self.assertIn(f"save_dir = {out.resolve().as_posix()}/save", ini)
             self.assertIn("path = benchmark.log", ini)
-            self.assertNotIn("/old/fefw.log", ini)
+            self.assertNotIn("/old/weavecore.log", ini)
             self.assertIn("prewarm = 1", ini)
             self.assertEqual((out / "save" / "Auto").read_bytes(), b"save")
             self.assertEqual((out / "pipeline_cache.bin").read_bytes(), b"cache")
@@ -57,7 +57,7 @@ class BaselineBenchTests(unittest.TestCase):
             wall_out = root / "staged-wall"
             baseline.stage_scene(template, wall_out, None)
             self.assertFalse((wall_out / "profile.nxs").exists())
-            self.assertIn("path = benchmark.log", (wall_out / "fefw.ini").read_text(encoding="utf-8"))
+            self.assertIn("path = benchmark.log", (wall_out / "emblemweave.ini").read_text(encoding="utf-8"))
 
     def test_sampler_env_wall_window_and_label(self):
         args = Namespace(sampler_hz=200, scene_wall_start=45.0, scene_wall_end=75.0, sampler_label="BENCH")
@@ -82,7 +82,7 @@ class BaselineBenchTests(unittest.TestCase):
             root = Path(td)
             template = root / "template"
             template.mkdir()
-            (template / "fefw.ini").write_text("[fs]\n", encoding="utf-8")
+            (template / "emblemweave.ini").write_text("[fs]\n", encoding="utf-8")
             (template / "controls.ini").write_text("[display]\n", encoding="utf-8")
             route = root / "route.nxs"
             route.write_text("@log BENCH start\n@log BENCH end\n", encoding="utf-8")

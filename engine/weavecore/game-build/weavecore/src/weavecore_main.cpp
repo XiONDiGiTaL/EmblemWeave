@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // weavecore.exe: Fire Emblem: Fortune's Weave (Switch 2, 04007EF01F8AE000, update 131072) as a native Windows process. A minimal pkp_main.cpp:
 //   1. map the six NSOs (rtld, main, subsdk0 dlss, subsdk1 cuda, subsdk2 movie, sdk) at the bases the lifter baked into the generated code
-//      (recomp/games/fefw/config.py; each library's NxModule carries its base),
+//      (recomp/games/fortunesweave/config.py; each library's NxModule carries its base),
 //   2. register the lifted module tables with the runtime (each library carries the ABI version it was built with),
 //   3. relocate: the game's own rtld does it ([boot] link = rtld, the default) or the runtime's linker ([boot] link = host),
 //   4. turn the host main thread into the guest main thread,
 //   5. enter rtld at offset 0 with x0 = 0, x1 = the main thread handle.
 //
-//   fefw [--exefs DIR] [--main FILE] [--romfs DIR] [--ini FILE] [--log FILE] [--max-seconds N] [--link rtld|host] [--no-nvn] [--headless|--window] [--list-gpus]
+//   weavecore [--exefs DIR] [--main FILE] [--romfs DIR] [--ini FILE] [--log FILE] [--max-seconds N] [--link rtld|host] [--no-nvn] [--headless|--window] [--list-gpus]
 // The dump is read where it is, nothing is copied: [fs] exefs (the update's ExeFS folder), [fs] main (main as an uncompressed NSO: the
 // console's main is ZBIC-compressed, which the runtime's NSO loader cannot read), [fs] romfs (the extracted RomFS folder). Their defaults
-// are set by the build (weavecore_paths.h). The ini is --ini, else NXRT_INI, else fefw.ini in the working directory when it exists, else nxrt.ini.
+// are set by the build (weavecore_paths.h). The ini is --ini, else NXRT_INI, else emblemweave.ini in the working directory when it exists, else a legacy fefw.ini that the launcher has not migrated yet.
 // The command line and the NXRT_FS_* variables win over the ini. [boot] keys as in pkp_main.cpp (docs/CONFIG.md).
 #ifdef _WIN32
 #include <windows.h>
@@ -49,7 +49,7 @@
 #include "nxrt/runtime.h"
 #include "nxrt/units.h"
 
-#include "fefw/fefw_game.h"   // the Fortune's Weave game module (runtime/games/fefw)
+#include "fortunesweave/fortunesweave_game.h"   // the Fortune's Weave game module (runtime/games/fortunesweave)
 #include "weavecore_cpu.h"         // the CPU features the lifted code needs (per build: AVX2 + BMI2 + FMA3, FMA3 + AVX, or SSE4.2 + POPCNT; CX16), checked first
 #include "weavecore_paths.h"       // WEAVECORE_EXEFS_DEFAULT, WEAVECORE_MAIN_DEFAULT, WEAVECORE_ROMFS_DEFAULT (game-build/weavecore/CMakeLists.txt)
 
@@ -107,13 +107,13 @@ uint64_t steady_ms() {
 [[noreturn]] void die(const char* fmt, const char* a = "", const char* b = "") {
     NXLOG_E("boot", fmt, a, b);
     nxrt::log_flush();
-    std::fprintf(stderr, "fefw: ");
+    std::fprintf(stderr, "weavecore: ");
     std::fprintf(stderr, fmt, a, b);
     std::fprintf(stderr, "\n");
 #ifdef WEAVECORE_RT_DLL
     char msg[1024];
     std::snprintf(msg, sizeof msg, fmt, a, b);
-    MessageBoxA(nullptr, msg, "fefw", MB_OK | MB_ICONERROR);
+    MessageBoxA(nullptr, msg, "WeaveCore", MB_OK | MB_ICONERROR);
 #endif
     terminate_now(1);
 }
@@ -155,7 +155,7 @@ std::filesystem::path path_from_utf8(const std::string& text) {
 #endif
 }
 
-// The game's own files cannot be read: says so (message box, stderr, the log and fefw_fatal.txt, which the launcher shows) and ends with
+// The game's own files cannot be read: says so (message box, stderr, the log and weavecore_fatal.txt, which the launcher shows) and ends with
 // code 1, before the game's first fs call turns it into a guest abort and a bare "code 4" crash report (issue 142). Under Wine / Proton
 // the usual cause is Steam's container (the Steam Linux Runtime), which sees only the home folder, /mnt, /media, /run/media and the
 // Steam libraries: a dump elsewhere does not exist inside it.
@@ -182,7 +182,7 @@ std::filesystem::path path_from_utf8(const std::string& text) {
 #endif
     std::string msg = "The game's files (the RomFS folder of your dump) cannot be read:\n  " + shown;
     if (!resolved.empty() && resolved != shown) msg += "\nresolved against the working folder:\n  " + resolved;
-    msg += "\n\nfefw.ini ([fs] romfs) points there. If the dump was moved or deleted, run Set up again in the launcher with "
+    msg += "\n\nemblemweave.ini ([fs] romfs) points there. If the dump was moved or deleted, run Set up again in the launcher with "
            "its new place, or set [fs] romfs to the dump's romfs folder.";
     if (wine)
         msg += "\n\nOn Linux, Steam runs the game in a container (the Steam Linux Runtime) that sees only your home folder, /mnt, "
@@ -191,13 +191,13 @@ std::filesystem::path path_from_utf8(const std::string& text) {
                " %command% in the game's launch options in Steam.";
     NXLOG_E("boot", "RomFS folder '%s' cannot be read (wine: %s)", romfs.c_str(), wine ? "yes" : "no");
     nxrt::log_flush();
-    std::fprintf(stderr, "fefw: %s\n", msg.c_str());
-    if (FILE* f = std::fopen("fefw_fatal.txt", "w")) {
-        std::fprintf(f, "fefw cannot find the game's files.\n\n%s\n", msg.c_str());
+    std::fprintf(stderr, "weavecore: %s\n", msg.c_str());
+    if (FILE* f = std::fopen("weavecore_fatal.txt", "w")) {
+        std::fprintf(f, "weavecore cannot find the game's files.\n\n%s\n", msg.c_str());
         std::fclose(f);
     }
 #ifdef _WIN32
-    MessageBoxW(nullptr, widen_utf8(msg).c_str(), L"fefw: the game's files cannot be read", MB_OK | MB_ICONERROR);
+    MessageBoxW(nullptr, widen_utf8(msg).c_str(), L"weavecore: the game's files cannot be read", MB_OK | MB_ICONERROR);
 #endif
     terminate_now(1);
 }
@@ -381,7 +381,7 @@ std::string fs_path(const char* key, const std::string& cli, const char* def) {
     return nxrt::config_get_str("fs", key, def);
 }
 
-int fefw_run(int argc, char** argv);
+int weavecore_run(int argc, char** argv);
 
 // The processor features the build of the game code needs (WEAVECORE_CPU_*), logged at start-up. The CMake build sets WEAVECORE_CPU_NEEDS
 // from WEAVECORE_CPU_VARIANT (game-build/weavecore/CMakeLists.txt); a build that does not name one is the FMA3 build.
@@ -393,22 +393,22 @@ uint32_t g_cpu_needs = WEAVECORE_CPU_NEEDS;
 // Before the first lifted instruction: a CPU without what this build of the game code needs (`needs`: FMA3 / AVX for the default build,
 // AVX2 / BMI2 as well for v3, SSE4.2 / POPCNT for the compatible one, CX16 for all) would die on an illegal instruction in a blank
 // window (issues 33, 5). Says which
-// feature is missing in a message box, on stderr and in fefw_fatal.txt (the launcher offers it), then ends with code 4.
+// feature is missing in a message box, on stderr and in weavecore_fatal.txt (the launcher offers it), then ends with code 4.
 void check_cpu_or_exit(uint32_t needs) {
     g_cpu_needs = needs;
-    const fefw_cpu::Report r = fefw_cpu::probe();
+    const weavecore_cpu::Report r = weavecore_cpu::probe();
     if (!r.missing(needs)) return;
-    const std::string msg = fefw_cpu::message(r, needs);
-    std::fprintf(stderr, "fefw: %s\n", msg.c_str());
-    if (FILE* f = std::fopen("fefw_fatal.txt", "w")) {
+    const std::string msg = weavecore_cpu::message(r, needs);
+    std::fprintf(stderr, "weavecore: %s\n", msg.c_str());
+    if (FILE* f = std::fopen("weavecore_fatal.txt", "w")) {
         auto yes = [&](uint32_t bit) { return (r.have & bit) ? "yes" : "NO"; };
-        std::fprintf(f, "fefw cannot start on this processor.\n\n%s\n\nweavecore.exe build: %s\nCPU features: FMA3 %s, AVX %s, AVX2 %s, BMI2 %s, SSE4.2 %s, POPCNT %s, CMPXCHG16B %s\n",
-                     msg.c_str(), fefw_cpu::build_name(needs), yes(WEAVECORE_CPU_FMA), yes(WEAVECORE_CPU_AVX), yes(WEAVECORE_CPU_AVX2), yes(WEAVECORE_CPU_BMI2),
+        std::fprintf(f, "weavecore cannot start on this processor.\n\n%s\n\nweavecore.exe build: %s\nCPU features: FMA3 %s, AVX %s, AVX2 %s, BMI2 %s, SSE4.2 %s, POPCNT %s, CMPXCHG16B %s\n",
+                     msg.c_str(), weavecore_cpu::build_name(needs), yes(WEAVECORE_CPU_FMA), yes(WEAVECORE_CPU_AVX), yes(WEAVECORE_CPU_AVX2), yes(WEAVECORE_CPU_BMI2),
                      yes(WEAVECORE_CPU_SSE42), yes(WEAVECORE_CPU_POPCNT), yes(WEAVECORE_CPU_CX16));
         std::fclose(f);
     }
 #ifdef _WIN32
-    MessageBoxA(nullptr, msg.c_str(), "fefw: this processor is too old", MB_OK | MB_ICONERROR);
+    MessageBoxA(nullptr, msg.c_str(), "weavecore: this processor is too old", MB_OK | MB_ICONERROR);
 #endif
     terminate_now(4);
 }
@@ -421,7 +421,7 @@ extern "C" int weavecore_rt_main(int argc, char** argv, const WeaveCoreRtModules
     const bool has_needs = m && m->size >= offsetof(WeaveCoreRtModules, cpu_needs) + sizeof(uint32_t);
     check_cpu_or_exit(has_needs ? m->cpu_needs : WEAVECORE_CPU_NEEDS_FMA_BUILD);
     if (!m || m->size < offsetof(WeaveCoreRtModules, cpu_needs) || m->api != WEAVECORE_RT_API) {
-        MessageBoxA(nullptr, "weavecore.exe and weavecore.dll are from different releases: run Set up again in the launcher.", "fefw", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, "weavecore.exe and weavecore.dll are from different releases: run Set up again in the launcher.", "WeaveCore", MB_OK | MB_ICONERROR);
         return 3;
     }
     const NxModule* nx[6] = {m->rtld, m->main, m->subsdk0, m->subsdk1, m->subsdk2, m->sdk};
@@ -430,14 +430,14 @@ extern "C" int weavecore_rt_main(int argc, char** argv, const WeaveCoreRtModules
         kModules[i].nx = nx[i];
         kModules[i].abi = abi[i];
     }
-    return fefw_run(argc, argv);
+    return weavecore_run(argc, argv);
 }
-#elif defined(FEFW_ANDROID_GAME)
+#elif defined(WEAVECORE_ANDROID_GAME)
 // libmain.so is loaded by SDLActivity; main_android.cpp sets up logging and the app-private data
 // paths and calls this entry instead of the desktop main(). The six lifted libraries are linked in.
-extern "C" void fefw_android_log_hook();   // main_android.cpp: keep nxrt logs on logcat after init
+extern "C" void weavecore_android_log_hook();   // main_android.cpp: keep nxrt logs on logcat after init
 
-extern "C" int fefw_android_main(int argc, char** argv) {
+extern "C" int weavecore_android_main(int argc, char** argv) {
     check_cpu_or_exit(WEAVECORE_CPU_NEEDS);
     const NxModule* nx[6] = {&nxmod_rtld, &nxmod_main, &nxmod_subsdk0, &nxmod_subsdk1, &nxmod_subsdk2, &nxmod_sdk};
     const uint32_t* abi[6] = {&nxmod_rtld_abi, &nxmod_main_abi, &nxmod_subsdk0_abi, &nxmod_subsdk1_abi, &nxmod_subsdk2_abi, &nxmod_sdk_abi};
@@ -445,7 +445,7 @@ extern "C" int fefw_android_main(int argc, char** argv) {
         kModules[i].nx = nx[i];
         kModules[i].abi = abi[i];
     }
-    return fefw_run(argc, argv);
+    return weavecore_run(argc, argv);
 }
 #else
 int main(int argc, char** argv) {
@@ -456,7 +456,7 @@ int main(int argc, char** argv) {
         kModules[i].nx = nx[i];
         kModules[i].abi = abi[i];
     }
-    return fefw_run(argc, argv);
+    return weavecore_run(argc, argv);
 }
 #endif
 
@@ -501,19 +501,20 @@ int run_prepare(bool if_needed, bool force) {
 // message. Both the working folder and the executable's folder are checked, since older layouts wrote there.
 void clear_stale_fatal() {
     std::error_code ec;
-    std::filesystem::remove("fefw_fatal.txt", ec);
+    std::filesystem::remove("weavecore_fatal.txt", ec);
     const std::string module = nxrt::platform::module_path();
     if (!module.empty()) {
         const std::filesystem::path exe = path_from_utf8(module);
-        if (exe.has_parent_path()) std::filesystem::remove(exe.parent_path() / "fefw_fatal.txt", ec);
+        if (exe.has_parent_path()) std::filesystem::remove(exe.parent_path() / "weavecore_fatal.txt", ec);
     }
 }
 
-int fefw_run(int argc, char** argv) {
-    nxrt_register_game_fefw();           // before anything reads it (nxrt::init, the services): docs/GAME_BOUNDARY.md
+int weavecore_run(int argc, char** argv) {
+    nxrt_register_game_fortunesweave();           // before anything reads it (nxrt::init, the services): docs/GAME_BOUNDARY.md
     clear_stale_fatal();
     std::string exefs_arg, main_arg, romfs_arg;
     const char* ini = nullptr;
+    bool legacy_ini = false;
     const char* logp = nullptr;
     bool prepare_mode = false, prepare_if_needed = false, prepare_force = false, list_gpus = false, restore_display_mode = false;
     std::vector<std::pair<std::string, std::string>> boot_opts;   // [boot] keys from the command line, applied after nxrt::init() loads the ini
@@ -534,7 +535,7 @@ int fefw_run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--no-nvn")) boot_opts.emplace_back("nvn", "0");
         else if (!std::strcmp(argv[i], "--headless")) boot_opts.emplace_back("gfx", "headless");
         else if (!std::strcmp(argv[i], "--window")) boot_opts.emplace_back("gfx", "window");
-        else { std::fprintf(stderr, "fefw: unknown argument %s\n", argv[i]); return 2; }
+        else { std::fprintf(stderr, "weavecore: unknown argument %s\n", argv[i]); return 2; }
     }
     // The launcher's GPU picker: print the devices and leave before the runtime starts. The numbers are the ones [gfx] gpu takes.
     if (list_gpus) {
@@ -550,14 +551,24 @@ int fefw_run(int argc, char** argv) {
         std::fflush(stdout);
         return 0;
     }
-    if (!ini && !std::getenv("NXRT_INI") && file_exists(nxrt::game::info().game_ini)) ini = nxrt::game::info().game_ini;
+    if (!ini && !std::getenv("NXRT_INI")) {
+        if (file_exists(nxrt::game::info().game_ini)) {
+            ini = nxrt::game::info().game_ini;
+        } else if (file_exists("fefw.ini")) {
+            // Compatibility: old run folders keep their settings in fefw.ini. The
+            // launcher migrates it; a direct run still reads it as [fortunesweave].
+            ini = "fefw.ini";
+            legacy_ini = true;
+        }
+    }
 
     nxrt::InitOptions opt;
     opt.ini_path = ini;
     opt.log_path = logp;
     if (!nxrt::init(opt)) die("runtime start-up failed (address-space layout)");
-#ifdef FEFW_ANDROID_GAME
-    fefw_android_log_hook();   // reapply the logcat sink after nxrt::init opened the --log file
+    if (legacy_ini) NXLOG_W("boot", "using legacy configuration file fefw.ini; start through EmblemWeave to migrate it to emblemweave.ini");
+#ifdef WEAVECORE_ANDROID_GAME
+    weavecore_android_log_hook();   // reapply the logcat sink after nxrt::init opened the --log file
 #endif
     for (const auto& kv : boot_opts) nxrt::config_set("boot", kv.first.c_str(), kv.second.c_str());
     const std::string exefs = fs_path("exefs", exefs_arg, WEAVECORE_EXEFS_DEFAULT);
@@ -567,14 +578,14 @@ int fefw_run(int argc, char** argv) {
     // the complete RomFS of update 131072 (base and update merged): 252,686 files. Dumps well short of it crash at boot (#64: 157,847 is the
     // base game's RomFS, 221,339 a partial copy); services/fs.cpp names the cause in the crash report. 0 turns the check off.
     if (!nxrt::config_has("fs", "romfs_files")) nxrt::config_set("fs", "romfs_files", "252686");
-    NXLOG_I("boot", "weavecore.exe build: %s", fefw_cpu::build_name(g_cpu_needs));
+    NXLOG_I("boot", "weavecore.exe build: %s", weavecore_cpu::build_name(g_cpu_needs));
     NXLOG_I("boot", "%s (update %s): exefs '%s', main '%s', romfs '%s'", nxrt::game::info().title, nxrt::game::info().version, exefs.c_str(),
             main_nso.c_str(), romfs.c_str());
     // Launcher supervision / manual recovery (Issue #78): restore the display snapshot an abnormal exit left beside the ini,
     // then leave without loading the game. The snapshot stays when a write failed, so a later run can retry it.
     if (restore_display_mode) {
         std::string ini_for_restore = nxrt::config_file_path();
-        if (ini_for_restore.empty()) ini_for_restore = "fefw.ini";
+        if (ini_for_restore.empty()) ini_for_restore = "emblemweave.ini";
         const bool restored = nxrt::play::recover_display_state(ini_for_restore);
         NXLOG_I("boot", "restore-display: %s (%s)", restored ? "done" : "pending", ini_for_restore.c_str());
         std::printf("restore-display: %s\n", restored ? "done" : "pending");
@@ -695,7 +706,7 @@ int fefw_run(int argc, char** argv) {
     if (const int64_t s = nxrt::config_get_int("boot", "max_seconds", 0); s > 0)
         std::thread(deadline_thread, static_cast<uint64_t>(s * 1000)).detach();
 
-    // 4. the main thread: main.npdm says 1 MiB of stack, priority 44, core 0 (runtime/games/fefw/fefw_core.cpp)
+    // 4. the main thread: main.npdm says 1 MiB of stack, priority 44, core 0 (runtime/games/fortunesweave/fortunesweave_core.cpp)
     const uint64_t stack = static_cast<uint64_t>(nxrt::config_get_int("boot", "main_stack_kb", 1024)) << 10;
     const uint32_t h = nxrt::kernel::main_thread_adopt(stack, "main");
     if (!h) die("cannot create the main thread");

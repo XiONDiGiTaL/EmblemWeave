@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SDLActivity host for the fefw-recomp Android runtime + graphics shell. It is deliberately separate from the Rust launcher
+// SDLActivity host for the WeaveCore Android runtime + graphics shell. It is deliberately separate from the Rust launcher
 // shell (android/, com.emblemweave.android): a different package, native library and Gradle project.
 //
 // On-screen touch controls are drawn above SDLSurface by TouchControlsView and drive an Android-only SDL virtual gamepad

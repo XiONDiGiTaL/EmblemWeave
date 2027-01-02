@@ -1,4 +1,4 @@
-// fefw-recomp Android game host APK (com.emblemweave.game). Separate from the launcher shell in android/.
+// EmblemWeave Android game host APK (WeaveCore runtime, com.emblemweave.game). Separate from the launcher shell in android/.
 // libmain.so is built by native/CMakeLists.txt (scripts/android/build-game.sh) and copied into src/main/jniLibs.
 import java.util.Properties
 

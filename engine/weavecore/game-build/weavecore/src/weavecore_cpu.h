@@ -39,7 +39,7 @@
 
 #include "weavecore_rt_api.h"   // WEAVECORE_CPU_*
 
-namespace fefw_cpu {
+namespace weavecore_cpu {
 
 #if WEAVECORE_CPU_X86
 inline void cpu_id(int* b, int leaf) {
@@ -176,4 +176,4 @@ inline std::string message(const Report& r, uint32_t needs) {
     return m;
 }
 
-}  // namespace fefw_cpu
+}  // namespace weavecore_cpu

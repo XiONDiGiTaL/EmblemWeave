@@ -312,7 +312,7 @@ NXTEST(a_missing_snapshot_is_reported_without_reading_anything) {
 }
 
 NXTEST(the_snapshot_path_sits_beside_the_ini) {
-    CHECK_EQ(ds::display_state_path("fefw.ini"), std::string("fefw.ini.display-state"));
+    CHECK_EQ(ds::display_state_path("emblemweave.ini"), std::string("emblemweave.ini.display-state"));
     CHECK_EQ(ds::display_state_path(""), std::string(""));
 }
 

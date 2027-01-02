@@ -407,7 +407,7 @@ NXTEST(declining_mod_notice_is_withdrawn_by_the_loader) {
     fs::copy_file(std::string(NXRT_TEST_DECLINE_MOD_PATH), target, fs::copy_options::overwrite_existing, ec);
     REQUIRE(!ec);
 
-    const fs::path log = root / "fefw.log";
+    const fs::path log = root / "weavecore.log";
     LogOptions o;
     const std::string log_text = log.string();
     o.path = log_text.c_str();

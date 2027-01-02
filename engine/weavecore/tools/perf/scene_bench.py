@@ -24,7 +24,7 @@ On a platform without scripted test tooling (native Linux: test scripts are a Wi
 `--wall-start` and `--wall-end` in log seconds instead of `--script`.  The same report is built from the
 fixed wall window, with `capture.capture_mode = "wall"` and no marker fields.
 
-  python -I tools/perf/scene_bench.py capture --run-dir /root/run --exe /root/fefw \\
+  python -I tools/perf/scene_bench.py capture --run-dir /root/run --exe /root/weavecore \\
       --max-seconds 85 --wall-start 45 --wall-end 75 --tag linux-wall
 
 What is measured:
@@ -805,8 +805,8 @@ def capture(args):
             raise BenchError(f"{what} does not exist: {path}")
     if not run_dir.is_dir():
         raise BenchError(f"run directory is not a directory: {run_dir}")
-    if not (run_dir / "fefw.ini").exists():
-        raise BenchError(f"run directory has no fefw.ini: {run_dir}")
+    if not (run_dir / "emblemweave.ini").exists():
+        raise BenchError(f"run directory has no emblemweave.ini: {run_dir}")
     wall_mode = args.wall_start is not None or args.wall_end is not None
     if wall_mode:
         if args.wall_start is None or args.wall_end is None:
@@ -909,7 +909,7 @@ def capture(args):
                 "exe": str(exe),
                 "script": str(script) if script else None,
                 "route_sha256": _sha256(script) if script else None,
-                "fefw_ini_sha256": _sha256(run_dir / "fefw.ini"),
+                "emblemweave_ini_sha256": _sha256(run_dir / "emblemweave.ini"),
                 "controls_sha256": _sha256(run_dir / "controls.ini"),
                 "max_seconds": args.max_seconds,
                 "fps_cap": args.fps_cap,
@@ -1176,7 +1176,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
-        p.add_argument("--run-dir", required=True, help="prepared run folder holding fefw.ini/controls.ini and caches")
+        p.add_argument("--run-dir", required=True, help="prepared run folder holding emblemweave.ini/controls.ini and caches")
         p.add_argument("--log-name", default=DEFAULT_LOG_NAME)
         p.add_argument("--frame-csv", default="frames.csv")
         p.add_argument("--renderer-csv", default="renderer.csv")

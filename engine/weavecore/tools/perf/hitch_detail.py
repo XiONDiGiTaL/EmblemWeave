@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Finer classification of a fefw.log's slow frames than hitch_report.py: one row per cause, with the frame's main
+"""Finer classification of a weavecore.log's slow frames than hitch_report.py: one row per cause, with the frame's main
 contributor named, and the BC7 cache reads of the render thread placed inside each frame by their log time (logs from
 builds without the `bc7_cache_reads_render` counter, e.g. upstream 0.1.7).
 
-    python -I tools/perf/hitch_detail.py fefw.log [--min-ms 100] [--warmup-s 30] [--list]
+    python -I tools/perf/hitch_detail.py weavecore.log [--min-ms 100] [--warmup-s 30] [--list]
 
 A frame spans [t - took, t] (t = the hitch line's "t=" value, seconds since the monitor started, which is the log clock
 within a few ms). Causes, in the order they are tested:

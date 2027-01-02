@@ -486,7 +486,7 @@ NXTEST(gpu_and_driver_identity_must_match_for_baseline) {
 
 NXTEST(config_fingerprint_is_stable_and_bounded) {
     TempDir tmp;
-    const std::string path = tmp.file("fefw.ini");
+    const std::string path = tmp.file("emblemweave.ini");
     CHECK_EQ(hist::config_fingerprint(path), std::string("missing"));
     write_text(path, "");
     CHECK_EQ(hist::config_fingerprint(path), hist::checksum_hex(""));
