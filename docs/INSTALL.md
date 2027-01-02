@@ -2,6 +2,13 @@
 
 Release packages include the launcher and the platform-specific runtime assets. Game data is supplied by the user; build dependencies vary by platform. Start with the quick steps below; this page has the full storage layouts and game-data guidance.
 
+Managed installs are also available through
+[RecompLauncher](https://recomplauncher.com/game/emblemweave) and
+[Quiver Launcher](https://quiverlauncher.com/apps/fire-emblem-fortune-s-weave-emblemweave),
+which download EmblemWeave from the GitHub releases and keep it updated.
+Under Quiver, saves are backed up from `data/save` beside the executable, or
+`%APPDATA%\EmblemWeave\save` on older profile installs.
+
 ## Quick start
 
 1. Download `EmblemWeave-<version>-windows-x64.zip` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases) and unzip it anywhere.

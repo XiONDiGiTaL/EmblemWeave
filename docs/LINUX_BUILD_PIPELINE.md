@@ -1,5 +1,7 @@
 # Native Linux build pipeline map
 
+> **Read this if** you need the map of the native Linux build pipeline. For build commands, see [LINUX_BUILD.md](LINUX_BUILD.md); for the runtime architecture, see [LINUX_ARCHITECTURE.md](LINUX_ARCHITECTURE.md).
+
 **Last reviewed:** 2026-12-21. The native Linux launcher and game build are implemented. The recompiler emits ELF
 modules, the native `fefw` executable links and runs with the graphics shell, and desktop gameplay has been exercised
 on Arch Linux using user-supplied game data. The session reached the opening cutscenes, character creator and tutorial

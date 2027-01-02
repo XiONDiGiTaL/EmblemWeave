@@ -135,4 +135,4 @@ Close the game before editing either file by hand. Copy the file to a backup fir
 - [Using EmblemWeave](USAGE.md)
 - [Graphics](GRAPHICS.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
-- [0.1.43 release notes](changelog/0.1.43.md)
+- [0.1.47 release notes](changelog/0.1.47.md)

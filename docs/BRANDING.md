@@ -117,3 +117,11 @@ the documentation screenshots with `EmblemWeave.exe --page <name> --screenshot
 `tools/tests/test_branding_assets.py` verify the checked-in derivatives match
 the generator output and the expected dimensions, alpha, icon sizes and theme
 distinctness.
+
+## Catalog library art
+
+Quiver Launcher hosts the EmblemWeave library art on its own CDN
+(cover, header and background, converted to WebP at save time). The source
+images are not kept in this repository; `assets/branding/` holds the logos
+and icon only. To change the catalog art, update the Library art links in
+the Quiver developer portal, which re-hosts whatever it is given.

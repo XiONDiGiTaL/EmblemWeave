@@ -1,5 +1,7 @@
 # EmblemWeave technical feasibility
 
+> **Historical decision record (reviewed 2027-01-01).** This page records the analysis and decision at the time it was written. Current status lives in [STATUS.md](STATUS.md), [PLATFORMS.md](PLATFORMS.md), and [ROADMAP.md](ROADMAP.md); where this page and those disagree, those win.
+
 **Target:** *Fire Emblem: Fortune's Weave* (Nintendo Switch 2), Title ID `04007EF01F8AE000`, v131072
 **Goal:** a native Windows x64 build that executes the game's own code, built by [XiØN](https://github.com/XiONDiGiTaL)
 **Baseline date:** 8 November 2026

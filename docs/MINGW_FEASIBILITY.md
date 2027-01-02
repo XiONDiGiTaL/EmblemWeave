@@ -1,5 +1,7 @@
 # MinGW-w64 feasibility for removing Visual Studio and the Windows SDK
 
+> **Historical decision record (reviewed 2027-01-01).** This page records the analysis and decision at the time it was written. Current status lives in [STATUS.md](STATUS.md), [PLATFORMS.md](PLATFORMS.md), and [ROADMAP.md](ROADMAP.md); where this page and those disagree, those win.
+
 ## Verdict
 
 A fully portable MinGW-w64 build is **not a drop-in replacement** for the current Windows toolchain. The developer build

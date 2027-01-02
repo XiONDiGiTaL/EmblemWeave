@@ -5,7 +5,7 @@
 EmblemWeave has a native Linux launcher and a native Linux release archive. It can run as an ordinary
 user-space application on a Steam Deck or another Linux handheld without disabling SteamOS read-only
 protection, installing system packages, running as root, using Decky Loader or keeping a background
-daemon running. See [INSTALL.md](INSTALL.md#install-the-native-linux-package), [LINUX.md](LINUX.md) and
+daemon running. See [INSTALL.md](INSTALL.md#install-the-release), [LINUX.md](LINUX.md) and
 [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) for the engine evidence.
 
 ## Install on a handheld, user-local

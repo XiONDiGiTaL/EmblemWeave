@@ -1,6 +1,6 @@
 # Dependency maintenance advisories
 
-Date checked: 2026-12-30
+Date checked: 2027-01-01
 
 Scope: the RustSec/OSV notices reported on `Cargo.lock`, and the dependency
 changes that resolved them.
@@ -11,21 +11,23 @@ No RustSec/OSV advisory remains open on `Cargo.lock`. Four informational
 `unmaintained` notices were found on 2026-12-16. None named a known
 vulnerability, and none had a patched standalone release. Two `zbus`
 denial-of-service advisories, RUSTSEC-2026-0724 (published 2026-12-26) and
-RUSTSEC-2026-0740 (published 2026-12-29), are resolved by updating to `zbus`
-6.11.1.
+RUSTSEC-2026-0740 (published 2026-12-29), were resolved by updating to `zbus`
+6.11.1. A third `zbus` advisory, RUSTSEC-2026-0752, is resolved by updating
+to `zbus` 6.12.0.
 
 | Advisory | Crate | Was locked | Enters through | Resolution |
 | --- | --- | --- | --- | --- |
 | RUSTSEC-2026-0543 | `chrono` | 0.4.46 | `rars` 0.13.4 (Windows) | Replaced `rars` with `rar-reader` |
 | RUSTSEC-2026-0724 | `zbus` | 6.6.0 | Linux accessibility | Updated to `zbus` 6.11.1 |
 | RUSTSEC-2026-0740 | `zbus` | 6.6.0 | Linux accessibility | Updated to `zbus` 6.11.1 |
+| RUSTSEC-2026-0752 | `zbus` | 6.11.1 | Linux accessibility | Updated to `zbus` 6.12.0 |
 | RUSTSEC-2026-0370 | `zvariant` | 5.15.1 | `zbus` 5.19.0 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
 | RUSTSEC-2026-0371 | `zbus_names` | 4.3.5 | `zbus` 5.19.0 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
 | RUSTSEC-2026-0372 | `zvariant_derive` | 5.15.1 | `zvariant` 5.15.1 (Linux accessibility) | Local `zbus` 6 port under `vendor/` |
 
 `Cargo.lock` no longer contains `chrono`, `rars`, `zvariant`,
-`zvariant_derive`, `zbus_names` or `zbus` 5. It resolves `zbus` 6.11.1,
-`zbus_xml` 6.1.0, `zbus_macros` 6.11.1 and `zbus_utils` 6.2.2, with `zocket`
+`zvariant_derive`, `zbus_names` or `zbus` 5. It resolves `zbus` 6.12.0,
+`zbus_xml` 6.1.0, `zbus_macros` 6.12.0 and `zbus_utils` 6.3.0, with `zocket`
 0.3.0 and `zruntime` 0.3.1. `cargo audit --deny yanked` reports zero findings.
 No advisory is ignored in `.cargo/audit.toml`, and no alert was dismissed or
 suppressed.
@@ -132,10 +134,10 @@ emblemweave
           -> accesskit_atspi_common 0.21.2 (vendor/)
           -> atspi 0.29.0 (vendor/)
             -> atspi-common 0.13.0 / atspi-proxies 0.13.0 (vendor/)
-              -> zbus 6.11.1
+              -> zbus 6.12.0
                 -> zbus_xml 6.1.0
-                -> zbus_macros 6.11.1
-                -> zbus_utils 6.2.2
+                -> zbus_macros 6.12.0
+                -> zbus_utils 6.3.0
 ```
 
 `Cargo.lock` now lists 477 packages.
@@ -196,6 +198,35 @@ correctly. The test passes with `zbus` 6.11.1 and fails with `InvalidField` on
   is pushed and the OSV-Scanner workflow analyses it; it was not dismissed or
   suppressed locally.
 
+## Resolved: `zbus` 6.11.1 (RUSTSEC-2026-0752)
+
+RUSTSEC-2026-0752 (also GHSA-jpqc-cvpm-8cx4) affects `zbus` 6.x before
+6.12.0 (and 5.x before 5.19.3). A service that registers, unregisters or
+looks up objects while answering a call can deadlock: the object-tree lock
+is held while waiting for an interface, and a method on that interface that
+touches the tree waits for the same lock, so the service stops answering
+until it is restarted. The OSV-Scanner workflow reported it as Code Scanning
+alert #6 on 2027-01-01 and failed that run, as configured with
+`fail-on-vuln: true`.
+
+`Cargo.lock` now resolves `zbus` 6.12.0 with `zbus_macros` 6.12.0 and
+`zbus_utils` 6.3.0. Only those three lockfile entries changed; the unrelated
+`windows-sys` and `getrandom` version unification a full `cargo update`
+re-resolution produces was not taken.
+
+### Validation for this update
+
+- Linux (Rust 1.98.1): `cargo metadata --locked` passes and
+  `cargo check --locked -p zbus` passes with `zbus` 6.12.0.
+- `cargo audit --deny yanked` (cargo-audit 0.23.0): zero findings.
+- OSV-Scanner 2.8.1 (`scan --lockfile Cargo.lock`) on the previous lockfile
+  reports exactly one medium vulnerability, RUSTSEC-2026-0752 in `zbus`
+  6.11.1 fixed by 6.12.0; on the updated lockfile it reports "No issues
+  found".
+- The GitHub Code Scanning alert remains open until the changed `Cargo.lock`
+  is pushed and the OSV-Scanner workflow analyses it; it was not dismissed or
+  suppressed locally.
+
 ## Re-check triggers
 
 Re-review this page when any of these changes:
@@ -215,6 +246,7 @@ workflow.
 - [RUSTSEC-2026-0543 (chrono, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0543)
 - [RUSTSEC-2026-0724 (zbus, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0724)
 - [RUSTSEC-2026-0740 (zbus, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0740)
+- [RUSTSEC-2026-0752 (zbus, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0752)
 - [RUSTSEC-2026-0370 (zvariant, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0370)
 - [RUSTSEC-2026-0371 (zbus_names, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0371)
 - [RUSTSEC-2026-0372 (zvariant_derive, resolved)](https://rustsec.org/advisories/RUSTSEC-2026-0372)
