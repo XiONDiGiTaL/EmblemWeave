@@ -204,7 +204,7 @@ void nvnCommandBufferFinalize(NVNcommandBuffer* c) {
 }
 
 void nvnCommandBufferSetDebugLabel(NVNcommandBuffer* c, const char* label) {
-    if (CommandBuffer* cb = cb_of(c)) cb->label = label ? label : "";
+    if (CommandBuffer* cb = cb_of(c)) cb->label = host_cstr(label);
 }
 
 // NVN2 only (not in the NVN1 table): nvnCommandBufferSetRecordingMode(cmd, mode). The sdk's body is one store, mode -> cmdbuf+0x18 (the game passes

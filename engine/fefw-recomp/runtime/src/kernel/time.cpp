@@ -37,9 +37,10 @@ void sleep_once(int64_t ns) {
     if (ns <= 200000) {
         const int64_t ticks = ns * static_cast<int64_t>(platform::clock_hz()) / 1000000000;
         const int64_t start = static_cast<int64_t>(platform::clock_ticks());
+        unsigned spin = 0;
         do {
             yield_host();
-        } while (static_cast<int64_t>(platform::clock_ticks()) - start < ticks);
+        } while (((++spin & 255u) != 0) || static_cast<int64_t>(platform::clock_ticks()) - start < ticks);
         return;
     }
     platform::sleep_ns(ns);

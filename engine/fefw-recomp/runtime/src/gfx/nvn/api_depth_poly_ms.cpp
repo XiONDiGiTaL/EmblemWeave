@@ -18,10 +18,10 @@
 namespace nxrt::nvn {
 namespace {
 
-inline uint64_t rd64(const void* p) { uint64_t v; std::memcpy(&v, p, 8); return v; }
-inline void wr64(void* p, uint64_t v) { std::memcpy(p, &v, 8); }
-inline uint8_t rdb(const void* p, size_t off) { return static_cast<const uint8_t*>(p)[off]; }
-inline void wrb(void* p, size_t off, uint8_t v) { static_cast<uint8_t*>(p)[off] = v; }
+inline uint64_t rd64(const void* p) { return host_load<uint64_t>(p); }
+inline void wr64(void* p, uint64_t v) { host_store<uint64_t>(p, v); }
+inline uint8_t rdb(const void* p, size_t off) { return host_load<uint8_t>(static_cast<const uint8_t*>(p) + off); }
+inline void wrb(void* p, size_t off, uint8_t v) { host_store<uint8_t>(static_cast<uint8_t*>(p) + off, v); }
 
 // A field of `width` bits at `shift` in a word.
 inline uint64_t get_bits(uint64_t w, unsigned shift, unsigned width) { return (w >> shift) & ((uint64_t{1} << width) - 1); }
@@ -86,9 +86,9 @@ NVNstencilFunc nvnDepthStencilStateGetStencilFunc(const NVNdepthStencilState* s,
 void nvnDepthStencilStateGetStencilOp(const NVNdepthStencilState* s, NVNface face, NVNstencilOp* stencil_fail,
                                       NVNstencilOp* depth_fail, NVNstencilOp* depth_pass) {
     const uint64_t ops = get_bits(rd64(s), stencil_op_shift(read_index(face)), 12);
-    if (stencil_fail) *stencil_fail = static_cast<NVNstencilOp>(static_cast<int>(ops & 15u));
-    if (depth_fail) *depth_fail = static_cast<NVNstencilOp>(static_cast<int>((ops >> 4) & 15u));
-    if (depth_pass) *depth_pass = static_cast<NVNstencilOp>(static_cast<int>((ops >> 8) & 15u));
+    if (stencil_fail) host_store<NVNstencilOp>(stencil_fail, static_cast<NVNstencilOp>(static_cast<int>(ops & 15u)));
+    if (depth_fail) host_store<NVNstencilOp>(depth_fail, static_cast<NVNstencilOp>(static_cast<int>((ops >> 4) & 15u)));
+    if (depth_pass) host_store<NVNstencilOp>(depth_pass, static_cast<NVNstencilOp>(static_cast<int>((ops >> 8) & 15u)));
 }
 
 // ---- polygon state (four bytes)
@@ -99,7 +99,7 @@ void nvnPolygonStateSetDefaults(NVNpolygonState* s) {
     // smo poly_defaults {0, 1, 2, 0}: NVN_FACE_NONE, NVN_FRONT_FACE_CCW, NVN_POLYGON_MODE_FILL, no polygon offset
     const uint8_t d[4] = {static_cast<uint8_t>(NVN_FACE_NONE), static_cast<uint8_t>(NVN_FRONT_FACE_CCW),
                           static_cast<uint8_t>(NVN_POLYGON_MODE_FILL), 0};
-    std::memcpy(s, d, 4);
+    host_write(s, d, 4);
 }
 void nvnPolygonStateSetCullFace(NVNpolygonState* s, NVNface face) { wrb(s, kPolyCull, static_cast<uint8_t>(face)); }
 void nvnPolygonStateSetFrontFace(NVNpolygonState* s, NVNfrontFace front) { wrb(s, kPolyFront, static_cast<uint8_t>(front)); }
@@ -142,10 +142,10 @@ inline uint8_t sixteenth(float v) {
 
 void nvnMultisampleStateSetDefaults(NVNmultisampleState* s) {
     // smo ms_defaults: enable on, alpha-to-coverage dither on, every sample at the pixel centre (8/16, 8/16)
-    std::memset(s, 0, sizeof(NVNmultisampleState));
+    host_memset(s, 0, sizeof(NVNmultisampleState));
     wrb(s, kMsEnable, 1);
     wrb(s, kMsA2CDither, 1);
-    std::memset(static_cast<uint8_t*>(static_cast<void*>(s)) + kMsLocations, 0x88, kMsLocationCount);
+    host_memset(static_cast<uint8_t*>(static_cast<void*>(s)) + kMsLocations, 0x88, kMsLocationCount);
 }
 void nvnMultisampleStateSetMultisampleEnable(NVNmultisampleState* s, NVNboolean v) { wrb(s, kMsEnable, v & 1); }
 void nvnMultisampleStateSetSamples(NVNmultisampleState* s, int samples) { wrb(s, kMsSamples, static_cast<uint8_t>(samples)); }
@@ -183,8 +183,8 @@ NVNboolean nvnMultisampleStateGetSampleLocationsEnable(const NVNmultisampleState
 // not touch, so 1 x 1 is reported (smo reports 1 x 1 when the grid is off, and asks the GL driver when it is on).
 void nvnMultisampleStateGetSampleLocationsGrid(NVNmultisampleState* s, int* width, int* height) {
     (void)s;
-    if (width) *width = 1;
-    if (height) *height = 1;
+    if (width) host_store<int>(width, 1);
+    if (height) host_store<int>(height, 1);
 }
 void nvnMultisampleStateSetSampleLocationsGridEnable(NVNmultisampleState* s, NVNboolean v) { set_flag(s, kFlagGrid, 1, v & 1); }
 NVNboolean nvnMultisampleStateGetSampleLocationsGridEnable(const NVNmultisampleState* s) {
@@ -194,8 +194,8 @@ NVNboolean nvnMultisampleStateGetSampleLocationsGridEnable(const NVNmultisampleS
 void nvnMultisampleStateSetSampleLocations(NVNmultisampleState* s, int start, int count, const float* values) {
     if (!values || start < 0 || count <= 0 || static_cast<unsigned>(start) >= kMsLocationCount) return;
     for (int i = 0; i < count && static_cast<unsigned>(start + i) < kMsLocationCount; ++i) {
-        const uint8_t x = sixteenth(values[2 * i]);
-        const uint8_t y = sixteenth(values[2 * i + 1]);
+        const uint8_t x = sixteenth(host_load<float>(values + 2 * i));
+        const uint8_t y = sixteenth(host_load<float>(values + 2 * i + 1));
         wrb(s, kMsLocations + static_cast<size_t>(start + i), static_cast<uint8_t>(x | (y << 4)));
     }
 }
@@ -203,6 +203,7 @@ void nvnMultisampleStateSetSampleLocations(NVNmultisampleState* s, int start, in
 }  // namespace
 
 DepthStencilInfo decode(const NVNdepthStencilState* s) {
+    s = static_cast<const NVNdepthStencilState*>(nvn_host_ptr(s));
     const uint64_t w = rd64(s);
     DepthStencilInfo i;
     i.depth_test = get_bits(w, 0, 1) != 0;
@@ -220,6 +221,7 @@ DepthStencilInfo decode(const NVNdepthStencilState* s) {
 }
 
 PolygonInfo decode(const NVNpolygonState* s) {
+    s = static_cast<const NVNpolygonState*>(nvn_host_ptr(s));
     PolygonInfo i;
     i.cull_face = rdb(s, kPolyCull);
     i.front_face = rdb(s, kPolyFront);
@@ -229,6 +231,7 @@ PolygonInfo decode(const NVNpolygonState* s) {
 }
 
 MultisampleInfo decode(const NVNmultisampleState* s) {
+    s = static_cast<const NVNmultisampleState*>(nvn_host_ptr(s));
     MultisampleInfo i;
     i.enable = rdb(s, kMsEnable) != 0;
     i.samples = static_cast<int>(rdb(s, kMsSamples));

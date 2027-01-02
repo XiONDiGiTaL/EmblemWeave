@@ -50,6 +50,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <unordered_map>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -62,6 +63,7 @@
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/game.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
@@ -71,9 +73,348 @@
 #include "movie_ffmpeg.h"
 #include "movie_vdec_internal.h"
 
-#if NXRT_HAVE_DAV1D
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#include <emscripten/threading.h>
+#include <malloc.h>
+#include "movie_web_dav1d.h"
+extern "C" {
+alignas(64) volatile uint32_t g_web_movie_ctrl[nxrt::media::webmovie::kCtrlWords] = {};
+alignas(64) uint8_t g_web_movie_cfg[nxrt::media::webmovie::kCfgMax] = {};
+alignas(64) uint8_t g_web_movie_pkt[nxrt::media::webmovie::kPktMax] = {};
+alignas(64) uint8_t g_web_movie_slots[nxrt::media::webmovie::kSlots][nxrt::media::webmovie::kSlotStride] = {};
+}
+#elif NXRT_HAVE_DAV1D
 #include <dav1d/dav1d.h>
 extern "C" void (*dav1d_nxrt_thread_hook)(int begin);   // third_party/dav1d/src/win32/thread.c
+#endif
+
+
+#if defined(__EMSCRIPTEN__)
+// A 64 KiB guest chunk mapped into the paged guest address space at a high, unused guest address. Under NX_GUEST_PAGED lifted
+// guest code translates every pointer through nx_guest_page_table, so host pointers (Decoder::in_ev, C string literals passed to
+// nn::movie::MediaProperty) cannot be handed to guest functions: event structs, scratch and key strings live in this chunk instead.
+extern "C" uint8_t** nx_guest_page_table;
+namespace {
+std::mutex g_web_guest_mu;
+uint8_t* g_web_guest_host = nullptr;
+uint32_t g_web_guest_off = 0;
+// Top 64 KiB of the guest window, outside every reserved region (stack 0x7c.., kernel 0x7e..): the kernel region starts at
+// 0x7e00000000, where the main guest thread's stack lives, so a chunk mapped there would replace the stack's page-table entry.
+constexpr uint64_t kWebGuestBase = 0x7FFFFF0000ull;
+constexpr uint32_t kWebGuestSize = 65536;
+}  // namespace
+uint64_t web_guest_alloc(uint32_t bytes, const void* init = nullptr) {
+    std::lock_guard<std::mutex> lk(g_web_guest_mu);
+    if (!g_web_guest_host) {
+        if (!nx_guest_page_table) { NXLOG_E("movie", "web guest arena: page table not ready"); return 0; }
+        void* p = nullptr;
+        if (posix_memalign(&p, 65536, kWebGuestSize) != 0 || !p) return 0;
+        g_web_guest_host = static_cast<uint8_t*>(p);
+        std::memset(g_web_guest_host, 0, kWebGuestSize);
+        nx_guest_page_table[(kWebGuestBase - 0x100000000ull) >> 16] = g_web_guest_host;
+    }
+    bytes = (bytes + 63u) & ~63u;
+    if (g_web_guest_off + bytes > kWebGuestSize) return 0;
+    const uint64_t addr = kWebGuestBase + g_web_guest_off;
+    if (init && bytes) std::memcpy(g_web_guest_host + g_web_guest_off, init, bytes);
+    g_web_guest_off += bytes;
+    return addr;
+}
+uint64_t web_guest_cstr(const char* s) {
+    if (!s) return 0;
+    return web_guest_alloc(static_cast<uint32_t>(std::strlen(s) + 1), s);
+}
+void web_guest_host_write(uint64_t addr, const void* src, size_t n) {
+    if (!g_web_guest_host || addr < kWebGuestBase || addr + n > kWebGuestBase + kWebGuestSize) return;
+    std::memcpy(g_web_guest_host + (addr - kWebGuestBase), src, n);
+}
+#endif
+
+#if defined(__EMSCRIPTEN__)
+// ---- WebCodecs movie decoder bridge (page side in web/c2/presenter.js) ------------------------------------------------
+struct Dav1dContext {
+    uint32_t id = 0;
+    int w = 0, h = 0;
+    uint32_t packet_epoch = 0;   // bumped by send_data
+    uint32_t returned = 0;       // pictures returned for the current packet
+    uint32_t expected = 0;       // pictures to wait for before further get_picture calls return EAGAIN
+    bool warned_timeout = false;
+};
+
+namespace {
+
+constexpr const char* kWebTag = "movie.web";
+
+EM_JS(void, nx_web_movie_notify, (), {
+    try {
+        if (typeof BroadcastChannel === 'undefined') return;
+        if (!self.__nxNvnBc) self.__nxNvnBc = new BroadcastChannel('nxrt-nvn-webgpu');
+        self.__nxNvnBc.postMessage({ type: 'movie' });
+    } catch (e) {}
+});
+
+struct WebFrame {
+    uint8_t* i420 = nullptr;   // tight I420 or NV12 as delivered by the page; see nv12
+    uint32_t w = 0, h = 0;
+    int64_t time = 0;
+    bool nv12 = false;
+};
+
+// Returns a tight I420 copy of `f` (freeing f.i420 when it converts) or nullptr on allocation failure.
+uint8_t* web_frame_to_i420(WebFrame& f) {
+    if (!f.nv12) return f.i420;
+    const uint32_t cw = (f.w + 1) / 2, ch = (f.h + 1) / 2;
+    const size_t ysz = static_cast<size_t>(f.w) * f.h;
+    const size_t csz = static_cast<size_t>(cw) * ch;
+    uint8_t* out = static_cast<uint8_t*>(std::malloc(ysz + 2 * csz));
+    if (!out) { std::free(f.i420); f.i420 = nullptr; return nullptr; }
+    std::memcpy(out, f.i420, ysz);
+    const uint8_t* uv = f.i420 + ysz;
+    uint8_t* up = out + ysz;
+    uint8_t* vp = up + csz;
+    for (uint32_t r = 0; r < ch; ++r) {
+        const uint8_t* row = uv + static_cast<size_t>(r) * f.w;
+        for (uint32_t x = 0; x < cw && 2 * x + 1 < f.w; ++x) {
+            up[static_cast<size_t>(r) * cw + x] = row[2 * x];
+            vp[static_cast<size_t>(r) * cw + x] = row[2 * x + 1];
+        }
+    }
+    std::free(f.i420);
+    f.i420 = out;
+    f.nv12 = false;
+    return out;
+}
+
+std::mutex g_web_cmd_mu;
+std::atomic<uint32_t> g_web_next_id{1};
+uint32_t g_web_frame_counter = 0;
+
+inline uint32_t web_now_ms() {
+    return static_cast<uint32_t>(emscripten_get_now());
+}
+
+void web_futex_wait(volatile uint32_t* addr, uint32_t expected, double ms) {
+    emscripten_futex_wait(const_cast<uint32_t*>(addr), expected, ms);
+}
+
+// Copies one ready slot belonging to `id` (lowest frameSeq first) into `out` and frees the slot. Returns false when none is ready.
+bool web_take_slot(uint32_t id, WebFrame& out) {
+    using namespace nxrt::media::webmovie;
+    for (;;) {
+        uint32_t best = kSlots, best_seq = 0;
+        for (uint32_t i = 0; i < kSlots; ++i) {
+            volatile uint32_t* base = &g_web_movie_ctrl[kSlotBaseWord + i * kSlotWords];
+            if (__atomic_load_n(&base[5], __ATOMIC_ACQUIRE) != id) continue;
+            if (__atomic_load_n(&base[0], __ATOMIC_ACQUIRE) != 2) continue;
+            const uint32_t seq = __atomic_load_n(&base[6], __ATOMIC_ACQUIRE);
+            if (best == kSlots || seq < best_seq) { best = i; best_seq = seq; }
+        }
+        if (best == kSlots) return false;
+        volatile uint32_t* base = &g_web_movie_ctrl[kSlotBaseWord + best * kSlotWords];
+        const uint32_t w = __atomic_load_n(&base[1], __ATOMIC_RELAXED);
+        const uint32_t h = __atomic_load_n(&base[2], __ATOMIC_RELAXED);
+        const uint32_t lo = __atomic_load_n(&base[3], __ATOMIC_RELAXED);
+        const uint32_t hi = __atomic_load_n(&base[4], __ATOMIC_RELAXED);
+        const uint32_t flags = __atomic_load_n(&base[7], __ATOMIC_RELAXED);
+        const size_t size = static_cast<size_t>(w) * h + 2 * static_cast<size_t>((w + 1) / 2) * ((h + 1) / 2);
+        if (w == 0 || h == 0 || size > kSlotStride) {
+            __atomic_store_n(&base[0], 0, __ATOMIC_RELEASE);
+            continue;
+        }
+        uint8_t* copy = static_cast<uint8_t*>(std::malloc(size));
+        if (!copy) { __atomic_store_n(&base[0], 0, __ATOMIC_RELEASE); return false; }
+        std::memcpy(copy, g_web_movie_slots[best], size);
+        __atomic_store_n(&base[5], 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&base[0], 0, __ATOMIC_RELEASE);
+        out.i420 = copy;
+        out.w = w; out.h = h;
+        out.nv12 = (flags & 1u) != 0;
+        out.time = static_cast<int64_t>((static_cast<uint64_t>(hi) << 32) | lo);
+        return true;
+    }
+}
+
+// Writes and dispatches one command, waiting for the page to consume it (cmdAck). Returns the command seq, or 0 on timeout.
+uint32_t web_cmd(uint32_t type, uint32_t id, const uint8_t* payload, size_t size, uint32_t time_lo, uint32_t time_hi) {
+    using namespace nxrt::media::webmovie;
+    if (size > (type == kCmdOpen ? kCfgMax : kPktMax)) {
+        if (type == kCmdPacket) {
+            static bool logged = false;
+            if (!logged) { logged = true; std::fprintf(stderr, "movie.web: packet of %zu bytes exceeds the shared packet buffer\n", size); }
+        }
+        return 0;
+    }
+    std::lock_guard<std::mutex> lk(g_web_cmd_mu);
+    if (size) {
+        if (type == kCmdOpen) std::memcpy(g_web_movie_cfg, payload, size);
+        else                  std::memcpy(g_web_movie_pkt, payload, size);
+    }
+    __atomic_store_n(&g_web_movie_ctrl[kWordCmdType], type, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_web_movie_ctrl[kWordCmdId], id, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_web_movie_ctrl[kWordCmdSize], static_cast<uint32_t>(size), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_web_movie_ctrl[kWordTimeLo], time_lo, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_web_movie_ctrl[kWordTimeHi], time_hi, __ATOMIC_RELAXED);
+    const uint32_t seq = __atomic_load_n(&g_web_movie_ctrl[kWordCmdSeq], __ATOMIC_RELAXED) + 1;
+    __atomic_store_n(&g_web_movie_ctrl[kWordCmdSeq], seq, __ATOMIC_RELEASE);
+    nx_web_movie_notify();
+    const uint32_t t0 = web_now_ms();
+    for (;;) {
+        const uint32_t ack = __atomic_load_n(&g_web_movie_ctrl[kWordCmdAck], __ATOMIC_ACQUIRE);
+        if (ack == seq) return seq;
+        if (static_cast<uint32_t>(web_now_ms() - t0) > 5000u) break;
+        web_futex_wait(&g_web_movie_ctrl[kWordCmdAck], ack, 25.0);
+    }
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true)) NXLOG_W(kWebTag, "movie command %u timed out waiting for the page bridge (cmdSeq %u, ack %u)", type, seq,
+                                         __atomic_load_n(&g_web_movie_ctrl[kWordCmdAck], __ATOMIC_ACQUIRE));
+    return 0;
+}
+
+// Drains every ready slot for `id` into frames (ordered by frameSeq).
+void web_drain_slots(uint32_t id, std::vector<WebFrame>& frames) {
+    WebFrame f;
+    while (web_take_slot(id, f)) frames.push_back(f);
+}
+
+// Sends Flush and waits until the page's VideoDecoder.flush() resolved, collecting every picture it emitted before that.
+void web_flush_and_drain(Dav1dContext* ctx, std::vector<WebFrame>& frames) {
+    using namespace nxrt::media::webmovie;
+    const uint32_t seq = web_cmd(kCmdFlush, ctx->id, nullptr, 0, 0, 0);
+    if (!seq) { web_drain_slots(ctx->id, frames); return; }
+    const uint32_t t0 = web_now_ms();
+    for (;;) {
+        web_drain_slots(ctx->id, frames);
+        const uint32_t done = __atomic_load_n(&g_web_movie_ctrl[kWordFlushDone], __ATOMIC_ACQUIRE);
+        if (done == seq) {
+            web_drain_slots(ctx->id, frames);
+            return;
+        }
+        if (static_cast<uint32_t>(web_now_ms() - t0) > 3000u) {
+            web_drain_slots(ctx->id, frames);
+            return;
+        }
+        const uint32_t note = __atomic_load_n(&g_web_movie_ctrl[kWordFrameNotify], __ATOMIC_ACQUIRE);
+        web_futex_wait(&g_web_movie_ctrl[kWordFrameNotify], note, 20.0);
+    }
+}
+
+}  // namespace
+
+// ---- fake dav1d entry points used by the host movie decoder ------------------------------------------------------------
+
+extern "C" {
+
+void dav1d_default_settings(Dav1dSettings* s) {
+    s->n_threads = 1;
+    s->max_frame_delay = 1;
+}
+
+int dav1d_open(Dav1dContext** out, const Dav1dSettings*) {
+    auto* c = new Dav1dContext();
+    c->id = g_web_next_id.fetch_add(1, std::memory_order_relaxed);
+    *out = c;
+    return 0;
+}
+
+uint8_t* dav1d_data_create(Dav1dData* in, size_t sz) {
+    in->data = static_cast<uint8_t*>(std::malloc(sz ? sz : 1));
+    in->sz = in->data ? sz : 0;
+    return in->data;
+}
+
+void dav1d_data_unref(Dav1dData* in) {
+    std::free(in->data);
+    in->data = nullptr;
+    in->sz = 0;
+}
+
+void dav1d_picture_unref(Dav1dPicture* p) {
+    std::free(p->alloc);
+    p->alloc = nullptr;
+    p->data[0] = p->data[1] = p->data[2] = nullptr;
+}
+
+int dav1d_send_data(Dav1dContext* c, Dav1dData* in) {
+    if (!c || !in) return -1;
+    const uint64_t t = static_cast<uint64_t>(in->m.timestamp);
+    const uint32_t seq = web_cmd(nxrt::media::webmovie::kCmdPacket, c->id, in->data, in->sz, static_cast<uint32_t>(t & 0xffffffffu),
+                                 static_cast<uint32_t>(t >> 32));
+    (void)seq;
+    std::free(in->data);
+    in->data = nullptr;
+    in->sz = 0;
+    c->packet_epoch++;
+    c->returned = 0;
+    c->expected = 1;
+    return 0;
+}
+
+int dav1d_get_picture(Dav1dContext* c, Dav1dPicture* out) {
+    using namespace nxrt::media::webmovie;
+    if (!c || !out) return -1;
+    if (c->returned >= c->expected) {
+        // A delayed picture from an earlier packet may already be waiting; hand it out without blocking.
+        WebFrame f;
+        if (!web_take_slot(c->id, f)) return -EAGAIN;
+        uint8_t* pix = web_frame_to_i420(f);
+        if (!pix) return -EAGAIN;
+        std::memset(out, 0, sizeof *out);
+        out->p.w = static_cast<int>(f.w); out->p.h = static_cast<int>(f.h); out->p.bpc = 8; out->p.layout = DAV1D_PIXEL_LAYOUT_I420;
+        out->m.timestamp = f.time;
+        const uint32_t cw = (f.w + 1) / 2, ch = (f.h + 1) / 2;
+        const size_t ysz = static_cast<size_t>(f.w) * f.h, csz = static_cast<size_t>(cw) * ch;
+        out->data[0] = pix;
+        out->data[1] = pix + ysz;
+        out->data[2] = pix + ysz + csz;
+        out->stride[0] = f.w;
+        out->stride[1] = cw;
+        out->alloc = pix;
+        c->returned++;
+        return 0;
+    }
+    const uint32_t t0 = web_now_ms();
+    for (;;) {
+        WebFrame f;
+        if (web_take_slot(c->id, f)) {
+            uint8_t* pix = web_frame_to_i420(f);
+            if (!pix) return -EAGAIN;
+            std::memset(out, 0, sizeof *out);
+            out->p.w = static_cast<int>(f.w); out->p.h = static_cast<int>(f.h); out->p.bpc = 8; out->p.layout = DAV1D_PIXEL_LAYOUT_I420;
+            out->m.timestamp = f.time;
+            const uint32_t cw = (f.w + 1) / 2, ch = (f.h + 1) / 2;
+            const size_t ysz = static_cast<size_t>(f.w) * f.h, csz = static_cast<size_t>(cw) * ch;
+            out->data[0] = pix;
+            out->data[1] = pix + ysz;
+            out->data[2] = pix + ysz + csz;
+            out->stride[0] = f.w;
+            out->stride[1] = cw;
+            out->alloc = pix;
+            c->returned++;
+            return 0;
+        }
+        // WebCodecs decode is asynchronous and hardware decoders hold several pictures in flight: do not block the host decode
+        // worker for a picture per packet (a 120 ms wait made the whole movie run at ~8 pictures/s). Return EAGAIN quickly so the
+        // worker feeds the next packet; the delayed picture is picked up by a later get_picture call.
+        if (web_now_ms() - t0 > 4u) {
+            c->returned = c->expected;   // do not block again for this packet
+            return -EAGAIN;
+        }
+        const uint32_t note = __atomic_load_n(&g_web_movie_ctrl[kWordFrameNotify], __ATOMIC_ACQUIRE);
+        web_futex_wait(&g_web_movie_ctrl[kWordFrameNotify], note, 1.0);
+    }
+}
+
+int dav1d_close(Dav1dContext** pc) {
+    if (!pc || !*pc) return 0;
+    Dav1dContext* c = *pc;
+    web_cmd(nxrt::media::webmovie::kCmdClose, c->id, nullptr, 0, 0, 0);
+    delete c;
+    *pc = nullptr;
+    return 0;
+}
+
+}  // extern "C"
 #endif
 
 namespace nxrt::nvn::be::gpu {   // gfx/nvn/nvn_gpu.h (its header needs the NVN include path)
@@ -87,7 +428,7 @@ namespace {
 std::atomic<bool> g_enabled{false};
 }
 
-#if NXRT_HAVE_DAV1D
+#if NXRT_HAVE_DAV1D || defined(__EMSCRIPTEN__)
 namespace {
 
 using namespace vdec;
@@ -191,7 +532,7 @@ void dav1d_thread_hook(int begin) {
     snprintf(name, sizeof name, "movie-av1-%d", g_dav1d_threads.fetch_add(1, std::memory_order_relaxed));
     decoder_thread_begin(name);
 }
-std::atomic<uint64_t> s_packets{0}, s_pictures{0}, s_acquired{0}, s_released{0}, s_skipped{0};
+std::atomic<uint64_t> s_packets{0}, s_pictures{0}, s_acquired{0}, s_released{0}, s_skipped{0}, s_acquire_nf{0};
 // Decode time of the packets since the last stats line (worker threads): total and the slowest, in microseconds.
 std::atomic<uint64_t> s_dec_us{0}, s_dec_n{0}, s_dec_max_us{0};
 // The input queue as the player sees it (packets and bytes waiting for the worker), and the times the feed thread waited for room. Read
@@ -228,9 +569,9 @@ void stats_tick() {
     const uint64_t n = s_dec_n.exchange(0), us = s_dec_us.exchange(0), mx = s_dec_max_us.exchange(0);
     uint64_t over50 = 0;   // 50 ms is 1.5 frames at 30 fps: a visible gap in the movie's cadence
     for (int i = 7; i < kGapBuckets; ++i) over50 += s_gap_hist[i].load(std::memory_order_relaxed);
-    NXLOG_I(kTag, "stats: packets %llu, pictures %llu, frames acquired %llu, released %llu, queue %llu packets (%.1f MiB, max %llu), feed waits %llu (%.1f ms); decode %.2f ms per packet (slowest %.1f) over %llu, %llu late pictures skipped; frame gaps %.1f ms mean (p95 <= %.1f, p99 <= %.1f, max %.1f), %llu over 50 ms",
+    NXLOG_I(kTag, "stats: packets %llu, pictures %llu, frames acquired %llu (no-frame asks %llu), released %llu, queue %llu packets (%.1f MiB, max %llu), feed waits %llu (%.1f ms); decode %.2f ms per packet (slowest %.1f) over %llu, %llu late pictures skipped; frame gaps %.1f ms mean (p95 <= %.1f, p99 <= %.1f, max %.1f), %llu over 50 ms",
             static_cast<unsigned long long>(s_packets.load()), static_cast<unsigned long long>(s_pictures.load()),
-            static_cast<unsigned long long>(s_acquired.load()), static_cast<unsigned long long>(s_released.load()),
+            static_cast<unsigned long long>(s_acquired.load()), static_cast<unsigned long long>(s_acquire_nf.load()), static_cast<unsigned long long>(s_released.load()),
             static_cast<unsigned long long>(s_queue_packets.load()), s_queue_bytes.load() / 1048576.0,
             static_cast<unsigned long long>(s_max_queue_packets.load()), static_cast<unsigned long long>(s_blocked.load()),
             s_blocked_us.load() / 1000.0, n ? us / 1000.0 / n : 0.0, mx / 1000.0, static_cast<unsigned long long>(n),
@@ -239,10 +580,10 @@ void stats_tick() {
             s_gap_max_us.load() / 1000.0, static_cast<unsigned long long>(over50));
 }
 
-inline uint64_t rd64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_cast<const void*>(a), 8); return v; }
-inline uint32_t rd32(uint64_t a) { uint32_t v; std::memcpy(&v, reinterpret_cast<const void*>(a), 4); return v; }
-inline void wr64(uint64_t a, uint64_t v) { std::memcpy(reinterpret_cast<void*>(a), &v, 8); }
-inline void wr8(uint64_t a, uint8_t v) { std::memcpy(reinterpret_cast<void*>(a), &v, 1); }
+inline uint64_t rd64(uint64_t a) { return nxrt::guest::load<uint64_t>(a); }
+inline uint32_t rd32(uint64_t a) { return nxrt::guest::load<uint32_t>(a); }
+inline void wr64(uint64_t a, uint64_t v) { nxrt::guest::store<uint64_t>(a, v); }
+inline void wr8(uint64_t a, uint8_t v) { nxrt::guest::store<uint8_t>(a, v); }
 
 // A guest function called from a handler, on the guest thread that called the import; returns x0.
 uint64_t gcall(::Ctx* c, uint64_t fn, uint64_t a0, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0) {
@@ -358,10 +699,11 @@ void deliver(Decoder& d) {
             y = static_cast<uint64_t>(p.w) * p.h;
             uv = nv12_size(p.w, p.h) - y;
             const uint64_t buf = rd64(f + kVfBuf), cap = rd64(f + kVfSize);
-            if (buf && y + uv <= cap) std::memcpy(reinterpret_cast<void*>(buf), p.nv12.data(), y + uv);
+            if (buf && y + uv <= cap) nxrt::guest::write(buf, p.nv12.data(), static_cast<size_t>(y + uv));
             else {
-                if (!d.warned_size) NXLOG_W(kTag, "a %ux%u picture (%llu bytes) does not fit its frame's %llu-byte buffer: frames left empty", p.w, p.h,
-                                            static_cast<unsigned long long>(y + uv), static_cast<unsigned long long>(cap));
+                if (!d.warned_size) NXLOG_W(kTag, "a %ux%u picture (%llu bytes) does not fit its frame's %llu-byte buffer (frame %llx, buf %llx, size field at +0x48): frames left empty", p.w, p.h,
+                                            static_cast<unsigned long long>(y + uv), static_cast<unsigned long long>(cap),
+                                            static_cast<unsigned long long>(f), static_cast<unsigned long long>(buf));
                 d.warned_size = true;
                 y = uv = 0;
             }
@@ -371,6 +713,17 @@ void deliver(Decoder& d) {
         wr64(f + kVfTime, static_cast<uint64_t>(p.time));
         wr8(f + kVfEos, p.eos ? 1 : 0);
         d.ready.push_back(f);
+#if defined(__EMSCRIPTEN__)
+        {
+            static int dcnt = 0;
+            if (dcnt < 4) {
+                ++dcnt;
+                NXLOG_I(kTag, "web deliver frame %llx: filled=%llu+%llu time=%lld eos=%d",
+                        static_cast<unsigned long long>(f), static_cast<unsigned long long>(y), static_cast<unsigned long long>(uv),
+                        static_cast<long long>(p.time), p.eos ? 1 : 0);
+            }
+        }
+#endif
         d.decoded.pop_front();
         any = true;
     }
@@ -521,6 +874,50 @@ FeedWait wait_for_room(Decoder& d, std::unique_lock<std::mutex>& lk, uint64_t pa
     return d.failed ? FeedWait::Stalled : FeedWait::Keep;
 }
 
+#if defined(__EMSCRIPTEN__)
+// WebCodecs fast path: takes the lowest-sequence ready slot for `id` straight into a Picture as NV12 (one copy from the shared
+// slot), no I420 round trip through dav1d_get_picture/decode_packet's converter.
+bool web_take_picture(uint32_t id, Picture& pic) {
+    using namespace nxrt::media::webmovie;
+    for (;;) {
+        uint32_t best = kSlots, best_seq = 0;
+        for (uint32_t i = 0; i < kSlots; ++i) {
+            volatile uint32_t* base = &g_web_movie_ctrl[kSlotBaseWord + i * kSlotWords];
+            if (__atomic_load_n(&base[5], __ATOMIC_ACQUIRE) != id) continue;
+            if (__atomic_load_n(&base[0], __ATOMIC_ACQUIRE) != 2) continue;
+            const uint32_t seq = __atomic_load_n(&base[6], __ATOMIC_ACQUIRE);
+            if (best == kSlots || seq < best_seq) { best = i; best_seq = seq; }
+        }
+        if (best == kSlots) return false;
+        volatile uint32_t* base = &g_web_movie_ctrl[kSlotBaseWord + best * kSlotWords];
+        const uint32_t w = __atomic_load_n(&base[1], __ATOMIC_RELAXED);
+        const uint32_t h = __atomic_load_n(&base[2], __ATOMIC_RELAXED);
+        const uint32_t lo = __atomic_load_n(&base[3], __ATOMIC_RELAXED);
+        const uint32_t hi = __atomic_load_n(&base[4], __ATOMIC_RELAXED);
+        const uint32_t flags = __atomic_load_n(&base[7], __ATOMIC_RELAXED);
+        const size_t total = static_cast<size_t>(nv12_size(w, h));
+        if (w == 0 || h == 0 || total > kSlotStride) {
+            __atomic_store_n(&base[0], 0, __ATOMIC_RELEASE);
+            continue;
+        }
+        pic.w = w; pic.h = h;
+        pic.nv12.resize(total);
+        pic.time = static_cast<int64_t>((static_cast<uint64_t>(hi) << 32) | lo);
+        const uint8_t* src = g_web_movie_slots[best];
+        if (flags & 1u) {
+            std::memcpy(pic.nv12.data(), src, total);
+        } else {
+            const uint32_t cw = (w + 1) / 2, ch = (h + 1) / 2;
+            const size_t ysz = static_cast<size_t>(w) * h, csz = static_cast<size_t>(cw) * ch;
+            to_nv12(pic.nv12.data(), w, h, src, w, src + ysz, src + ysz + csz, cw);
+        }
+        __atomic_store_n(&base[5], 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&base[0], 0, __ATOMIC_RELEASE);
+        return true;
+    }
+}
+#endif
+
 // Decodes one packet into pictures (worker thread, without the lock). `decoder` is the worker's own context.
 void decode_packet(Decoder& d, Av1& decoder, const Packet& k, std::vector<Picture>& out) {
     if (decoder.ff) {
@@ -531,6 +928,21 @@ void decode_packet(Decoder& d, Av1& decoder, const Packet& k, std::vector<Pictur
     }
     Dav1dContext* av1 = decoder.dav1d;
     if (!av1) return;
+#if defined(__EMSCRIPTEN__)
+    // WebCodecs async decoder: hand the packet to the page bridge, then drain whatever pictures it has put into slots.
+    {
+        const uint64_t t = static_cast<uint64_t>(k.time);
+        if (!k.data.empty())
+            web_cmd(nxrt::media::webmovie::kCmdPacket, av1->id, k.data.data(), k.data.size(), static_cast<uint32_t>(t),
+                    static_cast<uint32_t>(t >> 32));
+        for (;;) {
+            Picture pic;
+            if (!web_take_picture(av1->id, pic)) break;
+            out.push_back(std::move(pic));
+        }
+        return;
+    }
+#endif
     Dav1dData in{};
     uint8_t* b = dav1d_data_create(&in, k.data.size());
     if (!b) {
@@ -539,8 +951,17 @@ void decode_packet(Decoder& d, Av1& decoder, const Packet& k, std::vector<Pictur
     }
     std::memcpy(b, k.data.data(), k.data.size());
     in.m.timestamp = k.time;
+#if defined(__EMSCRIPTEN__)
+    double d_send_ms = 0, d_get_ms = 0;
+#endif
     for (int guard = 0; in.sz && guard < 64; ++guard) {
+#if defined(__EMSCRIPTEN__)
+        const int64_t t_send0 = platform::now_ns();
         const int r = dav1d_send_data(av1, &in);
+        d_send_ms += static_cast<double>(platform::now_ns() - t_send0) / 1e6;
+#else
+        const int r = dav1d_send_data(av1, &in);
+#endif
         if (r < 0 && r != DAV1D_ERR(EAGAIN)) {
             if (!d.warned_error) NXLOG_E(kTag, "AV1 decode error %d (packet at %lld): its data is dropped", r, static_cast<long long>(k.time));
             d.warned_error = true;
@@ -548,7 +969,14 @@ void decode_packet(Decoder& d, Av1& decoder, const Packet& k, std::vector<Pictur
         }
         for (;;) {
             Dav1dPicture p{};
+#if defined(__EMSCRIPTEN__)
+            const int64_t t_get0 = platform::now_ns();
+            const int gr = dav1d_get_picture(av1, &p);
+            d_get_ms += static_cast<double>(platform::now_ns() - t_get0) / 1e6;
+            if (gr < 0) break;
+#else
             if (dav1d_get_picture(av1, &p) < 0) break;
+#endif
             if (p.p.bpc == 8 && p.p.layout == DAV1D_PIXEL_LAYOUT_I420) {
                 Picture pic;
                 pic.w = static_cast<uint32_t>(p.p.w);
@@ -566,6 +994,15 @@ void decode_packet(Decoder& d, Av1& decoder, const Packet& k, std::vector<Pictur
         }
     }
     if (in.sz) dav1d_data_unref(&in);
+#if defined(__EMSCRIPTEN__)
+    {
+        static double acc_send = 0, acc_get = 0;
+        static int acc_n = 0;
+        acc_send += d_send_ms; acc_get += d_get_ms; ++acc_n;
+        if (acc_n % 30 == 0)
+            NXLOG_I(kWebTag, "web decode timing: %d packets, avg send(ack)=%.1f ms, get(picture)=%.1f ms", acc_n, acc_send / acc_n, acc_get / acc_n);
+    }
+#endif
 }
 
 // The library's codec configuration is either the configOBUs themselves (this title's record is a bare sequence-header OBU) or an av1C
@@ -582,8 +1019,52 @@ static std::vector<uint8_t> extract_av1_obus(const std::vector<uint8_t>& config)
     return std::vector<uint8_t>(config.begin() + offset, config.end());
 }
 
+#if defined(__EMSCRIPTEN__)
+// Hands the decoder configuration to the page's WebCodecs VideoDecoder (config bytes travel in the shared config block).
+void web_configure_decoder(Dav1dContext* ctx, Decoder& d) {
+    ctx->w = d.w; ctx->h = d.h;
+    const uint32_t seq = web_cmd(nxrt::media::webmovie::kCmdOpen, ctx->id, d.config.data(), d.config.size(), static_cast<uint32_t>(d.w),
+                                 static_cast<uint32_t>(d.h));
+    if (!seq) NXLOG_W(kTag, "WebCodecs configure command did not reach the page (decoder %u, %dx%d)", ctx->id, d.w, d.h);
+    NXLOG_I(kTag, "VideoDecoder: WebCodecs AV1 decoder %u configured (%dx%d, %zu config bytes)", ctx->id, d.w, d.h, d.config.size());
+}
+
+// Flushes the page's WebCodecs decoder at end of stream and converts every remaining picture to NV12 for the player.
+void web_flush_decoder(Dav1dContext* ctx, std::vector<Picture>& out) {
+    std::vector<WebFrame> frames;
+    web_flush_and_drain(ctx, frames);
+    for (WebFrame& f : frames) {
+        Picture pic;
+        pic.w = f.w; pic.h = f.h; pic.time = f.time;
+        pic.nv12.resize(static_cast<size_t>(nv12_size(f.w, f.h)));
+        const uint32_t cw = (f.w + 1) / 2, ch = (f.h + 1) / 2;
+        const size_t ysz = static_cast<size_t>(f.w) * f.h;
+        uint8_t* pix = web_frame_to_i420(f);
+        if (!pix) continue;
+        to_nv12(pic.nv12.data(), f.w, f.h, pix, f.w, pix + ysz, pix + ysz + static_cast<size_t>(cw) * ch, cw);
+        std::free(pix);
+        out.push_back(std::move(pic));
+    }
+}
+#endif
+
 Av1 open_av1(Decoder& d, const std::vector<uint8_t>& config) {
     Av1 out;
+#if defined(__EMSCRIPTEN__)
+    (void)config;
+    Dav1dSettings s;
+    dav1d_default_settings(&s);
+    s.n_threads = 1;
+    s.max_frame_delay = 1;
+    Dav1dContext* av1 = nullptr;
+    if (dav1d_open(&av1, &s) < 0) {
+        NXLOG_E(kTag, "WebCodecs decoder could not be created");
+        return out;
+    }
+    out.dav1d = av1;
+    web_configure_decoder(av1, d);
+    return out;
+#else
     if (g_backend == Av1Backend::Ffmpeg) {
         out.ff = ffmpeg::open(config, g_threads, g_hwaccel);
         if (out.ff) return out;
@@ -609,6 +1090,8 @@ Av1 open_av1(Decoder& d, const std::vector<uint8_t>& config) {
         decode_packet(d, out, k, none);
     }
     return out;
+
+#endif
 }
 
 void worker_main(Decoder* d) {
@@ -654,6 +1137,9 @@ void worker_main(Decoder* d) {
                 ffmpeg::drain(av1.ff, frames);
                 for (ffmpeg::Frame& f : frames) out.push_back(Picture{std::move(f.nv12), f.width, f.height, f.time, false});
             }
+#if defined(__EMSCRIPTEN__)
+            if (av1.dav1d) web_flush_decoder(av1.dav1d, out);
+#endif
             out.emplace_back();
             out.back().eos = true;
         } else if (av1.dav1d || av1.ff) {
@@ -676,6 +1162,19 @@ void worker_main(Decoder* d) {
                 }
                 d->decoded.push_back(std::move(p));
             }
+#if defined(__EMSCRIPTEN__)
+            // The WebCodecs fast path can take several finished pictures from the page slots at once (hardware decode is
+            // asynchronous and batches outputs), so d->decoded may overshoot g_ahead by more than one. Trim the oldest excess
+            // pictures: otherwise a release that delivers one picture leaves d->decoded.size() >= g_ahead, the worker stays
+            // idle, the input queue stays full, and the guest feed thread blocked in DecodeAsync deadlocks the player.
+            if (d->decoded.size() > g_ahead) {
+                const size_t drop = d->decoded.size() - g_ahead;
+                for (size_t i = 0; i < drop && d->decoded.size() > 1; ++i) {
+                    d->decoded.pop_front();
+                    s_skipped++;
+                }
+            }
+#endif
             deliver(*d);
             s_queue_packets.store(d->queue.size());
             s_queue_bytes.store(d->queued_bytes);
@@ -688,33 +1187,83 @@ void worker_main(Decoder* d) {
 }
 
 // Attaches a host event to the guest's SystemEventType (managed handle, auto clear: each wait takes one signal), as vi's vsync event.
-void attach_event(::Ctx* c, uint8_t* guest_ev, services::ServiceEvent& host) {
+void attach_event(::Ctx* c, uint64_t guest_ev, services::ServiceEvent& host) {
     const uint32_t h = host.new_handle();
     if (!h) {
         NXLOG_E(kTag, "no handle for a decoder event");
         return;
     }
-    gcall(c, fns().attach_event, reinterpret_cast<uint64_t>(guest_ev), h, 1, kAutoClear);
+    const uint64_t r = gcall(c, fns().attach_event, guest_ev, h, 1, kAutoClear);
+#if defined(__EMSCRIPTEN__)
+    {
+        static int cnt = 0;
+        if (cnt < 4) {
+            ++cnt;
+            uint64_t ev[4] = {};
+            nxrt::guest::read(guest_ev, ev, sizeof ev);
+            NXLOG_I(kTag, "web attach_event(guest %llx, handle %u) -> %llu; SystemEventType=[%llx %llx %llx %llx]",
+                    static_cast<unsigned long long>(guest_ev), h, static_cast<unsigned long long>(r),
+                    static_cast<unsigned long long>(ev[0]), static_cast<unsigned long long>(ev[1]),
+                    static_cast<unsigned long long>(ev[2]), static_cast<unsigned long long>(ev[3]));
+        }
+    }
+#else
+    (void)r;
+#endif
 }
+
+#if defined(__EMSCRIPTEN__)
+uint64_t web_in_ev(const Decoder& d) { return d.web_guest_ev + 0x000; }
+uint64_t web_out_ev(const Decoder& d) { return d.web_guest_ev + 0x100; }
+uint64_t web_fmt_ev(const Decoder& d) { return d.web_guest_ev + 0x200; }
+uint64_t web_scratch(const Decoder& d) { return d.web_guest_ev + 0x300; }
+#endif
 
 int prop_int(::Ctx* c, Decoder& d, uint64_t prop, const char* name, int fallback) {
     if (!prop) return fallback;
+#if defined(__EMSCRIPTEN__)
+    const int32_t z = 0;
+    web_guest_host_write(web_scratch(d), &z, 4);
+    const uint64_t ok = gcall(c, fns().get_int32, prop, web_scratch(d), web_guest_cstr(name));
+    int32_t val = 0;
+    nxrt::guest::read(web_scratch(d), &val, 4);
+    return (ok & 1) && val > 0 ? val : fallback;
+#else
     d.scratch[0] = 0;
     const uint64_t ok = gcall(c, fns().get_int32, prop, reinterpret_cast<uint64_t>(&d.scratch[0]), reinterpret_cast<uint64_t>(name));
     return (ok & 1) && d.scratch[0] > 0 ? d.scratch[0] : fallback;
+#endif
 }
+
+#if defined(__EMSCRIPTEN__)
+uint64_t web_key(const char* s) {
+    static std::mutex mu;
+    static std::unordered_map<std::string, uint64_t> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    auto it = cache.find(s);
+    if (it != cache.end()) return it->second;
+    const uint64_t a = web_guest_cstr(s);
+    cache.emplace(s, a);
+    return a;
+}
+#endif
 
 // What the library's own decoder writes (subsdk2 +0x3400, the names checked in its strings), so the player sizes its frames: NV12.
 void write_props(::Ctx* c, const Decoder& d, uint64_t prop) {
     if (!prop) return;
     const Fns& f = fns();
-    gcall(c, f.set_int32, prop, reinterpret_cast<uint64_t>("width"), static_cast<uint64_t>(d.w));
-    gcall(c, f.set_int32, prop, reinterpret_cast<uint64_t>("height"), static_cast<uint64_t>(d.h));
-    gcall(c, f.set_size, prop, reinterpret_cast<uint64_t>("output-buf-size"), static_cast<uint64_t>(d.w) * d.h * 3 / 2);
-    gcall(c, f.set_size, prop, reinterpret_cast<uint64_t>("input-buf-size"), 0x400000);
-    gcall(c, f.set_int32, prop, reinterpret_cast<uint64_t>("color-standard"), static_cast<uint64_t>(d.color[0]));
-    gcall(c, f.set_int32, prop, reinterpret_cast<uint64_t>("color-range"), static_cast<uint64_t>(d.color[1]));
-    gcall(c, f.set_int32, prop, reinterpret_cast<uint64_t>("color-transfer"), static_cast<uint64_t>(d.color[2]));
+#if defined(__EMSCRIPTEN__)
+    auto K = [](const char* s) { return web_key(s); };
+#else
+    auto K = [](const char* s) { return reinterpret_cast<uint64_t>(s); };
+#endif
+    gcall(c, f.set_int32, prop, K("width"), static_cast<uint64_t>(d.w));
+    gcall(c, f.set_int32, prop, K("height"), static_cast<uint64_t>(d.h));
+    gcall(c, f.set_size, prop, K("output-buf-size"), static_cast<uint64_t>(d.w) * d.h * 3 / 2);
+    gcall(c, f.set_size, prop, K("input-buf-size"), 0x400000);
+    gcall(c, f.set_int32, prop, K("color-standard"), static_cast<uint64_t>(d.color[0]));
+    gcall(c, f.set_int32, prop, K("color-range"), static_cast<uint64_t>(d.color[1]));
+    gcall(c, f.set_int32, prop, K("color-transfer"), static_cast<uint64_t>(d.color[2]));
 }
 
 }  // namespace
@@ -913,11 +1462,21 @@ void vd_initialize(::Ctx* c) {   // (self, void* mem, size_t size, MediaMimeType
     if (!self) { RET(0); return; }
     auto* d = new Decoder();
     d->mime = mime;
+#if defined(__EMSCRIPTEN__)
+    d->web_guest_ev = web_guest_alloc(0x400);
+    if (!d->web_guest_ev) NXLOG_E(kTag, "VideoDecoder: no guest event block");
+#endif
     wr64(self, reinterpret_cast<uint64_t>(d));
     wr64(self + 8, kMarker);
-    attach_event(c, d->in_ev, d->in_ready);
-    attach_event(c, d->out_ev, d->out_ready);
+#if defined(__EMSCRIPTEN__)
+    attach_event(c, web_in_ev(*d), d->in_ready);
+    attach_event(c, web_out_ev(*d), d->out_ready);
+    gcall(c, fns().create_event, web_fmt_ev(*d), kAutoClear, 0);   // the format never changes
+#else
+    attach_event(c, reinterpret_cast<uint64_t>(d->in_ev), d->in_ready);
+    attach_event(c, reinterpret_cast<uint64_t>(d->out_ev), d->out_ready);
     gcall(c, fns().create_event, reinterpret_cast<uint64_t>(d->fmt_ev), kAutoClear, 0);   // the format never changes
+#endif
     start_worker(*d);
     NXLOG_I(kTag, "VideoDecoder: MIME type %d%s, output format %d, mode %d", mime, mime == kMimeAv1 ? " (AV1)" : "", fmt, mode);
     RET(0);
@@ -931,13 +1490,18 @@ void vd_finalize(::Ctx* c) {   // (self)
 void vd_configure(::Ctx* c) {   // (self, const MediaProperty*, const void* config, size_t)
     Decoder* d = dec_of(A(0));
     if (!d) { RET(0); return; }
-    const uint8_t* cfg = reinterpret_cast<const uint8_t*>(A(2));
+    const uint64_t cfg_addr = A(2);
     const size_t n = A(3);
     const int w = prop_int(c, *d, A(1), "width", 1920), h = prop_int(c, *d, A(1), "height", 1080);
     const int cs = prop_int(c, *d, A(1), "color-standard", 0), cr = prop_int(c, *d, A(1), "color-range", 0), ct = prop_int(c, *d, A(1), "color-transfer", 0);
+    std::vector<uint8_t> cfg;
+    if (cfg_addr && n) {
+        cfg.resize(n);
+        nxrt::guest::read(cfg_addr, cfg.data(), n);
+    }
     {
         std::lock_guard<std::mutex> lk(d->mu);
-        d->config.assign(cfg && n ? cfg : nullptr, cfg && n ? cfg + n : nullptr);
+        d->config = std::move(cfg);
         d->w = w;
         d->h = h;
         d->color[0] = cs;
@@ -964,23 +1528,48 @@ void vd_register_frames(::Ctx* c) {   // (self, VideoFrame** frames, int n)
     }
     uint64_t frames[kMaxFrames];
     for (int i = 0; i < n; ++i) frames[i] = rd64(list + 8ull * i);
+#if defined(__EMSCRIPTEN__)
+    if (g_log) {
+        for (int i = 0; i < n && i < 6; ++i) {
+            const uint64_t f = frames[i];
+            std::string dump = "web VideoFrame[" + std::to_string(i) + "] @" + std::to_string(f) + ":";
+            for (uint64_t off = 0; f && off < 0x90; off += 8) {
+                char b[40]; std::snprintf(b, sizeof b, " +%02llx=%llx", static_cast<unsigned long long>(off), static_cast<unsigned long long>(rd64(f + off)));
+                dump += b;
+            }
+            NXLOG_I(kTag, "%s", dump.c_str());
+        }
+    }
+#endif
     register_frames(*d, frames, static_cast<size_t>(n));
     RET(0);
 }
 
 void vd_input_event(::Ctx* c) {   // (self, SystemEventType** out)
     Decoder* d = dec_of(A(0));
+#if defined(__EMSCRIPTEN__)
+    if (A(1)) wr64(A(1), d ? web_in_ev(*d) : 0);
+#else
     if (A(1)) wr64(A(1), d ? reinterpret_cast<uint64_t>(d->in_ev) : 0);
+#endif
     RET(0);
 }
 void vd_output_event(::Ctx* c) {
     Decoder* d = dec_of(A(0));
+#if defined(__EMSCRIPTEN__)
+    if (A(1)) wr64(A(1), d ? web_out_ev(*d) : 0);
+#else
     if (A(1)) wr64(A(1), d ? reinterpret_cast<uint64_t>(d->out_ev) : 0);
+#endif
     RET(0);
 }
 void vd_format_event(::Ctx* c) {   // the format never changes
     Decoder* d = dec_of(A(0));
+#if defined(__EMSCRIPTEN__)
+    if (A(1)) wr64(A(1), d ? web_fmt_ev(*d) : 0);
+#else
     if (A(1)) wr64(A(1), d ? reinterpret_cast<uint64_t>(d->fmt_ev) : 0);
+#endif
     RET(0);
 }
 
@@ -1000,15 +1589,21 @@ void vd_decode_async(::Ctx* c) {   // (self, const nn::movie::Buffer*)
     Decoder* d = dec_of(A(0));
     const uint64_t buf = A(1);
     if (!d || !buf) { RET(0); return; }
-    const auto* data = reinterpret_cast<const uint8_t*>(rd64(buf + kBufData));
+    const uint64_t data_addr = rd64(buf + kBufData), data_size = rd64(buf + kBufFilled);
     const bool eos = (rd32(buf + kBufFlags) & kBufFlagEos) != 0;
-    RET(decode_async(*d, data, rd64(buf + kBufFilled), static_cast<int64_t>(rd64(buf + kBufTime)), eos));
+    std::vector<uint8_t> data;
+    if (data_addr && data_size) {
+        data.resize(static_cast<size_t>(data_size));
+        nxrt::guest::read(data_addr, data.data(), data.size());
+    }
+    RET(decode_async(*d, data.empty() ? nullptr : data.data(), data_size, static_cast<int64_t>(rd64(buf + kBufTime)), eos));
 }
 
 void vd_acquire(::Ctx* c) {   // (self, VideoFrame** out)
     Decoder* d = dec_of(A(0));
     uint64_t f = 0;
     const uint32_t r = d ? acquire(*d, &f, nullptr) : kResultNoFrame;
+    if (!f) s_acquire_nf.fetch_add(1, std::memory_order_relaxed);
     if (A(1)) wr64(A(1), f);
     if (f) {
         s_acquired++;
@@ -1026,7 +1621,7 @@ void vd_acquire_index(::Ctx* c) {   // (self, VideoFrame** out, int* index)
     int idx = -1;
     const uint32_t r = d ? acquire(*d, &f, &idx) : kResultNoFrame;
     if (A(1)) wr64(A(1), f);
-    if (A(2)) std::memcpy(reinterpret_cast<void*>(A(2)), &idx, 4);
+    if (A(2)) nxrt::guest::store<int32_t>(A(2), idx);
     if (f) s_acquired++;
     RET(r);
 }
@@ -1112,7 +1707,9 @@ bool install_movie_decoder_hle() {
                 g_priority = platform::ThreadPriority::AboveNormal;
             }
         }
+#if NXRT_HAVE_DAV1D
         dav1d_nxrt_thread_hook = dav1d_thread_hook;   // called by the vendored Windows dav1d; system libdav1d on POSIX ignores it
+#endif
         for (const Import& im : kImports) {
             hle_register(im.name, im.fn);
             module_override_symbol(im.name);
@@ -1134,7 +1731,10 @@ bool install_movie_decoder_hle() {
                     ffmpeg::version(), g_hwaccel ? "D3D11VA requested" : "software", thread_note.c_str(), g_ahead,
                     sizeof kImports / sizeof kImports[0]);
         } else {
-#if defined(NXRT_DAV1D_SYSTEM)
+#if defined(__EMSCRIPTEN__)
+            NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through WebCodecs (Chrome VideoDecoder, %s, %zu pictures ahead), %zu imports routed",
+                    thread_note.c_str(), g_ahead, sizeof kImports / sizeof kImports[0]);
+#elif defined(NXRT_DAV1D_SYSTEM)
             NXLOG_I(kTag, "movie::VideoDecoder on the host: AV1 through dav1d %s (system library, %s, %zu pictures ahead), %zu imports routed",
                     dav1d_version(), thread_note.c_str(), g_ahead, sizeof kImports / sizeof kImports[0]);
 #elif NXRT_DAV1D_ASM

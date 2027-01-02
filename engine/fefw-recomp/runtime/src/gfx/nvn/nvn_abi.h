@@ -17,6 +17,9 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
+#include <exception>
+#include <chrono>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -24,9 +27,21 @@
 #include "nxrt/abi.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/nvn.h"
+#include "nvn_web_mem.h"
 #include <nvn/nvn.h>
 
+#ifndef NX_WEB_PROF
+#define NX_WEB_PROF 0   // 1: per-call front-end timing diagnostics (compile_nvn_web.py --prof)
+#endif
+
 namespace nxrt::nvn::abi {
+
+// Per-thread wall time spent inside NVN entry thunks (diagnostics: front-end recording vs guest code).
+extern thread_local double t_thunk_ms;
+extern thread_local unsigned long long t_thunk_calls;
+inline double thunk_clock_ms() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 // ---- argument classes ---------------------------------------------------------------------------------------------------
 template <class T>
@@ -53,8 +68,12 @@ struct ArgReader {
     ::Ctx* c;
     int ni = 0, nf = 0, nstack = 0;
     uint64_t next_stack() {
-        const uint64_t* st = reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(c->x[31]));
-        return st[nstack++];
+        const uint64_t addr = c->x[31] + static_cast<uint64_t>(nstack++) * 8u;
+#if defined(NX_GUEST_PAGED)
+        return nx_guest_ld64(addr);   // c->x[31] is a guest address; read the argument through the page table
+#else
+        return *reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(addr));
+#endif
     }
     uint64_t next_int() {
         if (ni < 8) return c->x[ni++];
@@ -77,7 +96,10 @@ struct ArgReader {
             std::memcpy(&d, &raw, sizeof d);
             return d;
         } else if constexpr (std::is_pointer_v<U>) {
-            return reinterpret_cast<U>(static_cast<uintptr_t>(next_int()));
+            // Function pointers (memory callbacks, ...) are guest code addresses and must stay untouched; data pointers
+            // are translated from the guest window to the host chunk under NX_GUEST_PAGED (identity otherwise).
+            if constexpr (std::is_function_v<std::remove_pointer_t<U>>) return reinterpret_cast<U>(static_cast<uintptr_t>(next_int()));
+            else return reinterpret_cast<U>(nvn_host_ptr(static_cast<uintptr_t>(next_int())));
         } else if constexpr (std::is_same_v<U, bool>) {
             return (next_int() & 0xff) != 0;
         } else if constexpr (std::is_enum_v<U>) {
@@ -136,14 +158,31 @@ struct Thunk<Fn> {
     static constexpr char kRet = class_of<R>();
     static constexpr char kArgs[sizeof...(A) + 1] = {class_of<A>()..., '\0'};
     static void call(::Ctx* c) {
-        ArgReader rd{c};
-        if constexpr (std::is_void_v<R>) {
-            std::apply(Fn, std::tuple<A...>{rd.template next<A>()...});
-        } else {
-            R r = std::apply(Fn, std::tuple<A...>{rd.template next<A>()...});
-            write_result<R>(c, r);
+#if NX_WEB_PROF
+        const double abi_t0 = thunk_clock_ms();
+#endif
+        try {
+            ArgReader rd{c};
+            if constexpr (std::is_void_v<R>) {
+                std::apply(Fn, std::tuple<A...>{rd.template next<A>()...});
+            } else {
+                R r = std::apply(Fn, std::tuple<A...>{rd.template next<A>()...});
+                write_result<R>(c, r);
+            }
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[nvn-abi] C++ exception from NVN entry: %s\n", e.what());
+            std::fflush(stderr);
+            throw;
+        } catch (...) {
+            std::fprintf(stderr, "[nvn-abi] unknown C++ exception from NVN entry\n");
+            std::fflush(stderr);
+            throw;
         }
         if (t_cmdmem_pending) cmdmem_run_pending(c);
+#if NX_WEB_PROF
+        t_thunk_ms += thunk_clock_ms() - abi_t0;
+        ++t_thunk_calls;
+#endif
     }
 };
 

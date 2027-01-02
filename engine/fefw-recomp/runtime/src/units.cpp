@@ -23,6 +23,7 @@
 
 #include "cheat_files.h"
 #include "nxrt/config.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/platform.h"
@@ -159,7 +160,7 @@ bool peek(uint64_t addr, void* out, size_t n) {
     const int r = mem::heap_rw_pages(addr, n);
     if (r == 0) return false;                       // inside the heap view, but not committed read-write
     if (r < 0 && !mem::is_mapped(addr, n)) return false;
-    std::memcpy(out, reinterpret_cast<const void*>(addr), n);
+    nxrt::guest::read(addr, out, n);
     return true;
 }
 
@@ -169,7 +170,7 @@ bool poke(uint64_t addr, const void* in, size_t n) {
     const int r = mem::heap_rw_pages(addr, n);
     if (r == 0) return false;
     if (r < 0 && !mem::is_mapped(addr, n)) return false;
-    std::memcpy(reinterpret_cast<void*>(addr), in, n);
+    nxrt::guest::write(addr, in, n);
     return true;
 }
 
@@ -421,7 +422,7 @@ void dump_hex(const char* what, uint64_t addr) {
 /// refused it, so these reads ask the mapping itself. Only the scan and the hook use this, not the per-frame row refresh.
 bool raw_read(uint64_t addr, void* out, size_t n) {
     if (!addr || !n || addr + n < addr || !mem::is_mapped(addr, n)) return false;
-    std::memcpy(out, reinterpret_cast<const void*>(addr), n);
+    nxrt::guest::read(addr, out, n);
     return true;
 }
 
@@ -2283,7 +2284,9 @@ void scan_run() {
         // (issue #76). Offer the CPU every 64 committed pages so the game's threads never wait
         // behind a long scan quantum, even where the lowest priority still shares the CPU.
         if ((pages & 63u) == 0) platform::yield_cpu();
-        const uint8_t* p = reinterpret_cast<const uint8_t*>(page);
+        uint8_t pagebuf[0x1000];
+        nxrt::guest::read(page, pagebuf, sizeof pagebuf);
+        const uint8_t* p = pagebuf;
         for (size_t i = 0; i + kSpan <= 0x1000; i += 4) {
             const uint8_t* b = p + i;
             if (b[4] || b[5] || b[8] || b[9] || b[10] || b[11]) continue;

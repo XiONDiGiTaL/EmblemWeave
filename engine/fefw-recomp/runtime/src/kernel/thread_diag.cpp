@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // [kernel] thread_log (diagnostic, off by default): how a game sizes its thread pools. The nn::os imports that create threads, name them
 // and ask for cores are wrapped: each call is logged with its arguments and the guest backtrace of the caller, then the SDK's own code
 // runs unchanged (the wrapper calls the lifted SDK function). svcCreateThread tags the guest thread it makes with the nn::os call that
@@ -15,6 +15,7 @@
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/eh.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
@@ -55,15 +56,7 @@ std::string bt(const ::Ctx* c) {
 
 std::string guest_str(uint64_t p) {
     if (!p) return "(null)";
-    // On Windows we could use IsBadReadPtr, but on POSIX we just try to read and catch SIGSEGV
-    // For simplicity, we assume guest memory is always readable here (it's from the guest's own strings)
-    std::string s;
-    for (int i = 0; i < 64; i++) {
-        const char ch = *reinterpret_cast<const char*>(p + i);
-        if (!ch) break;
-        s += ch;
-    }
-    return s;
+    return nxrt::guest::cstr(p, 64);
 }
 
 const char* self_name() {

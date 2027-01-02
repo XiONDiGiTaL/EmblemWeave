@@ -21,9 +21,12 @@ bool debug_labels() { return false; }
 uint64_t submit(const std::vector<Ref<CmdList>>& lists) { (void)lists; return ++g_serial; }
 uint64_t flush() { return g_serial.load(); }
 void finish() {}
+#if !defined(NX_GUEST_PAGED)
+// The web runtime's media/movie_absent_posix.cpp also defines these two fence queries (no GPU half on that build).
 uint64_t last_serial() { return g_serial.load(); }
-bool wait_serial(uint64_t, uint64_t) { return true; }
 bool serial_done(uint64_t) { return true; }
+#endif
+bool wait_serial(uint64_t, uint64_t) { return true; }
 void present(Window*, int) {}
 void destroy_texture_gpu(TexGpu*) {}
 void destroy_pool_gpu(PoolGpu*) {}

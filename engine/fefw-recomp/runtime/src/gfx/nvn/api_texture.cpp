@@ -39,8 +39,9 @@ Texture* tex_of(const void* guest) { return be::host_of<Texture>(guest); }
 
 uint64_t div_up(uint64_t a, uint64_t b) { return (a + b - 1) / b; }
 
-uint32_t next_texture_id(const NVNdevice* device) {
-    if (be::Device* d = be::host_of<be::Device>(device)) return d->next_texture_id.fetch_add(1);
+uint32_t next_texture_id(const NVNdevice*) {
+    // One process-wide sequence: window/display textures and game textures can be built with or without a device pointer,
+    // and per-device counter zeros (or a second device object) used to hand the same id to two different textures.
     return g_texture_id.fetch_add(1);
 }
 
@@ -109,7 +110,7 @@ void tight_strides(const Target& r, const NVNcopyRegion& g, int64_t& row, int64_
 }
 
 // ---- block-linear texel copies: untile the level, move the region's rows, tile the level back ----------------------------
-void write_block_linear(const Target& r, const NVNcopyRegion& g, const uint8_t* src, int64_t row, int64_t image) {
+void write_block_linear(const Target& r, const NVNcopyRegion& g, uint64_t src, int64_t row, int64_t image) {
     const tegra::LevelLayout& lv = r.L.layout.levels[r.level];
     const uint32_t bw = r.L.fmt->block_w, bh = r.L.fmt->block_h, bpb = r.L.fmt->bytes;
     const uint32_t bx0 = static_cast<uint32_t>(g.xoffset / bw), by0 = static_cast<uint32_t>(g.yoffset / bh);
@@ -117,19 +118,22 @@ void write_block_linear(const Target& r, const NVNcopyRegion& g, const uint8_t* 
     const uint32_t z0 = r.is3d() ? static_cast<uint32_t>(g.zoffset) : 0, nz = r.is3d() ? static_cast<uint32_t>(g.depth) : 1;
     const uint64_t slice = static_cast<uint64_t>(lv.linear_row_stride) * lv.blocks_y;
 
-    uint8_t* tiled = r.t->mem + r.layer * r.L.layout.tiled_layer_stride + lv.tiled_offset;
+    // Storage lives in guest memory (paged wasm): keep a host copy of the level for the tiling routines.
+    const uint64_t tiled = reinterpret_cast<uint64_t>(r.t->mem) + r.layer * r.L.layout.tiled_layer_stride + lv.tiled_offset;
+    std::vector<uint8_t> tbuf(lv.tiled_size);
+    nx_guest_read(tiled, tbuf.data(), lv.tiled_size);
     std::vector<uint8_t> lin(lv.linear_slice_size);
-    tegra::untile_level(r.L.desc, lv, tiled, lin.data());
+    tegra::untile_level(r.L.desc, lv, tbuf.data(), lin.data());
     for (uint32_t z = 0; z < nz; ++z)
         for (uint32_t y = 0; y < nby; ++y) {
-            const uint8_t* s = src + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row;
             uint8_t* dst = lin.data() + (z0 + z) * slice + static_cast<uint64_t>(by0 + y) * lv.linear_row_stride + uint64_t(bx0) * bpb;
-            std::memcpy(dst, s, static_cast<size_t>(nbx) * bpb);
+            nx_guest_read(src + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row, dst, static_cast<size_t>(nbx) * bpb);
         }
-    tegra::tile_level(r.L.desc, lv, lin.data(), tiled);
+    tegra::tile_level(r.L.desc, lv, lin.data(), tbuf.data());
+    nx_guest_write(tiled, tbuf.data(), lv.tiled_size);
 }
 
-void read_block_linear(const Target& r, const NVNcopyRegion& g, uint8_t* dst, int64_t row, int64_t image) {
+void read_block_linear(const Target& r, const NVNcopyRegion& g, uint64_t dst, int64_t row, int64_t image) {
     const tegra::LevelLayout& lv = r.L.layout.levels[r.level];
     const uint32_t bw = r.L.fmt->block_w, bh = r.L.fmt->block_h, bpb = r.L.fmt->bytes;
     const uint32_t bx0 = static_cast<uint32_t>(g.xoffset / bw), by0 = static_cast<uint32_t>(g.yoffset / bh);
@@ -137,19 +141,20 @@ void read_block_linear(const Target& r, const NVNcopyRegion& g, uint8_t* dst, in
     const uint32_t z0 = r.is3d() ? static_cast<uint32_t>(g.zoffset) : 0, nz = r.is3d() ? static_cast<uint32_t>(g.depth) : 1;
     const uint64_t slice = static_cast<uint64_t>(lv.linear_row_stride) * lv.blocks_y;
 
-    const uint8_t* tiled = r.t->mem + r.layer * r.L.layout.tiled_layer_stride + lv.tiled_offset;
+    const uint64_t tiled = reinterpret_cast<uint64_t>(r.t->mem) + r.layer * r.L.layout.tiled_layer_stride + lv.tiled_offset;
+    std::vector<uint8_t> tbuf(lv.tiled_size);
+    nx_guest_read(tiled, tbuf.data(), lv.tiled_size);
     std::vector<uint8_t> lin(lv.linear_slice_size);
-    tegra::untile_level(r.L.desc, lv, tiled, lin.data());
+    tegra::untile_level(r.L.desc, lv, tbuf.data(), lin.data());
     for (uint32_t z = 0; z < nz; ++z)
         for (uint32_t y = 0; y < nby; ++y) {
             const uint8_t* s = lin.data() + (z0 + z) * slice + static_cast<uint64_t>(by0 + y) * lv.linear_row_stride + uint64_t(bx0) * bpb;
-            uint8_t* d = dst + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row;
-            std::memcpy(d, s, static_cast<size_t>(nbx) * bpb);
+            nx_guest_write(dst + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row, s, static_cast<size_t>(nbx) * bpb);
         }
 }
 
 // ---- pitch-linear texel copies: rows are stored as they are -------------------------------------------------------------
-void write_linear(const Target& r, const NVNcopyRegion& g, const uint8_t* src, int64_t row, int64_t image) {
+void write_linear(const Target& r, const NVNcopyRegion& g, uint64_t src, int64_t row, int64_t image) {
     const TextureBuilderInfo& b = r.t->b;
     const uint64_t bpb = r.L.fmt->bytes, pitch = r.L.pitch;
     const uint64_t rows = div_up(static_cast<uint64_t>(b.height), r.L.fmt->block_h);
@@ -157,15 +162,17 @@ void write_linear(const Target& r, const NVNcopyRegion& g, const uint8_t* src, i
     const uint64_t bx0 = static_cast<uint64_t>(g.xoffset) / bw, by0 = static_cast<uint64_t>(g.yoffset) / bh;
     const uint64_t nbx = div_up(g.width, bw), nby = div_up(g.height, bh);
     const uint32_t z0 = r.is3d() ? static_cast<uint32_t>(g.zoffset) : 0, nz = r.is3d() ? static_cast<uint32_t>(g.depth) : 1;
-    uint8_t* base = r.t->mem + r.layer * linear_layer_bytes(b, r.L);
+    const uint64_t base = reinterpret_cast<uint64_t>(r.t->mem) + r.layer * linear_layer_bytes(b, r.L);
+    std::vector<uint8_t> tmp(static_cast<size_t>(nbx * bpb));
     for (uint32_t z = 0; z < nz; ++z)
         for (uint32_t y = 0; y < nby; ++y) {
-            uint8_t* d = base + (z0 + z) * rows * pitch + (by0 + y) * pitch + bx0 * bpb;
-            std::memcpy(d, src + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row, nbx * bpb);
+            const uint64_t d = base + (z0 + z) * rows * pitch + (by0 + y) * pitch + bx0 * bpb;
+            nx_guest_read(src + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row, tmp.data(), tmp.size());
+            nx_guest_write(d, tmp.data(), tmp.size());
         }
 }
 
-void read_linear(const Target& r, const NVNcopyRegion& g, uint8_t* dst, int64_t row, int64_t image) {
+void read_linear(const Target& r, const NVNcopyRegion& g, uint64_t dst, int64_t row, int64_t image) {
     const TextureBuilderInfo& b = r.t->b;
     const uint64_t bpb = r.L.fmt->bytes, pitch = r.L.pitch;
     const uint64_t rows = div_up(static_cast<uint64_t>(b.height), r.L.fmt->block_h);
@@ -173,15 +180,17 @@ void read_linear(const Target& r, const NVNcopyRegion& g, uint8_t* dst, int64_t 
     const uint64_t bx0 = static_cast<uint64_t>(g.xoffset) / bw, by0 = static_cast<uint64_t>(g.yoffset) / bh;
     const uint64_t nbx = div_up(g.width, bw), nby = div_up(g.height, bh);
     const uint32_t z0 = r.is3d() ? static_cast<uint32_t>(g.zoffset) : 0, nz = r.is3d() ? static_cast<uint32_t>(g.depth) : 1;
-    const uint8_t* base = r.t->mem + r.layer * linear_layer_bytes(b, r.L);
+    const uint64_t base = reinterpret_cast<uint64_t>(r.t->mem) + r.layer * linear_layer_bytes(b, r.L);
+    std::vector<uint8_t> tmp(static_cast<size_t>(nbx * bpb));
     for (uint32_t z = 0; z < nz; ++z)
         for (uint32_t y = 0; y < nby; ++y) {
-            const uint8_t* s = base + (z0 + z) * rows * pitch + (by0 + y) * pitch + bx0 * bpb;
-            std::memcpy(dst + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row, s, nbx * bpb);
+            const uint64_t s = base + (z0 + z) * rows * pitch + (by0 + y) * pitch + bx0 * bpb;
+            nx_guest_read(s, tmp.data(), tmp.size());
+            nx_guest_write(dst + static_cast<int64_t>(z) * image + static_cast<int64_t>(y) * row, tmp.data(), tmp.size());
         }
 }
 
-void write_texels(const Target& r, const NVNcopyRegion& g, const uint8_t* src, int64_t row, int64_t image) {
+void write_texels(const Target& r, const NVNcopyRegion& g, uint64_t src, int64_t row, int64_t image) {
     if (r.L.block_linear) write_block_linear(r, g, src, row, image);
     else write_linear(r, g, src, row, image);
     be::tev(r.t, "write_texels");
@@ -190,7 +199,7 @@ void write_texels(const Target& r, const NVNcopyRegion& g, const uint8_t* src, i
     gpu::mark_texture_cpu_dirty(r.t);
 }
 
-void read_texels(const Target& r, const NVNcopyRegion& g, uint8_t* dst, int64_t row, int64_t image) {
+void read_texels(const Target& r, const NVNcopyRegion& g, uint64_t dst, int64_t row, int64_t image) {
     gpu::download_texture(r.t);   // false: no GPU image to read back, the storage is read as it is
     if (r.L.block_linear) read_block_linear(r, g, dst, row, image);
     else read_linear(r, g, dst, row, image);
@@ -420,10 +429,10 @@ void nvnTextureGetSwizzle(const NVNtexture* texture, NVNtextureSwizzle* r, NVNte
                           NVNtextureSwizzle* a) {
     Texture* t = tex_of(texture);
     const int s[4] = {t ? t->b.swizzle[0] : 0, t ? t->b.swizzle[1] : 0, t ? t->b.swizzle[2] : 0, t ? t->b.swizzle[3] : 0};
-    if (r) *r = static_cast<NVNtextureSwizzle>(s[0]);
-    if (g) *g = static_cast<NVNtextureSwizzle>(s[1]);
-    if (bl) *bl = static_cast<NVNtextureSwizzle>(s[2]);
-    if (a) *a = static_cast<NVNtextureSwizzle>(s[3]);
+    if (r) host_store<NVNtextureSwizzle>(r, static_cast<NVNtextureSwizzle>(s[0]));
+    if (g) host_store<NVNtextureSwizzle>(g, static_cast<NVNtextureSwizzle>(s[1]));
+    if (bl) host_store<NVNtextureSwizzle>(bl, static_cast<NVNtextureSwizzle>(s[2]));
+    if (a) host_store<NVNtextureSwizzle>(a, static_cast<NVNtextureSwizzle>(s[3]));
 }
 
 NVNtextureDepthStencilMode nvnTextureGetDepthStencilMode(const NVNtexture* texture) {
@@ -445,65 +454,71 @@ NVNtextureAddress nvnTextureGetTextureAddress(const NVNtexture* texture) {
 
 void fill_sparse_layout(const TextureBuilderInfo& b, NVNtextureSparseTileLayout* layout) {
     if (!layout) return;
-    std::memset(layout, 0, sizeof *layout);
+    NVNtextureSparseTileLayout l{};
     int shape[3];
-    if (!be::sparse_tile_shape(b.target, format_info(b.format), shape)) return;
-    layout->tileWidth = shape[0];
-    layout->tileHeight = shape[1];
-    layout->tileDepth = shape[2];
-    // Word 0: how many levels, from the base, are whole sparse tiles (NVN numTiledLevels); the smaller levels form the mip tail.
-    // Games size per-level tile tables by it (Mario Kart World's virtual textures index level 0's entry unconditionally).
-    const bool is3d = b.target == NVN_TEXTURE_TARGET_3D;
-    int tiled = 0;
-    for (int l = 0; l < (b.levels > 0 ? b.levels : 1); ++l) {
-        const int w = b.width >> l, h = b.height >> l, d = is3d ? (b.depth >> l) : 1;
-        if (w < shape[0] || h < shape[1] || (is3d && d < shape[2])) break;
-        ++tiled;
+    if (be::sparse_tile_shape(b.target, format_info(b.format), shape)) {
+        l.tileWidth = shape[0];
+        l.tileHeight = shape[1];
+        l.tileDepth = shape[2];
+        // Word 0: how many levels, from the base, are whole sparse tiles (NVN numTiledLevels); the smaller levels form the mip tail.
+        // Games size per-level tile tables by it (Mario Kart World's virtual textures index level 0's entry unconditionally).
+        const bool is3d = b.target == NVN_TEXTURE_TARGET_3D;
+        int tiled = 0;
+        for (int lv = 0; lv < (b.levels > 0 ? b.levels : 1); ++lv) {
+            const int w = b.width >> lv, h = b.height >> lv, d = is3d ? (b.depth >> lv) : 1;
+            if (w < shape[0] || h < shape[1] || (is3d && d < shape[2])) break;
+            ++tiled;
+        }
+        l.numTiledLevels = tiled;
     }
-    layout->numTiledLevels = tiled;
+    host_store<NVNtextureSparseTileLayout>(layout, l);
 }
 
 void nvnTextureGetSparseTileLayout(const NVNtexture* texture, NVNtextureSparseTileLayout* layout) {
     const Texture* t = tex_of(texture);
     if (!t) {
-        if (layout) std::memset(layout, 0, sizeof *layout);
+        if (layout) host_memset(layout, 0, sizeof *layout);
         return;
     }
     fill_sparse_layout(t->b, layout);
 }
 
-void nvnTextureWriteTexels(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, const void* data) {
+void nvnTextureWriteTexels(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, uint64_t data) {
     if (!region || !data) return;
     const Target r = resolve(texture, view);
-    if (!r.ok || !region_ok(r, *region)) return;
+    const NVNcopyRegion g = host_load<NVNcopyRegion>(region);
+    if (!r.ok || !region_ok(r, g)) return;
     int64_t row = 0, image = 0;
-    tight_strides(r, *region, row, image);
-    write_texels(r, *region, static_cast<const uint8_t*>(data), row, image);
+    tight_strides(r, g, row, image);
+    write_texels(r, g, data, row, image);
 }
 
-void nvnTextureWriteTexelsStrided(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, const void* data,
+void nvnTextureWriteTexelsStrided(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, uint64_t data,
                                   ptrdiff_t row_stride, ptrdiff_t image_stride) {
     if (!region || !data) return;
     const Target r = resolve(texture, view);
-    if (!r.ok || !region_ok(r, *region)) return;
-    write_texels(r, *region, static_cast<const uint8_t*>(data), row_stride, image_stride);
+    const NVNcopyRegion g = host_load<NVNcopyRegion>(region);
+    if (!r.ok || !region_ok(r, g)) return;
+    write_texels(r, g, data, row_stride, image_stride);
 }
 
-void nvnTextureReadTexels(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, void* out) {
+void nvnTextureReadTexels(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, uint64_t out) {
     if (!region || !out) return;
     const Target r = resolve(texture, view);
-    if (!r.ok || !region_ok(r, *region)) return;
+    const NVNcopyRegion g = host_load<NVNcopyRegion>(region);
+    if (!r.ok || !region_ok(r, g)) return;
     int64_t row = 0, image = 0;
-    tight_strides(r, *region, row, image);
-    read_texels(r, *region, static_cast<uint8_t*>(out), row, image);
+    tight_strides(r, g, row, image);
+    read_texels(r, g, out, row, image);
 }
 
-void nvnTextureReadTexelsStrided(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, void* out,
+void nvnTextureReadTexelsStrided(const NVNtexture* texture, const NVNtextureView* view, const NVNcopyRegion* region, uint64_t out,
                                  ptrdiff_t row_stride, ptrdiff_t image_stride) {
     if (!region || !out) return;
     const Target r = resolve(texture, view);
-    if (!r.ok || !region_ok(r, *region)) return;
-    read_texels(r, *region, static_cast<uint8_t*>(out), row_stride, image_stride);
+    const NVNcopyRegion g = host_load<NVNcopyRegion>(region);
+    if (!r.ok || !region_ok(r, g)) return;
+    read_texels(r, g, out, row_stride, image_stride);
 }
 
 // Flush: the CPU wrote the storage, so the GPU image is uploaded again before its next use (the whole texture; the region is
@@ -590,7 +605,7 @@ NVNstorageClass nvnTextureBuilderGetStorageClass(const NVNtextureBuilder* builde
 
 void nvnTextureBuilderGetSparseTileLayout(const NVNtextureBuilder* builder, NVNtextureSparseTileLayout* layout) {
     if (!builder) {
-        if (layout) std::memset(layout, 0, sizeof *layout);
+        if (layout) host_memset(layout, 0, sizeof *layout);
         return;
     }
     fill_sparse_layout(decode(builder), layout);

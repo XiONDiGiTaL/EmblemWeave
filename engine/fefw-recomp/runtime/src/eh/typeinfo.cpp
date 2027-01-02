@@ -13,6 +13,7 @@
 #include <cstring>
 
 #include "nxrt/eh.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
 #include "nxrt/nxmodule.h"
@@ -22,16 +23,8 @@ namespace {
 
 TypeinfoVtables g_vt;
 
-inline uint64_t rd64(uint64_t a) {
-    uint64_t v;
-    std::memcpy(&v, reinterpret_cast<const void*>(static_cast<uintptr_t>(a)), 8);
-    return v;
-}
-inline uint32_t rd32(uint64_t a) {
-    uint32_t v;
-    std::memcpy(&v, reinterpret_cast<const void*>(static_cast<uintptr_t>(a)), 4);
-    return v;
-}
+inline uint64_t rd64(uint64_t a) { return nxrt::guest::load<uint64_t>(a); }
+inline uint32_t rd32(uint64_t a) { return nxrt::guest::load<uint32_t>(a); }
 
 // layouts (LP64): all typeinfos start {vptr, const char* name}
 constexpr uint64_t kOffName = 8;
@@ -250,8 +243,11 @@ TiKind ti_kind(uint64_t ti) {
 
 const char* ti_name(uint64_t ti) {
     if (!ti) return "";
-    uint64_t n = name_ptr(ti);
-    return n ? reinterpret_cast<const char*>(static_cast<uintptr_t>(n)) : "";
+    const uint64_t n = name_ptr(ti);
+    if (!n) return "";
+    thread_local std::string name;
+    name = nxrt::guest::cstr(n, 512);
+    return name.c_str();
 }
 
 bool ti_equal(uint64_t a, uint64_t b) {
@@ -260,10 +256,10 @@ bool ti_equal(uint64_t a, uint64_t b) {
     uint64_t na = name_ptr(a), nb = name_ptr(b);
     if (!na || !nb) return false;
     if (na == nb) return true;
-    const char* sa = reinterpret_cast<const char*>(static_cast<uintptr_t>(na));
-    const char* sb = reinterpret_cast<const char*>(static_cast<uintptr_t>(nb));
-    if (sa[0] == '*' || sb[0] == '*') return false;           // internal linkage: only the same object is the same type
-    return std::strcmp(sa, sb) == 0;
+    const std::string sa = nxrt::guest::cstr(na, 512);
+    const std::string sb = nxrt::guest::cstr(nb, 512);
+    if ((!sa.empty() && sa[0] == '*') || (!sb.empty() && sb[0] == '*')) return false;   // internal linkage: only the same object is the same type
+    return sa == sb;
 }
 
 std::string ti_demangle_hint(uint64_t ti) {

@@ -137,7 +137,7 @@ struct DataSourceHelper {
                     WaveBuffer& waveBuffer = wavebuffers[static_cast<size_t>(waveBufferIndex)];
 
                     if (offset == 0 && info.SampleFormat == SampleFormat::Adpcm && waveBuffer.context != 0) {
-                        voiceState.loop_context = *GuestPtr<AdpcmLoopContext>(waveBuffer.context);
+                        voiceState.loop_context = nxrt::guest::load<AdpcmLoopContext>(waveBuffer.context);
                     }
 
                     Span<int16_t> tempSpan(tempBuffer + tempBufferIndex + y, static_cast<size_t>(TempBufferSize - tempBufferIndex - y));
@@ -159,38 +159,52 @@ struct DataSourceHelper {
 
                     switch (info.SampleFormat) {
                         case SampleFormat::Adpcm: {
+                            std::vector<uint8_t> waveBufferAdpcmBuf;
                             Span<const uint8_t> waveBufferAdpcm;
 
                             if (waveBuffer.buffer != 0 && waveBuffer.buffer_size != 0) {
-                                // TODO(C#): possibly copies more data than needed.
-                                waveBufferAdpcm = GuestSpan<const uint8_t>(waveBuffer.buffer, waveBuffer.buffer_size);
+                                waveBufferAdpcmBuf.resize(waveBuffer.buffer_size);
+                                nxrt::guest::read(waveBuffer.buffer, waveBufferAdpcmBuf.data(), waveBufferAdpcmBuf.size());
+                                waveBufferAdpcm = Span<const uint8_t>(waveBufferAdpcmBuf.data(), waveBufferAdpcmBuf.size());
                             }
 
-                            Span<const int16_t> coefficients = GuestSpan<const uint8_t>(info.ExtraParameter, static_cast<size_t>(info.ExtraParameterSize)).Cast<const int16_t>();
+                            std::vector<int16_t> coefficientsBuf(static_cast<size_t>(info.ExtraParameterSize) / sizeof(int16_t));
+                            if (!coefficientsBuf.empty()) nxrt::guest::read(info.ExtraParameter, coefficientsBuf.data(), coefficientsBuf.size() * sizeof(int16_t));
+                            Span<const int16_t> coefficients(coefficientsBuf.data(), coefficientsBuf.size());
                             decodedSampleCount = AdpcmHelper::Decode(tempSpan, waveBufferAdpcm, targetSampleStartOffset, targetSampleEndOffset, offset, sampleCountToDecode - y, coefficients, voiceState.loop_context);
                             break;
                         }
                         case SampleFormat::PcmInt16: {
+                            std::vector<int16_t> waveBufferPcm16Buf;
                             Span<const int16_t> waveBufferPcm16;
 
                             if (waveBuffer.buffer != 0 && waveBuffer.buffer_size != 0) {
                                 uint64_t bufferOffset = waveBuffer.buffer + PcmHelper::GetBufferOffset<int16_t>(targetSampleStartOffset, offset, info.ChannelCount);
                                 int32_t bufferSize = PcmHelper::GetBufferSize<int16_t>(targetSampleStartOffset, targetSampleEndOffset, offset, sampleCountToDecode - y) * info.ChannelCount;
 
-                                waveBufferPcm16 = GuestSpan<const uint8_t>(bufferOffset, static_cast<size_t>(bufferSize)).Cast<const int16_t>();
+                                if (bufferSize > 0) {
+                                    waveBufferPcm16Buf.resize(static_cast<size_t>(bufferSize) / sizeof(int16_t));
+                                    nxrt::guest::read(bufferOffset, waveBufferPcm16Buf.data(), waveBufferPcm16Buf.size() * sizeof(int16_t));
+                                    waveBufferPcm16 = Span<const int16_t>(waveBufferPcm16Buf.data(), waveBufferPcm16Buf.size());
+                                }
                             }
 
                             decodedSampleCount = PcmHelper::Decode(tempSpan, waveBufferPcm16, targetSampleStartOffset, targetSampleEndOffset, info.ChannelIndex, info.ChannelCount);
                             break;
                         }
                         case SampleFormat::PcmFloat: {
+                            std::vector<float> waveBufferPcmFloatBuf;
                             Span<const float> waveBufferPcmFloat;
 
                             if (waveBuffer.buffer != 0 && waveBuffer.buffer_size != 0) {
                                 uint64_t bufferOffset = waveBuffer.buffer + PcmHelper::GetBufferOffset<float>(targetSampleStartOffset, offset, info.ChannelCount);
                                 int32_t bufferSize = PcmHelper::GetBufferSize<float>(targetSampleStartOffset, targetSampleEndOffset, offset, sampleCountToDecode - y) * info.ChannelCount;
 
-                                waveBufferPcmFloat = GuestSpan<const uint8_t>(bufferOffset, static_cast<size_t>(bufferSize)).Cast<const float>();
+                                if (bufferSize > 0) {
+                                    waveBufferPcmFloatBuf.resize(static_cast<size_t>(bufferSize) / sizeof(float));
+                                    nxrt::guest::read(bufferOffset, waveBufferPcmFloatBuf.data(), waveBufferPcmFloatBuf.size() * sizeof(float));
+                                    waveBufferPcmFloat = Span<const float>(waveBufferPcmFloatBuf.data(), waveBufferPcmFloatBuf.size());
+                                }
                             }
 
                             decodedSampleCount = PcmHelper::Decode(tempSpan, waveBufferPcmFloat, targetSampleStartOffset, targetSampleEndOffset, info.ChannelIndex, info.ChannelCount);

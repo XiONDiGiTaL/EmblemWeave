@@ -34,8 +34,8 @@ struct TexBuilderData {
 };
 static_assert(sizeof(TexBuilderData) <= sizeof(NVNtextureBuilder), "texture builder layout fits the NVN object");
 
-TexBuilderData load_b(const NVNtextureBuilder* b) { TexBuilderData d; std::memcpy(&d, b, sizeof d); return d; }
-void store_b(NVNtextureBuilder* b, const TexBuilderData& d) { std::memcpy(b, &d, sizeof d); }
+TexBuilderData load_b(const NVNtextureBuilder* b) { TexBuilderData d; host_read(b, &d, sizeof d); return d; }
+void store_b(NVNtextureBuilder* b, const TexBuilderData& d) { host_write(b, &d, sizeof d); }
 
 template <class F>
 void edit_b(NVNtextureBuilder* b, F f) {
@@ -46,7 +46,7 @@ void edit_b(NVNtextureBuilder* b, F f) {
 
 void nvnTextureBuilderSetDevice(NVNtextureBuilder* b, NVNdevice* device) { edit_b(b, [&](TexBuilderData& d) { d.device = device; }); }
 void nvnTextureBuilderSetDefaults(NVNtextureBuilder* b) {
-    std::memset(b, 0, sizeof(NVNtextureBuilder));
+    host_memset(b, 0, sizeof(NVNtextureBuilder));
     TexBuilderData d = load_b(b);
     d.target = static_cast<int32_t>(NVN_TEXTURE_TARGET_2D);
     d.levels = 1;
@@ -102,7 +102,7 @@ void nvnTextureBuilderSetPackagedTextureData(NVNtextureBuilder* b, const void* d
 void nvnTextureBuilderSetPackagedTextureLayout(NVNtextureBuilder* b, const NVNpackagedTextureLayout* layout) {
     if (!layout) return;
     edit_b(b, [&](TexBuilderData& d) {
-        std::memcpy(d.layout, layout->layout, sizeof d.layout);
+        host_read(layout->layout, d.layout, sizeof d.layout);
         d.has_layout = 1;
     });
 }
@@ -132,7 +132,7 @@ NVNboolean nvnTextureBuilderGetPackagedTextureLayout(const NVNtextureBuilder* b,
     uint16_t h = 0;
     std::memcpy(&h, d.layout, sizeof h);
     const uint32_t w = d.has_layout ? (h & 0xfffu) : 0u;
-    if (out) std::memcpy(out, &w, sizeof w);
+    if (out) host_write(out, &w, sizeof w);
     return d.has_layout ? 1 : 0;
 }
 // NVN2: the raw storage class (int) of a texture built from this builder (raw_storage_class, nvn_decoded.h).
@@ -144,10 +144,10 @@ int nvnTextureBuilderGetSamples(const NVNtextureBuilder* b) { return load_b(b).s
 void nvnTextureBuilderGetSwizzle(const NVNtextureBuilder* b, NVNtextureSwizzle* r, NVNtextureSwizzle* g, NVNtextureSwizzle* bl,
                                  NVNtextureSwizzle* a) {
     const TexBuilderData d = load_b(b);
-    if (r) *r = static_cast<NVNtextureSwizzle>(d.swizzle[0]);
-    if (g) *g = static_cast<NVNtextureSwizzle>(d.swizzle[1]);
-    if (bl) *bl = static_cast<NVNtextureSwizzle>(d.swizzle[2]);
-    if (a) *a = static_cast<NVNtextureSwizzle>(d.swizzle[3]);
+    if (r) host_store<NVNtextureSwizzle>(r, static_cast<NVNtextureSwizzle>(d.swizzle[0]));
+    if (g) host_store<NVNtextureSwizzle>(g, static_cast<NVNtextureSwizzle>(d.swizzle[1]));
+    if (bl) host_store<NVNtextureSwizzle>(bl, static_cast<NVNtextureSwizzle>(d.swizzle[2]));
+    if (a) host_store<NVNtextureSwizzle>(a, static_cast<NVNtextureSwizzle>(d.swizzle[3]));
 }
 NVNtextureDepthStencilMode nvnTextureBuilderGetDepthStencilMode(const NVNtextureBuilder* b) {
     return static_cast<NVNtextureDepthStencilMode>(load_b(b).depth_stencil_mode);
@@ -193,7 +193,7 @@ static_assert(sizeof(ViewPacked) == 16, "a texture view occupies 16 bytes of the
 
 ViewData load_v(const NVNtextureView* v) {
     ViewPacked p;
-    std::memcpy(&p, v, sizeof p);
+    host_read(v, &p, sizeof p);
     ViewData d{};
     d.min_level = p.min_level; d.num_levels = p.num_levels; d.min_layer = p.min_layer; d.num_layers = p.num_layers;
     d.format = p.format; d.target = p.target; d.depth_stencil_mode = p.depth_stencil_mode; d.set = p.set;
@@ -207,7 +207,7 @@ void store_v(NVNtextureView* v, const ViewData& d) {
     p.format = static_cast<uint16_t>(d.format); p.target = static_cast<uint8_t>(d.target);
     p.depth_stencil_mode = static_cast<uint8_t>(d.depth_stencil_mode); p.set = static_cast<uint8_t>(d.set);
     for (int k = 0; k < 4; ++k) p.swizzle = static_cast<uint16_t>(p.swizzle | ((d.swizzle[k] & 7) << (3 * k)));
-    std::memcpy(v, &p, sizeof p);
+    host_write(v, &p, sizeof p);
 }
 
 template <class F>
@@ -218,7 +218,7 @@ void edit_v(NVNtextureView* v, F f) {
 }
 
 void nvnTextureViewSetDefaults(NVNtextureView* v) {
-    std::memset(v, 0, sizeof(ViewPacked));
+    host_memset(v, 0, sizeof(ViewPacked));
 }
 void nvnTextureViewSetLevels(NVNtextureView* v, int min_level, int num_levels) {
     edit_v(v, [&](ViewData& d) { d.min_level = min_level; d.num_levels = num_levels; d.set |= kSetLevels; });
@@ -248,43 +248,46 @@ void nvnTextureViewSetTarget(NVNtextureView* v, NVNtextureTarget target) {
 // The getters write the stored value (zero for a field never set, as smo) and return whether the field was set.
 NVNboolean nvnTextureViewGetLevels(const NVNtextureView* v, int* min_level, int* num_levels) {
     const ViewData d = load_v(v);
-    if (min_level) *min_level = d.min_level;
-    if (num_levels) *num_levels = d.num_levels;
+    if (min_level) host_store<int>(min_level, d.min_level);
+    if (num_levels) host_store<int>(num_levels, d.num_levels);
     return (d.set & kSetLevels) != 0;
 }
 NVNboolean nvnTextureViewGetLayers(const NVNtextureView* v, int* min_layer, int* num_layers) {
     const ViewData d = load_v(v);
-    if (min_layer) *min_layer = d.min_layer;
-    if (num_layers) *num_layers = d.num_layers;
+    if (min_layer) host_store<int>(min_layer, d.min_layer);
+    if (num_layers) host_store<int>(num_layers, d.num_layers);
     return (d.set & kSetLayers) != 0;
 }
 NVNboolean nvnTextureViewGetFormat(const NVNtextureView* v, NVNformat* format) {
     const ViewData d = load_v(v);
-    if (format) *format = static_cast<NVNformat>(d.format);
+    if (format) host_store<NVNformat>(format, static_cast<NVNformat>(d.format));
     return (d.set & kSetFormat) != 0;
 }
 NVNboolean nvnTextureViewGetSwizzle(const NVNtextureView* v, NVNtextureSwizzle* r, NVNtextureSwizzle* g, NVNtextureSwizzle* bl,
                                     NVNtextureSwizzle* a) {
     const ViewData d = load_v(v);
-    if (r) *r = static_cast<NVNtextureSwizzle>(d.swizzle[0]);
-    if (g) *g = static_cast<NVNtextureSwizzle>(d.swizzle[1]);
-    if (bl) *bl = static_cast<NVNtextureSwizzle>(d.swizzle[2]);
-    if (a) *a = static_cast<NVNtextureSwizzle>(d.swizzle[3]);
+    if (r) host_store<NVNtextureSwizzle>(r, static_cast<NVNtextureSwizzle>(d.swizzle[0]));
+    if (g) host_store<NVNtextureSwizzle>(g, static_cast<NVNtextureSwizzle>(d.swizzle[1]));
+    if (bl) host_store<NVNtextureSwizzle>(bl, static_cast<NVNtextureSwizzle>(d.swizzle[2]));
+    if (a) host_store<NVNtextureSwizzle>(a, static_cast<NVNtextureSwizzle>(d.swizzle[3]));
     return (d.set & kSetSwizzle) != 0;
 }
 NVNboolean nvnTextureViewGetDepthStencilMode(const NVNtextureView* v, NVNtextureDepthStencilMode* mode) {
     const ViewData d = load_v(v);
-    if (mode) *mode = static_cast<NVNtextureDepthStencilMode>(d.depth_stencil_mode);
+    if (mode) host_store<NVNtextureDepthStencilMode>(mode, static_cast<NVNtextureDepthStencilMode>(d.depth_stencil_mode));
     return (d.set & kSetDepthStencil) != 0;
 }
 NVNboolean nvnTextureViewGetTarget(const NVNtextureView* v, NVNtextureTarget* target) {
     const ViewData d = load_v(v);
-    if (target) *target = static_cast<NVNtextureTarget>(d.target);
+    if (target) host_store<NVNtextureTarget>(target, static_cast<NVNtextureTarget>(d.target));
     return (d.set & kSetTarget) != 0;
 }
 // Compares every stored byte, the set flags included (smo compares its whole View the same way).
 NVNboolean nvnTextureViewCompare(const NVNtextureView* a, const NVNtextureView* b) {
-    return std::memcmp(a, b, sizeof(ViewPacked)) == 0 ? 1 : 0;
+    ViewPacked pa, pb;
+    host_read(a, &pa, sizeof pa);
+    host_read(b, &pb, sizeof pb);
+    return std::memcmp(&pa, &pb, sizeof(ViewPacked)) == 0 ? 1 : 0;
 }
 
 // NVN 55 name the game asks for and never calls (signature assumed, like nvnTextureGetViewOffset): views do not move the storage.
@@ -295,6 +298,7 @@ ptrdiff_t nvnTextureBuilderGetViewOffset(const NVNtextureBuilder*, const NVNtext
 // ---- decode ----------------------------------------------------------------------------------------------------------------
 // Copies what the object holds. A zero-filled object decodes to all zero (no defaults are applied here).
 TextureBuilderInfo decode(const NVNtextureBuilder* b) {
+    b = static_cast<const NVNtextureBuilder*>(nvn_host_ptr(b));
     const TexBuilderData d = load_b(b);
     TextureBuilderInfo i;
     i.device = d.device;
@@ -319,6 +323,7 @@ TextureBuilderInfo decode(const NVNtextureBuilder* b) {
 }
 
 TextureViewInfo decode(const NVNtextureView* v) {
+    v = static_cast<const NVNtextureView*>(nvn_host_ptr(v));
     const ViewData d = load_v(v);
     TextureViewInfo i;
     i.has_levels = (d.set & kSetLevels) != 0;

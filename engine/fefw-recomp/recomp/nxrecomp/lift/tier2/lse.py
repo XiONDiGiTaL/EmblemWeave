@@ -34,22 +34,22 @@ class LseOps:
             if bits == 32:
                 return (f"{{ uint64_t e_ = uint64_t(uint32_t({s0.r()})) | uint64_t(uint32_t({s1.r()})) << 32; "
                         f"uint64_t n_ = uint64_t(uint32_t({t0.r()})) | uint64_t(uint32_t({t1.r()})) << 32; "
-                        f"__atomic_compare_exchange_n(reinterpret_cast<uint64_t*>({addr}), &e_, n_, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
+                        f"__atomic_compare_exchange_n(reinterpret_cast<uint64_t*>(nx_guest_host({addr})), &e_, n_, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
                         f"{s0.w('uint32_t(e_)')} {s1.w('uint32_t(e_ >> 32)')} }}")
             return (f"{{ unsigned __int128 e_ = (unsigned __int128){s1.r()} << 64 | {s0.r()}; "
                     f"unsigned __int128 n_ = (unsigned __int128){t1.r()} << 64 | {t0.r()}; "
-                    f"__atomic_compare_exchange_n(reinterpret_cast<unsigned __int128*>({addr}), &e_, n_, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
+                    f"__atomic_compare_exchange_n(reinterpret_cast<unsigned __int128*>(nx_guest_host({addr})), &e_, n_, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
                     f"{s0.w('uint64_t(e_)')} {s1.w('uint64_t(e_ >> 64)')} }}")
         if base == "cas":  # cas ws, wt, [xn]: compare ws, store wt, old value to ws
             rs_, rt = rs
-            return (f"{{ {t} e_ = {t}({rs_.r()}); __atomic_compare_exchange_n(reinterpret_cast<{t}*>({addr}), &e_, {t}({rt.r()}), false, "
+            return (f"{{ {t} e_ = {t}({rs_.r()}); __atomic_compare_exchange_n(reinterpret_cast<{t}*>(nx_guest_host({addr})), &e_, {t}({rt.r()}), false, "
                     f"__ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); {rs_.w('e_')} }}")
         if base == "swp":
             rs_, rt = rs
-            return f"{{ {t} o_ = __atomic_exchange_n(reinterpret_cast<{t}*>({addr}), {t}({rs_.r()}), __ATOMIC_SEQ_CST); {rt.w('o_')} }}"
+            return f"{{ {t} o_ = __atomic_exchange_n(reinterpret_cast<{t}*>(nx_guest_host({addr})), {t}({rs_.r()}), __ATOMIC_SEQ_CST); {rt.w('o_')} }}"
         op = base[2:]
         rs_ = rs[0]
         rt = rs[1] if len(rs) > 1 and base.startswith("ld") else None
-        stmt = f"{{ using T_ = {t}; T_* p_ = reinterpret_cast<T_*>({addr}); T_ v_ = T_({rs_.r()}); T_ o_ = {self.LSE_OPS[op]}; "
+        stmt = f"{{ using T_ = {t}; T_* p_ = reinterpret_cast<T_*>(nx_guest_host({addr})); T_ v_ = T_({rs_.r()}); T_ o_ = {self.LSE_OPS[op]}; "
         return stmt + (rt.w("o_") if rt else "(void)o_;") + " }"
 

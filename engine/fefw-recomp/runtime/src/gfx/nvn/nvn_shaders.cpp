@@ -10,6 +10,22 @@
 // neither the names nor the numbers carry is the c[0] offset a storage buffer's address was loaded from; that comes
 // from the harness's results.tsv (apply_harness).
 #include "nvn_shaders.h"
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+EM_JS(int, nx_shader_missing_post, (const char* hash, const void* code, int code_len, const void* ctrl, int ctrl_len), {
+    try {
+        const url = '/__missingshader/' + UTF8ToString(Number(hash)) + '?code=' + code_len + '&ctrl=' + ctrl_len;
+        const body = new Uint8Array(code_len + ctrl_len);
+        body.set(HEAPU8.subarray(Number(code), Number(code) + code_len), 0);
+        if (ctrl_len > 0) body.set(HEAPU8.subarray(Number(ctrl), Number(ctrl) + ctrl_len), code_len);
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url, false);
+        xhr.send(body);
+        return xhr.status === 200 ? 1 : -xhr.status;
+    } catch (e) { return -1; }
+});
+#endif
+
 #include "nvn_spirv_patch.h"
 #include "nvn_residency.h"
 
@@ -989,13 +1005,62 @@ const char* source_name(NvnSource s) {
 
 namespace {
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+// C2 shader cache: SPIR-V and Tint WGSL live outside the wasm bundle on the local agent, like RomFS. Synchronous XHR from
+// the pthread worker (same pattern as platform_web.cpp nx_web_http_get_range). Paths are /shadercache/<relative>.
+EM_JS(int, nx_shader_http_size, (const char* path), {
+    try {
+        const href = UTF8ToString(Number(path));
+        const xhr = new XMLHttpRequest();
+        xhr.open('HEAD', encodeURI(href), false);
+        xhr.send(null);
+        if (xhr.status !== 200) return -xhr.status;
+        const len = parseInt(xhr.getResponseHeader('Content-Length') || '0', 10);
+        return len > 0 ? len : -1;
+    } catch (e) { return -1; }
+});
+EM_JS(int, nx_shader_http_get, (const char* path, void* dst, int len), {
+    try {
+        const href = UTF8ToString(Number(path));
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', encodeURI(href), false);
+        xhr.responseType = 'arraybuffer';
+        xhr.send(null);
+        if (xhr.status !== 200) return -xhr.status;
+        const src = new Uint8Array(xhr.response);
+        const n = Math.min(src.length, len);
+        HEAPU8.set(src.subarray(0, n), Number(dst));
+        return n;
+    } catch (e) { return -1; }
+});
+EM_JS(int, nx_shader_http_available, (), {
+    return (typeof XMLHttpRequest !== 'undefined') ? 1 : 0;
+});
+#endif
+
 bool read_file(const std::string& path, std::string& out) {
     std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    std::ostringstream s;
-    s << f.rdbuf();
-    out = s.str();
-    return true;
+    if (f) {
+        std::ostringstream s;
+        s << f.rdbuf();
+        out = s.str();
+        return true;
+    }
+#if defined(__EMSCRIPTEN__)
+    if (path.rfind("/shadercache/", 0) == 0 && nx_shader_http_available()) {
+        std::string url = "/__shadercache/" + path.substr(13);
+        int size = nx_shader_http_size(url.c_str());
+        if (size > 0 && size <= (64 << 20)) {
+            out.resize(static_cast<size_t>(size));
+            int got = nx_shader_http_get(url.c_str(), out.data(), size);
+            if (got == size) return true;
+        }
+        out.clear();
+        return false;
+    }
+#endif
+    return false;
 }
 
 // Tab-separated column `col` (0-based) of one line; empty if the line has fewer columns.
@@ -1077,7 +1142,13 @@ void pack_remove_stale_temps(const std::string& dir) {
 }
 
 bool pack_enabled() {
+#if defined(__EMSCRIPTEN__)
+    // The web runtime has no persistent filesystem: a written pack cannot be reused on the next launch, while compressing
+    // every shader in a background thread burns CPU for minutes (and stages the pack in the wasm heap).
+    return false;
+#else
     return nxrt::config_get_bool("nvn", "shader_pack", true);
+#endif
 }
 
 uint64_t fnv1a64(std::string_view s) {
@@ -1855,6 +1926,13 @@ namespace {
 // the shader corpus (code_<hash>.bin, ctrl_<hash>.bin, manifest.tsv), so `spirv_harness --batch <folder>` can translate it.
 // The stage is the word at control +0x714 (0 vertex, 1 fragment, 2 geometry, 5 compute).
 void dump_missing_block(const std::string& hash, const uint8_t* code, const uint8_t* control, uint32_t code_size) {
+#if defined(__EMSCRIPTEN__)
+    {
+        const ShaderControl cc = read_control(control);
+        const uint32_t cbytes = cc.nvn2 ? std::max<uint32_t>(0xd8, rd32(control + 0x30)) : 0x880;
+        nx_shader_missing_post(hash.c_str(), code, static_cast<int>(code_size), control, static_cast<int>(cbytes));
+    }
+#endif
     static const std::string dir = nxrt::config_get_str("nvn", "dump_missing", "");
     if (dir.empty()) return;
     static std::mutex mu;
@@ -1922,6 +2000,8 @@ const ShaderInfo* ShaderCache::load(const std::string& hash, const uint8_t* code
     auto info = std::make_unique<ShaderInfo>();
     std::string error;
     if (!make_shader_info(code, control, std::move(words), record_ptr, *info, &error, pre ? &pre->refl : nullptr)) return miss(error);
+    // C2 WebGPU: the Tint-converted WGSL for this block, when the cache provides one.
+    read_file(dir_ + "/" + hash + ".wgsl", info->wgsl);
     std::string flush;
     const ShaderInfo* out;
     {

@@ -15,20 +15,20 @@
 namespace nxrt::nvn::be {
 
 void bind_guest(void* guest, Obj* obj) {
-    GuestHeader* h = static_cast<GuestHeader*>(guest);
-    Obj* old = (h->magic == kGuestMagic) ? h->host : nullptr;
-    h->host = obj;
-    h->kind = static_cast<uint32_t>(obj->kind);
-    h->magic = kGuestMagic;
+    void* p = nvn_host_ptr(guest);
+    const GuestHeader old_h = host_load<GuestHeader>(p);
+    Obj* old = (old_h.magic == kGuestMagic) ? old_h.host : nullptr;
+    GuestHeader h{obj, kGuestMagic, static_cast<uint32_t>(obj->kind)};
+    host_store(p, h);
     if (old) old->unref();
 }
 
 void unbind_guest(void* guest) {
-    GuestHeader* h = static_cast<GuestHeader*>(guest);
-    Obj* old = (h->magic == kGuestMagic) ? h->host : nullptr;
-    h->host = nullptr;
-    h->magic = 0;
-    h->kind = 0;
+    void* p = nvn_host_ptr(guest);
+    const GuestHeader old_h = host_load<GuestHeader>(p);
+    Obj* old = (old_h.magic == kGuestMagic) ? old_h.host : nullptr;
+    const GuestHeader h{nullptr, 0, 0};
+    host_store(p, h);
     if (old) old->unref();
 }
 

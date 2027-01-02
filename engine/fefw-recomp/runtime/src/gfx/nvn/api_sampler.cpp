@@ -57,10 +57,10 @@ const uint8_t* block(const NVNsamplerBuilder* b) { return reinterpret_cast<const
 
 template <class O> SamplerData read_params(const O* o) {
     SamplerData d;
-    std::memcpy(&d, block(o), sizeof d);
+    host_read(block(o), &d, sizeof d);
     return d;
 }
-template <class O> void write_params(O* o, const SamplerData& d) { std::memcpy(block(o), &d, sizeof d); }
+template <class O> void write_params(O* o, const SamplerData& d) { host_write(block(o), &d, sizeof d); }
 template <class O, class F> void edit_params(O* o, F f) {
     SamplerData d = read_params(o);
     f(d);
@@ -92,8 +92,8 @@ template <class O> void set_minmag(O* o, NVNminFilter mn, NVNmagFilter mg) {
 }
 template <class O> void get_minmag(const O* o, NVNminFilter* mn, NVNmagFilter* mg) {
     const SamplerData d = read_params(o);
-    if (mn) *mn = static_cast<NVNminFilter>(d.min);
-    if (mg) *mg = static_cast<NVNmagFilter>(d.mag);
+    if (mn) host_store<NVNminFilter>(mn, static_cast<NVNminFilter>(d.min));
+    if (mg) host_store<NVNmagFilter>(mg, static_cast<NVNmagFilter>(d.mag));
 }
 
 template <class O> void set_wrap(O* o, NVNwrapMode s, NVNwrapMode t, NVNwrapMode r) {
@@ -105,9 +105,9 @@ template <class O> void set_wrap(O* o, NVNwrapMode s, NVNwrapMode t, NVNwrapMode
 }
 template <class O> void get_wrap(const O* o, NVNwrapMode* s, NVNwrapMode* t, NVNwrapMode* r) {
     const SamplerData d = read_params(o);
-    if (s) *s = static_cast<NVNwrapMode>(d.ws);
-    if (t) *t = static_cast<NVNwrapMode>(d.wt);
-    if (r) *r = static_cast<NVNwrapMode>(d.wr);
+    if (s) host_store<NVNwrapMode>(s, static_cast<NVNwrapMode>(d.ws));
+    if (t) host_store<NVNwrapMode>(t, static_cast<NVNwrapMode>(d.wt));
+    if (r) host_store<NVNwrapMode>(r, static_cast<NVNwrapMode>(d.wr));
 }
 
 template <class O> void set_lodclamp(O* o, float lo, float hi) {
@@ -115,8 +115,8 @@ template <class O> void set_lodclamp(O* o, float lo, float hi) {
 }
 template <class O> void get_lodclamp(const O* o, float* lo, float* hi) {
     const SamplerData d = read_params(o);
-    if (lo) *lo = d.lodmin;
-    if (hi) *hi = d.lodmax;
+    if (lo) host_store<float>(lo, d.lodmin);
+    if (hi) host_store<float>(hi, d.lodmax);
 }
 
 template <class O> void set_lodbias(O* o, float v) { edit_params(o, [&](SamplerData& d) { d.bias = v; }); }
@@ -127,15 +127,15 @@ template <class O> void set_compare(O* o, NVNcompareMode m, NVNcompareFunc f) {
 }
 template <class O> void get_compare(const O* o, NVNcompareMode* m, NVNcompareFunc* f) {
     const SamplerData d = read_params(o);
-    if (m) *m = static_cast<NVNcompareMode>(d.cmode);
-    if (f) *f = static_cast<NVNcompareFunc>(d.cfunc);
+    if (m) host_store<NVNcompareMode>(m, static_cast<NVNcompareMode>(d.cmode));
+    if (f) host_store<NVNcompareFunc>(f, static_cast<NVNcompareFunc>(d.cfunc));
 }
 
 // kind: 0 float, 1 signed integer, 2 unsigned integer. The four words are stored as they are given.
 template <class O> void set_border(O* o, const void* src, uint8_t kind) {
     if (!src) return;
     edit_params(o, [&](SamplerData& d) {
-        std::memcpy(d.border, src, sizeof d.border);
+        host_read(src, d.border, sizeof d.border);
         d.border_kind = kind;
     });
 }
@@ -143,7 +143,7 @@ template <class O> void set_border(O* o, const void* src, uint8_t kind) {
 template <class O> void get_border(const O* o, void* out) {
     if (!out) return;
     const SamplerData d = read_params(o);
-    std::memcpy(out, d.border, sizeof d.border);
+    host_write(out, d.border, sizeof d.border);
 }
 
 template <class O> void set_aniso(O* o, float v) { edit_params(o, [&](SamplerData& d) { d.aniso = v; }); }
@@ -191,9 +191,11 @@ inline bool same_bits(float a, float b) {
 
 // ---- decode ----------------------------------------------------------------------------------------------------------------
 SamplerInfo decode(const NVNsamplerBuilder* b) {
+    b = static_cast<const NVNsamplerBuilder*>(nvn_host_ptr(b));
     return to_info(b ? read_params(b) : SamplerData{});
 }
 SamplerInfo decode(const NVNsampler* s) {
+    s = static_cast<const NVNsampler*>(nvn_host_ptr(s));
     return to_info(s ? read_params(s) : SamplerData{});
 }
 
@@ -213,10 +215,10 @@ bool SamplerInfo::operator==(const SamplerInfo& o) const {
 namespace {
 
 // ---- builder entry points ----------------------------------------------------------------------------------------------------
-void nvnSamplerBuilderSetDevice(NVNsamplerBuilder* b, NVNdevice* device) { std::memcpy(b, &device, sizeof device); }
+void nvnSamplerBuilderSetDevice(NVNsamplerBuilder* b, NVNdevice* device) { host_write(b, &device, sizeof device); }
 NVNdevice* nvnSamplerBuilderGetDevice(const NVNsamplerBuilder* b) {
     NVNdevice* device = nullptr;
-    std::memcpy(&device, b, sizeof device);
+    host_read(b, &device, sizeof device);
     return device;
 }
 void nvnSamplerBuilderSetDefaults(NVNsamplerBuilder* b) { set_defaults(b); }

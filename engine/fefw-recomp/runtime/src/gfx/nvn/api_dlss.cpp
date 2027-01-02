@@ -38,16 +38,27 @@ std::mutex g_mu;
 std::unordered_set<DlssNet*> g_live;
 std::atomic<uint32_t> g_next_id{1};
 
-DlssBuilderData* bd(NVNdlssNetworkBuilder* b) { return reinterpret_cast<DlssBuilderData*>(b); }
-const DlssBuilderData* bd(const NVNdlssNetworkBuilder* b) { return reinterpret_cast<const DlssBuilderData*>(b); }
-DlssParamsData* pd(NVNdlssParameters* p) { return reinterpret_cast<DlssParamsData*>(p); }
-const DlssParamsData* pd(const NVNdlssParameters* p) { return reinterpret_cast<const DlssParamsData*>(p); }
+DlssBuilderData load_bd(const NVNdlssNetworkBuilder* b) { return host_load<DlssBuilderData>(b); }
+void store_bd(NVNdlssNetworkBuilder* b, const DlssBuilderData& d) { host_store<DlssBuilderData>(b, d); }
+template <class F>
+void edit_bd(NVNdlssNetworkBuilder* b, F f) {
+    DlssBuilderData d = load_bd(b);
+    f(d);
+    store_bd(b, d);
+}
+DlssParamsData load_pd(const NVNdlssParameters* p) { return host_load<DlssParamsData>(p); }
+void store_pd(NVNdlssParameters* p, const DlssParamsData& d) { host_store<DlssParamsData>(p, d); }
+template <class F>
+void edit_pd(NVNdlssParameters* p, F f) {
+    DlssParamsData d = load_pd(p);
+    f(d);
+    store_pd(p, d);
+}
 
 // The live host side of a guest network (a reference), or null.
 Ref<DlssNet> net_of(const NVNdlssNetwork* n) {
     if (!n) return nullptr;
-    NetHeader h;
-    std::memcpy(&h, n, sizeof h);
+    const NetHeader h = host_load<NetHeader>(n);
     if (h.magic != kNetMagic || !h.host) return nullptr;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_live.count(h.host)) return nullptr;
@@ -56,15 +67,14 @@ Ref<DlssNet> net_of(const NVNdlssNetwork* n) {
 
 // Takes the host side out of a guest network (Finalize, or Initialize over a live one).
 void release_net(NVNdlssNetwork* n) {
-    NetHeader h;
-    std::memcpy(&h, n, sizeof h);
+    const NetHeader h = host_load<NetHeader>(n);
     if (h.magic != kNetMagic || !h.host) return;
     DlssNet* host = nullptr;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_live.erase(h.host)) host = h.host;
     }
-    std::memset(n, 0, sizeof h);
+    host_memset(n, 0, sizeof h);
     if (host) host->unref();   // command lists that still hold evaluations keep it alive
 }
 
@@ -72,60 +82,64 @@ const char* method_name(int m) { return m == 0 ? "up to 2x" : m == 1 ? "3x" : m 
 
 // ---- network builder: the driver's stores and loads -----------------------------------------------------------------------------------
 void nvnDlssNetworkBuilderSetDefaults(NVNdlssNetworkBuilder* b) {
-    DlssBuilderData* d = bd(b);
-    const uint64_t device = d->device;   // the driver clears 0x08..0xC0 and keeps the device
-    std::memset(d, 0, sizeof *d);
-    d->device = device;
-    d->max_entries = 1;
+    const uint64_t device = load_bd(b).device;   // the driver clears 0x08..0xC0 and keeps the device
+    DlssBuilderData d{};
+    d.device = device;
+    d.max_entries = 1;
+    store_bd(b, d);
 }
-void nvnDlssNetworkBuilderSetDevice(NVNdlssNetworkBuilder* b, NVNdevice* device) { bd(b)->device = reinterpret_cast<uint64_t>(device); }
-NVNdevice* nvnDlssNetworkBuilderGetDevice(const NVNdlssNetworkBuilder* b) { return reinterpret_cast<NVNdevice*>(bd(b)->device); }
-void nvnDlssNetworkBuilderSetFlags(NVNdlssNetworkBuilder* b, int flags) { bd(b)->flags = flags; }
-int nvnDlssNetworkBuilderGetFlags(const NVNdlssNetworkBuilder* b) { return bd(b)->flags; }
-void nvnDlssNetworkBuilderSetMethod(NVNdlssNetworkBuilder* b, int method) { bd(b)->method = method; }
-int nvnDlssNetworkBuilderGetMethod(const NVNdlssNetworkBuilder* b) { return bd(b)->method; }
-void nvnDlssNetworkBuilderSetPreset(NVNdlssNetworkBuilder* b, int preset) { bd(b)->preset = preset; }
-int nvnDlssNetworkBuilderGetPreset(const NVNdlssNetworkBuilder* b) { return bd(b)->preset; }
+void nvnDlssNetworkBuilderSetDevice(NVNdlssNetworkBuilder* b, NVNdevice* device) { edit_bd(b, [&](DlssBuilderData& d) { d.device = reinterpret_cast<uint64_t>(device); }); }
+NVNdevice* nvnDlssNetworkBuilderGetDevice(const NVNdlssNetworkBuilder* b) { return reinterpret_cast<NVNdevice*>(load_bd(b).device); }
+void nvnDlssNetworkBuilderSetFlags(NVNdlssNetworkBuilder* b, int flags) { edit_bd(b, [&](DlssBuilderData& d) { d.flags = flags; }); }
+int nvnDlssNetworkBuilderGetFlags(const NVNdlssNetworkBuilder* b) { return load_bd(b).flags; }
+void nvnDlssNetworkBuilderSetMethod(NVNdlssNetworkBuilder* b, int method) { edit_bd(b, [&](DlssBuilderData& d) { d.method = method; }); }
+int nvnDlssNetworkBuilderGetMethod(const NVNdlssNetworkBuilder* b) { return load_bd(b).method; }
+void nvnDlssNetworkBuilderSetPreset(NVNdlssNetworkBuilder* b, int preset) { edit_bd(b, [&](DlssBuilderData& d) { d.preset = preset; }); }
+int nvnDlssNetworkBuilderGetPreset(const NVNdlssNetworkBuilder* b) { return load_bd(b).preset; }
 void nvnDlssNetworkBuilderSetOutputResolution(NVNdlssNetworkBuilder* b, int w, int h) {
-    bd(b)->out_w = w;
-    bd(b)->out_h = h;
+    edit_bd(b, [&](DlssBuilderData& d) { d.out_w = w; d.out_h = h; });
 }
 void nvnDlssNetworkBuilderGetOutputResolution(const NVNdlssNetworkBuilder* b, int* w, int* h) {
-    if (w) *w = bd(b)->out_w;
-    if (h) *h = bd(b)->out_h;
+    const DlssBuilderData d = load_bd(b);
+    if (w) host_store<int>(w, d.out_w);
+    if (h) host_store<int>(h, d.out_h);
 }
-void nvnDlssNetworkBuilderSetMaxEvaluationEntries(NVNdlssNetworkBuilder* b, int n) { bd(b)->max_entries = n; }
-int nvnDlssNetworkBuilderGetMaxEvaluationEntries(const NVNdlssNetworkBuilder* b) { return bd(b)->max_entries; }
+void nvnDlssNetworkBuilderSetMaxEvaluationEntries(NVNdlssNetworkBuilder* b, int n) { edit_bd(b, [&](DlssBuilderData& d) { d.max_entries = n; }); }
+int nvnDlssNetworkBuilderGetMaxEvaluationEntries(const NVNdlssNetworkBuilder* b) { return load_bd(b).max_entries; }
 void nvnDlssNetworkBuilderSetStorage(NVNdlssNetworkBuilder* b, void* memory, size_t size) {
-    bd(b)->memory = reinterpret_cast<uint64_t>(memory);
-    bd(b)->memory_size = size;
+    edit_bd(b, [&](DlssBuilderData& d) { d.memory = reinterpret_cast<uint64_t>(memory); d.memory_size = size; });
 }
-void* nvnDlssNetworkBuilderGetMemory(const NVNdlssNetworkBuilder* b) { return reinterpret_cast<void*>(bd(b)->memory); }
-size_t nvnDlssNetworkBuilderGetMemorySize(const NVNdlssNetworkBuilder* b) { return static_cast<size_t>(bd(b)->memory_size); }
+void* nvnDlssNetworkBuilderGetMemory(const NVNdlssNetworkBuilder* b) { return reinterpret_cast<void*>(load_bd(b).memory); }
+size_t nvnDlssNetworkBuilderGetMemorySize(const NVNdlssNetworkBuilder* b) { return static_cast<size_t>(load_bd(b).memory_size); }
 // (builder, pool, ids, count): the driver copies 32 ids whatever the count (Fortune's Weave passes the count it reserved, device info 0x85).
 // Here a count of 1..31 copies that many and zeroes the rest, and null ids (no reservation, 0x85 answered 0) zeroes them all.
 void nvnDlssNetworkBuilderSetTextureIDs(NVNdlssNetworkBuilder* b, const NVNtexturePool* pool, const int* ids, int count) {
-    DlssBuilderData* d = bd(b);
-    d->texture_pool = reinterpret_cast<uint64_t>(pool);
     const int n = !ids ? 0 : (count >= 1 && count < 32) ? count : 32;
-    std::memset(d->ids, 0, sizeof d->ids);
-    if (n) std::memcpy(d->ids, ids, static_cast<size_t>(n) * sizeof(int));
+    edit_bd(b, [&](DlssBuilderData& d) {
+        d.texture_pool = reinterpret_cast<uint64_t>(pool);
+        std::memset(d.ids, 0, sizeof d.ids);
+        if (n) host_read(ids, d.ids, static_cast<size_t>(n) * sizeof(int));
+    });
 }
 void nvnDlssNetworkBuilderGetTextureIDs(const NVNdlssNetworkBuilder* b, int* out) {
-    if (out) std::memcpy(out, bd(b)->ids, sizeof bd(b)->ids);
+    if (out) {
+        const DlssBuilderData d = load_bd(b);
+        host_write(out, d.ids, sizeof d.ids);
+    }
 }
-const NVNtexturePool* nvnDlssNetworkBuilderGetTexturePool(const NVNdlssNetworkBuilder* b) { return reinterpret_cast<const NVNtexturePool*>(bd(b)->texture_pool); }
+const NVNtexturePool* nvnDlssNetworkBuilderGetTexturePool(const NVNdlssNetworkBuilder* b) { return reinterpret_cast<const NVNtexturePool*>(load_bd(b).texture_pool); }
 
 // (builder, &optimal w, &optimal h, &min w, &min h, &max w, &max h): the driver forwards the output size and method to the DLSS module
 // (sdk 0x658AC0 -> subsdk0 0xAA760); Fortune's Weave passes an eighth argument (null) that the driver does not read.
 void nvnDlssNetworkBuilderGetOptimalSettings(const NVNdlssNetworkBuilder* b, int* opt_w, int* opt_h, int* min_w, int* min_h, int* max_w, int* max_h) {
-    const DlssOptimal o = dlss_optimal(bd(b)->out_w, bd(b)->out_h, bd(b)->method);
-    if (opt_w) *opt_w = o.opt_w;
-    if (opt_h) *opt_h = o.opt_h;
-    if (min_w) *min_w = o.min_w;
-    if (min_h) *min_h = o.min_h;
-    if (max_w) *max_w = o.max_w;
-    if (max_h) *max_h = o.max_h;
+    const DlssBuilderData d = load_bd(b);
+    const DlssOptimal o = dlss_optimal(d.out_w, d.out_h, d.method);
+    if (opt_w) host_store<int>(opt_w, o.opt_w);
+    if (opt_h) host_store<int>(opt_h, o.opt_h);
+    if (min_w) host_store<int>(min_w, o.min_w);
+    if (min_h) host_store<int>(min_h, o.min_h);
+    if (max_w) host_store<int>(max_w, o.max_w);
+    if (max_h) host_store<int>(max_h, o.max_h);
 }
 
 size_t nvnDlssNetworkBuilderGetStorageSize(const NVNdlssNetworkBuilder*) { return kDlssStorageSize; }
@@ -134,8 +148,8 @@ size_t nvnDlssNetworkBuilderGetStorageSize(const NVNdlssNetworkBuilder*) { retur
 NVNboolean nvnDlssNetworkInitialize(NVNdlssNetwork* n, const NVNdlssNetworkBuilder* b) {
     if (!n || !b) return 0;
     release_net(n);
-    std::memset(n, 0, kDlssNetworkSize);
-    const DlssBuilderData& d = *bd(b);
+    host_memset(n, 0, kDlssNetworkSize);
+    const DlssBuilderData d = load_bd(b);
     if (d.out_w <= 0 || d.out_h <= 0 || d.out_w > 16384 || d.out_h > 16384) {
         NXLOG_W(kTag, "nvnDlssNetworkInitialize: output %dx%d refused", d.out_w, d.out_h);
         return 0;
@@ -157,7 +171,7 @@ NVNboolean nvnDlssNetworkInitialize(NVNdlssNetwork* n, const NVNdlssNetworkBuild
         g_live.insert(host);
     }
     const NetHeader h{host, kNetMagic, host->id};
-    std::memcpy(n, &h, sizeof h);
+    host_write(n, &h, sizeof h);
     const DlssOptimal o = dlss_optimal(d.out_w, d.out_h, d.method);
     NXLOG_I(kTag, "network %u: output %dx%d, method %d (%s), preset %d, flags 0x%x, %d evaluation entries, texture ids %d.., storage %llu bytes; "
                   "NGX optimal %dx%d, dynamic %dx%d .. %dx%d",
@@ -181,70 +195,70 @@ NVNboolean nvnDlssNetworkResize(NVNdlssNetwork* n, int w, int h) {
 
 // ---- parameters: the driver's stores and loads ----------------------------------------------------------------------------------------
 void nvnDlssParametersSetDefaults(NVNdlssParameters* p) {
-    DlssParamsData* d = pd(p);
-    std::memset(d, 0, sizeof *d);
-    d->mv_scale[0] = d->mv_scale[1] = 1.0f;
-    d->pre_exposure = 1.0f;
-    for (int& v : d->overlay) v = -1;
+    DlssParamsData d{};
+    d.mv_scale[0] = d.mv_scale[1] = 1.0f;
+    d.pre_exposure = 1.0f;
+    for (int& v : d.overlay) v = -1;
+    store_pd(p, d);
 }
 void set_tex(uint64_t& tex, uint64_t& view, const NVNtexture* t, const NVNtextureView* v) {
     tex = reinterpret_cast<uint64_t>(t);
     view = reinterpret_cast<uint64_t>(v);
 }
-void nvnDlssParametersSetInputColor(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { set_tex(pd(p)->color, pd(p)->color_view, t, v); }
-void nvnDlssParametersSetOutputColor(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { set_tex(pd(p)->output, pd(p)->output_view, t, v); }
-void nvnDlssParametersSetMotionVectors(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { set_tex(pd(p)->motion, pd(p)->motion_view, t, v); }
-void nvnDlssParametersSetDepth(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { set_tex(pd(p)->depth, pd(p)->depth_view, t, v); }
-void nvnDlssParametersSetBiasCurrentColorMask(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { set_tex(pd(p)->mask, pd(p)->mask_view, t, v); }
-void nvnDlssParametersSetExposureTexture(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { set_tex(pd(p)->exposure, pd(p)->exposure_view, t, v); }
+void nvnDlssParametersSetInputColor(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { edit_pd(p, [&](DlssParamsData& d) { set_tex(d.color, d.color_view, t, v); }); }
+void nvnDlssParametersSetOutputColor(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { edit_pd(p, [&](DlssParamsData& d) { set_tex(d.output, d.output_view, t, v); }); }
+void nvnDlssParametersSetMotionVectors(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { edit_pd(p, [&](DlssParamsData& d) { set_tex(d.motion, d.motion_view, t, v); }); }
+void nvnDlssParametersSetDepth(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { edit_pd(p, [&](DlssParamsData& d) { set_tex(d.depth, d.depth_view, t, v); }); }
+void nvnDlssParametersSetBiasCurrentColorMask(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { edit_pd(p, [&](DlssParamsData& d) { set_tex(d.mask, d.mask_view, t, v); }); }
+void nvnDlssParametersSetExposureTexture(NVNdlssParameters* p, const NVNtexture* t, const NVNtextureView* v) { edit_pd(p, [&](DlssParamsData& d) { set_tex(d.exposure, d.exposure_view, t, v); }); }
 void nvnDlssParametersSetJitterOffset(NVNdlssParameters* p, float x, float y) {
-    pd(p)->jitter[0] = x;
-    pd(p)->jitter[1] = y;
+    edit_pd(p, [&](DlssParamsData& d) { d.jitter[0] = x; d.jitter[1] = y; });
 }
 void nvnDlssParametersGetJitterOffset(const NVNdlssParameters* p, float* x, float* y) {
-    if (x) *x = pd(p)->jitter[0];
-    if (y) *y = pd(p)->jitter[1];
+    const DlssParamsData d = load_pd(p);
+    if (x) host_store<float>(x, d.jitter[0]);
+    if (y) host_store<float>(y, d.jitter[1]);
 }
 void nvnDlssParametersSetMotionVectorScale(NVNdlssParameters* p, float x, float y) {
-    pd(p)->mv_scale[0] = x;
-    pd(p)->mv_scale[1] = y;
+    edit_pd(p, [&](DlssParamsData& d) { d.mv_scale[0] = x; d.mv_scale[1] = y; });
 }
 void nvnDlssParametersGetMotionVectorScale(const NVNdlssParameters* p, float* x, float* y) {
-    if (x) *x = pd(p)->mv_scale[0];
-    if (y) *y = pd(p)->mv_scale[1];
+    const DlssParamsData d = load_pd(p);
+    if (x) host_store<float>(x, d.mv_scale[0]);
+    if (y) host_store<float>(y, d.mv_scale[1]);
 }
-void nvnDlssParametersSetPreExposure(NVNdlssParameters* p, float v) { pd(p)->pre_exposure = v; }
-float nvnDlssParametersGetPreExposure(const NVNdlssParameters* p) { return pd(p)->pre_exposure; }
-void nvnDlssParametersSetHistoryReset(NVNdlssParameters* p, NVNboolean v) { pd(p)->reset = v; }
-NVNboolean nvnDlssParametersGetHistoryReset(const NVNdlssParameters* p) { return pd(p)->reset; }
-void nvnDlssParametersSetEvaluationIndex(NVNdlssParameters* p, int i) { pd(p)->eval_index = i; }
-int nvnDlssParametersGetEvaluationIndex(const NVNdlssParameters* p) { return pd(p)->eval_index; }
+void nvnDlssParametersSetPreExposure(NVNdlssParameters* p, float v) { edit_pd(p, [&](DlssParamsData& d) { d.pre_exposure = v; }); }
+float nvnDlssParametersGetPreExposure(const NVNdlssParameters* p) { return load_pd(p).pre_exposure; }
+void nvnDlssParametersSetHistoryReset(NVNdlssParameters* p, NVNboolean v) { edit_pd(p, [&](DlssParamsData& d) { d.reset = static_cast<uint8_t>(v); }); }
+NVNboolean nvnDlssParametersGetHistoryReset(const NVNdlssParameters* p) { return load_pd(p).reset; }
+void nvnDlssParametersSetEvaluationIndex(NVNdlssParameters* p, int i) { edit_pd(p, [&](DlssParamsData& d) { d.eval_index = i; }); }
+int nvnDlssParametersGetEvaluationIndex(const NVNdlssParameters* p) { return load_pd(p).eval_index; }
 
 void set2(int32_t* d, int x, int y) {
     d[0] = x;
     d[1] = y;
 }
 void get2(const int32_t* d, int* x, int* y) {
-    if (x) *x = d[0];
-    if (y) *y = d[1];
+    if (x) host_store<int>(x, d[0]);
+    if (y) host_store<int>(y, d[1]);
 }
-void nvnDlssParametersSetInputSubrectangleSize(NVNdlssParameters* p, int w, int h) { set2(pd(p)->in_size, w, h); }
-void nvnDlssParametersGetInputSubrectangleSize(const NVNdlssParameters* p, int* w, int* h) { get2(pd(p)->in_size, w, h); }
-void nvnDlssParametersSetInputColorSubrectangleBase(NVNdlssParameters* p, int x, int y) { set2(pd(p)->color_base, x, y); }
-void nvnDlssParametersGetInputColorSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { get2(pd(p)->color_base, x, y); }
-void nvnDlssParametersSetDepthSubrectangleBase(NVNdlssParameters* p, int x, int y) { set2(pd(p)->depth_base, x, y); }
-void nvnDlssParametersGetDepthSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { get2(pd(p)->depth_base, x, y); }
-void nvnDlssParametersSetMotionVectorSubrectangleBase(NVNdlssParameters* p, int x, int y) { set2(pd(p)->mv_base, x, y); }
-void nvnDlssParametersGetMotionVectorSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { get2(pd(p)->mv_base, x, y); }
-void nvnDlssParametersSetBiasCurrentColorSubrectangleBase(NVNdlssParameters* p, int x, int y) { set2(pd(p)->mask_base, x, y); }
-void nvnDlssParametersGetBiasCurrentColorSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { get2(pd(p)->mask_base, x, y); }
-void nvnDlssParametersSetOutputSubrectangleBase(NVNdlssParameters* p, int x, int y) { set2(pd(p)->out_base, x, y); }
-void nvnDlssParametersGetOutputSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { get2(pd(p)->out_base, x, y); }
+void nvnDlssParametersSetInputSubrectangleSize(NVNdlssParameters* p, int w, int h) { edit_pd(p, [&](DlssParamsData& d) { set2(d.in_size, w, h); }); }
+void nvnDlssParametersGetInputSubrectangleSize(const NVNdlssParameters* p, int* w, int* h) { const DlssParamsData d = load_pd(p); get2(d.in_size, w, h); }
+void nvnDlssParametersSetInputColorSubrectangleBase(NVNdlssParameters* p, int x, int y) { edit_pd(p, [&](DlssParamsData& d) { set2(d.color_base, x, y); }); }
+void nvnDlssParametersGetInputColorSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { const DlssParamsData d = load_pd(p); get2(d.color_base, x, y); }
+void nvnDlssParametersSetDepthSubrectangleBase(NVNdlssParameters* p, int x, int y) { edit_pd(p, [&](DlssParamsData& d) { set2(d.depth_base, x, y); }); }
+void nvnDlssParametersGetDepthSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { const DlssParamsData d = load_pd(p); get2(d.depth_base, x, y); }
+void nvnDlssParametersSetMotionVectorSubrectangleBase(NVNdlssParameters* p, int x, int y) { edit_pd(p, [&](DlssParamsData& d) { set2(d.mv_base, x, y); }); }
+void nvnDlssParametersGetMotionVectorSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { const DlssParamsData d = load_pd(p); get2(d.mv_base, x, y); }
+void nvnDlssParametersSetBiasCurrentColorSubrectangleBase(NVNdlssParameters* p, int x, int y) { edit_pd(p, [&](DlssParamsData& d) { set2(d.mask_base, x, y); }); }
+void nvnDlssParametersGetBiasCurrentColorSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { const DlssParamsData d = load_pd(p); get2(d.mask_base, x, y); }
+void nvnDlssParametersSetOutputSubrectangleBase(NVNdlssParameters* p, int x, int y) { edit_pd(p, [&](DlssParamsData& d) { set2(d.out_base, x, y); }); }
+void nvnDlssParametersGetOutputSubrectangleBase(const NVNdlssParameters* p, int* x, int* y) { const DlssParamsData d = load_pd(p); get2(d.out_base, x, y); }
 // NGX's on-screen debug overlays: kept, not drawn.
-void nvnDlssParametersSetOverlayDebugLayer(NVNdlssParameters* p, int v) { pd(p)->overlay[0] = v; }
-void nvnDlssParametersSetOverlayFullScreen(NVNdlssParameters* p, int v) { pd(p)->overlay[1] = v; }
-void nvnDlssParametersSetOverlayShowNans(NVNdlssParameters* p, int v) { pd(p)->overlay[2] = v; }
-void nvnDlssParametersSetOverlayJitterDebug(NVNdlssParameters* p, int v) { pd(p)->overlay[3] = v; }
+void nvnDlssParametersSetOverlayDebugLayer(NVNdlssParameters* p, int v) { edit_pd(p, [&](DlssParamsData& d) { d.overlay[0] = v; }); }
+void nvnDlssParametersSetOverlayFullScreen(NVNdlssParameters* p, int v) { edit_pd(p, [&](DlssParamsData& d) { d.overlay[1] = v; }); }
+void nvnDlssParametersSetOverlayShowNans(NVNdlssParameters* p, int v) { edit_pd(p, [&](DlssParamsData& d) { d.overlay[2] = v; }); }
+void nvnDlssParametersSetOverlayJitterDebug(NVNdlssParameters* p, int v) { edit_pd(p, [&](DlssParamsData& d) { d.overlay[3] = v; }); }
 
 // ---- evaluation -----------------------------------------------------------------------------------------------------------------------
 void take_tex(Ref<Texture>& out, TextureViewInfo& view, bool& has_view, uint64_t tex, uint64_t v) {
@@ -264,7 +278,7 @@ void nvnCommandBufferEvaluateDlss(NVNcommandBuffer* cmd, const NVNdlssNetwork* n
     }
     Ref<DlssEval> e(new DlssEval());
     e->net = net;
-    e->p = *pd(params);
+    e->p = load_pd(params);
     e->out_w = net->out_w.load();
     e->out_h = net->out_h.load();
     take_tex(e->color, e->color_view, e->has_color_view, e->p.color, e->p.color_view);

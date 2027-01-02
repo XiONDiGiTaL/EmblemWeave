@@ -266,7 +266,12 @@ bool get_path(const Request& req, size_t n, std::string* out, uint32_t* err) {
         *err = fs::rc::kInvalidArgument;
         return false;
     }
-    return fs::normalize_path(reinterpret_cast<const char*>(static_cast<uintptr_t>(b.addr)), static_cast<size_t>(std::min<uint64_t>(b.size, kPathBuf)), out, err);
+    const std::string path = nxrt::guest::cstr(b.addr, static_cast<size_t>(std::min<uint64_t>(b.size, kPathBuf)));
+    const bool ok = fs::normalize_path(path.c_str(), path.size() + 1, out, err);   // max_len includes the terminator (c_str())
+    if (!ok)
+        NXLOG_W("fs", "bad path buffer (cmd buffer %zu: addr=0x%llx size=0x%llx, read %zu bytes '%s'): err 0x%x", n,
+                static_cast<unsigned long long>(b.addr), static_cast<unsigned long long>(b.size), path.size(), path.c_str(), *err);
+    return ok;
 }
 
 #define PATH_OR_FAIL(var, n)                       \
@@ -363,8 +368,11 @@ std::shared_ptr<Service> make_file(std::shared_ptr<fs::VFile> f, const std::stri
             const ipc::Buffer out = req.out_buf(0);
             if (!out.addr && size) return fs::rc::kInvalidArgument;
             uint64_t got = 0;
-            const uint32_t r = f->read(off, reinterpret_cast<void*>(static_cast<uintptr_t>(out.addr)), std::min(size, out.size), &got);
+            const uint64_t n = std::min<uint64_t>(size, out.size);
+            std::vector<uint8_t> tmp(static_cast<size_t>(n));
+            const uint32_t r = f->read(off, tmp.data(), n, &got);
             if (r) return r;
+            if (got) nxrt::guest::write(out.addr, tmp.data(), static_cast<size_t>(got));
             g_bytes_read.add(static_cast<int64_t>(got));
             rsp.push<uint64_t>(got);
             return 0;
@@ -375,7 +383,9 @@ std::shared_ptr<Service> make_file(std::shared_ptr<fs::VFile> f, const std::stri
             const ipc::Buffer in = req.in_buf(0);
             if (!in.addr && size) return fs::rc::kInvalidArgument;
             if (in.size < size) return fs::rc::kInvalidArgument;
-            const uint32_t r = f->write(off, reinterpret_cast<const void*>(static_cast<uintptr_t>(in.addr)), size);
+            std::vector<uint8_t> tmp(static_cast<size_t>(size));
+            if (size) nxrt::guest::read(in.addr, tmp.data(), static_cast<size_t>(size));
+            const uint32_t r = f->write(off, tmp.data(), size);
             if (r) return r;
             if (req.arg<uint32_t>(0) & 1) return f->flush();   // WriteOption flush
             return 0;
@@ -406,13 +416,13 @@ std::shared_ptr<Service> make_dir(std::vector<fs::DirItem> items) {
             const size_t cap = static_cast<size_t>(out.size / 0x310);
             size_t n = 0;
             while (n < cap && *pos < list->size()) {
-                uint8_t* e = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(out.addr)) + n * 0x310;
-                std::memset(e, 0, 0x310);
+                uint8_t e[0x310] = {};
                 const fs::DirItem& it = (*list)[*pos];
                 std::memcpy(e, it.name.data(), std::min<size_t>(it.name.size(), 0x300));
                 e[0x304] = it.is_dir ? 0 : 1;
                 const int64_t sz = it.is_dir ? 0 : it.size;
                 std::memcpy(e + 0x308, &sz, 8);
+                nxrt::guest::write(out.addr + 0x310ull * n, e, sizeof e);
                 n++;
                 (*pos)++;
             }
@@ -559,7 +569,10 @@ std::shared_ptr<Service> make_storage_rom(std::shared_ptr<fs::RomfsImage> img) {
             const ipc::Buffer out = req.out_buf(0);
             if (!out.addr || out.size < static_cast<uint64_t>(size)) return fs::rc::kInvalidArgument;
             if (static_cast<uint64_t>(off) + static_cast<uint64_t>(size) > img->size()) return fs::rc::kOutOfRange;
-            return img->read(static_cast<uint64_t>(off), reinterpret_cast<void*>(static_cast<uintptr_t>(out.addr)), static_cast<uint64_t>(size)) ? 0 : fs::rc::kGenericFailure;
+            std::vector<uint8_t> tmp(static_cast<size_t>(size));
+            if (!img->read(static_cast<uint64_t>(off), tmp.data(), static_cast<uint64_t>(size))) return fs::rc::kGenericFailure;
+            nxrt::guest::write(out.addr, tmp.data(), static_cast<size_t>(size));
+            return 0;
         });
         s.add_cmd(1, "Write", [](Request&, Response&) -> uint32_t { return kUnsupportedWrite; });
         s.add_cmd(2, "Flush", [](Request&, Response&) -> uint32_t { return 0; });
@@ -793,7 +806,12 @@ std::shared_ptr<Service> make_info_reader() {
             const ipc::Buffer out = req.out_buf(0);
             const size_t cap = static_cast<size_t>(out.size / 0x60);
             size_t n = 0;
-            while (n < cap && *pos < keys->size()) fill_info(reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(out.addr)) + 0x60 * n++, (*keys)[(*pos)++]);
+            while (n < cap && *pos < keys->size()) {
+                uint8_t e[0x60];
+                fill_info(e, (*keys)[(*pos)++]);
+                nxrt::guest::write(out.addr + 0x60ull * n, e, sizeof e);
+                ++n;
+            }
             rsp.push<int64_t>(static_cast<int64_t>(n));
             return 0;
         });
@@ -868,8 +886,16 @@ std::shared_ptr<Service> make_fsp() {
     auto s = std::make_shared<Service>("fsp-srv");
     s->add_cmd(1, "SetCurrentProcess", [](Request&, Response&) -> uint32_t { return 0; });
     s->add_cmd(2, "OpenDataFileSystemByCurrentProcess", [](Request&, Response& rsp) -> uint32_t {
+#if defined(__EMSCRIPTEN__)
+        // Web build: the RomFS lives outside Emscripten's VFS; serve the ReadOnly IFileSystem from the RomFS image tables
+        // (the same manifest/storage OpenDataStorageByCurrentProcess uses), fetching file bytes from the local agent.
+        auto img = rom_image();
+        if (!img) return fs::rc::kTargetNotFound;
+        auto v = std::make_shared<Volume>(img);
+#else
         if (nup::is_nup(romfs_dir())) return fs::rc::kTargetNotFound;    // a .nup is served as the RomFS image (OpenDataStorage) only
         auto v = std::make_shared<Volume>(romfs_dir(), false, true, 0);
+#endif
         if (!v->ok()) return fs::rc::kTargetNotFound;
         rsp.push_object(make_filesystem(v, "rom:"));
         return 0;

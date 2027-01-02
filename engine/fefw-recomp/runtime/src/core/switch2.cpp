@@ -14,6 +14,7 @@
 #include "nxrt/dispatch.h"
 #include "nxrt/extras.h"
 #include "nxrt/game.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/module.h"
 #include "nxrt/services_api.h"
@@ -29,7 +30,7 @@ namespace {
 uint64_t graphics_initialized_flag() {
     const uint64_t f = module_find_symbol("_ZN2nn2gs3sdk30CheckGraphicsSystemInitializedEPKcm");
     if (!f) return 0;
-    const uint32_t adrp = *reinterpret_cast<const uint32_t*>(f), add = *reinterpret_cast<const uint32_t*>(f + 4);
+    const uint32_t adrp = nxrt::guest::load<uint32_t>(f), add = nxrt::guest::load<uint32_t>(f + 4);
     if ((adrp & 0x9f000000u) != 0x90000000u || (add & 0xffc00000u) != 0x91000000u) return 0;
     int64_t imm = static_cast<int64_t>(((adrp >> 29) & 3u) | (((adrp >> 5) & 0x7ffffu) << 2));
     if (imm & (1ll << 20)) imm -= 1ll << 21;
@@ -42,8 +43,8 @@ uint64_t nv_driver_pointer() {
     const uint64_t f = module_find_symbol("_ZN2nv9InitCheckEv");
     if (!f) return 0;
     for (int i = 0; i < 24; ++i) {
-        const uint32_t adrp = *reinterpret_cast<const uint32_t*>(f + 4 * i), ldr = *reinterpret_cast<const uint32_t*>(f + 4 * i + 4);
-        const uint32_t cbz = *reinterpret_cast<const uint32_t*>(f + 4 * i + 8);
+        const uint32_t adrp = nxrt::guest::load<uint32_t>(f + 4 * i), ldr = nxrt::guest::load<uint32_t>(f + 4 * i + 4);
+        const uint32_t cbz = nxrt::guest::load<uint32_t>(f + 4 * i + 8);
         if ((adrp & 0x9f000000u) != 0x90000000u || (ldr & 0xffc00000u) != 0xf9400000u || (cbz & 0xff000000u) != 0xb4000000u) continue;
         int64_t imm = static_cast<int64_t>(((adrp >> 29) & 3u) | (((adrp >> 5) & 0x7ffffu) << 2));
         if (imm & (1ll << 20)) imm -= 1ll << 21;
@@ -55,9 +56,10 @@ alignas(64) uint8_t g_nv_driver[0x1000];   // stand-in driver object: nothing re
 
 void initialize_graphics(::Ctx* c) {
     const uint64_t flag = graphics_initialized_flag();
-    if (flag) reinterpret_cast<volatile uint32_t*>(flag)[0] = 1;
+    if (flag) nxrt::guest::store<uint32_t>(flag, 1);
     const uint64_t drv = nv_driver_pointer();
-    if (drv && !*reinterpret_cast<uint64_t*>(drv)) *reinterpret_cast<uint64_t*>(drv) = reinterpret_cast<uint64_t>(g_nv_driver);
+    if (drv && nxrt::guest::load<uint64_t>(drv) == 0)
+        nxrt::guest::store<uint64_t>(drv, reinterpret_cast<uint64_t>(g_nv_driver));
     NXLOG_I("switch2", "nv driver pointer at %llx set to a host stand-in", static_cast<unsigned long long>(drv));
     NXLOG_I("switch2", "nv::InitializeGraphics(%llx, %llx): GPU driver boot skipped (NVN runs on the host); gs initialized flag at %llx",
             static_cast<unsigned long long>(c->x[0]), static_cast<unsigned long long>(c->x[1]), static_cast<unsigned long long>(flag));
@@ -85,8 +87,8 @@ void movie_initialize_unavailable(::Ctx* c) {
 // decoded, so that title needs a host AV1 decoder (dav1d, Issue #177). Failing later, at the video decoder, leaves the game waiting for
 // frames that never come.
 void movie_open_unavailable(::Ctx* c) {
-    const char* uri = reinterpret_cast<const char*>(static_cast<uintptr_t>(c->x[1]));
-    NXLOG_W("switch2", "nn::movie::MediaExtractor::SetUriMedia(%s) -> unavailable (no host video decoder): movie cannot open; Fortune's Weave crashes here without dav1d (#177)", uri ? uri : "?");
+    const std::string uri = c->x[1] ? nxrt::guest::cstr(c->x[1], 1024) : std::string();
+    NXLOG_W("switch2", "nn::movie::MediaExtractor::SetUriMedia(%s) -> unavailable (no host video decoder): movie cannot open; Fortune's Weave crashes here without dav1d (#177)", uri.empty() ? "?" : uri.c_str());
     c->x[0] = 0x1a4cb;   // stand-in non-zero nn::Result
 }
 
@@ -99,7 +101,7 @@ void nifm_handle_network_request_error(::Ctx* c) {
 }
 
 void nv_get_graphics_memory_info(::Ctx* c) {
-    if (c->x[0]) std::memset(reinterpret_cast<void*>(c->x[0]), 0, 0x40);
+    if (c->x[0]) nxrt::guest::fill(c->x[0], 0, 0x40);
 }
 
 // nn::vi on Switch 2 runs over nn::vi2::sdk and the GraphicsSupervisor, which need the skipped GPU boot. The game only needs a display,
@@ -108,17 +110,17 @@ void nv_get_graphics_memory_info(::Ctx* c) {
 alignas(16) uint8_t g_display[0x100], g_layer[0x100], g_native_window[0x100];
 void vi_ok(::Ctx* c) { c->x[0] = 0; }
 void vi_open_default_display(::Ctx* c) {
-    if (c->x[0]) *reinterpret_cast<uint64_t*>(c->x[0]) = reinterpret_cast<uint64_t>(g_display);
+    if (c->x[0]) nxrt::guest::store<uint64_t>(c->x[0], reinterpret_cast<uint64_t>(g_display));
     NXLOG_I("switch2", "nn::vi::OpenDefaultDisplay -> host display");
     c->x[0] = 0;
 }
 void vi_create_layer(::Ctx* c) {
-    if (c->x[0]) *reinterpret_cast<uint64_t*>(c->x[0]) = reinterpret_cast<uint64_t>(g_layer);
+    if (c->x[0]) nxrt::guest::store<uint64_t>(c->x[0], reinterpret_cast<uint64_t>(g_layer));
     NXLOG_I("switch2", "nn::vi::CreateLayer -> host layer");
     c->x[0] = 0;
 }
 void vi_get_native_window(::Ctx* c) {
-    if (c->x[0]) *reinterpret_cast<uint64_t*>(c->x[0]) = reinterpret_cast<uint64_t>(g_native_window);
+    if (c->x[0]) nxrt::guest::store<uint64_t>(c->x[0], reinterpret_cast<uint64_t>(g_native_window));
     NXLOG_I("switch2", "nn::vi::GetNativeWindow -> host window handle");
     c->x[0] = 0;
 }
@@ -171,7 +173,7 @@ void vi_query_buffer_max_resolution(::Ctx* c) {
     const uint32_t v = forced >= 0 && forced <= 3 ? static_cast<uint32_t>(forced) : (services::amctl::docked() ? 3u : 1u);
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) NXLOG_I("switch2", "nn::vi::QueryDisplayBufferMaxResolution -> %u (%s)", v, v == 3 ? "2160p" : v == 2 ? "1440p" : v == 1 ? "1080p" : "720p");
-    if (c->x[0]) *reinterpret_cast<uint32_t*>(c->x[0]) = v;
+    if (c->x[0]) nxrt::guest::store<uint32_t>(c->x[0], v);
     c->x[0] = 0;
 }
 
@@ -183,9 +185,9 @@ void vi_query_buffer_max_resolution(::Ctx* c) {
 // they came out 0 (main+0x21A75C0..CC): NaN in its push constants (+0x40), a NaN bloom threshold and a black picture. With format 0 it
 // keeps its 300-nit SDR base (225/300/400/300), as under Eden; the peak is stored but not read then.
 void vi_query_hdr_status_sdr(::Ctx* c) {
-    if (c->x[0]) *reinterpret_cast<uint8_t*>(c->x[0]) = 0;
-    if (c->x[1]) *reinterpret_cast<uint32_t*>(c->x[1]) = 0;
-    if (c->x[2]) *reinterpret_cast<uint16_t*>(c->x[2]) = 400;
+    if (c->x[0]) nxrt::guest::store<uint8_t>(c->x[0], 0);
+    if (c->x[1]) nxrt::guest::store<uint32_t>(c->x[1], 0);
+    if (c->x[2]) nxrt::guest::store<uint16_t>(c->x[2], 400);
     c->x[0] = 0;
 }
 

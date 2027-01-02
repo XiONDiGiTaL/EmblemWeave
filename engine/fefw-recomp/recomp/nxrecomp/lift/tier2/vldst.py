@@ -42,9 +42,9 @@ class VecLdSt:
             size = bits * lanes // 8
             for k, r in enumerate(rs):
                 if store:
-                    parts.append(f"std::memcpy(reinterpret_cast<void*>(a + {k * size}), &c->v[{r.n}], {size});")
+                    parts.append(f"wrv(a + {k * size}, &c->v[{r.n}], {size});")
                 else:
-                    parts.append(f"{{ V128 r_ = nx::vzero(); std::memcpy(&r_, reinterpret_cast<const void*>(a + {k * size}), {size}); c->v[{r.n}] = r_; }}")
+                    parts.append(f"{{ c->v[{r.n}] = rdv(a + {k * size}, {size}); }}")
         else:
             # Interleaved: element j of structure s is at a + (j * nstruct + s) * esz.
             if store:

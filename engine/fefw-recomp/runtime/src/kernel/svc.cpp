@@ -18,6 +18,7 @@
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/log.h"
@@ -66,9 +67,8 @@ void wait_site_record(::Ctx* c, uint32_t number, uint64_t req, uint64_t t0, uint
     const uint64_t sp = c->x[31];
     for (int depth = 0; depth < 12 && k < 2 && fp && (fp & 7) == 0; ++depth) {
         if (fp < sp || fp - sp > (256u << 10)) break;     // frames live just above sp on the thread's own stack: no VirtualQuery per step
-        uint64_t next, lr;
-        std::memcpy(&next, reinterpret_cast<const void*>(fp), 8);
-        std::memcpy(&lr, reinterpret_cast<const void*>(fp + 8), 8);
+        const uint64_t next = nxrt::guest::load<uint64_t>(fp);
+        const uint64_t lr = nxrt::guest::load<uint64_t>(fp + 8);
         if (main_mod && main_mod->contains(lr) && (k == 0 || site[k - 1] != lr)) site[k++] = lr;
         if (next <= fp) break;
         fp = next;
@@ -199,6 +199,11 @@ void svc_dispatch(::Ctx* c, uint32_t number, uint64_t pc) {
         c->x[0] = kernel::kNotImplemented;
         return;
     }
+    const bool svc_trace = number != 0x06;
+    if (svc_trace)
+        NXLOG_D("svc", "call 0x%02X %s: x0=0x%llx x1=0x%llx x2=0x%llx x3=0x%llx x4=0x%llx x5=0x%llx lr=0x%llx", number, svc_name(number),
+                (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[2], (unsigned long long)c->x[3],
+                (unsigned long long)c->x[4], (unsigned long long)c->x[5], (unsigned long long)c->x[30]);
     if (wait_sites_on()) {
         const uint64_t req = number == 0x0B ? c->x[0] : number == 0x18 || number == 0x1C ? c->x[3] : 0;   // SleepThread / WaitSynchronization / WaitProcessWideKeyAtomic timeout
         const uint64_t t0 = ft::now_ns();
@@ -213,9 +218,11 @@ void svc_dispatch(::Ctx* c, uint32_t number, uint64_t pc) {
         h(c);
         const uint64_t t1 = ft::now_ns();
         if (t1 - t0 >= 100000) { static const uint16_t z = ft::zone_id("svc"); ft::event(z, t0, t1, number); }
+        if (svc_trace) NXLOG_D("svc", "ret  0x%02X %s: x0=0x%llx x1=0x%llx", number, svc_name(number), (unsigned long long)c->x[0], (unsigned long long)c->x[1]);
         return;
     }
     h(c);
+    if (svc_trace) NXLOG_D("svc", "ret  0x%02X %s: x0=0x%llx x1=0x%llx", number, svc_name(number), (unsigned long long)c->x[0], (unsigned long long)c->x[1]);
 }
 
 std::vector<SvcUnknownRecord> svc_unknown_records() {

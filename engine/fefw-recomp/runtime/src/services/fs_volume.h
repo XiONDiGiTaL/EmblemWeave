@@ -71,11 +71,15 @@ struct FileTimes {
     bool valid = false;
 };
 
+class RomfsImage;
+
 class Volume {
 public:
     // `root`: the folder (UTF-8). `journal`: save-data semantics (see above); `read_only`: every mutation answers kReadOnlyFileSystem.
     // `capacity`: bytes reported by GetTotalSpaceSize and enforced on growth for journalled volumes (0 = unlimited).
     Volume(const std::string& root, bool journal, bool read_only, uint64_t capacity);
+    // Read-only volume directly over a built RomfsImage (the web build: the loose dump folder lives outside Emscripten's VFS).
+    explicit Volume(std::shared_ptr<RomfsImage> romfs);
     ~Volume();
     bool ok() const;                                    // the root exists (or was created) and recovery finished
 

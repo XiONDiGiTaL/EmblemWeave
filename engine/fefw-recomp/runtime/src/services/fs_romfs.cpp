@@ -65,6 +65,16 @@ void put32(uint8_t* p, uint32_t v) {
 void put64(uint8_t* p, uint64_t v) {
     for (int i = 0; i < 8; i++) p[i] = static_cast<uint8_t>(v >> (8 * i));
 }
+uint32_t get32(const uint8_t* p) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) v |= static_cast<uint32_t>(p[i]) << (8 * i);
+    return v;
+}
+uint64_t get64(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v |= static_cast<uint64_t>(p[i]) << (8 * i);
+    return v;
+}
 
 // Bucket hash of an entry named `name` under the directory entry at table offset `parent`. The name bytes count unsigned, as the
 // console's char does (yuzu's signed char on x86 differs for non-ASCII names only).
@@ -669,9 +679,184 @@ struct Layout {
     std::shared_ptr<nx::Reader> archive;  // the .nx reader the files are read through
 };
 
+#if defined(__EMSCRIPTEN__)
+// Web build: the dump folder lives outside the browser. The PC build step lists it into /romfs_manifest.bin
+// (web/c1/make_romfs_manifest.py); this builds the same RomFS tables as make_layout() from that manifest and points
+// each file at /__romfs/<relative path>, which platform_web serves from the local agent with Range requests.
+bool make_layout_web(const std::string& host_dir, Layout& L, std::string* err) {
+    (void)host_dir;
+    auto fail = [&](const std::string& m) { if (err) *err = m; return false; };
+    nxrt::platform::File* mf = nxrt::platform::file_open("/romfs_manifest.bin", false);
+    if (!mf) return fail("web build: /romfs_manifest.bin is missing (run web/c1/make_romfs_manifest.py and relink)");
+    const int64_t msize = nxrt::platform::file_size(mf);
+    if (msize <= 0) { nxrt::platform::file_close(mf); return fail("web build: /romfs_manifest.bin is empty or unreadable"); }
+    std::vector<uint8_t> buf(static_cast<size_t>(msize));
+    std::size_t got = 0;
+    const bool rok = nxrt::platform::file_read_at(mf, 0, buf.data(), buf.size(), &got) && got == buf.size();
+    nxrt::platform::file_close(mf);
+    if (!rok) return fail("web build: cannot read /romfs_manifest.bin");
+    std::size_t pos = 0;
+    auto need = [&](size_t n) { return n <= buf.size() - pos; };
+    auto rd32 = [&]() -> uint32_t { uint32_t v = 0; if (!need(4)) return 0; std::memcpy(&v, buf.data() + pos, 4); pos += 4; return v; };
+    auto rd64 = [&]() -> uint64_t { uint64_t v = 0; if (!need(8)) return 0; std::memcpy(&v, buf.data() + pos, 8); pos += 8; return v; };
+    if (buf.size() < 16 || std::memcmp(buf.data(), "NXRM", 4) != 0) return fail("web build: bad romfs manifest magic");
+    pos = 4;
+    const uint32_t version = rd32(), ndirs = rd32(), nfiles = rd32();
+    if (version != 1) return fail("web build: unsupported romfs manifest version");
+    struct WDir {
+        std::string name, path;
+        uint32_t parent = 0, entry = 0, sibling = kNone, first_child = kNone, first_file = kNone;
+        std::vector<uint32_t> subdirs, kids_files;
+    };
+    struct WFile {
+        std::string name, path, host;
+        uint64_t size = 0, data = 0;
+        uint32_t parent = 0, entry = 0, sibling = kNone;
+    };
+    std::vector<WDir> dirs(ndirs);
+    std::vector<WFile> files(nfiles);
+    for (uint32_t i = 0; i < ndirs; i++) {
+        const uint32_t pi = rd32(), plen = rd32();
+        if (!need(plen)) return fail("web build: truncated romfs manifest (dirs)");
+        const std::string rel(reinterpret_cast<const char*>(buf.data() + pos), plen);
+        pos += plen;
+        WDir& d = dirs[i];
+        if (i == 0) { d.path.clear(); d.name.clear(); d.parent = 0; continue; }
+        const std::size_t slash = rel.rfind('/');
+        d.name = slash == std::string::npos ? rel : rel.substr(slash + 1);
+        d.path = "/" + rel;
+        if (pi == kNone || pi >= i) return fail("web build: romfs manifest has a bad parent directory index");
+        d.parent = pi;
+        dirs[pi].subdirs.push_back(i);
+    }
+    for (uint32_t i = 0; i < nfiles; i++) {
+        const uint32_t pi = rd32();
+        const uint64_t sz = rd64();
+        const uint32_t plen = rd32();
+        if (!need(plen) || pi >= ndirs) return fail("web build: bad romfs manifest (files)");
+        const std::string rel(reinterpret_cast<const char*>(buf.data() + pos), plen);
+        pos += plen;
+        WFile& f = files[i];
+        const std::size_t slash = rel.rfind('/');
+        f.name = slash == std::string::npos ? rel : rel.substr(slash + 1);
+        f.path = "/" + rel;
+        f.host = "/__romfs/" + rel;
+        f.size = sz;
+        f.parent = pi;
+        dirs[pi].kids_files.push_back(i);
+    }
+    uint64_t dir_bytes = 0, file_bytes = 0;
+    for (auto& d : dirs) { d.entry = static_cast<uint32_t>(dir_bytes); dir_bytes += kDirFixed + pad4(d.name.size()); }
+    for (auto& f : files) { f.entry = static_cast<uint32_t>(file_bytes); file_bytes += kFileFixed + pad4(f.name.size()); }
+    if (dir_bytes >= 0xFFFFFFF0ull || file_bytes >= 0xFFFFFFF0ull) return fail("web build: too many entries for a RomFS");
+    uint64_t part = 0;
+    for (auto& f : files) { part = align_up(part, kDataAlign); f.data = part; part += f.size; }
+    for (auto& d : dirs) {
+        d.first_child = d.subdirs.empty() ? kNone : dirs[d.subdirs.front()].entry;
+        d.first_file = d.kids_files.empty() ? kNone : files[d.kids_files.front()].entry;
+        for (std::size_t i = 0; i < d.subdirs.size(); i++) {
+            WDir& c = dirs[d.subdirs[i]];
+            c.parent = d.entry;
+            c.sibling = i + 1 < d.subdirs.size() ? dirs[d.subdirs[i + 1]].entry : kNone;
+        }
+        for (std::size_t i = 0; i < d.kids_files.size(); i++) {
+            WFile& c = files[d.kids_files[i]];
+            c.parent = d.entry;
+            c.sibling = i + 1 < d.kids_files.size() ? files[d.kids_files[i + 1]].entry : kNone;
+        }
+    }
+    const uint64_t dbuckets = bucket_count(dirs.size());
+    const uint64_t fbuckets = bucket_count(files.size());
+    const uint64_t dhash_size = 4 * dbuckets, fhash_size = 4 * fbuckets;
+    const uint64_t dhash_ofs = align_up(kPartitionOfs + part, 4);
+    const uint64_t dtab_ofs = dhash_ofs + dhash_size;
+    const uint64_t fhash_ofs = dtab_ofs + dir_bytes;
+    const uint64_t ftab_ofs = fhash_ofs + fhash_size;
+    const uint64_t image_size = ftab_ofs + file_bytes;
+    L.tables.assign(static_cast<size_t>(dhash_size + dir_bytes + fhash_size + file_bytes), 0);
+    uint8_t* dh = L.tables.data();
+    uint8_t* dt = dh + dhash_size;
+    uint8_t* fh = dt + dir_bytes;
+    uint8_t* ft = fh + fhash_size;
+    std::vector<uint32_t> dhead(dbuckets, kNone), fhead(fbuckets, kNone);
+    for (const auto& d : dirs) {
+        const uint32_t b = static_cast<uint32_t>(name_hash(d.parent, d.name) % dbuckets);
+        uint8_t* e = dt + d.entry;
+        put32(e + 0, d.parent);
+        put32(e + 4, d.sibling);
+        put32(e + 8, d.first_child);
+        put32(e + 12, d.first_file);
+        put32(e + 16, dhead[b]);
+        put32(e + 20, static_cast<uint32_t>(d.name.size()));
+        std::memcpy(e + kDirFixed, d.name.data(), d.name.size());
+        dhead[b] = d.entry;
+    }
+    for (const auto& f : files) {
+        const uint32_t b = static_cast<uint32_t>(name_hash(f.parent, f.name) % fbuckets);
+        uint8_t* e = ft + f.entry;
+        put32(e + 0, f.parent);
+        put32(e + 4, f.sibling);
+        put64(e + 8, f.data);
+        put64(e + 16, f.size);
+        put32(e + 24, fhead[b]);
+        put32(e + 28, static_cast<uint32_t>(f.name.size()));
+        std::memcpy(e + kFileFixed, f.name.data(), f.name.size());
+        fhead[b] = f.entry;
+    }
+    for (std::size_t i = 0; i < dhead.size(); i++) put32(dh + 4 * i, dhead[i]);
+    for (std::size_t i = 0; i < fhead.size(); i++) put32(fh + 4 * i, fhead[i]);
+    std::memset(L.header.data(), 0, L.header.size());
+    put64(L.header.data() + 0, kHeaderSize);
+    put64(L.header.data() + 8, dhash_ofs);
+    put64(L.header.data() + 16, dhash_size);
+    put64(L.header.data() + 24, dtab_ofs);
+    put64(L.header.data() + 32, dir_bytes);
+    put64(L.header.data() + 40, fhash_ofs);
+    put64(L.header.data() + 48, fhash_size);
+    put64(L.header.data() + 56, ftab_ofs);
+    put64(L.header.data() + 64, file_bytes);
+    put64(L.header.data() + 72, kPartitionOfs);
+    L.segs.clear();
+    L.files.clear();
+    L.by_path.clear();
+    L.segs.push_back({0, kHeaderSize, Segment::Kind::kHeader, 0, 0});
+    L.segs.push_back({kHeaderSize, kPartitionOfs - kHeaderSize, Segment::Kind::kZero, 0, 0});
+    uint64_t cursor = kPartitionOfs, data_bytes = 0;
+    for (const auto& f : files) {
+        const uint64_t img = kPartitionOfs + f.data;
+        if (img > cursor) L.segs.push_back({cursor, img - cursor, Segment::Kind::kZero, 0, 0});
+        const uint32_t idx = static_cast<uint32_t>(L.files.size());
+        FileRec rec;
+        rec.host = f.host;
+        rec.size = f.size;
+        rec.image_off = img;
+        rec.path = f.path;
+        L.files.push_back(std::move(rec));
+        L.by_path[f.path] = idx;
+        if (f.size > 0) L.segs.push_back({img, f.size, Segment::Kind::kFile, 0, idx});
+        cursor = img + f.size;
+        data_bytes += f.size;
+    }
+    if (dhash_ofs > cursor) L.segs.push_back({cursor, dhash_ofs - cursor, Segment::Kind::kZero, 0, 0});
+    L.segs.push_back({dhash_ofs, image_size - dhash_ofs, Segment::Kind::kTables, 0, 0});
+    L.size = image_size;
+    L.stats.files = ndirs ? nfiles : 0;
+    L.stats.dirs = ndirs;
+    L.stats.data_bytes = data_bytes;
+    L.stats.data_offset = kPartitionOfs;
+    L.built = true;
+    return true;
+}
+#endif
+
 // Lays out the host folder: entries sorted by full path in each table, file data in that order, 16-byte aligned.
 bool make_layout(const std::string& host_dir, const std::vector<RomfsOverlay>& overlays, const RomfsEdits* edits, Layout& L,
                  std::string* err) {
+#if defined(__EMSCRIPTEN__)
+    if (!overlays.empty()) NXLOG_W("fs", "web build: %zu RomFS overlay(s) are not supported yet and are left out", overlays.size());
+    (void)edits;
+    return make_layout_web(host_dir, L, err);
+#endif
     std::string msg;
     const bool packaged = nup::is_nup(host_dir);
     const bool archived = !packaged && nx::is_nx(host_dir);
@@ -1199,6 +1384,155 @@ struct RomfsImage::Impl {
         if (!nxrt::platform::file_read_at(box->f, static_cast<int64_t>(ofs), out, static_cast<std::size_t>(n), &got) || got != n) return false;
         return true;
     }
+
+    bool read_image(uint64_t offset, void* dst, uint64_t len) const {
+        const Layout& L = l;
+        if (!L.built || offset > L.size || len > L.size - offset) return false;
+        if (len == 0) return true;
+        uint8_t* out = static_cast<uint8_t*>(dst);
+        auto it = std::upper_bound(L.segs.begin(), L.segs.end(), offset,
+                                   [](uint64_t v, const Segment& g) { return v < g.off; });
+        std::size_t i = static_cast<std::size_t>(it - L.segs.begin()) - 1;
+        while (len > 0) {
+            const Segment& g = L.segs[i];
+            const uint64_t within = offset - g.off;
+            const uint64_t n = std::min(len, g.len - within);
+            switch (g.kind) {
+                case Segment::Kind::kHeader: std::memcpy(out, L.header.data() + g.src + within, n); break;
+                case Segment::Kind::kTables: std::memcpy(out, L.tables.data() + g.src + within, n); break;
+                case Segment::Kind::kZero: std::memset(out, 0, n); break;
+                case Segment::Kind::kFile:
+                    note_read(g.file);
+                    if (!read_host(g.file, g.src + within, out, n)) return false;
+                    break;
+                case Segment::Kind::kMem:
+                    note_read(g.file);
+                    std::memcpy(out, L.files[g.file].mem->data() + within, n);
+                    break;
+            }
+            out += n;
+            offset += n;
+            len -= n;
+            i++;
+        }
+        return true;
+    }
+
+    // ---- table lookups over the built image (directory/file hash-table entries) ------------------------------------------
+    uint64_t hdr64(size_t field) const { return get64(l.header.data() + 8 * field); }
+    bool table_layout_ok() const {
+        if (!l.built || l.header.size() < kHeaderSize) return false;
+        const uint64_t dh = hdr64(1), dt = hdr64(3), ft = hdr64(7);
+        if (dh > dt || dh > ft) return false;
+        if (dt - dh > l.tables.size() || ft - dh > l.tables.size()) return false;
+        return true;
+    }
+    bool dir_entry_valid(uint32_t e) const {
+        const uint64_t base = hdr64(3) - hdr64(1) + e;
+        if (base + kDirFixed > l.tables.size()) return false;
+        const uint32_t n = get32(l.tables.data() + base + 20);
+        return n <= l.tables.size() - base - kDirFixed;
+    }
+    bool file_entry_valid(uint32_t e) const {
+        const uint64_t base = hdr64(7) - hdr64(1) + e;
+        if (base + kFileFixed > l.tables.size()) return false;
+        const uint32_t n = get32(l.tables.data() + base + 28);
+        return n <= l.tables.size() - base - kFileFixed;
+    }
+    bool dir_name_eq(uint32_t e, const std::string& name) const {
+        const uint64_t base = hdr64(3) - hdr64(1) + e;
+        const uint32_t n = get32(l.tables.data() + base + 20);
+        return n == name.size() && std::memcmp(l.tables.data() + base + kDirFixed, name.data(), n) == 0;
+    }
+    bool file_name_eq(uint32_t e, const std::string& name) const {
+        const uint64_t base = hdr64(7) - hdr64(1) + e;
+        const uint32_t n = get32(l.tables.data() + base + 28);
+        return n == name.size() && std::memcmp(l.tables.data() + base + kFileFixed, name.data(), n) == 0;
+    }
+    bool lookup_path(const std::string& path, uint32_t* out_entry, bool* out_dir, uint64_t* out_size) const {
+        if (!table_layout_ok() || path.empty() || path[0] != '/') return false;
+        const uint64_t dt = hdr64(3) - hdr64(1), ft = hdr64(7) - hdr64(1);
+        uint32_t e = 0;
+        bool is_dir = true;
+        uint64_t size = 0;
+        if (path.size() == 1) {
+            if (out_entry) *out_entry = 0;
+            if (out_dir) *out_dir = true;
+            if (out_size) *out_size = 0;
+            return true;
+        }
+        std::size_t i = 1;
+        while (i <= path.size()) {
+            std::size_t j = path.find('/', i);
+            if (j == std::string::npos) j = path.size();
+            if (j == i) return false;
+            const std::string comp = path.substr(i, j - i);
+            if (!is_dir || !dir_entry_valid(e)) return false;
+            bool found = false;
+            for (uint32_t c = get32(l.tables.data() + dt + e + 8); c != kNone;) {
+                if (!dir_entry_valid(c)) return false;
+                if (dir_name_eq(c, comp)) { e = c; is_dir = true; found = true; break; }
+                c = get32(l.tables.data() + dt + c + 4);
+            }
+            if (!found) {
+                for (uint32_t f = get32(l.tables.data() + dt + e + 12); f != kNone;) {
+                    if (!file_entry_valid(f)) return false;
+                    if (file_name_eq(f, comp)) {
+                        if (j != path.size()) return false;
+                        e = f; is_dir = false; size = get64(l.tables.data() + ft + f + 16); found = true; break;
+                    }
+                    f = get32(l.tables.data() + ft + f + 4);
+                }
+            }
+            if (!found) return false;
+            if (j == path.size()) break;
+            i = j + 1;
+        }
+        if (out_entry) *out_entry = e;
+        if (out_dir) *out_dir = is_dir;
+        if (out_size) *out_size = size;
+        return true;
+    }
+    bool stat_path(const std::string& path, bool* is_dir, uint64_t* size) const {
+        uint32_t e = 0; bool d = false; uint64_t s = 0;
+        if (!lookup_path(path, &e, &d, &s)) return false;
+        if (is_dir) *is_dir = d;
+        if (size) *size = s;
+        return true;
+    }
+    bool list_path(const std::string& path, std::vector<RomfsImage::DirEntry>* out) const {
+        uint32_t e = 0; bool d = false;
+        if (!lookup_path(path, &e, &d, nullptr) || !d) return false;
+        const uint64_t dt = hdr64(3) - hdr64(1), ft = hdr64(7) - hdr64(1);
+        out->clear();
+        for (uint32_t c = get32(l.tables.data() + dt + e + 8); c != kNone;) {
+            if (!dir_entry_valid(c)) return false;
+            const uint64_t base = dt + c;
+            const uint32_t n = get32(l.tables.data() + base + 20);
+            out->push_back({std::string(reinterpret_cast<const char*>(l.tables.data() + base + kDirFixed), n), true, 0});
+            c = get32(l.tables.data() + base + 4);
+        }
+        for (uint32_t f = get32(l.tables.data() + dt + e + 12); f != kNone;) {
+            if (!file_entry_valid(f)) return false;
+            const uint64_t base = ft + f;
+            const uint32_t n = get32(l.tables.data() + base + 28);
+            out->push_back({std::string(reinterpret_cast<const char*>(l.tables.data() + base + kFileFixed), n), false, get64(l.tables.data() + base + 16)});
+            f = get32(l.tables.data() + base + 4);
+        }
+        std::sort(out->begin(), out->end(), [](const RomfsImage::DirEntry& a, const RomfsImage::DirEntry& b) { return a.name < b.name; });
+        return true;
+    }
+    bool read_path(const std::string& path, uint64_t offset, void* dst, uint64_t len, uint64_t* got) const {
+        *got = 0;
+        uint32_t e = 0; bool d = false; uint64_t size = 0;
+        if (!lookup_path(path, &e, &d, &size) || d) return false;
+        if (offset >= size || len == 0) return true;
+        const uint64_t n = len < size - offset ? len : size - offset;
+        const uint64_t data = get64(l.tables.data() + hdr64(7) - hdr64(1) + e + 8);
+        if (!read_image(hdr64(9) + data + offset, dst, n)) return false;
+        *got = n;
+        return true;
+    }
 };
 
 RomfsImage::RomfsImage() : p_(std::make_unique<Impl>()) {}
@@ -1255,36 +1589,7 @@ RomfsImage::Stats RomfsImage::stats() const {
 }
 
 bool RomfsImage::read(uint64_t offset, void* dst, uint64_t len) const {
-    const Layout& L = p_->l;
-    if (!L.built || offset > L.size || len > L.size - offset) return false;
-    if (len == 0) return true;
-    uint8_t* out = static_cast<uint8_t*>(dst);
-    auto it = std::upper_bound(L.segs.begin(), L.segs.end(), offset,
-                               [](uint64_t v, const Segment& g) { return v < g.off; });
-    size_t i = static_cast<size_t>(it - L.segs.begin()) - 1;
-    while (len > 0) {
-        const Segment& g = L.segs[i];
-        const uint64_t within = offset - g.off;
-        const uint64_t n = std::min(len, g.len - within);
-        switch (g.kind) {
-            case Segment::Kind::kHeader: std::memcpy(out, L.header.data() + g.src + within, n); break;
-            case Segment::Kind::kTables: std::memcpy(out, L.tables.data() + g.src + within, n); break;
-            case Segment::Kind::kZero: std::memset(out, 0, n); break;
-            case Segment::Kind::kFile:
-                p_->note_read(g.file);
-                if (!p_->read_host(g.file, g.src + within, out, n)) return false;
-                break;
-            case Segment::Kind::kMem:
-                p_->note_read(g.file);
-                std::memcpy(out, L.files[g.file].mem->data() + within, n);
-                break;
-        }
-        out += n;
-        offset += n;
-        len -= n;
-        i++;
-    }
-    return true;
+    return p_->read_image(offset, dst, len);
 }
 
 bool RomfsImage::file_extent(const std::string& path, uint64_t* offset, uint64_t* size) const {
@@ -1294,6 +1599,21 @@ bool RomfsImage::file_extent(const std::string& path, uint64_t* offset, uint64_t
     const FileRec& f = L.files[it->second];
     if (offset) *offset = f.image_off;
     if (size) *size = f.size;
+    return true;
+}
+
+bool RomfsImage::stat(const std::string& path, bool* is_dir, uint64_t* size) const {
+    return p_->stat_path(path, is_dir, size);
+}
+
+bool RomfsImage::list_dir(const std::string& path, std::vector<DirEntry>* out) const {
+    return out && p_->list_path(path, out);
+}
+
+bool RomfsImage::read_file(const std::string& path, uint64_t offset, void* dst, uint64_t len, uint64_t* got) const {
+    uint64_t tmp = 0;
+    if (!p_->read_path(path, offset, dst, len, got ? got : &tmp)) return false;
+    if (!got) { /* caller ignored count */ }
     return true;
 }
 

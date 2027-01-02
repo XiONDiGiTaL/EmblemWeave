@@ -49,13 +49,12 @@ constexpr uint8_t kNormDstBit = 0x40;    // bit 6
 
 inline bool target_ok(int target) { return target >= 0 && target < kTargets; }
 
-inline BlendLayout* blend(NVNblendState* s) { return reinterpret_cast<BlendLayout*>(s); }
-inline const BlendLayout* blend(const NVNblendState* s) { return reinterpret_cast<const BlendLayout*>(s); }
-inline ColorLayout* color(NVNcolorState* s) { return reinterpret_cast<ColorLayout*>(s); }
-inline const ColorLayout* color(const NVNcolorState* s) { return reinterpret_cast<const ColorLayout*>(s); }
-
-inline uint32_t rd32(const void* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
-inline void wr32(void* p, uint32_t v) { std::memcpy(p, &v, 4); }
+inline uint32_t rd32(const void* p) { return host_load<uint32_t>(p); }
+inline void wr32(void* p, uint32_t v) { host_store<uint32_t>(p, v); }
+inline BlendLayout load_blend(const NVNblendState* s) { return host_load<BlendLayout>(nvn_host_ptr(s)); }
+inline void store_blend(NVNblendState* s, const BlendLayout& d) { host_store<BlendLayout>(nvn_host_ptr(s), d); }
+inline ColorLayout load_color(const NVNcolorState* s) { return host_load<ColorLayout>(nvn_host_ptr(s)); }
+inline void store_color(NVNcolorState* s, const ColorLayout& d) { host_store<ColorLayout>(nvn_host_ptr(s), d); }
 
 // ---- NVNblendState -----------------------------------------------------------------------------------------------------------
 void nvnBlendStateSetDefaults(NVNblendState* s) {
@@ -68,66 +67,74 @@ void nvnBlendStateSetDefaults(NVNblendState* s) {
     d.eq[0] = static_cast<uint8_t>(NVN_BLEND_EQUATION_ADD);
     d.eq[1] = static_cast<uint8_t>(NVN_BLEND_EQUATION_ADD);
     d.adv_mode = static_cast<uint8_t>(NVN_BLEND_ADVANCED_MODE_NONE);
-    *blend(s) = d;
+    store_blend(s, d);
 }
 void nvnBlendStateSetBlendTarget(NVNblendState* s, int target) {
     if (!target_ok(target)) return;
-    BlendLayout* b = blend(s);
-    b->flags = static_cast<uint8_t>((b->flags & ~kTargetBits) | target);
+    BlendLayout b = load_blend(s);
+    b.flags = static_cast<uint8_t>((b.flags & ~kTargetBits) | target);
+    store_blend(s, b);
 }
 void nvnBlendStateSetBlendFunc(NVNblendState* s, NVNblendFunc src_rgb, NVNblendFunc dst_rgb, NVNblendFunc src_a,
                                NVNblendFunc dst_a) {
-    BlendLayout* b = blend(s);
-    b->func[0] = static_cast<uint8_t>(src_rgb);
-    b->func[1] = static_cast<uint8_t>(dst_rgb);
-    b->func[2] = static_cast<uint8_t>(src_a);
-    b->func[3] = static_cast<uint8_t>(dst_a);
+    BlendLayout b = load_blend(s);
+    b.func[0] = static_cast<uint8_t>(src_rgb);
+    b.func[1] = static_cast<uint8_t>(dst_rgb);
+    b.func[2] = static_cast<uint8_t>(src_a);
+    b.func[3] = static_cast<uint8_t>(dst_a);
+    store_blend(s, b);
 }
 void nvnBlendStateSetBlendEquation(NVNblendState* s, NVNblendEquation rgb, NVNblendEquation alpha) {
-    BlendLayout* b = blend(s);
-    b->eq[0] = static_cast<uint8_t>(rgb);
-    b->eq[1] = static_cast<uint8_t>(alpha);
+    BlendLayout b = load_blend(s);
+    b.eq[0] = static_cast<uint8_t>(rgb);
+    b.eq[1] = static_cast<uint8_t>(alpha);
+    store_blend(s, b);
 }
 void nvnBlendStateSetAdvancedMode(NVNblendState* s, NVNblendAdvancedMode mode) {
-    blend(s)->adv_mode = static_cast<uint8_t>(mode);
+    BlendLayout b = load_blend(s);
+    b.adv_mode = static_cast<uint8_t>(mode);
+    store_blend(s, b);
 }
 void nvnBlendStateSetAdvancedOverlap(NVNblendState* s, NVNblendAdvancedOverlap overlap) {
-    BlendLayout* b = blend(s);
-    b->flags = static_cast<uint8_t>((b->flags & ~kOverlapBits) | ((static_cast<uint32_t>(overlap) & 3u) << 3));
+    BlendLayout b = load_blend(s);
+    b.flags = static_cast<uint8_t>((b.flags & ~kOverlapBits) | ((static_cast<uint32_t>(overlap) & 3u) << 3));
+    store_blend(s, b);
 }
 void nvnBlendStateSetAdvancedPremultipliedSrc(NVNblendState* s, NVNboolean v) {
-    BlendLayout* b = blend(s);
-    b->flags = static_cast<uint8_t>(v != 0 ? (b->flags | kPremultBit) : (b->flags & ~kPremultBit));
+    BlendLayout b = load_blend(s);
+    b.flags = static_cast<uint8_t>(v != 0 ? (b.flags | kPremultBit) : (b.flags & ~kPremultBit));
+    store_blend(s, b);
 }
 void nvnBlendStateSetAdvancedNormalizedDst(NVNblendState* s, NVNboolean v) {
-    BlendLayout* b = blend(s);
-    b->flags = static_cast<uint8_t>(v != 0 ? (b->flags | kNormDstBit) : (b->flags & ~kNormDstBit));
+    BlendLayout b = load_blend(s);
+    b.flags = static_cast<uint8_t>(v != 0 ? (b.flags | kNormDstBit) : (b.flags & ~kNormDstBit));
+    store_blend(s, b);
 }
-int nvnBlendStateGetBlendTarget(const NVNblendState* s) { return blend(s)->flags & kTargetBits; }
+int nvnBlendStateGetBlendTarget(const NVNblendState* s) { return load_blend(s).flags & kTargetBits; }
 void nvnBlendStateGetBlendFunc(const NVNblendState* s, NVNblendFunc* src_rgb, NVNblendFunc* dst_rgb, NVNblendFunc* src_a,
                                NVNblendFunc* dst_a) {
-    const BlendLayout* b = blend(s);
-    if (src_rgb) *src_rgb = static_cast<NVNblendFunc>(b->func[0]);
-    if (dst_rgb) *dst_rgb = static_cast<NVNblendFunc>(b->func[1]);
-    if (src_a) *src_a = static_cast<NVNblendFunc>(b->func[2]);
-    if (dst_a) *dst_a = static_cast<NVNblendFunc>(b->func[3]);
+    const BlendLayout b = load_blend(s);
+    if (src_rgb) host_store<NVNblendFunc>(src_rgb, static_cast<NVNblendFunc>(b.func[0]));
+    if (dst_rgb) host_store<NVNblendFunc>(dst_rgb, static_cast<NVNblendFunc>(b.func[1]));
+    if (src_a) host_store<NVNblendFunc>(src_a, static_cast<NVNblendFunc>(b.func[2]));
+    if (dst_a) host_store<NVNblendFunc>(dst_a, static_cast<NVNblendFunc>(b.func[3]));
 }
 void nvnBlendStateGetBlendEquation(const NVNblendState* s, NVNblendEquation* rgb, NVNblendEquation* alpha) {
-    const BlendLayout* b = blend(s);
-    if (rgb) *rgb = static_cast<NVNblendEquation>(b->eq[0]);
-    if (alpha) *alpha = static_cast<NVNblendEquation>(b->eq[1]);
+    const BlendLayout b = load_blend(s);
+    if (rgb) host_store<NVNblendEquation>(rgb, static_cast<NVNblendEquation>(b.eq[0]));
+    if (alpha) host_store<NVNblendEquation>(alpha, static_cast<NVNblendEquation>(b.eq[1]));
 }
 NVNblendAdvancedMode nvnBlendStateGetAdvancedMode(const NVNblendState* s) {
-    return static_cast<NVNblendAdvancedMode>(blend(s)->adv_mode);
+    return static_cast<NVNblendAdvancedMode>(load_blend(s).adv_mode);
 }
 NVNblendAdvancedOverlap nvnBlendStateGetAdvancedOverlap(const NVNblendState* s) {
-    return static_cast<NVNblendAdvancedOverlap>((blend(s)->flags & kOverlapBits) >> 3);
+    return static_cast<NVNblendAdvancedOverlap>((load_blend(s).flags & kOverlapBits) >> 3);
 }
 NVNboolean nvnBlendStateGetAdvancedPremultipliedSrc(const NVNblendState* s) {
-    return static_cast<NVNboolean>((blend(s)->flags & kPremultBit) ? 1 : 0);
+    return static_cast<NVNboolean>((load_blend(s).flags & kPremultBit) ? 1 : 0);
 }
 NVNboolean nvnBlendStateGetAdvancedNormalizedDst(const NVNblendState* s) {
-    return static_cast<NVNboolean>((blend(s)->flags & kNormDstBit) ? 1 : 0);
+    return static_cast<NVNboolean>((load_blend(s).flags & kNormDstBit) ? 1 : 0);
 }
 
 // ---- NVNcolorState -----------------------------------------------------------------------------------------------------------
@@ -135,22 +142,31 @@ void nvnColorStateSetDefaults(NVNcolorState* s) {
     ColorLayout d{};
     d.logic_op = static_cast<uint8_t>(NVN_LOGIC_OP_COPY);
     d.alpha_test = static_cast<uint8_t>(NVN_ALPHA_FUNC_ALWAYS);
-    *color(s) = d;
+    store_color(s, d);
 }
 void nvnColorStateSetBlendEnable(NVNcolorState* s, int target, NVNboolean enable) {
     if (!target_ok(target)) return;
-    ColorLayout* c = color(s);
+    ColorLayout c = load_color(s);
     const uint8_t bit = static_cast<uint8_t>(1u << target);
-    c->blend_enable = static_cast<uint8_t>(enable != 0 ? (c->blend_enable | bit) : (c->blend_enable & ~bit));
+    c.blend_enable = static_cast<uint8_t>(enable != 0 ? (c.blend_enable | bit) : (c.blend_enable & ~bit));
+    store_color(s, c);
 }
-void nvnColorStateSetLogicOp(NVNcolorState* s, NVNlogicOp op) { color(s)->logic_op = static_cast<uint8_t>(op); }
-void nvnColorStateSetAlphaTest(NVNcolorState* s, NVNalphaFunc func) { color(s)->alpha_test = static_cast<uint8_t>(func); }
+void nvnColorStateSetLogicOp(NVNcolorState* s, NVNlogicOp op) {
+    ColorLayout c = load_color(s);
+    c.logic_op = static_cast<uint8_t>(op);
+    store_color(s, c);
+}
+void nvnColorStateSetAlphaTest(NVNcolorState* s, NVNalphaFunc func) {
+    ColorLayout c = load_color(s);
+    c.alpha_test = static_cast<uint8_t>(func);
+    store_color(s, c);
+}
 NVNboolean nvnColorStateGetBlendEnable(const NVNcolorState* s, int target) {
     if (!target_ok(target)) return static_cast<NVNboolean>(0);
-    return static_cast<NVNboolean>((color(s)->blend_enable >> target) & 1);
+    return static_cast<NVNboolean>((load_color(s).blend_enable >> target) & 1);
 }
-NVNlogicOp nvnColorStateGetLogicOp(const NVNcolorState* s) { return static_cast<NVNlogicOp>(color(s)->logic_op); }
-NVNalphaFunc nvnColorStateGetAlphaTest(const NVNcolorState* s) { return static_cast<NVNalphaFunc>(color(s)->alpha_test); }
+NVNlogicOp nvnColorStateGetLogicOp(const NVNcolorState* s) { return static_cast<NVNlogicOp>(load_color(s).logic_op); }
+NVNalphaFunc nvnColorStateGetAlphaTest(const NVNcolorState* s) { return static_cast<NVNalphaFunc>(load_color(s).alpha_test); }
 
 // ---- NVNchannelMaskState -----------------------------------------------------------------------------------------------------
 void nvnChannelMaskStateSetDefaults(NVNchannelMaskState* s) { wr32(s, 0xffffffffu); }
@@ -164,42 +180,45 @@ void nvnChannelMaskStateSetChannelMask(NVNchannelMaskState* s, int target, NVNbo
 void nvnChannelMaskStateGetChannelMask(const NVNchannelMaskState* s, int target, NVNboolean* r, NVNboolean* g, NVNboolean* b,
                                        NVNboolean* a) {
     const uint32_t m = target_ok(target) ? (rd32(s) >> (static_cast<uint32_t>(target) * 4)) & 0xfu : 0u;
-    if (r) *r = static_cast<NVNboolean>(m & 1);
-    if (g) *g = static_cast<NVNboolean>((m >> 1) & 1);
-    if (b) *b = static_cast<NVNboolean>((m >> 2) & 1);
-    if (a) *a = static_cast<NVNboolean>((m >> 3) & 1);
+    if (r) host_store<NVNboolean>(r, static_cast<NVNboolean>(m & 1));
+    if (g) host_store<NVNboolean>(g, static_cast<NVNboolean>((m >> 1) & 1));
+    if (b) host_store<NVNboolean>(b, static_cast<NVNboolean>((m >> 2) & 1));
+    if (a) host_store<NVNboolean>(a, static_cast<NVNboolean>((m >> 3) & 1));
 }
 
 }  // namespace
 
 // ---- decode() ----------------------------------------------------------------------------------------------------------------
 BlendInfo decode(const NVNblendState* s) {
-    const BlendLayout* b = blend(s);
+    s = static_cast<const NVNblendState*>(nvn_host_ptr(s));
+    const BlendLayout b = load_blend(s);
     BlendInfo i;
-    i.target = b->flags & kTargetBits;
-    i.src_rgb = b->func[0];
-    i.dst_rgb = b->func[1];
-    i.src_a = b->func[2];
-    i.dst_a = b->func[3];
-    i.eq_rgb = b->eq[0];
-    i.eq_a = b->eq[1];
-    i.advanced_mode = b->adv_mode;
-    i.advanced_overlap = (b->flags & kOverlapBits) >> 3;
-    i.advanced_premultiplied_src = (b->flags & kPremultBit) != 0;
-    i.advanced_normalized_dst = (b->flags & kNormDstBit) != 0;
+    i.target = b.flags & kTargetBits;
+    i.src_rgb = b.func[0];
+    i.dst_rgb = b.func[1];
+    i.src_a = b.func[2];
+    i.dst_a = b.func[3];
+    i.eq_rgb = b.eq[0];
+    i.eq_a = b.eq[1];
+    i.advanced_mode = b.adv_mode;
+    i.advanced_overlap = (b.flags & kOverlapBits) >> 3;
+    i.advanced_premultiplied_src = (b.flags & kPremultBit) != 0;
+    i.advanced_normalized_dst = (b.flags & kNormDstBit) != 0;
     return i;
 }
 
 ColorInfo decode(const NVNcolorState* s) {
-    const ColorLayout* c = color(s);
+    s = static_cast<const NVNcolorState*>(nvn_host_ptr(s));
+    const ColorLayout c = load_color(s);
     ColorInfo i;
-    i.blend_enable_mask = c->blend_enable;
-    i.logic_op = c->logic_op;
-    i.alpha_test = c->alpha_test;
+    i.blend_enable_mask = c.blend_enable;
+    i.logic_op = c.logic_op;
+    i.alpha_test = c.alpha_test;
     return i;
 }
 
 ChannelMaskInfo decode(const NVNchannelMaskState* s) {
+    s = static_cast<const NVNchannelMaskState*>(nvn_host_ptr(s));
     const uint32_t w = rd32(s);
     ChannelMaskInfo i;
     for (int t = 0; t < kTargets; t++) i.mask[t] = static_cast<uint8_t>((w >> (t * 4)) & 0xfu);

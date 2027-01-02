@@ -60,7 +60,8 @@ class CircularBufferSinkCommand : public ICommand {
                 const float* inputBuffer = context.GetBufferPointer(static_cast<int32_t>(Input[i]));
                 uint64_t targetOffset = CircularBuffer + currentOffset;
                 for (uint32_t y = 0; y < context.SampleCount; y++) {
-                    *GuestPtr<int16_t>(targetOffset + static_cast<uint64_t>(y) * TargetChannelCount) = PcmHelper::Saturate(inputBuffer[y]);
+                    const int16_t s = PcmHelper::Saturate(inputBuffer[y]);
+                    nxrt::guest::write(targetOffset + static_cast<uint64_t>(y) * TargetChannelCount, &s, sizeof s);
                 }
 
                 currentOffset += static_cast<uint64_t>(context.SampleCount) * TargetChannelCount;

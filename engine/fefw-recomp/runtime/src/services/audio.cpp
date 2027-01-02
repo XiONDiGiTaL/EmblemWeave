@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "audren/Integration/HostAudioDevice.h"
 #include "audren/Integration/IWritableEvent.h"
@@ -22,6 +23,7 @@
 #include "audren/audren_types.h"
 #include "nxrt/config.h"
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "services_internal.h"
@@ -144,10 +146,27 @@ public:
             audren::ScopedAudioLockBoost lock_boost;
             const ipc::Buffer out = req.out_buf(0), perf = req.out_buf(1), in = req.in_buf(0);
             if (!out.addr || !in.addr) return kResultNotImplemented;
+#if defined(NX_GUEST_PAGED)
+            // A raw host pointer only stays contiguous to the end of its 64 KiB guest chunk, and the update buffers cross chunk
+            // boundaries (the output buffer sits near the end of a chunk): stage them in host memory and copy the results back.
+            std::vector<uint8_t> out_host(static_cast<size_t>(out.size), 0);
+            std::vector<uint8_t> perf_host(perf.addr ? static_cast<size_t>(perf.size) : 0, 0);
+            std::vector<uint8_t> in_host(static_cast<size_t>(in.size));
+            if (!in_host.empty()) nxrt::guest::read(in.addr, in_host.data(), in_host.size());
+            if (!perf_host.empty()) nxrt::guest::read(perf.addr, perf_host.data(), perf_host.size());
+            audren::Span<uint8_t> o(out_host.data(), out_host.size());
+            audren::Span<uint8_t> p(perf_host.empty() ? nullptr : perf_host.data(), perf_host.size());
+            audren::Span<const uint8_t> i(in_host.data(), in_host.size());
+            const uint32_t rc = static_cast<uint32_t>(s->Update(o, p, i));
+            if (!out_host.empty()) nxrt::guest::write(out.addr, out_host.data(), out_host.size());
+            if (!perf_host.empty()) nxrt::guest::write(perf.addr, perf_host.data(), perf_host.size());
+            return rc;
+#else
             audren::Span<uint8_t> o(buf_mut(out), static_cast<size_t>(out.size));
             audren::Span<uint8_t> p(perf.addr ? buf_mut(perf) : nullptr, static_cast<size_t>(perf.addr ? perf.size : 0));
             audren::Span<const uint8_t> i(buf_ptr(in), static_cast<size_t>(in.size));
             return static_cast<uint32_t>(s->Update(o, p, i));
+#endif
         };
         add_cmd(4, "RequestUpdate", update);
         add_cmd(5, "Start", [s](Request&, Response&) -> uint32_t {
@@ -215,7 +234,7 @@ std::shared_ptr<Service> make_audio_device(uint32_t revision) {
                 if (std::string(d.name) == "AudioUsbDeviceOutput") continue;   // not offered
                 DeviceName dn{};
                 std::strncpy(dn.name, d.name, sizeof dn.name - 1);
-                std::memcpy(buf_mut(out) + n * sizeof(DeviceName), &dn, sizeof dn);
+                nxrt::guest::write(out.addr + static_cast<uint64_t>(n) * sizeof(DeviceName), &dn, sizeof dn);
                 n++;
             }
             rsp.push<int32_t>(n);
@@ -224,7 +243,7 @@ std::shared_ptr<Service> make_audio_device(uint32_t revision) {
         auto find_device = [](const Request& req) -> int {
             const ipc::Buffer in = req.in_buf(0);
             if (!in.addr || in.size < 1) return -1;
-            const std::string name(reinterpret_cast<const char*>(buf_ptr(in)), strnlen(reinterpret_cast<const char*>(buf_ptr(in)), 0x100));
+            const std::string name = nxrt::guest::cstr(in.addr, 0x100);
             for (size_t i = 0; i < std::size(kDevices); ++i)
                 if (name == kDevices[i].name) return static_cast<int>(i);
             return -1;
@@ -252,7 +271,7 @@ std::shared_ptr<Service> make_audio_device(uint32_t revision) {
             if (out.addr && out.size >= sizeof(DeviceName)) {
                 DeviceName dn{};
                 std::strncpy(dn.name, active_device().name, sizeof dn.name - 1);
-                std::memcpy(buf_mut(out), &dn, sizeof dn);
+                nxrt::guest::write(out.addr, &dn, sizeof dn);
             }
             return 0;
         };

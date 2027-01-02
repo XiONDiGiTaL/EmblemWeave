@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/services_api.h"
 #include "services_internal.h"
@@ -81,14 +82,13 @@ struct Arg {
     }
 };
 
-Arg arg_of(const ipc::Buffer& b) { return Arg{buf_mut(b), b.size}; }
+// Ioctl3's inline output buffer is staged through guest::read/write by ioctl_call; raw host pointers stop at a chunk edge.
 
 // The NUL-terminated string a guest buffer holds (at most the buffer's size).
 std::string c_string(const ipc::Buffer& b) {
     std::string s;
     if (!b.addr) return s;
-    const char* p = reinterpret_cast<const char*>(static_cast<uintptr_t>(b.addr));
-    s.assign(p, strnlen(p, static_cast<size_t>(b.size)));
+    s = nxrt::guest::cstr(b.addr, static_cast<size_t>(b.size));
     return s;
 }
 
@@ -299,7 +299,10 @@ void reply_parcel(const ipc::Buffer& reply, const std::vector<uint8_t>& data) {
 uint32_t binder_call(int32_t binder, uint32_t code, const ipc::Buffer& parcel, const ipc::Buffer& reply) {
     if (parcel.size < 16) return kViOperationFailed;
     ParcelIn in;
-    in.open(buf_ptr(parcel), parcel.size < 0x10000 ? parcel.size : 0x10000);
+    const size_t parcel_n = static_cast<size_t>(parcel.size < 0x10000 ? parcel.size : 0x10000);
+    std::vector<uint8_t> parcel_host(parcel_n);
+    buf_read(parcel, parcel_host.data(), parcel_n);
+    in.open(parcel_host.data(), parcel_host.size());
     ParcelOut out;
     bool history = false;
     uint32_t status = kBqOk;
@@ -1128,8 +1131,11 @@ uint32_t ioctl_call(uint32_t fd, uint32_t cmd, const ipc::Buffer& in, const ipc:
     }
     std::vector<uint8_t> v(size, 0);
     if (rd) buf_read(in, v.data(), size);
+    std::vector<uint8_t> xo(xout.addr ? static_cast<size_t>(xout.size) : 0, 0);
+    if (!xo.empty()) buf_read(xout, xo.data(), xo.size());
     bool handled = false;
-    uint32_t err = dispatch(f, cmd, Arg{v.data(), size}, arg_of(xout), handled);
+    uint32_t err = dispatch(f, cmd, Arg{v.data(), size}, Arg{xo.empty() ? nullptr : xo.data(), xo.size()}, handled);
+    if (!xo.empty()) buf_write(xout, xo.data(), xo.size());
     if (!handled) {
         if (s.warned.insert(key).second)
             NXLOG_W(kTagNv, "UNHANDLED IOCTL on %s: cmd %08x (type %02x nr %02x size %u), answered with zeros", dev_name(f.dev), cmd,

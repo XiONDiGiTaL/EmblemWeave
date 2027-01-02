@@ -120,9 +120,8 @@ class AuxiliaryBufferCommand : public ICommand {
         while (remaining != 0) {
             uint32_t countToWrite = std::min(countMax - targetReadOffset, remaining);
 
-            std::memcpy(outBuffer + outBufferOffset,
-                        GuestPtr<int32_t>(bufferAddress + static_cast<uint64_t>(targetReadOffset) * sizeof(int32_t)),
-                        static_cast<size_t>(countToWrite) * sizeof(int32_t));
+            nxrt::guest::read(bufferAddress + static_cast<uint64_t>(targetReadOffset) * sizeof(int32_t),
+                              outBuffer + outBufferOffset, static_cast<size_t>(countToWrite) * sizeof(int32_t));
 
             targetReadOffset = (targetReadOffset + countToWrite) % countMax;
             remaining -= countToWrite;
@@ -158,8 +157,8 @@ class AuxiliaryBufferCommand : public ICommand {
         while (remaining != 0) {
             uint32_t countToWrite = std::min(countMax - targetWriteOffset, remaining);
 
-            std::memcpy(GuestPtr<int32_t>(outBufferAddress + static_cast<uint64_t>(targetWriteOffset) * sizeof(int32_t)),
-                        buffer + inBufferOffset, static_cast<size_t>(countToWrite) * sizeof(int32_t));
+            nxrt::guest::write(outBufferAddress + static_cast<uint64_t>(targetWriteOffset) * sizeof(int32_t),
+                               buffer + inBufferOffset, static_cast<size_t>(countToWrite) * sizeof(int32_t));
 
             targetWriteOffset = (targetWriteOffset + countToWrite) % countMax;
             remaining -= countToWrite;

@@ -28,27 +28,27 @@ struct AuxiliaryBufferHeader {
         [[maybe_unused]] uint32_t _unknown[12];  // C# private unsafe fixed uint _unknown[12]
 
       public:
-        static uint32_t GetReadOffset(CpuAddress bufferAddress) { return *GuestPtr<uint32_t>(bufferAddress + ReadOffsetPosition); }
+        static uint32_t GetReadOffset(CpuAddress bufferAddress) { return nxrt::guest::load<uint32_t>(bufferAddress + ReadOffsetPosition); }
 
-        static uint32_t GetWriteOffset(CpuAddress bufferAddress) { return *GuestPtr<uint32_t>(bufferAddress + WriteOffsetPosition); }
+        static uint32_t GetWriteOffset(CpuAddress bufferAddress) { return nxrt::guest::load<uint32_t>(bufferAddress + WriteOffsetPosition); }
 
-        static uint32_t GetLostSampleCount(CpuAddress bufferAddress) { return *GuestPtr<uint32_t>(bufferAddress + LostSampleCountPosition); }
+        static uint32_t GetLostSampleCount(CpuAddress bufferAddress) { return nxrt::guest::load<uint32_t>(bufferAddress + LostSampleCountPosition); }
 
-        static uint32_t GetTotalSampleCount(CpuAddress bufferAddress) { return *GuestPtr<uint32_t>(bufferAddress + TotalSampleCountPosition); }
+        static uint32_t GetTotalSampleCount(CpuAddress bufferAddress) { return nxrt::guest::load<uint32_t>(bufferAddress + TotalSampleCountPosition); }
 
-        static void SetReadOffset(CpuAddress bufferAddress, uint32_t value) { *GuestPtr<uint32_t>(bufferAddress + ReadOffsetPosition) = value; }
+        static void SetReadOffset(CpuAddress bufferAddress, uint32_t value) { nxrt::guest::store<uint32_t>(bufferAddress + ReadOffsetPosition, value); }
 
-        static void SetWriteOffset(CpuAddress bufferAddress, uint32_t value) { *GuestPtr<uint32_t>(bufferAddress + WriteOffsetPosition) = value; }
+        static void SetWriteOffset(CpuAddress bufferAddress, uint32_t value) { nxrt::guest::store<uint32_t>(bufferAddress + WriteOffsetPosition, value); }
 
-        static void SetLostSampleCount(CpuAddress bufferAddress, uint32_t value) { *GuestPtr<uint32_t>(bufferAddress + LostSampleCountPosition) = value; }
+        static void SetLostSampleCount(CpuAddress bufferAddress, uint32_t value) { nxrt::guest::store<uint32_t>(bufferAddress + LostSampleCountPosition, value); }
 
-        static void SetTotalSampleCount(CpuAddress bufferAddress, uint32_t value) { *GuestPtr<uint32_t>(bufferAddress + TotalSampleCountPosition) = value; }
+        static void SetTotalSampleCount(CpuAddress bufferAddress, uint32_t value) { nxrt::guest::store<uint32_t>(bufferAddress + TotalSampleCountPosition, value); }
 
         static void Reset(CpuAddress bufferAddress) {
             // NOTE: Lost sample count is never reset, since REV10.
             // C# writes a ulong (8 bytes) at ReadOffsetPosition here, which covers ReadOffset and WriteOffset.
-            *GuestPtr<uint64_t>(bufferAddress + ReadOffsetPosition) = 0;
-            *GuestPtr<uint32_t>(bufferAddress + TotalSampleCountPosition) = 0;
+            nxrt::guest::store<uint64_t>(bufferAddress + ReadOffsetPosition, 0);
+            nxrt::guest::store<uint32_t>(bufferAddress + TotalSampleCountPosition, 0);
         }
     };
 

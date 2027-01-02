@@ -166,11 +166,104 @@ typedef struct NxModule {
 
 /* ======================================================================================================== */
 /* guest memory: guest pointers are host pointers (the image is mapped at its guest address)                  */
+/*                                                                                                          */
+/* On a target that cannot map guest addresses directly (WebAssembly), two opt-in modes exist:               */
+/*  - NX_GUEST_TRANSLATED: one contiguous guest arena at nx_guest_ram whose byte 0 is nx_guest_ram_bias.      */
+/*  - NX_GUEST_PAGED: a 64 KiB chunk page table (nx_guest_page_table) for the guest window                    */
+/*    [0x100000000, 0x8000000000); used by the runtime's web guest-memory backend.                           */
+/* The native default keeps the original identity mapping.                                                   */
 /* ======================================================================================================== */
+#if defined(NX_GUEST_PAGED)
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern uint8_t **nx_guest_page_table;
+void nx_guest_unmapped(uint64_t a);
+/* Out-of-line guest memory helpers (platform_web.cpp): one wasm call per access instead of inlining the 64 KiB page-table
+ * walk at every lifted load/store. Keeps generated code compact and compile time close to the identity-mapped build. */
+uint64_t nx_guest_ld64(uint64_t a);
+uint32_t nx_guest_ld32(uint64_t a);
+uint16_t nx_guest_ld16(uint64_t a);
+uint8_t nx_guest_ld8(uint64_t a);
+void nx_guest_st64(uint64_t a, uint64_t v);
+void nx_guest_st32(uint64_t a, uint32_t v);
+void nx_guest_st16(uint64_t a, uint16_t v);
+void nx_guest_st8(uint64_t a, uint8_t v);
+void nx_guest_read(uint64_t a, void *dst, size_t n);
+void nx_guest_write(uint64_t a, const void *src, size_t n);
+/* Slow path for nx_guest_host: materializes a lazily committed section chunk on first touch, or reports an unmapped
+ * guest address. Returns the chunk's host base pointer. */
+uint8_t *nx_guest_resolve(uint64_t a);
+#ifdef __cplusplus
+}
+#endif
+#define NX_GUEST_PAGE_BASE 0x100000000ull
+#define NX_GUEST_PAGE_LIMIT 0x8000000000ull
+static inline void *nx_guest_host(uint64_t a) {
+    if (a < NX_GUEST_PAGE_BASE || a >= NX_GUEST_PAGE_LIMIT) nx_guest_unmapped(a);
+    const uint64_t off = a - NX_GUEST_PAGE_BASE;
+    uint8_t *p = nx_guest_page_table[off >> 16];
+    if (!p) p = nx_guest_resolve(a);
+    return (void *)(p + (uintptr_t)(off & 0xFFFFu));
+}
+#elif defined(NX_GUEST_TRANSLATED)
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern uint8_t *nx_guest_ram;
+extern uint64_t nx_guest_ram_bias;
+#ifdef __cplusplus
+}
+#endif
+static inline void *nx_guest_host(uint64_t a) {
+    return (void *)(nx_guest_ram + (uintptr_t)(a - nx_guest_ram_bias));
+}
+#else
+static inline void *nx_guest_host(uint64_t a) { return (void *)(uintptr_t)a; }
+#endif
 
+#if !defined(NX_GUEST_PAGED)
+static inline void nx_guest_read(uint64_t a, void *dst, size_t n) { memcpy(dst, nx_guest_host(a), n); }
+static inline void nx_guest_write(uint64_t a, const void *src, size_t n) { memcpy(nx_guest_host(a), src, n); }
+#endif
+
+#if defined(NX_GUEST_PAGED) && defined(NX_INLINE_MEM)
+#define NX_INL_LD(bits) \
+    static inline uint##bits##_t nx_inl_ld##bits(uint64_t a) { \
+        const uint64_t off = a - NX_GUEST_PAGE_BASE; \
+        if (__builtin_expect(off < (NX_GUEST_PAGE_LIMIT - NX_GUEST_PAGE_BASE) && (off & 0xFFFFu) <= 0x10000u - sizeof(uint##bits##_t), 1)) { \
+            const uint8_t *p = nx_guest_page_table[off >> 16]; \
+            if (__builtin_expect(p != 0, 1)) { uint##bits##_t v; __builtin_memcpy(&v, p + (size_t)(off & 0xFFFFu), sizeof v); return v; } \
+        } \
+        return nx_guest_ld##bits(a); \
+    }
+#define NX_INL_ST(bits) \
+    static inline void nx_inl_st##bits(uint64_t a, uint##bits##_t v) { \
+        const uint64_t off = a - NX_GUEST_PAGE_BASE; \
+        if (__builtin_expect(off < (NX_GUEST_PAGE_LIMIT - NX_GUEST_PAGE_BASE) && (off & 0xFFFFu) <= 0x10000u - sizeof(uint##bits##_t), 1)) { \
+            uint8_t *p = nx_guest_page_table[off >> 16]; \
+            if (__builtin_expect(p != 0, 1)) { __builtin_memcpy(p + (size_t)(off & 0xFFFFu), &v, sizeof v); return; } \
+        } \
+        nx_guest_st##bits(a, v); \
+    }
+NX_INL_LD(8) NX_INL_LD(16) NX_INL_LD(32) NX_INL_LD(64)
+NX_INL_ST(8) NX_INL_ST(16) NX_INL_ST(32) NX_INL_ST(64)
+#undef NX_INL_LD
+#undef NX_INL_ST
 #define NX_DEF_MEM(bits) \
-    static inline uint##bits##_t rd##bits(uint64_t a) { uint##bits##_t v; memcpy(&v, (void *)(uintptr_t)a, sizeof v); return v; } \
-    static inline void wr##bits(uint64_t a, uint##bits##_t v) { memcpy((void *)(uintptr_t)a, &v, sizeof v); }
+    static inline uint##bits##_t rd##bits(uint64_t a) { return nx_inl_ld##bits(a); } \
+    static inline void wr##bits(uint64_t a, uint##bits##_t v) { nx_inl_st##bits(a, v); }
+#elif defined(NX_GUEST_PAGED)
+// Under NX_GUEST_PAGED the chunk-aware helpers are out-of-line in platform_web.cpp (declared above): each access becomes one
+// call instead of expanding the page-table lookup and chunk split at every site in the lifted code.
+#define NX_DEF_MEM(bits) \
+    static inline uint##bits##_t rd##bits(uint64_t a) { return nx_guest_ld##bits(a); } \
+    static inline void wr##bits(uint64_t a, uint##bits##_t v) { nx_guest_st##bits(a, v); }
+#else
+#define NX_DEF_MEM(bits) \
+    static inline uint##bits##_t rd##bits(uint64_t a) { uint##bits##_t v; nx_guest_read(a, &v, sizeof v); return v; } \
+    static inline void wr##bits(uint64_t a, uint##bits##_t v) { nx_guest_write(a, &v, sizeof v); }
+#endif
 NX_DEF_MEM(8) NX_DEF_MEM(16) NX_DEF_MEM(32) NX_DEF_MEM(64)
 
 /* STXR: store only if the location still holds the value the matching LDXR read (compare-and-swap). Returns 0 on
@@ -180,7 +273,7 @@ NX_DEF_MEM(8) NX_DEF_MEM(16) NX_DEF_MEM(32) NX_DEF_MEM(64)
         if (c->ex_addr != a) { stx_diag(c, a, 0, 0, v, -bits); return 1; } \
         c->ex_addr = ~0ull; \
         { uint##bits##_t exp_ = (uint##bits##_t)c->ex_val; \
-          if (__atomic_compare_exchange_n((uint##bits##_t *)(uintptr_t)a, &exp_, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) { c->ex_fail = 0; return 0; } \
+          if (__atomic_compare_exchange_n((uint##bits##_t *)nx_guest_host(a), &exp_, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) { c->ex_fail = 0; return 0; } \
           stx_diag(c, a, c->ex_val, exp_, v, bits); } \
         return 1; \
     }
@@ -189,7 +282,7 @@ NX_DEF_STX(8) NX_DEF_STX(16) NX_DEF_STX(32) NX_DEF_STX(64)
 /* Exclusive pairs. 32-bit pair: one 64-bit access through ex_addr / ex_val and stx64. 64-bit pair: a 128-bit access,
  * compared and swapped as a whole (the monitor keeps the high half in ex_val_hi). Needs -mcx16 on x64 (cmpxchg16b). */
 static inline void ldxp128(Ctx *c, uint64_t a, uint64_t *lo, uint64_t *hi) {
-    unsigned __int128 v = __atomic_load_n((unsigned __int128 *)(uintptr_t)a, __ATOMIC_ACQUIRE);
+    unsigned __int128 v = __atomic_load_n((unsigned __int128 *)nx_guest_host(a), __ATOMIC_ACQUIRE);
     c->ex_addr = a; c->ex_val = (uint64_t)v; c->ex_val_hi = (uint64_t)(v >> 64);
     *lo = (uint64_t)v; *hi = (uint64_t)(v >> 64);
 }
@@ -198,11 +291,11 @@ static inline uint32_t stxp64(Ctx *c, uint64_t a, uint64_t lo, uint64_t hi) {
     if (c->ex_addr != a) { stx_diag(c, a, 0, 0, lo, -128); return 1; }
     c->ex_addr = ~0ull;
     unsigned __int128 e = ((unsigned __int128)c->ex_val_hi << 64) | c->ex_val, n = ((unsigned __int128)hi << 64) | lo;
-    return __atomic_compare_exchange_n((unsigned __int128 *)(uintptr_t)a, &e, n, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 0 : 1;
+    return __atomic_compare_exchange_n((unsigned __int128 *)nx_guest_host(a), &e, n, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 0 : 1;
 }
 
-static inline V128 rdv(uint64_t a, int n) { V128 v; v.d[0] = 0; v.d[1] = 0; memcpy(&v, (void *)(uintptr_t)a, (size_t)n); return v; }
-static inline void wrv(uint64_t a, const V128 *v, int n) { memcpy((void *)(uintptr_t)a, v, (size_t)n); }
+static inline V128 rdv(uint64_t a, int n) { V128 v; v.d[0] = 0; v.d[1] = 0; nx_guest_read(a, &v, (size_t)n); return v; }
+static inline void wrv(uint64_t a, const V128 *v, int n) { nx_guest_write(a, v, (size_t)n); }
 static inline void vzero(V128 *v) { v->d[0] = 0; v->d[1] = 0; }
 
 /* ======================================================================================================== */

@@ -109,33 +109,34 @@ static_assert(sizeof kNvn2InfoFrom0x62 / sizeof(int) == 0xAA - 0x62);
 void nvnDeviceGetInteger(const NVNdevice* device, NVNdeviceInfo info, int* out) {
     if (!out) return;
     (void)device;   // the values do not depend on the device (the game asks before and after nvnDeviceInitialize)
+    auto put = [&](int v) { host_store<int>(out, v); };
     if (game::info().platform == game::Platform::Switch2) {
         // NVN2 (Switch 2 SDK 20.5, docs/nvn2_abi.md section 1): the values that differ from NVN1; the rest keep NVN1's numbering. The
         // driver is the game's own (game::Info nvn_api_minor): 231.40 loads shader binaries up to 201.20, 231.30 up to 201.17.
         const int minor = game::info().nvn_api_minor;
         switch (static_cast<int>(info)) {
-            case 0x00: *out = 231; return;          // API_MAJOR_VERSION
-            case 0x01: *out = minor; return;        // API_MINOR_VERSION
-            case 0x06: *out = 32; return;           // VERTEX_BUFFER_BINDINGS
-            case 0x0E: *out = 32; return;           // VERTEX_ATTRIBUTES
-            case 0x1A: *out = 0x4000; return;       // SHADER_SCRATCH_MEMORY_GRANULARITY
-            case 0x1C: case 0x1F: *out = 1024; return;
-            case 0x20: *out = 0x7FFFFFFF; return;   // MAX_COMPUTE_DISPATCH_WORK_GROUPS_X
-            case 0x2C: *out = 16; return;           // MAX_TEXTURE_LEVELS
-            case 0x2E: case 0x2F: *out = 201; return;   // GLSLC max/min supported GPU code major
-            case 0x30: *out = minor >= 40 ? 20 : 17; return;   // GLSLC max supported GPU code minor
-            case 0x31: *out = 0; return;            // GLSLC min supported GPU code minor
-            case 0x4E: *out = 2048; return;         // SHADER_CODE_MEMORY_POOL_PADDING_SIZE
-            case 0x5A: *out = 0; return;            // SUPPORTS_DEBUG_LAYER
+            case 0x00: put(231); return;          // API_MAJOR_VERSION
+            case 0x01: put(minor); return;        // API_MINOR_VERSION
+            case 0x06: put(32); return;           // VERTEX_BUFFER_BINDINGS
+            case 0x0E: put(32); return;           // VERTEX_ATTRIBUTES
+            case 0x1A: put(0x4000); return;       // SHADER_SCRATCH_MEMORY_GRANULARITY
+            case 0x1C: case 0x1F: put(1024); return;
+            case 0x20: put(0x7FFFFFFF); return;   // MAX_COMPUTE_DISPATCH_WORK_GROUPS_X
+            case 0x2C: put(16); return;           // MAX_TEXTURE_LEVELS
+            case 0x2E: case 0x2F: put(201); return;   // GLSLC max/min supported GPU code major
+            case 0x30: put(minor >= 40 ? 20 : 17); return;   // GLSLC max supported GPU code minor
+            case 0x31: put(0); return;            // GLSLC min supported GPU code minor
+            case 0x4E: put(2048); return;         // SHADER_CODE_MEMORY_POOL_PADDING_SIZE
+            case 0x5A: put(0); return;            // SUPPORTS_DEBUG_LAYER
             default: break;
         }
         const int i = static_cast<int>(info);
         if (i >= 0x62 && i <= 0xA9) {
-            *out = minor >= 40 ? kNvn2InfoFrom0x62[i - 0x62] : 0;
+            put(minor >= 40 ? kNvn2InfoFrom0x62[i - 0x62] : 0);
             return;
         }
     }
-    *out = device_info_value(static_cast<int>(info));
+    put(device_info_value(static_cast<int>(info)));
 }
 
 uint64_t nvnDeviceGetCurrentTimestampInNanoseconds(const NVNdevice* device) {
@@ -298,7 +299,7 @@ NVNwindowAcquireTextureResult acquire_texture(be::Window* w, NVNsync* sync, int*
     if (n <= 0) return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_NATIVE_ERROR;
     const int slot = w->next_acquire % n;
     w->next_acquire = slot + 1;
-    if (index) *index = slot;
+    if (index) host_store<int>(index, slot);
     if (be::Sync* s = be::host_of<be::Sync>(sync)) {
         s->serial.store(nvn2_sync_scope() ? (slot < 4 ? w->present_serial[slot].load() : 0) : be::gpu::last_serial());
         s->armed.store(true);
@@ -360,7 +361,7 @@ NVNboolean nvnSyncInitialize(NVNsync* sync, NVNdevice*) {
 constexpr int kGlSyncFailed = 4;
 int nvnSyncCreateGLSync(const NVNsync*, uint64_t*) { return kGlSyncFailed; }
 NVNboolean nvnSyncInitializeFromFencedGLSync(NVNsync*, NVNdevice*, int, int* status) {
-    if (status) *status = kGlSyncFailed;
+    if (status) host_store<int>(status, kGlSyncFailed);
     return 0;
 }
 
@@ -494,10 +495,8 @@ void nvnWindowSetCrop(NVNwindow* window, int x, int y, int width, int height) {
 void nvnWindowGetCrop(const NVNwindow* window, NVNrectangle* out) {
     const be::Window* w = be::host_of<be::Window>(window);
     if (!w || !out) return;
-    out->x = w->crop[0];
-    out->y = w->crop[1];
-    out->width = w->crop[2];
-    out->height = w->crop[3];
+    const NVNrectangle r{w->crop[0], w->crop[1], w->crop[2], w->crop[3]};
+    host_store<NVNrectangle>(out, r);
 }
 
 int nvnWindowGetNumTextures(const NVNwindow* window) {
@@ -538,7 +537,7 @@ void nvnWindowGetHdrDisplayMetadata(const NVNwindow* window, float* rx, float* r
     const be::Window* w = be::host_of<be::Window>(window);
     float* out[10] = {rx, ry, gx, gy, bx, by, wx, wy, max_lum, min_lum};
     for (int i = 0; i < 10; ++i)
-        if (out[i]) *out[i] = w ? w->hdr.display[i] : 0.0f;
+        if (out[i]) host_store<float>(out[i], w ? w->hdr.display[i] : 0.0f);
 }
 
 void nvnWindowSetHdrContentMetadata(NVNwindow* window, float max_cll, float max_fall) {
@@ -556,8 +555,8 @@ void nvnWindowSetHdrContentMetadata(NVNwindow* window, float max_cll, float max_
 
 void nvnWindowGetHdrContentMetadata(const NVNwindow* window, float* max_cll, float* max_fall) {
     const be::Window* w = be::host_of<be::Window>(window);
-    if (max_cll) *max_cll = w ? w->hdr.content[0] : 0.0f;
-    if (max_fall) *max_fall = w ? w->hdr.content[1] : 0.0f;
+    if (max_cll) host_store<float>(max_cll, w ? w->hdr.content[0] : 0.0f);
+    if (max_fall) host_store<float>(max_fall, w ? w->hdr.content[1] : 0.0f);
 }
 
 // ---- loader hooks (no-ops) ----------------------------------------------------------------------------------------------

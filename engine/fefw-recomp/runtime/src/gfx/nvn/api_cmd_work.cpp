@@ -50,20 +50,21 @@ void set_region(const NVNcopyRegion* r, P_CopyRegion& out, uint32_t& has) {
     has = r ? 1u : 0u;
     out = P_CopyRegion{};
     if (!r) return;
-    out.x = r->xoffset;
-    out.y = r->yoffset;
-    out.z = r->zoffset;
-    out.w = r->width;
-    out.h = r->height;
-    out.d = r->depth;
+    const NVNcopyRegion g = host_load<NVNcopyRegion>(r);
+    out.x = g.xoffset;
+    out.y = g.yoffset;
+    out.z = g.zoffset;
+    out.w = g.width;
+    out.h = g.height;
+    out.d = g.depth;
 }
 
 // Four 32-bit words of a colour (float, int or uint bit patterns, copied as they are).
-void color_words(const void* src, uint32_t out[4]) { std::memcpy(out, src, 4 * sizeof(uint32_t)); }
+void color_words(const void* src, uint32_t out[4]) { host_read(src, out, 4 * sizeof(uint32_t)); }
 
 // DrawTexture regions: four floats x0, y0, x1, y1 (a null region reads as zeros).
 void region_floats(const NVNdrawTextureRegion* r, float out[4]) {
-    if (r) std::memcpy(out, r, 4 * sizeof(float));
+    if (r) host_read(r, out, 4 * sizeof(float));
     else std::memset(out, 0, 4 * sizeof(float));
 }
 
@@ -481,7 +482,9 @@ void nvnCommandBufferUpdateUniformBuffer(NVNcommandBuffer* cmd, NVNbufferAddress
     p.buffer_size = static_cast<uint64_t>(bufferSize);
     p.offset = static_cast<int64_t>(offset);
     p.size = n;
-    cb->rec->emit(Op::UpdateUniformBuffer, p, data, n);
+    std::vector<uint8_t> blob(n);
+    host_read(data, blob.data(), n);
+    cb->rec->emit(Op::UpdateUniformBuffer, p, blob.data(), n);
 }
 
 // ---- counters and values -------------------------------------------------------------------------------------------------------
@@ -647,9 +650,16 @@ void push_debug_group(NVNcommandBuffer* cmd, uint32_t id, const char* name) {
     if (!cb) return;
     P_DebugGroup p = zeroed<P_DebugGroup>();
     p.id = id;
-    p.length = static_cast<uint32_t>(std::min<size_t>(std::strlen(name), 255));
+    size_t len = 0;
+    while (len < 255) {
+        char ch = 0;
+        host_read(name + len, &ch, 1);
+        if (!ch) break;
+        ++len;
+    }
+    p.length = static_cast<uint32_t>(len);
     char text[256];
-    std::memcpy(text, name, p.length);
+    host_read(name, text, p.length);
     text[p.length] = 0;
     cb->rec->emit(Op::PushDebugGroup, p, text, p.length + 1);
 }
@@ -700,8 +710,13 @@ void push_constants(bool compute, NVNcommandBuffer* cmd, int slot, int offset, i
     p.offset = static_cast<uint32_t>(offset) & 0xffu;
     p.size = static_cast<uint32_t>(std::min(size, 0x100)) & ~3u;
     p.address = data ? 0 : address;
-    if (data) cb->rec->emit(Op::PushConstants, p, data, p.size);
-    else cb->rec->emit(Op::PushConstants, p);
+    if (data) {
+        uint8_t blob[256];
+        host_read(data, blob, p.size);
+        cb->rec->emit(Op::PushConstants, p, blob, p.size);
+    } else {
+        cb->rec->emit(Op::PushConstants, p);
+    }
 }
 void nvnCommandBufferPushGraphicsConstants(NVNcommandBuffer* c, int slot, int offset, int size, const void* data) { push_constants(false, c, slot, offset, size, data, 0); }
 void nvnCommandBufferPushComputeConstants(NVNcommandBuffer* c, int slot, int offset, int size, const void* data) { push_constants(true, c, slot, offset, size, data, 0); }

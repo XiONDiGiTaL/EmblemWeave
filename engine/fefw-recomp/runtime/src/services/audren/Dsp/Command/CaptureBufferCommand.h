@@ -78,8 +78,8 @@ class CaptureBufferCommand : public ICommand {
         uint32_t inBufferOffset = 0;
         while (remaining != 0) {
             uint32_t countToWrite = std::min(countMax - targetWriteOffset, remaining);
-            buffer.Slice(inBufferOffset, countToWrite)
-                .CopyTo(GuestSpan<int32_t>(outBufferAddress + static_cast<uint64_t>(targetWriteOffset) * sizeof(int32_t), countToWrite));
+            nxrt::guest::write(outBufferAddress + static_cast<uint64_t>(targetWriteOffset) * sizeof(int32_t),
+                               buffer.Data + inBufferOffset, static_cast<size_t>(countToWrite) * sizeof(int32_t));
             targetWriteOffset = (targetWriteOffset + countToWrite) % countMax;
             remaining -= countToWrite;
             inBufferOffset += countToWrite;

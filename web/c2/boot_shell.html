@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fire Emblem: Fortune's Weave — EmblemWeave</title>
+<style>
+  :root {
+    --bg:#070a12; --bg2:#0c1120;
+    --text:#f2f5fc; --muted:#98a3bb; --faint:#667089;
+    --gold:#f0cf85; --gold2:#d8a24a; --gold3:#a8772e;
+    --cyan:#70c4ff; --violet:#9c8cff; --green:#6fe3a8; --red:#ff8d8d;
+    --line:rgba(255,255,255,.075); --line2:rgba(255,255,255,.14);
+    --card:rgba(255,255,255,.038); --card2:rgba(255,255,255,.065);
+    --font:"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --serif:"Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Times New Roman", serif;
+    --mono:ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.4;
+    background: #070a12;
+    user-select: none; -webkit-user-select: none; -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; }
+  .nx-hidden { display: none !important; }
+  #nx-launcher::-webkit-scrollbar, .panels::-webkit-scrollbar, #nx-logwrap::-webkit-scrollbar, #nx-logwrap #output::-webkit-scrollbar { width: 10px; height: 10px; }
+  #nx-launcher::-webkit-scrollbar-track, .panels::-webkit-scrollbar-track, #nx-logwrap::-webkit-scrollbar-track, #nx-logwrap #output::-webkit-scrollbar-track { background: transparent; }
+  #nx-launcher::-webkit-scrollbar-thumb, .panels::-webkit-scrollbar-thumb, #nx-logwrap::-webkit-scrollbar-thumb, #nx-logwrap #output::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+  #nx-launcher::-webkit-scrollbar-thumb:hover, .panels::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.28); border: 3px solid transparent; background-clip: content-box; }
+  #nx-launcher, .panels, #nx-logwrap #output { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+  .ic { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .ic-fill { fill: currentColor; stroke: none; }
+  svg { display: block; }
+
+  /* ================= canvas / boot cover / HUD ================= */
+  #canvas {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1;
+    width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16));
+    background: #000; display: block;
+  }
+  #nx-boot-cover {
+    position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: radial-gradient(900px 500px at 50% 42%, rgba(112,196,255,.12), transparent 70%), #05070d; color: #c3cde2;
+  }
+  body.nx-playing:not(.nx-game-ready) #nx-boot-cover { display: flex; }
+  .spinner {
+    width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(255,255,255,.12); border-top-color: var(--gold);
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .boot-sub { font-size: 11px; letter-spacing: .22em; text-transform: uppercase; color: var(--faint); }
+
+  #nx-hud { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
+  #nx-fps {
+    display: none; position: absolute; left: 14px; top: 14px; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #d7f7e8;
+    background: rgba(8,12,22,.62); border: 1px solid rgba(255,255,255,.12);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-variant-numeric: tabular-nums;
+  }
+  body.nx-show-fps #nx-fps { display: inline-flex; }
+  .fps-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgba(111,227,168,.9); }
+  #nx-menu-btn {
+    pointer-events: auto; position: absolute; right: 14px; bottom: 14px; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 14px; border-radius: 999px; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #dfe6f5;
+    background: rgba(9,13,24,.66); border: 1px solid rgba(255,255,255,.14); opacity: .55; transition: .18s;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  #nx-menu-btn:hover { opacity: 1; border-color: rgba(240,207,133,.65); color: var(--gold); transform: translateY(-1px); }
+  #nx-menu-btn kbd { font-family: var(--mono); font-size: 10.5px; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.12); color: #dfe6f5; }
+
+  /* ================= launcher shell ================= */
+  #nx-launcher {
+    position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
+    padding: 22px clamp(20px, 3.4vw, 48px) 16px;
+    background: #080b14;
+  }
+  #nx-launcher.nx-over-game { background: rgba(4,7,13,.6); backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px); }
+  .bg-decor { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .bg-decor::before {
+    content: ""; position: absolute; inset: 0;
+    background:
+      radial-gradient(900px 520px at 78% -8%, rgba(112,196,255,.20), transparent 62%),
+      radial-gradient(760px 480px at 6% 106%, rgba(240,207,133,.13), transparent 64%),
+      radial-gradient(700px 600px at 50% 120%, rgba(126,102,255,.12), transparent 62%),
+      linear-gradient(160deg, #070a13 0%, #0b1120 50%, #080c17 100%);
+  }
+  .bg-decor::after {
+    content: ""; position: absolute; inset: 0; opacity: .5;
+    background-image:
+      linear-gradient(rgba(255,255,255,.028) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.028) 1px, transparent 1px);
+    background-size: 58px 58px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 38%, #000 20%, transparent 74%);
+    mask-image: radial-gradient(ellipse at 50% 38%, #000 20%, transparent 74%);
+  }
+  .glow-a, .glow-b { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .55; }
+  .glow-a { width: 520px; height: 520px; right: -120px; top: -180px; background: radial-gradient(circle, rgba(112,196,255,.32), transparent 65%); }
+  .glow-b { width: 460px; height: 460px; left: -140px; bottom: -160px; background: radial-gradient(circle, rgba(240,207,133,.24), transparent 65%); }
+
+  #nx-launcher > *:not(.bg-decor):not(#nx-settings) { position: relative; z-index: 2; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: 0 0 auto; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #1c1408;
+    background: linear-gradient(145deg, #f7dda0, #d09a41 60%, #b07c30); box-shadow: 0 8px 22px rgba(240,207,133,.28), inset 0 1px 0 rgba(255,255,255,.5);
+  }
+  .brand-mark svg { width: 20px; height: 20px; }
+  .brand-name { font-weight: 700; font-size: 16px; letter-spacing: .02em; }
+  .brand-sub { font-size: 10.5px; color: var(--faint); letter-spacing: .14em; text-transform: uppercase; margin-top: 1px; }
+  .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    color: #dfe6f5; background: rgba(255,255,255,.055); border: 1px solid var(--line2); backdrop-filter: blur(8px);
+  }
+  .pill-ghost { padding: 7px 12px; border-radius: 999px; font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); background: rgba(255,255,255,.03); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; flex: 0 0 auto; transition: .2s; }
+  .dot.nx-on { background: var(--green); box-shadow: 0 0 10px rgba(111,227,168,.9); }
+  .dot.sm { width: 6px; height: 6px; }
+
+  .home-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 14px 0; }
+  .home-grid { width: min(1120px, 100%); display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: clamp(28px, 4.4vw, 60px); align-items: center; }
+
+  /* cover art card */
+  .cover-card {
+    position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 22px; overflow: hidden; background: #0a1020;
+    border: 1px solid rgba(240,207,133,.34);
+    box-shadow: 0 34px 80px rgba(0,0,0,.62), 0 0 70px rgba(240,207,133,.10), inset 0 0 0 1px rgba(0,0,0,.5);
+  }
+  .cover-card::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+    background: linear-gradient(115deg, rgba(255,255,255,.14) 0%, transparent 24%, transparent 78%, rgba(255,255,255,.05) 100%);
+  }
+  .cover-card svg.art { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .cover-title { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 16px; }
+  .cover-kicker { font-size: 10.5px; letter-spacing: .34em; text-transform: uppercase; color: #e8d6ab; font-weight: 700; }
+  .cover-main {
+    font-family: var(--serif); font-size: 33px; line-height: 1.04; font-weight: 700; margin-top: 6px; letter-spacing: .01em;
+    background: linear-gradient(180deg, #fff3d0 5%, #edc675 55%, #b88434 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
+    filter: drop-shadow(0 3px 10px rgba(0,0,0,.55));
+  }
+  .cover-tag { margin-top: 10px; font-size: 9.5px; letter-spacing: .2em; text-transform: uppercase; color: rgba(226,233,247,.62); }
+
+  /* game info */
+  .game-panel { min-width: 0; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 9px; font-size: 11px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); }
+  .eyebrow::before { content: ""; width: 22px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+  .game-panel h1 { margin: 12px 0 0; font-family: var(--serif); font-weight: 700; font-size: clamp(34px, 4vw, 54px); line-height: 1.04; letter-spacing: .005em; }
+  .game-panel h1 span {
+    display: block; margin-top: 4px;
+    background: linear-gradient(100deg, #fbe7b5 0%, #efc373 42%, #d29a44 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
+  }
+  .lead { margin: 16px 0 0; max-width: 600px; color: #b7c2d9; font-size: 14.5px; line-height: 1.65; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 9px; font-size: 11.5px; font-weight: 600;
+    color: #cdd6e8; background: rgba(255,255,255,.045); border: 1px solid var(--line);
+  }
+  .chip .ic { width: 13px; height: 13px; color: var(--gold); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 26px; }
+  .btn {
+    appearance: none; border: 1px solid var(--line2); background: rgba(255,255,255,.055); color: var(--text);
+    border-radius: 13px; padding: 10px 16px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px; white-space: nowrap; transition: .16s ease;
+  }
+  .btn:hover { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.26); transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn-primary {
+    color: #231708; border-color: #ffe4a8;
+    background: linear-gradient(180deg, #ffe3a4 0%, #eab75c 52%, #c88f3a 100%);
+    box-shadow: 0 14px 34px rgba(240,190,105,.30), inset 0 1px 0 rgba(255,255,255,.55);
+  }
+  .btn-primary:hover { filter: brightness(1.06); background: linear-gradient(180deg, #ffe9b3 0%, #f0c069 52%, #d29a42 100%); }
+  .btn-xl { padding: 14px 26px; font-size: 16px; border-radius: 15px; }
+  .btn-lg { padding: 12px 17px; font-size: 13.5px; }
+  .btn-icon { width: 44px; height: 44px; padding: 0; border-radius: 13px; }
+  .btn-ghost { background: rgba(255,255,255,.04); }
+  .btn-sm { padding: 7px 12px; font-size: 12px; border-radius: 10px; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .status-strip {
+    margin-top: 26px; display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+    padding: 14px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line);
+  }
+  .status-main { flex: 1 1 220px; min-width: 0; }
+  .status-line { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: #d6deef; font-weight: 600; }
+  .status-line span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .progress { height: 4px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; margin-top: 9px; max-width: 300px; }
+  .progress i { display: block; height: 100%; width: 36%; border-radius: 999px; background: linear-gradient(90deg, rgba(240,207,133,.15), var(--gold), rgba(240,207,133,.15)); animation: nxslide 1.5s ease-in-out infinite; }
+  .progress.nx-done i { width: 100%; animation: none; background: linear-gradient(90deg, #59d39a, var(--green)); }
+  @keyframes nxslide { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+  .quick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .quick-label { font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); font-weight: 700; }
+  .quick-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .qk {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; font-size: 11.5px; color: #cfd8ea;
+    background: rgba(255,255,255,.05); border: 1px solid var(--line);
+  }
+  .qk b { color: var(--gold); font-weight: 700; }
+  .pad-line { display: flex; align-items: center; gap: 8px; margin-top: 11px; font-size: 12px; color: var(--muted); }
+  #nx-pad-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .launcher-foot { flex: 0 0 auto; text-align: center; color: var(--faint); font-size: 11px; padding-top: 6px; letter-spacing: .02em; }
+
+  /* ================= settings modal ================= */
+  #nx-settings { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(3,5,11,.68); backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); }
+  #nx-settings[hidden] { display: none; }
+  .modal {
+    width: min(1060px, 96vw); height: min(700px, 91vh); display: flex; overflow: hidden; border-radius: 22px;
+    background: linear-gradient(180deg, #141c30 0%, #0d1322 58%, #0a0f1c 100%);
+    border: 1px solid rgba(255,255,255,.12); box-shadow: 0 50px 140px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .side { width: 232px; flex: 0 0 232px; display: flex; flex-direction: column; padding: 18px 12px 14px; background: rgba(6,9,17,.55); border-right: 1px solid var(--line); }
+  .side-head { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; }
+  .side-head .brand-mark { width: 30px; height: 30px; border-radius: 9px; }
+  .side-head .brand-mark svg { width: 17px; height: 17px; }
+  .side-title { font-weight: 700; font-size: 14px; }
+  .side-sub { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); margin-top: 1px; }
+  .side-nav { display: flex; flex-direction: column; gap: 4px; }
+  .tab {
+    display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 11px; border: 1px solid transparent; border-radius: 11px;
+    background: transparent; color: var(--muted); font-size: 13.5px; font-weight: 600; cursor: pointer; text-align: left; transition: .15s;
+  }
+  .tab span { white-space: nowrap; }
+  .tab .ic { width: 17px; height: 17px; opacity: .8; }
+  .tab:hover { color: var(--text); background: rgba(255,255,255,.045); }
+  .tab.active { color: var(--gold); background: linear-gradient(90deg, rgba(240,207,133,.16), rgba(240,207,133,.03)); border-color: rgba(240,207,133,.18); }
+  .tab.active .ic { opacity: 1; }
+  .side-foot { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--line); font-size: 11px; color: var(--faint); line-height: 1.6; }
+  .side-foot kbd { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,.08); color: var(--muted); }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .main-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 26px 14px; }
+  .main-head h2 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: .01em; }
+  .main-head p { margin: 5px 0 0; font-size: 12.5px; color: var(--muted); }
+  .close-btn { width: 34px; height: 34px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; transition: .15s; }
+  .close-btn:hover { color: var(--text); background: rgba(255,255,255,.06); border-color: var(--line2); }
+  .panels { flex: 1; overflow-y: auto; padding: 2px 26px 18px; }
+  .panel[hidden] { display: none; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 2px 16px; margin-bottom: 12px; }
+  .card-title { font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); padding: 13px 2px 2px; }
+  .row { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  label.row { cursor: pointer; }
+  .row-ic { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; flex: 0 0 auto; background: linear-gradient(145deg, rgba(112,196,255,.16), rgba(112,196,255,.04)); color: #a7d8ff; border: 1px solid rgba(112,196,255,.16); }
+  .row-ic.gold { background: linear-gradient(145deg, rgba(240,207,133,.18), rgba(240,207,133,.04)); color: var(--gold); border-color: rgba(240,207,133,.18); }
+  .row-ic.violet { background: linear-gradient(145deg, rgba(156,140,255,.18), rgba(156,140,255,.04)); color: #c2b8ff; border-color: rgba(156,140,255,.18); }
+  .row-ic.green { background: linear-gradient(145deg, rgba(111,227,168,.16), rgba(111,227,168,.04)); color: #9bf0c8; border-color: rgba(111,227,168,.16); }
+  .row-ic .ic { width: 18px; height: 18px; }
+  .row-text { flex: 1; min-width: 0; }
+  .row-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+  .row-sub { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+  .row-sub code { font-family: var(--mono); font-size: 11px; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
+  .switch {
+    appearance: none; -webkit-appearance: none; width: 44px; height: 25px; border-radius: 999px; flex: 0 0 auto; margin: 0;
+    background: rgba(255,255,255,.12); border: 1px solid var(--line2); position: relative; cursor: pointer; transition: .16s;
+  }
+  .switch::after { content: ""; position: absolute; width: 17px; height: 17px; border-radius: 50%; background: #d7deee; top: 3px; left: 3px; transition: .16s; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
+  .switch:checked { background: linear-gradient(180deg, #f3d796, #d29a45); border-color: #f3d796; }
+  .switch:checked::after { left: 22px; background: #241808; }
+  .range { -webkit-appearance: none; appearance: none; width: 190px; height: 6px; border-radius: 999px; background: rgba(255,255,255,.14); outline: none; cursor: pointer; }
+  .range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: linear-gradient(180deg, #f7dfa4, #d29a45); border: 1px solid #ffe9b8; box-shadow: 0 2px 6px rgba(0,0,0,.5); cursor: pointer; }
+  .hint-card { display: flex; align-items: flex-start; gap: 12px; padding: 13px 15px; border-radius: 14px; margin-bottom: 12px; background: rgba(112,196,255,.07); border: 1px solid rgba(112,196,255,.16); color: #c7d8f1; font-size: 12.5px; line-height: 1.55; }
+  .hint-card .ic { color: var(--cyan); margin-top: 1px; }
+  .hint-card b { color: var(--gold); }
+  .info-grid { display: grid; grid-template-columns: 170px 1fr; gap: 0; }
+  .info-grid > div { padding: 11px 2px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .info-grid > div:nth-last-child(-n+2) { border-bottom: 0; }
+  .info-k { color: var(--muted); }
+  .info-v { color: var(--text); word-break: break-word; }
+
+  /* controls */
+  .ctrl-note { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; padding: 11px 14px; border-radius: 13px; background: rgba(255,255,255,.035); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+  .ctrl-note .ic { color: var(--gold); margin-top: 1px; }
+  .ctrl-note kbd { font-family: var(--mono); font-size: 10.5px; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,.1); color: var(--text); }
+  .bind-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+  .bind-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 4px 14px 6px; }
+  .bind-card-title { display: flex; align-items: center; gap: 8px; padding: 11px 2px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
+  .bind-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .bind-row:last-child { border-bottom: 0; }
+  .bind-name { flex: 1; min-width: 0; font-size: 12.5px; color: #d6deee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .key-btn {
+    min-width: 104px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center;
+    font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: #eef2fb; cursor: pointer;
+    background: linear-gradient(180deg, #2a3452 0%, #1b2238 100%);
+    border: 1px solid rgba(255,255,255,.16); border-bottom: 3px solid rgba(0,0,0,.55); border-radius: 8px; padding: 6px 10px; transition: .13s;
+  }
+  .key-btn:hover { border-color: rgba(240,207,133,.7); color: var(--gold); transform: translateY(-1px); }
+  .key-btn.nx-empty { color: var(--faint); font-family: var(--font); font-weight: 500; }
+  .key-btn.nx-capturing { border-color: var(--gold); color: var(--gold); background: linear-gradient(180deg, rgba(240,207,133,.24), rgba(240,207,133,.10)); animation: nxpulse 1.05s infinite; }
+  @keyframes nxpulse { 50% { box-shadow: 0 0 0 3px rgba(240,207,133,.18); } }
+  .key-reset { width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--faint); cursor: pointer; display: grid; place-items: center; flex: 0 0 auto; }
+  .key-reset .ic { width: 13px; height: 13px; }
+  .key-reset:hover { color: var(--text); border-color: var(--line2); background: rgba(255,255,255,.05); }
+  .pad-status-card { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 13px; margin-top: 2px; background: rgba(255,255,255,.03); border: 1px solid var(--line); }
+  .pad-status-main { flex: 1; min-width: 0; }
+  .pad-status-title { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .pad-status-sub { margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+  .about { padding: 6px 2px 4px; }
+  .about-hero { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+  .about-hero .brand-mark { width: 46px; height: 46px; border-radius: 14px; }
+  .about-hero .brand-mark svg { width: 26px; height: 26px; }
+  .about-name { font-family: var(--serif); font-size: 22px; font-weight: 700; color: var(--gold); }
+  .about-tag { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .about p { margin: 8px 0; color: #c3cde2; font-size: 13px; line-height: 1.65; max-width: 700px; }
+  .about ul { margin: 10px 0 6px; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.9; }
+  .about-dim { color: var(--faint) !important; font-size: 11.5px !important; }
+  .kbd-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+  .kbd-item { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .kbd-item kbd { font-family: var(--mono); font-size: 11px; color: var(--text); background: rgba(255,255,255,.09); border-radius: 6px; padding: 2px 7px; }
+
+  .modal-foot { display: flex; align-items: center; gap: 10px; padding: 13px 26px; border-top: 1px solid var(--line); background: rgba(6,9,17,.45); }
+  .modal-foot .spacer { flex: 1; }
+
+  /* ================= log drawer & toast ================= */
+  #nx-logwrap {
+    position: fixed; z-index: 60; top: 14px; right: 14px; bottom: 14px; width: min(560px, 92vw); display: none; flex-direction: column;
+    padding: 12px 14px; border-radius: 16px; background: rgba(7,11,21,.95); border: 1px solid var(--line2);
+    box-shadow: 0 28px 80px rgba(0,0,0,.65); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  body.nx-show-log.nx-playing #nx-logwrap { display: flex; }
+  .log-head { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); font-weight: 700; margin-bottom: 8px; }
+  #nx-log-close { background: transparent; border: 0; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+  #status { color: var(--cyan); font-size: 11.5px; margin-bottom: 5px; white-space: pre-wrap; }
+  #output { margin: 0; flex: 1; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 11px/1.42 var(--mono); color: #b9c4da; user-select: text; -webkit-user-select: text; }
+  #nx-toast {
+    position: fixed; z-index: 90; left: 50%; bottom: 26px; transform: translate(-50%, 12px); pointer-events: none;
+    background: rgba(17,24,42,.97); border: 1px solid var(--line2); color: var(--text); padding: 10px 16px; border-radius: 12px;
+    font-size: 12.5px; font-weight: 600; opacity: 0; transition: opacity .2s ease, transform .2s ease;
+    box-shadow: 0 16px 48px rgba(0,0,0,.6); max-width: 82vw; text-align: center;
+  }
+  #nx-toast.nx-show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 980px), (max-height: 700px) {
+    .home-grid { grid-template-columns: 232px minmax(0, 1fr); gap: 26px; }
+    .cover-main { font-size: 27px; }
+    .side { width: 204px; flex-basis: 204px; padding: 16px 10px 12px; }
+    .side-title { font-size: 13px; }
+    .tab { font-size: 12.5px; padding: 9px 10px; gap: 9px; }
+    .main-head { padding: 16px 22px 12px; }
+    .panels { padding: 2px 22px 14px; }
+    .modal-foot { padding: 12px 22px; }
+  }
+  @media (max-width: 760px) {
+    .home-wrap { align-items: flex-start; }
+    .home-grid { grid-template-columns: 1fr; gap: 20px; }
+    .bind-grid { grid-template-columns: 1fr; }
+    .cover-card { display: none; }
+    .modal { flex-direction: column; height: min(720px, 94vh); }
+    .side { width: 100%; flex: 0 0 auto; flex-direction: row; align-items: center; overflow-x: auto; padding: 10px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .side-head, .side-foot { display: none; }
+    .side-nav { flex-direction: row; }
+    .tab { white-space: nowrap; padding: 8px 11px; }
+  }
+</style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.4v15.2L19.4 12z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></symbol>
+    <symbol id="i-gamepad" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="6"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="12.5" x2="15.01" y2="12.5"/><line x1="18" y1="10.5" x2="18.01" y2="10.5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8M7 16h10"/></symbol>
+    <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3l1.7 4.9L17.5 9.5l-4.8 1.7L11 16l-1.7-4.8L4.5 9.5l4.8-1.6z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12z"/></symbol>
+    <symbol id="i-gem" viewBox="0 0 24 24"><path d="M12 2.5l6.5 6.5L12 21.5 5.5 9z"/><path d="M5.5 9h13M12 2.5L9 9l3 12.5L15 9z"/></symbol>
+  </svg>
+
+  <canvas id="canvas" width="1280" height="720"></canvas>
+
+  <div id="nx-boot-cover">
+    <div class="spinner"></div>
+    <div id="nx-boot-cover-text">Starting game…</div>
+    <div class="boot-sub">WebGPU · wasm64 · EmblemWeave</div>
+  </div>
+
+  <div id="nx-hud" class="nx-hidden">
+    <div id="nx-fps"><span class="fps-dot"></span><span id="nx-fps-val">— FPS</span></div>
+    <button id="nx-menu-btn" type="button" title="Open in-game menu (F1)">
+      <svg class="ic" viewBox="0 0 24 24"><use href="#i-menu"/></svg><span>Menu</span><kbd>F1</kbd>
+    </button>
+  </div>
+
+  <div id="nx-launcher">
+    <div class="bg-decor"><span class="glow-a"></span><span class="glow-b"></span></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.6l6.3 6.3L12 21.4 5.7 8.9z"/><path d="M5.7 8.9h12.6M12 2.6L9.1 8.9l2.9 12.5 2.9-12.5z"/></svg></div>
+        <div>
+          <div class="brand-name">EmblemWeave</div>
+          <div class="brand-sub">Web Runtime · Chrome / WebGPU</div>
+        </div>
+      </div>
+      <div class="top-right">
+        <span class="pill-ghost">v1.0 · wasm64</span>
+        <span class="status-pill"><i class="dot" id="nx-led"></i><span id="nx-chip-status">Starting…</span></span>
+      </div>
+    </header>
+
+    <main class="home-wrap">
+      <div class="home-grid">
+        <div class="cover-card" id="nx-hero">
+          <svg class="art" viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <defs>
+              <radialGradient id="cv-bg" cx="50%" cy="34%" r="78%">
+                <stop offset="0%" stop-color="#3d548e"/><stop offset="42%" stop-color="#172340"/><stop offset="100%" stop-color="#070b15"/>
+              </radialGradient>
+              <linearGradient id="cv-gold" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#fff1c6"/><stop offset="46%" stop-color="#ecc473"/><stop offset="100%" stop-color="#a5752d"/>
+              </linearGradient>
+              <radialGradient id="cv-crim" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#c9525f" stop-opacity=".55"/><stop offset="100%" stop-color="#c9525f" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="cv-vig" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#070b15" stop-opacity="0"/><stop offset="100%" stop-color="#070b15" stop-opacity=".94"/>
+              </linearGradient>
+            </defs>
+            <rect width="300" height="400" fill="url(#cv-bg)"/>
+            <circle cx="150" cy="148" r="122" fill="none" stroke="url(#cv-gold)" stroke-opacity=".22" stroke-width="1"/>
+            <circle cx="150" cy="148" r="94" fill="none" stroke="url(#cv-gold)" stroke-opacity=".5" stroke-width="1.1" stroke-dasharray="2.5 6"/>
+            <circle cx="150" cy="148" r="68" fill="url(#cv-crim)"/>
+            <g transform="translate(150 148)">
+              <path d="M-66 -4L-112 -34M-66 4L-112 34M-76 0L-120 0M66 -4L112 -34M66 4L112 34M76 0L120 0" stroke="url(#cv-gold)" stroke-width="2" stroke-linecap="round" opacity=".75"/>
+              <rect x="-44" y="-44" width="88" height="88" rx="10" transform="rotate(45)" fill="rgba(236,200,120,.07)" stroke="url(#cv-gold)" stroke-width="2.2"/>
+              <rect x="-25" y="-25" width="50" height="50" rx="6" transform="rotate(45)" fill="url(#cv-gold)" opacity=".95"/>
+              <rect x="-10" y="-10" width="20" height="20" transform="rotate(45)" fill="#0b1122"/>
+              <circle cx="-72" cy="-52" r="2" fill="url(#cv-gold)"/><circle cx="72" cy="-52" r="2" fill="url(#cv-gold)"/>
+              <circle cx="-72" cy="52" r="1.6" fill="url(#cv-gold)" opacity=".8"/><circle cx="72" cy="52" r="1.6" fill="url(#cv-gold)" opacity=".8"/>
+            </g>
+            <rect y="238" width="300" height="162" fill="url(#cv-vig)"/>
+          </svg>
+          <div class="cover-title">
+            <span class="cover-kicker">Fire Emblem</span>
+            <span class="cover-main">Fortune's<br>Weave</span>
+            <span class="cover-tag">EmblemWeave · Web Edition</span>
+          </div>
+        </div>
+
+        <section class="game-panel">
+          <div class="eyebrow">Nintendo Switch · Web Recompilation</div>
+          <h1>Fire Emblem <span>Fortune's Weave</span></h1>
+          <p class="lead">Play directly in Chrome with WebGPU + wasm64 — original graphics preserved, stable 30 fps, custom keyboard bindings and full gamepad support.</p>
+          <div class="chips">
+            <span class="chip"><svg class="ic"><use href="#i-bolt"/></svg>30 FPS</span>
+            <span class="chip"><svg class="ic"><use href="#i-chip"/></svg>WebGPU</span>
+            <span class="chip"><svg class="ic"><use href="#i-spark"/></svg>TAAU</span>
+            <span class="chip"><svg class="ic"><use href="#i-gamepad"/></svg>Keyboard &amp; gamepad</span>
+          </div>
+          <div class="actions">
+            <button id="nx-play" class="btn btn-primary btn-xl" type="button">
+              <svg class="ic ic-fill" viewBox="0 0 24 24"><use href="#i-play"/></svg>Play now
+            </button>
+            <button id="nx-open-settings" class="btn btn-ghost btn-lg" type="button">
+              <svg class="ic" viewBox="0 0 24 24"><use href="#i-sliders"/></svg>Settings
+            </button>
+            <button id="nx-open-bindings" class="btn btn-ghost btn-lg" type="button">
+              <svg class="ic" viewBox="0 0 24 24"><use href="#i-gamepad"/></svg>Keys &amp; gamepad
+            </button>
+            <button id="nx-fs-home" class="btn btn-ghost btn-icon" type="button" title="Fullscreen">
+              <svg class="ic" viewBox="0 0 24 24"><use href="#i-fullscreen"/></svg>
+            </button>
+          </div>
+          <div class="status-strip">
+            <div class="status-main">
+              <div class="status-line"><span class="dot" id="nx-led2"></span><span id="nx-boot-text">Loading wasm + WebGPU…</span></div>
+              <div class="progress" id="nx-progress"><i id="nx-progress-bar"></i></div>
+            </div>
+            <div class="quick">
+              <span class="quick-label">Quick keys</span>
+              <div class="quick-list" id="nx-quickkeys"></div>
+            </div>
+          </div>
+          <div class="pad-line"><span class="dot sm" id="nx-pad-dot"></span><span id="nx-pad-status">Gamepad: not connected</span></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="launcher-foot">EmblemWeave · Fire Emblem: Fortune's Weave — browser build · F1 opens the in-game menu</footer>
+
+    <div id="nx-settings" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="nx-tab-title">
+        <aside class="side">
+          <div class="side-head">
+            <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.6l6.3 6.3L12 21.4 5.7 8.9z"/><path d="M5.7 8.9h12.6M12 2.6L9.1 8.9l2.9 12.5 2.9-12.5z"/></svg></div>
+            <div><div class="side-title">Settings</div><div class="side-sub">EmblemWeave</div></div>
+          </div>
+          <nav class="side-nav">
+            <button class="tab active" data-tab="general" type="button"><svg class="ic"><use href="#i-sliders"/></svg><span>Chung</span></button>
+            <button class="tab" data-tab="display" type="button"><svg class="ic"><use href="#i-monitor"/></svg><span>Graphics &amp; display</span></button>
+            <button class="tab" data-tab="controls" type="button"><svg class="ic"><use href="#i-gamepad"/></svg><span>Controls</span></button>
+            <button class="tab" data-tab="about" type="button"><svg class="ic"><use href="#i-info"/></svg><span>About</span></button>
+          </nav>
+          <div class="side-foot"><kbd>F1</kbd> opens the in-game menu<br><kbd>Esc</kbd> closes the dialog<br>Settings save automatically</div>
+        </aside>
+        <section class="main">
+          <header class="main-head">
+            <div><h2 id="nx-tab-title">General</h2><p id="nx-tab-sub">Display options and shortcuts</p></div>
+            <button id="nx-close-settings" class="close-btn" type="button" title="Close (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+          </header>
+          <div class="panels">
+            <div class="panel" data-panel="general">
+              <div class="card">
+                <div class="row">
+                  <div class="row-ic gold"><svg class="ic"><use href="#i-bolt"/></svg></div>
+                  <div class="row-text"><div class="row-title">Show FPS counter</div><div class="row-sub">Show the FPS counter in the corner while playing.</div></div>
+                  <input type="checkbox" class="switch" id="opt-fps">
+                </div>
+                <div class="row">
+                  <div class="row-ic"><svg class="ic"><use href="#i-keyboard"/></svg></div>
+                  <div class="row-text"><div class="row-title">Show diagnostic log</div><div class="row-sub">Technical log panel on the right, for debugging or bug reports.</div></div>
+                  <input type="checkbox" class="switch" id="opt-log">
+                </div>
+                <div class="row">
+                  <div class="row-ic"><svg class="ic"><use href="#i-fullscreen"/></svg></div>
+                  <div class="row-text"><div class="row-title">Fullscreen mode</div><div class="row-sub">Scale the 16:9 frame to fill the screen (browser F11 also works).</div></div>
+                  <button class="btn btn-ghost btn-sm" id="opt-fullscreen" type="button">Enter fullscreen</button>
+                </div>
+              </div>
+              <div class="hint-card">
+                <svg class="ic"><use href="#i-info"/></svg>
+                <div>The game boots in the background while you adjust settings. Press <b>Play now</b> to enter the game; press <b>F1</b> in game to reopen this menu.</div>
+              </div>
+            </div>
+
+            <div class="panel" data-panel="display" hidden>
+              <div class="card">
+                <div class="row">
+                  <div class="row-ic violet"><svg class="ic"><use href="#i-spark"/></svg></div>
+                  <div class="row-text"><div class="row-title">Temporal Upscaling (TAAU)</div><div class="row-sub">Temporal frame reconstruction from motion history — recommended for sharpness and 30 fps. Turning it off falls back to a bilinear blit (softer).</div></div>
+                  <input type="checkbox" class="switch" id="opt-taau">
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-title">Render information</div>
+                <div class="info-grid">
+                  <div class="info-k">GPU</div><div class="info-v" id="nx-gpu-info">Querying adapter…</div>
+                  <div class="info-k">Backend</div><div class="info-v">WebGPU (Dawn) · NVN replay · wasm64</div>
+                  <div class="info-k">Internal resolution</div><div class="info-v">1440p / 4K (chosen by the game) → 1280×720 canvas, TAAU</div>
+                  <div class="info-k">Frame limit</div><div class="info-v">30 fps · present pacing 60 Hz (interval 2)</div>
+                  <div class="info-k">Texture quality</div><div class="info-v">ASTC → BC1 / RGBA8 — original image quality preserved</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" data-panel="controls" hidden>
+              <div class="ctrl-note">
+                <svg class="ic"><use href="#i-info"/></svg>
+                <div>Click a key button to rebind it. While capturing, press <kbd>Esc</kbd> to cancel; <kbd>F1</kbd> is reserved for the in-game menu.</div>
+              </div>
+              <div class="bind-grid" id="nx-bind-grid"></div>
+              <div class="card" style="margin-top:12px">
+                <div class="row">
+                  <div class="row-ic green"><svg class="ic"><use href="#i-gamepad"/></svg></div>
+                  <div class="row-text"><div class="row-title">Enable gamepad</div><div class="row-sub">Automatically detect standard gamepads (Xbox / DualShock / Switch Pro) through the Gamepad API.</div></div>
+                  <input type="checkbox" class="switch" id="opt-gamepad">
+                </div>
+                <div class="row">
+                  <div class="row-ic green"><svg class="ic"><use href="#i-sliders"/></svg></div>
+                  <div class="row-text"><div class="row-title">Stick deadzone</div><div class="row-sub">Ignore small analog stick movement — current: <span id="opt-deadzone-val">0.18</span></div></div>
+                  <input type="range" id="opt-deadzone" class="range" min="0.05" max="0.45" step="0.01">
+                </div>
+              </div>
+              <div class="pad-status-card">
+                <span class="dot" id="nx-pad-dot2"></span>
+                <div class="pad-status-main">
+                  <div class="pad-status-title" id="nx-pad-status2">Gamepad: not connected</div>
+                  <div class="pad-status-sub">Standard W3C mapping: A/B/X/Y, D-Pad, L/R, ZL/ZR, +/−, L3/R3, left/right sticks. Switch Pro / Joy-Con face buttons are swapped to match A/B/X/Y labels. Keyboard and gamepad work side by side.</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" data-panel="about" hidden>
+              <div class="card">
+                <div class="about" style="padding:16px 2px 14px">
+                  <div class="about-hero">
+                    <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.6l6.3 6.3L12 21.4 5.7 8.9z"/><path d="M5.7 8.9h12.6M12 2.6L9.1 8.9l2.9 12.5 2.9-12.5z"/></svg></div>
+                    <div><div class="about-name">EmblemWeave</div><div class="about-tag">Fire Emblem: Fortune's Weave · Web Edition</div></div>
+                  </div>
+                  <p>Runtime recompilation brings the Nintendo Switch game to Chrome: ARM64 code is lifted to C++ → wasm64, NVN graphics commands replay through WebGPU (Dawn), audio goes through SDL, and TAAU replaces DLSS.</p>
+                  <p>The build preserves the original graphics: ASTC textures (BC1 / RGBA8), shadows, post-processing and temporal upscaling. Battle maps run at a stable 30 fps.</p>
+                  <div class="kbd-list">
+                    <span class="kbd-item"><kbd>F1</kbd> Menu trong game</span>
+                    <span class="kbd-item"><kbd>Esc</kbd> Close the settings dialog</span>
+                    <span class="kbd-item"><kbd>Mouse</kbd> UI interaction &amp; bindings</span>
+                  </div>
+                  <p class="about-dim">Use only with your own legally obtained game dump. No game assets are included.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <footer class="modal-foot">
+            <button id="nx-reset-all" class="btn btn-ghost btn-sm" type="button"><svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px"><use href="#i-reset"/></svg>Restore defaults</button>
+            <span class="spacer"></span>
+            <button id="nx-settings-apply" class="btn btn-primary" type="button">Save &amp; close</button>
+          </footer>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="nx-logwrap">
+    <div class="log-head"><span>Diagnostic log</span><button id="nx-log-close" type="button" title="Hide log"><svg class="ic" viewBox="0 0 24 24"><use href="#i-x"/></svg></button></div>
+    <div id="status"></div>
+    <pre id="output"></pre>
+  </div>
+
+  <div id="nx-toast"></div>
+
+<script>
+// Capture the shared wasm memory object so the page-side presenter can write controller state into g_web_input_state.
+(function () {
+  try {
+    var OM = WebAssembly.Memory;
+    if (!OM || OM.__nxWrapped) return;
+    var W = function (d) { var m = new OM(d); if (d && d.shared) window.__nxWasmMemory = m; return m; };
+    W.prototype = OM.prototype;
+    W.__nxWrapped = true;
+    WebAssembly.Memory = W;
+  } catch (e) { console.error('wasm memory capture failed: ' + e); }
+})();
+window.__NxUsePresenter = true;   // wg_pre.js: page-side presenter.js owns WebGPU/canvas
+var Module = {
+  canvas: document.getElementById('canvas'),
+  print: function (t) { if (window.__nxLog) window.__nxLog(t + '\n'); },
+  printErr: function (t) { if (window.__nxLog) window.__nxLog('ERR ' + t + '\n'); },
+  setStatus: function (t) {
+    var s = document.getElementById('status');
+    if (s) s.textContent = t || '';
+    if (window.__nxBootStatus) window.__nxBootStatus(t || '');
+  }
+};
+(function () {
+  // Buffer wasm log lines: appending every line to a <pre> and console.log per line made the page main thread
+  // O(n^2) during shader-cache loading and starved CDP/WebGPU presentation.
+  var pending = [];
+  var MAX_LOG = 500000;   // keep the <pre> bounded: a multi-megabyte text node makes every layout/reflow slow
+  function flush() {
+    if (!pending.length) return;
+    var o = document.getElementById('output');
+    if (o) {
+      var s = o.textContent + pending.join('');
+      if (s.length > MAX_LOG) {
+        var cut = s.lastIndexOf('\n', s.length - 250000);
+        s = '[log trimmed]\n' + s.slice(cut > 0 ? cut + 1 : s.length - 250000);
+      }
+      o.textContent = s;
+    }
+    pending.length = 0;
+  }
+  window.__nxLog = function (line) {
+    pending.push(line);
+    if (line.indexOf('NXRT PROCESS EXIT') >= 0) window.__nxExited = true;
+    if (pending.length >= 512) flush();
+  };
+  try {
+    var lbc = new BroadcastChannel('nxrt-nvn-log');
+    lbc.onmessage = function (ev) { var d = ev.data; if (typeof d === 'string') window.__nxLog('[log] ' + d + '\n'); };
+  } catch (_) {}
+  setInterval(flush, 100);
+  window.__nxFlushLog = flush;
+})();
+window.addEventListener('error', function (e) {
+  var o = document.getElementById('output');
+  if (o) o.textContent += 'JSERR ' + e.message + '\n';
+});
+window.addEventListener('unhandledrejection', function (e) {
+  var o = document.getElementById('output');
+  if (o) o.textContent += 'JSREJECT ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason) + '\n';
+});
+(function () {
+  var sampled = false;
+  function sampleCanvas() {
+    try {
+      var src = document.getElementById('canvas');
+      var c2 = document.createElement('canvas');
+      c2.width = 64; c2.height = 64;
+      var ctx = c2.getContext('2d');
+      ctx.drawImage(src, 0, 0, 64, 64);
+      var d = ctx.getImageData(0, 0, 64, 64).data;
+      var r = 0, g = 0, b = 0, a = 0, nonblack = 0;
+      for (var i = 0; i < d.length; i += 4) {
+        r += d[i]; g += d[i + 1]; b += d[i + 2]; a += d[i + 3];
+        if (d[i] || d[i + 1] || d[i + 2]) nonblack++;
+      }
+      var n = d.length / 4;
+      var o = document.getElementById('output');
+      if (o) o.textContent += 'C2 BOOT CANVAS: after-exit sample size=' + src.width + 'x' + src.height +
+        ' avg=(' + (r / n).toFixed(1) + ',' + (g / n).toFixed(1) + ',' + (b / n).toFixed(1) + ',' + (a / n).toFixed(1) +
+        ') center=[' + [Math.round((d[(31 * 64 + 32) * 4])), Math.round((d[(31 * 64 + 32) * 4 + 1])),
+                         Math.round((d[(31 * 64 + 32) * 4 + 2])), Math.round((d[(31 * 64 + 32) * 4 + 3]))].join(',') +
+        '] nonblack=' + nonblack + '/' + n + '\n';
+    } catch (e) {
+      var o2 = document.getElementById('output');
+      if (o2) o2.textContent += 'C2 BOOT CANVAS: sample failed ' + e + '\n';
+    }
+  }
+  setInterval(function () {
+    if (sampled) return;
+    if (window.__nxExited) {
+      sampled = true;
+      setTimeout(sampleCanvas, 400);
+    }
+  }, 250);
+})();
+
+/* ==================== EmblemWeave launcher, options and key bindings ==================== */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var CFG_KEY = 'emblemweave.config.v1';
+  var CONTROLS = [
+    { id: 'A', name: 'A — Confirm', sec: 'Face buttons' },
+    { id: 'B', name: 'B — Back', sec: 'Face buttons' },
+    { id: 'X', name: 'X', sec: 'Face buttons' },
+    { id: 'Y', name: 'Y', sec: 'Face buttons' },
+    { id: 'DPAD_UP', name: 'D-Pad ↑', sec: 'D-Pad' },
+    { id: 'DPAD_DOWN', name: 'D-Pad ↓', sec: 'D-Pad' },
+    { id: 'DPAD_LEFT', name: 'D-Pad ←', sec: 'D-Pad' },
+    { id: 'DPAD_RIGHT', name: 'D-Pad →', sec: 'D-Pad' },
+    { id: 'L', name: 'L', sec: 'Vai & Trigger' },
+    { id: 'R', name: 'R', sec: 'Vai & Trigger' },
+    { id: 'ZL', name: 'ZL', sec: 'Vai & Trigger' },
+    { id: 'ZR', name: 'ZR', sec: 'Vai & Trigger' },
+    { id: 'PLUS', name: '+ (Plus / Start)', sec: 'System' },
+    { id: 'MINUS', name: '− (Minus / Select)', sec: 'System' },
+    { id: 'L3', name: 'L3 — Left stick click', sec: 'System' },
+    { id: 'R3', name: 'R3 — Right stick click', sec: 'System' },
+    { id: 'LS_UP', name: 'Left stick ↑', sec: 'Left stick' },
+    { id: 'LS_DOWN', name: 'Left stick ↓', sec: 'Left stick' },
+    { id: 'LS_LEFT', name: 'Left stick ←', sec: 'Left stick' },
+    { id: 'LS_RIGHT', name: 'Left stick →', sec: 'Left stick' },
+    { id: 'RS_UP', name: 'Right stick ↑', sec: 'Right stick' },
+    { id: 'RS_DOWN', name: 'Right stick ↓', sec: 'Right stick' },
+    { id: 'RS_LEFT', name: 'Right stick ←', sec: 'Right stick' },
+    { id: 'RS_RIGHT', name: 'Right stick →', sec: 'Right stick' }
+  ];
+  var DEFAULT_BINDINGS = {
+    A: ['Enter', 'NumpadEnter', 'Space', 'KeyZ'],
+    B: ['KeyX', 'Backspace', 'Escape'],
+    X: ['KeyC'], Y: ['KeyV'],
+    L3: ['KeyL'], R3: ['KeyP'],
+    L: ['KeyQ'], R: ['KeyE'], ZL: ['KeyR'], ZR: ['KeyF'],
+    PLUS: ['Equal', 'NumpadAdd'], MINUS: ['Minus', 'NumpadSubtract'],
+    DPAD_LEFT: ['ArrowLeft'], DPAD_UP: ['ArrowUp'], DPAD_RIGHT: ['ArrowRight'], DPAD_DOWN: ['ArrowDown'],
+    LS_UP: ['KeyW'], LS_DOWN: ['KeyS'], LS_LEFT: ['KeyA'], LS_RIGHT: ['KeyD'],
+    RS_UP: [], RS_DOWN: [], RS_LEFT: [], RS_RIGHT: []
+  };
+  var TAB_META = {
+    general: { title: 'General', sub: 'Display options and shortcuts' },
+    display: { title: 'Graphics & display', sub: 'TAAU and render information' },
+    controls: { title: 'Controls', sub: 'Keyboard, gamepad and analog deadzone' },
+    about: { title: 'About', sub: 'About the EmblemWeave web runtime' }
+  };
+  function defaultConfig() {
+    return { bindings: JSON.parse(JSON.stringify(DEFAULT_BINDINGS)), deadzone: 0.18, gamepad: true, showFps: true, showLog: false, taau: true };
+  }
+  var cfg = defaultConfig();
+  (function loadCfg() {
+    try {
+      var raw = localStorage.getItem(CFG_KEY);
+      if (!raw) return;
+      var c = JSON.parse(raw);
+      if (!c || typeof c !== 'object') return;
+      if (c.bindings && typeof c.bindings === 'object') {
+        Object.keys(cfg.bindings).forEach(function (id) {
+          var v = c.bindings[id];
+          if (Array.isArray(v)) cfg.bindings[id] = v.filter(function (x) { return typeof x === 'string' && x; });
+          else if (typeof v === 'string' && v) cfg.bindings[id] = [v];
+        });
+      }
+      if (typeof c.deadzone === 'number' && isFinite(c.deadzone)) cfg.deadzone = Math.min(0.5, Math.max(0, c.deadzone));
+      ['gamepad', 'showFps', 'showLog', 'taau'].forEach(function (k) { if (typeof c[k] === 'boolean') cfg[k] = c[k]; });
+    } catch (_) {}
+  })();
+
+  var state = 'home';
+  var settingsOpen = false;
+  var activeTab = 'general';
+  var capturing = null;
+  var bindBtns = new Map();
+  var gameReady = false;
+  var toastTimer = 0;
+  var gpuInfoLoaded = false;
+  var params = new URLSearchParams(location.search);
+  var autoStart = params.has('autostart') && !/^(0|false|no)$/i.test(params.get('autostart') || '1');
+
+  function escHtml(s) {
+    return String(s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; });
+  }
+  function nxToast(msg) {
+    var t = $('nx-toast');
+    if (!t) return;
+    t.textContent = msg;
+    t.classList.add('nx-show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('nx-show'); }, 2300);
+  }
+  function keyLabel(code) {
+    if (!code) return '—';
+    var map = {
+      Enter: 'Enter', NumpadEnter: 'Num Enter', Space: 'Space', Backspace: 'Backspace', Escape: 'Esc', Tab: 'Tab',
+      Equal: '= / +', Minus: '− / _', NumpadAdd: 'Num +', NumpadSubtract: 'Num −',
+      ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+      ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl',
+      AltLeft: 'L-Alt', AltRight: 'R-Alt', CapsLock: 'Caps', Backquote: '`', BracketLeft: '[', BracketRight: ']',
+      Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', IntlBackslash: '\\',
+      Delete: 'Del', Insert: 'Ins', Home: 'Home', End: 'End', PageUp: 'PgUp', PageDown: 'PgDn'
+    };
+    if (map[code]) return map[code];
+    if (/^Key([A-Z])$/.test(code)) return code.slice(3);
+    if (/^Digit(\d)$/.test(code)) return code.slice(5);
+    if (/^Numpad(\d)$/.test(code)) return 'Num ' + code.slice(6);
+    if (/^F\d{1,2}$/.test(code)) return code;
+    return code;
+  }
+  function keysText(id) {
+    var a = cfg.bindings[id] || [];
+    return a.length ? a.map(keyLabel).join(' / ') : 'Unbound';
+  }
+  function syncControlsUI() {
+    var set = function (id, v) { var el = $(id); if (el && el.checked !== v) el.checked = v; };
+    set('opt-fps', !!cfg.showFps); set('opt-log', !!cfg.showLog); set('opt-taau', !!cfg.taau); set('opt-gamepad', !!cfg.gamepad);
+    var dz = $('opt-deadzone');
+    if (dz && document.activeElement !== dz) dz.value = String(cfg.deadzone);
+    var dzv = $('opt-deadzone-val');
+    if (dzv) dzv.textContent = Number(cfg.deadzone).toFixed(2);
+  }
+  function updateQuickKeys() {
+    var box = $('nx-quickkeys');
+    if (!box) return;
+    var html = '';
+    [['A', 'A'], ['B', 'B'], ['X', 'X'], ['Y', 'Y'], ['Menu', 'Menu']].forEach(function (p) {
+      if (p[0] === 'Menu') { html += '<span class="qk" title="Menu trong game"><b>Menu</b>F1</span>'; return; }
+      var a = cfg.bindings[p[0]] || [];
+      var txt = a.length ? (keyLabel(a[0]) + (a.length > 1 ? ' +' + (a.length - 1) : '')) : '—';
+      html += '<span class="qk" title="' + escHtml(a.map(keyLabel).join(' / ') || 'Unbound') + '"><b>' + p[1] + '</b>' + escHtml(txt) + '</span>';
+    });
+    box.innerHTML = html;
+  }
+  function updatePadStatus() {
+    var name = '';
+    try {
+      if (navigator.getGamepads) {
+        var pads = navigator.getGamepads();
+        for (var i = 0; i < pads.length; i++) { var gp = pads[i]; if (gp && gp.connected && gp.id) { name = gp.id; break; } }
+      }
+    } catch (_) {}
+    var txt = !cfg.gamepad ? 'Gamepad: disabled' : (name ? ('Gamepad: ' + name) : 'Gamepad: not connected');
+    ['nx-pad-status', 'nx-pad-status2'].forEach(function (id) { var el = $(id); if (el) el.textContent = txt; });
+    ['nx-pad-dot', 'nx-pad-dot2'].forEach(function (id) { var el = $(id); if (el) el.classList.toggle('nx-on', !!(cfg.gamepad && name)); });
+  }
+  function updateBindGrid(force) {
+    var grid = $('nx-bind-grid');
+    if (!grid) return;
+    if (force || grid.childElementCount === 0) {
+      grid.innerHTML = '';
+      bindBtns = new Map();
+      var groups = [];
+      var gmap = {};
+      CONTROLS.forEach(function (c) {
+        if (!gmap[c.sec]) { gmap[c.sec] = { name: c.sec, items: [] }; groups.push(gmap[c.sec]); }
+        gmap[c.sec].items.push(c);
+      });
+      groups.forEach(function (g) {
+        var card = document.createElement('div');
+        card.className = 'bind-card';
+        var t = document.createElement('div');
+        t.className = 'bind-card-title';
+        t.textContent = g.name;
+        card.appendChild(t);
+        g.items.forEach(function (c) {
+          var row = document.createElement('div');
+          row.className = 'bind-row';
+          var nm = document.createElement('span');
+          nm.className = 'bind-name';
+          nm.textContent = c.name;
+          nm.title = c.name;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'key-btn';
+          btn.dataset.ctl = c.id;
+          btn.addEventListener('click', function () { startCapture(c.id); });
+          var rst = document.createElement('button');
+          rst.type = 'button';
+          rst.className = 'key-reset';
+          rst.title = 'Restore defaults for this key';
+          rst.innerHTML = '<svg class="ic"><use href="#i-reset"/></svg>';
+          rst.addEventListener('click', function (ev) { ev.stopPropagation(); resetControl(c.id); });
+          row.appendChild(nm); row.appendChild(btn); row.appendChild(rst);
+          card.appendChild(row);
+          bindBtns.set(c.id, btn);
+        });
+        grid.appendChild(card);
+      });
+    }
+    bindBtns.forEach(function (btn, id) {
+      if (capturing === id) return;
+      var txt = keysText(id);
+      btn.textContent = txt;
+      btn.classList.toggle('nx-empty', txt === 'Unbound');
+      btn.classList.remove('nx-capturing');
+      var def = DEFAULT_BINDINGS[id] || [];
+      btn.title = 'Click to rebind ' + id + ' (default: ' + (def.length ? def.map(keyLabel).join(' / ') : 'none') + ')';
+    });
+  }
+  function startCapture(id) {
+    if (capturing) endCapture();
+    capturing = id;
+    var btn = bindBtns.get(id);
+    if (btn) { btn.textContent = 'Press a key…'; btn.classList.add('nx-capturing'); btn.classList.remove('nx-empty'); }
+  }
+  function endCapture() {
+    var id = capturing;
+    capturing = null;
+    if (id) {
+      var btn = bindBtns.get(id);
+      if (btn) {
+        btn.classList.remove('nx-capturing');
+        var txt = keysText(id);
+        btn.textContent = txt;
+        btn.classList.toggle('nx-empty', txt === 'Unbound');
+      }
+    }
+  }
+  function persistConfig() { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {} }
+  function applyConfig(save) {
+    if (save !== false) persistConfig();
+    window.__nxDebug = window.__nxDebug || {};
+    window.__nxDebug.noTaau = !cfg.taau;
+    document.body.classList.toggle('nx-show-fps', !!cfg.showFps);
+    document.body.classList.toggle('nx-show-log', !!cfg.showLog);
+    if (typeof window.__nxInputConfig === 'function') window.__nxInputConfig(cfg);
+    syncControlsUI();
+    updateQuickKeys();
+    updatePadStatus();
+  }
+  function resetControl(id) {
+    if (capturing) endCapture();
+    cfg.bindings[id] = (DEFAULT_BINDINGS[id] || []).slice();
+    applyConfig(true);
+    nxToast('Restored defaults for ' + id);
+  }
+  function resetAll() {
+    if (capturing) endCapture();
+    cfg = defaultConfig();
+    applyConfig(true);
+    updateBindGrid(true);
+    nxToast('Restored all default settings');
+  }
+  function selectTab(tab) {
+    activeTab = TAB_META[tab] ? tab : 'general';
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+      b.classList.toggle('active', b.dataset.tab === activeTab);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.panel'), function (p) {
+      p.hidden = p.dataset.panel !== activeTab;
+    });
+    var meta = TAB_META[activeTab];
+    var t = $('nx-tab-title'), sub = $('nx-tab-sub');
+    if (t) t.textContent = meta.title;
+    if (sub) sub.textContent = meta.sub;
+  }
+  function render() {
+    var launcher = $('nx-launcher'), hero = $('nx-hero'), settings = $('nx-settings'), hud = $('nx-hud');
+    var showLauncher = (state === 'home') || settingsOpen;
+    launcher.classList.toggle('nx-hidden', !showLauncher);
+    launcher.classList.toggle('nx-over-game', state === 'playing' && settingsOpen);
+    hero.style.visibility = (settingsOpen || state !== 'home') ? 'hidden' : '';
+    settings.hidden = !settingsOpen;
+    hud.classList.toggle('nx-hidden', !(state === 'playing' && !settingsOpen));
+    document.body.classList.toggle('nx-playing', state === 'playing');
+    var applyBtn = $('nx-settings-apply');
+    if (applyBtn) applyBtn.textContent = state === 'playing' ? 'Resume game' : 'Save & close';
+    var blocked = !(state === 'playing' && !settingsOpen);
+    window.__nxInputBlocked = blocked;
+    if (blocked && typeof window.__nxClearInput === 'function') window.__nxClearInput();
+  }
+  function enterGame() {
+    if (capturing) endCapture();
+    state = 'playing';
+    settingsOpen = false;
+    render();
+    try { window.focus(); } catch (_) {}
+  }
+  function openSettings(tab) {
+    if (capturing) endCapture();
+    if (tab) activeTab = tab;
+    settingsOpen = true;
+    selectTab(activeTab);
+    updateBindGrid(false);
+    render();
+    refreshGpuInfo();
+  }
+  function closeSettings() {
+    if (capturing) endCapture();
+    settingsOpen = false;
+    render();
+  }
+  function toggleFullscreen() {
+    try {
+      if (!document.fullscreenElement) {
+        var p = document.documentElement.requestFullscreen();
+        if (p && p.catch) p.catch(function (e) { nxToast('Could not enter fullscreen: ' + (e.message || e)); });
+      } else {
+        var q = document.exitFullscreen();
+        if (q && q.catch) q.catch(function () {});
+      }
+    } catch (e) { nxToast('Fullscreen is not available'); }
+  }
+  document.addEventListener('fullscreenchange', function () {
+    var b = $('opt-fullscreen');
+    if (b) b.textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Enter fullscreen';
+  });
+  function refreshGpuInfo() {
+    if (gpuInfoLoaded) return;
+    var el = $('nx-gpu-info');
+    if (!el) return;
+    if (!navigator.gpu) { el.textContent = 'WebGPU is not available in this browser'; gpuInfoLoaded = true; return; }
+    Promise.resolve().then(function () { return navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); }).then(function (ad) {
+      if (!ad) { el.textContent = 'Could not get a WebGPU adapter'; gpuInfoLoaded = true; return null; }
+      if (ad.info) return ad.info;
+      if (ad.requestAdapterInfo) return ad.requestAdapterInfo();
+      return null;
+    }).then(function (info) {
+      if (!info) { el.textContent = 'WebGPU adapter (no details available)'; gpuInfoLoaded = true; return; }
+      var parts = [];
+      var cap = function (s) { s = String(s); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; };
+      ['vendor', 'architecture', 'device', 'description'].forEach(function (k) { if (info[k]) parts.push(cap(info[k])); });
+      el.textContent = parts.length ? (parts.join(' · ') + ' · WebGPU') : 'WebGPU adapter (no details available)';
+      gpuInfoLoaded = true;
+    }).catch(function (e) { el.textContent = 'WebGPU: ' + ((e && e.message) || e); });
+  }
+
+  window.__nxBootStatus = function (t) {
+    if (gameReady) return;
+    var s = String(t || '').trim();
+    var el = $('nx-boot-text');
+    if (!el) return;
+    if (!s || /^(Running|Running\.\.\.|all downloads complete|Downloading data\.\.\.)?$/i.test(s)) return;
+    el.textContent = s.length > 120 ? s.slice(0, 117) + '…' : s;
+  };
+  function updateHud() {
+    var P = window.__nxPresenter;
+    var presents = P ? (P.presents | 0) : 0;
+    if (presents > 0 && !gameReady) {
+      gameReady = true;
+      document.body.classList.add('nx-game-ready');
+      var bt = $('nx-boot-text');
+      if (bt) bt.textContent = 'Ready — press “Play now”';
+      var pr = $('nx-progress');
+      if (pr) pr.classList.add('nx-done');
+      ['nx-led', 'nx-led2'].forEach(function (id) { var d = $(id); if (d) d.classList.add('nx-on'); });
+      var cs = $('nx-chip-status');
+      if (cs) cs.textContent = 'Ready';
+    }
+    if (P && P.lastWin) {
+      var m = /win=([0-9.]+)fps/.exec(P.lastWin);
+      var fv = $('nx-fps-val');
+      if (m && fv) fv.textContent = m[1] + ' FPS';
+    }
+  }
+  setInterval(updateHud, 250);
+  setInterval(updatePadStatus, 1200);
+
+  window.addEventListener('keydown', function (e) {
+    if (capturing) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (e.code === 'Escape') { endCapture(); return; }
+      if (e.code === 'F1') { nxToast('F1 is reserved for the in-game menu'); return; }
+      var id = capturing;
+      capturing = null;
+      cfg.bindings[id] = [e.code];
+      applyConfig(true);
+      var btn = bindBtns.get(id);
+      if (btn) {
+        btn.classList.remove('nx-capturing');
+        var txt = keysText(id);
+        btn.textContent = txt;
+        btn.classList.toggle('nx-empty', txt === 'Unbound');
+      }
+      nxToast('Bound ' + id + ' → ' + keyLabel(e.code));
+      return;
+    }
+    if (e.code === 'F1') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (settingsOpen) { closeSettings(); return; }
+      if (state === 'playing') openSettings(activeTab);
+      return;
+    }
+    if (e.code === 'Escape' && settingsOpen) {
+      e.preventDefault();
+      // Swallow the key so closing the menu with Esc (also bound to B by default) does not press B in game.
+      e.stopImmediatePropagation();
+      closeSettings();
+    }
+  }, true);
+
+  $('nx-play').addEventListener('click', enterGame);
+  $('nx-open-settings').addEventListener('click', function () { openSettings('general'); });
+  $('nx-open-bindings').addEventListener('click', function () { openSettings('controls'); });
+  $('nx-fs-home').addEventListener('click', toggleFullscreen);
+  $('nx-menu-btn').addEventListener('click', function () { openSettings('general'); });
+  $('nx-close-settings').addEventListener('click', closeSettings);
+  $('nx-settings-apply').addEventListener('click', closeSettings);
+  $('nx-reset-all').addEventListener('click', resetAll);
+  $('nx-log-close').addEventListener('click', function () { cfg.showLog = false; applyConfig(true); });
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+    b.addEventListener('click', function () { selectTab(b.dataset.tab); });
+  });
+  $('opt-fps').addEventListener('change', function (e) { cfg.showFps = !!e.target.checked; applyConfig(true); });
+  $('opt-log').addEventListener('change', function (e) { cfg.showLog = !!e.target.checked; applyConfig(true); });
+  $('opt-taau').addEventListener('change', function (e) {
+    cfg.taau = !!e.target.checked;
+    applyConfig(true);
+    nxToast(cfg.taau ? 'TAAU enabled' : 'TAAU disabled (using bilinear blit)');
+  });
+  $('opt-gamepad').addEventListener('change', function (e) { cfg.gamepad = !!e.target.checked; applyConfig(true); updatePadStatus(); });
+  $('opt-deadzone').addEventListener('input', function (e) {
+    var v = Number(e.target.value);
+    cfg.deadzone = isFinite(v) ? Math.min(0.5, Math.max(0, v)) : 0.18;
+    applyConfig(true);
+  });
+  $('opt-fullscreen').addEventListener('click', toggleFullscreen);
+  window.addEventListener('gamepadconnected', function (e) {
+    updatePadStatus();
+    var id = (e.gamepad && e.gamepad.id) ? String(e.gamepad.id).replace(/\s*\(.*$/, '') : 'Gamepad';
+    nxToast('Gamepad connected: ' + id);
+  });
+  window.addEventListener('gamepaddisconnected', function () {
+    updatePadStatus();
+    nxToast('Gamepad disconnected');
+  });
+
+  window.__nxDebug = window.__nxDebug || {};
+  window.__nxDebug.noTaau = !cfg.taau;
+  document.body.classList.toggle('nx-show-fps', !!cfg.showFps);
+  document.body.classList.toggle('nx-show-log', !!cfg.showLog);
+  syncControlsUI();
+  updateBindGrid(true);
+  updateQuickKeys();
+  updatePadStatus();
+  if (autoStart) { state = 'playing'; } else { state = 'home'; }
+  selectTab('general');
+  render();
+})();
+</script>
+<script src="presenter.js"></script>
+{{{ SCRIPT }}}
+</body>
+</html>

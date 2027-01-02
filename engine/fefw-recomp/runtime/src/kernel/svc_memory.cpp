@@ -2,6 +2,7 @@
 // Semantics adapted from SuperMarioWonderRecomp runtime/src/kernel.cpp and svc_process.cpp (MIT, Copyright (c) 2026 BelmanteGu); see THIRD_PARTY_NOTICES.md.
 // Memory SVC group (include/nxrt/svc.h): heap, MapMemory/UnmapMemory, QueryMemory, permission and attribute calls, shared,
 // transfer and physical memory views in the alias region. The address space and the Horizon vm map are in include/nxrt/memory.h.
+#include <algorithm>
 #include <bit>
 
 #include <cstddef>
@@ -18,6 +19,7 @@
 #include "nxrt/kernel.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/module.h"
 #include "nxrt/svc.h"
 #include "nxrt/platform.h"
@@ -339,7 +341,7 @@ void map_memory(::Ctx* c) {
         return;
     }
     ft::event(ft::zone_id("mm.commit"), tq0, ft::now_ns(), 0); tq0 = ft::now_ns();
-    std::memcpy(reinterpret_cast<void*>(dst), reinterpret_cast<const void*>(src), size);
+    nxrt::guest::copy(dst, src, static_cast<std::size_t>(size));
     ft::event(ft::zone_id("mm.memcpy"), tq0, ft::now_ns(), 0); tq0 = ft::now_ns();
     if (!mem::protect(src, size, mem::Prot::None)) {
         mem::decommit(dst, size);
@@ -378,7 +380,7 @@ void unmap_memory(::Ctx* c) {
             fail(c, "UnmapMemory (protect source)", kernel::kInvalidMemoryState, dst, src, size);
             return;
         }
-        std::memcpy(reinterpret_cast<void*>(src), reinterpret_cast<const void*>(dst), size);
+        nxrt::guest::copy(src, dst, static_cast<std::size_t>(size));
         if (!mem::decommit(dst, size)) NXLOG_E(kTag, "UnmapMemory: decommit(%llx, %llx) failed", U(dst), U(size));
         if (r.src_perm != kPermRW) {   // the copy back needed it writable; the source had less (SetMemoryPermission before the map)
             const mem::Prot back = r.src_perm == 0 ? mem::Prot::None : (r.src_perm == kPermR ? mem::Prot::R : mem::Prot::RW);
@@ -419,7 +421,29 @@ void query_memory(::Ctx* c) {
         fail(c, "QueryMemory", kernel::kInvalidAddress, out, addr, 0);
         return;
     }
-    const mem::VmInfo vi = mem::vm_query(addr);
+    mem::VmInfo vi = mem::vm_query(addr);
+#if defined(NX_GUEST_PAGED)
+    // The web page table backs [NX_GUEST_PAGE_BASE, 0x8000000000) lazily, including the SDK's stack/kernel window
+    // (GetInfo 14/29/30) above kMainBase. Do not report free gaps below the page-table window as usable, or the SDK's
+    // address allocator picks random 39-bit addresses that the web backend cannot back.
+    if (vi.state == mem::kMemFree) {
+        constexpr uint64_t kLo = NX_GUEST_PAGE_BASE;
+        constexpr uint64_t kHi = 0x8000000000ull;
+        const uint64_t gs = vi.addr, ge = vi.addr + vi.size;
+        if (addr < kLo) {
+            vi.size = std::min(ge, kLo) - gs;
+            vi.state = mem::kMemInaccessible;
+            vi.perm = 0;
+        } else if (addr >= kHi) {
+            vi.state = mem::kMemInaccessible;
+            vi.perm = 0;
+        } else {
+            const uint64_t nb = std::max(gs, kLo);
+            vi.addr = nb;
+            vi.size = std::min(ge, kHi) - nb;
+        }
+    }
+#endif
     MemoryInfo info{};
     info.base_address = vi.addr;
     info.size = vi.size;
@@ -429,7 +453,7 @@ void query_memory(::Ctx* c) {
         std::lock_guard lk(g_mu);
         if (vi.state != mem::kMemFree && overlaps_perm_locked(vi.addr, vi.size)) info.attribute |= kAttrPermissionLocked;
     }
-    std::memcpy(reinterpret_cast<void*>(out), &info, sizeof info);
+    nxrt::guest::write(out, &info, sizeof info);
     reg(c, 1) = 0;
     NXLOG_D(kTag, "QueryMemory(%llx) -> base %llx size %llx type %u perm %u", U(addr), U(vi.addr), U(vi.size), vi.state,
             vi.perm);
@@ -461,7 +485,7 @@ void map_shared_memory(::Ctx* c) {
         fail(c, "MapSharedMemory (address)", kernel::kInvalidMemoryState, addr, size, h);
         return;
     }
-    std::memcpy(reinterpret_cast<void*>(addr), reinterpret_cast<const void*>(s->host), size);
+    nxrt::guest::copy(addr, s->host, static_cast<std::size_t>(size));
     g_windows[addr] = Window{size, WinKind::Shared, s->host};
     s->host = addr;
     mem::vm_set(addr, size, mem::kMemShared, perm);
@@ -492,7 +516,7 @@ void unmap_shared_memory(::Ctx* c) {
         return;
     }
     // Copy the view back into the object's own buffer (kept since MapSharedMemory), then point the object at it again.
-    std::memcpy(reinterpret_cast<void*>(it->second.saved), reinterpret_cast<const void*>(addr), size);
+    nxrt::guest::copy(it->second.saved, addr, static_cast<std::size_t>(size));
     s->host = it->second.saved;
     alias_free(addr);
     g_windows.erase(it);
@@ -572,7 +596,7 @@ void map_transfer_memory(::Ctx* c) {
         fail(c, "MapTransferMemory (address or owner)", kernel::kInvalidMemoryState, addr, tm->addr, size);
         return;
     }
-    std::memcpy(reinterpret_cast<void*>(addr), reinterpret_cast<const void*>(tm->addr), size);
+    nxrt::guest::copy(addr, tm->addr, static_cast<std::size_t>(size));
     g_windows[addr] = Window{size, WinKind::Transfer, tm->addr};
     mem::vm_set(addr, size, mem::kMemTransfer, perm);
     NXLOG_D(kTag, "MapTransferMemory(handle %x, addr %llx, size %llx, perm %u)", h, U(addr), U(size), perm);
@@ -606,7 +630,7 @@ void unmap_transfer_memory(::Ctx* c) {
         fail(c, "UnmapTransferMemory (owner gone)", kernel::kInvalidMemoryState, addr, tm->addr, size);
         return;
     }
-    std::memcpy(reinterpret_cast<void*>(tm->addr), reinterpret_cast<const void*>(addr), size);
+    nxrt::guest::copy(tm->addr, addr, static_cast<std::size_t>(size));
     alias_free(addr);
     g_windows.erase(it);
     mem::vm_set(addr, size, mem::kMemFree, 0);

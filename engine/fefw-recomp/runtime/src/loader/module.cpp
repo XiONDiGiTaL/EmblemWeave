@@ -20,6 +20,7 @@
 #include "nxrt/diag.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/gauge.h"
+#include "nxrt/guest_memory.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/nxmodule.h"
@@ -178,7 +179,7 @@ Module* LoaderAccess::create_and_map(const uint8_t* d, size_t n, const LoadOptio
     if (!mem::reserve_fixed(base, align_up(m.size_, mem::kAllocGranularity), m.name_.c_str())) { fail(err, "cannot reserve 0x%llx bytes at 0x%llx for %s (range in use)", (unsigned long long)m.size_, (unsigned long long)base, m.name_.c_str()); return nullptr; }
     if (!mem::commit(base, m.size_, mem::Prot::RW)) { mem::release_fixed(base); fail(err, "cannot commit the image of %s", m.name_.c_str()); return nullptr; }
     for (auto& s : m.segs_)
-        if (s.filesz) memcpy(reinterpret_cast<void*>(m.bias_ + s.vaddr), d + s.offset, s.filesz);   // bss and the segment tail are already zero
+        if (s.filesz) nxrt::guest::write(m.bias_ + s.vaddr, d + s.offset, s.filesz);   // bss and the segment tail are already zero
 
     if (!parse_dynamic(m, d, n, err)) { mem::release_fixed(base); return nullptr; }
     g_next_base = base + align_up(m.size_, mem::kAllocGranularity);
@@ -225,7 +226,6 @@ bool LoaderAccess::parse_dynamic(Module& m, const uint8_t* d, size_t n, std::str
     const uint64_t lo = m.base_ - m.bias_;    // lowest mapped ELF vaddr (page aligned)
     const uint64_t hi = lo + m.size_;
     auto in_image = [&](uint64_t vaddr, uint64_t len) { return vaddr >= lo && vaddr <= hi && len <= hi - vaddr; };
-    auto at = [&](uint64_t vaddr) { return reinterpret_cast<const uint8_t*>(m.bias_ + vaddr); };
 
     Ehdr eh;
     memcpy(&eh, d, sizeof eh);
@@ -243,7 +243,7 @@ bool LoaderAccess::parse_dynamic(Module& m, const uint8_t* d, size_t n, std::str
     uint64_t symtab = 0, strtab = 0, strsz = 0, hash = 0, gnu_hash = 0, syment = sizeof(Sym);
     for (uint64_t off = 0; off + sizeof(Dyn) <= dyn_size; off += sizeof(Dyn)) {
         Dyn dn;
-        memcpy(&dn, at(dyn_vaddr + off), sizeof dn);
+        nxrt::guest::read(m.bias_ + dyn_vaddr + off, &dn, sizeof dn);
         if (dn.tag == DT_NULL) break;
         switch (dn.tag) {
             case DT_SYMTAB: symtab = dn.val; break;
@@ -280,28 +280,26 @@ bool LoaderAccess::parse_dynamic(Module& m, const uint8_t* d, size_t n, std::str
             }
         }
         if (!nsyms && hash && in_image(hash, 8)) {
-            uint32_t nchain;
-            memcpy(&nchain, at(hash) + 4, 4);
+            uint32_t nchain = 0;
+            nxrt::guest::read(m.bias_ + hash + 4, &nchain, 4);
             nsyms = nchain;
         }
         if (!nsyms && gnu_hash && in_image(gnu_hash, 16)) {
             uint32_t h[4];
-            memcpy(h, at(gnu_hash), 16);
+            nxrt::guest::read(m.bias_ + gnu_hash, h, 16);
             uint32_t nbuckets = h[0], symoffset = h[1], bloom = h[2];
             uint64_t buckets = gnu_hash + 16 + uint64_t(bloom) * 8, chains = buckets + uint64_t(nbuckets) * 4;
             if (in_image(buckets, uint64_t(nbuckets) * 4)) {
                 uint32_t last = 0;
                 for (uint32_t i = 0; i < nbuckets; i++) {
-                    uint32_t b;
-                    memcpy(&b, at(buckets) + i * 4, 4);
+                    const uint32_t b = nxrt::guest::load<uint32_t>(m.bias_ + buckets + i * 4);
                     last = std::max(last, b);
                 }
                 if (last >= symoffset) {
                     for (;;) {       // walk the chain of the highest bucket to its end marker
                         uint64_t ea = chains + uint64_t(last - symoffset) * 4;
                         if (!in_image(ea, 4)) break;
-                        uint32_t e;
-                        memcpy(&e, at(ea), 4);
+                        const uint32_t e = nxrt::guest::load<uint32_t>(m.bias_ + ea);
                         last++;
                         if (e & 1) break;
                     }
@@ -318,12 +316,10 @@ bool LoaderAccess::parse_dynamic(Module& m, const uint8_t* d, size_t n, std::str
         m.symbols_.reserve(nsyms);
         for (uint64_t i = 0; i < nsyms; i++) {
             Sym s;
-            memcpy(&s, at(symtab) + i * sizeof(Sym), sizeof s);
+            nxrt::guest::read(m.bias_ + symtab + i * sizeof(Sym), &s, sizeof s);
             ModuleSymbol ms;
             if (s.name < strsz) {
-                const char* p = reinterpret_cast<const char*>(at(strtab)) + s.name;
-                size_t maxlen = static_cast<size_t>(strsz - s.name);
-                ms.name.assign(p, strnlen(p, maxlen));
+                ms.name = nxrt::guest::cstr(m.bias_ + strtab + s.name, static_cast<size_t>(strsz - s.name));
             }
             ms.value = s.value;
             ms.size = s.size;
@@ -389,47 +385,51 @@ bool LoaderAccess::link(Module& m, bool guest_relinks) {
         if (t[0] < lo || t[0] > hi || t[1] > hi - t[0]) { NXLOG_E(kTag, "%s: relocation table is outside the image", m.name_.c_str()); ok = false; continue; }
         for (uint64_t i = 0; i + sizeof(Rela) <= t[1]; i += sizeof(Rela)) {
             Rela r;
-            memcpy(&r, reinterpret_cast<const void*>(m.bias_ + t[0] + i), sizeof r);
+            nxrt::guest::read(m.bias_ + t[0] + i, &r, sizeof r);
             m.stats_.total++;
             const uint32_t type = static_cast<uint32_t>(r.info), symidx = static_cast<uint32_t>(r.info >> 32);
             if (r.offset < lo || r.offset + 8 > hi) { m.stats_.out_of_range++; NXLOG_W(kTag, "%s: relocation at 0x%llx is outside the image", m.name_.c_str(), (unsigned long long)r.offset); continue; }
-            uint64_t* slot = reinterpret_cast<uint64_t*>(m.bias_ + r.offset);
-            if (guest_relinks) written.emplace_back(r.offset, *slot);
+            const uint64_t slot_addr = m.bias_ + r.offset;
+            if (guest_relinks) written.emplace_back(r.offset, nxrt::guest::load<uint64_t>(slot_addr));
             bool weak_null = false;
+            bool write_slot = true;
+            uint64_t new_value = 0;
             switch (type) {
                 case R_AARCH64_RELATIVE:
                     m.stats_.relative++;
-                    *slot = m.bias_ + static_cast<uint64_t>(r.addend);
+                    new_value = m.bias_ + static_cast<uint64_t>(r.addend);
                     break;
                 case R_AARCH64_ABS64:
                 case R_AARCH64_GLOB_DAT:
                 case R_AARCH64_JUMP_SLOT: {
                     (type == R_AARCH64_ABS64 ? m.stats_.abs64 : type == R_AARCH64_GLOB_DAT ? m.stats_.glob_dat : m.stats_.jump_slot)++;
                     uint64_t s = resolve(m, unused, symidx, &weak_null);
-                    *slot = weak_null ? 0 : s + static_cast<uint64_t>(r.addend);
+                    new_value = weak_null ? 0 : s + static_cast<uint64_t>(r.addend);
                     break;
                 }
                 case R_AARCH64_TLS_TPREL64: {
                     m.stats_.tls++;
                     uint64_t s = symidx && symidx < m.symbols_.size() && m.symbols_[symidx].defined() ? m.symbols_[symidx].value : 0;
-                    *slot = s + static_cast<uint64_t>(r.addend) + m.tls_.tp_offset;
+                    new_value = s + static_cast<uint64_t>(r.addend) + m.tls_.tp_offset;
                     break;
                 }
                 case R_AARCH64_TLS_DTPMOD64:
                     m.stats_.tls++;
-                    *slot = 1;
+                    new_value = 1;
                     break;
                 case R_AARCH64_TLS_DTPREL64: {
                     m.stats_.tls++;
                     uint64_t s = symidx && symidx < m.symbols_.size() && m.symbols_[symidx].defined() ? m.symbols_[symidx].value : 0;
-                    *slot = s + static_cast<uint64_t>(r.addend);
+                    new_value = s + static_cast<uint64_t>(r.addend);
                     break;
                 }
                 default:
+                    write_slot = false;
                     m.stats_.unhandled++;
                     if (m.stats_.unhandled <= 8) NXLOG_W(kTag, "%s: relocation type %u (sym %u) at 0x%llx is not handled", m.name_.c_str(), type, symidx, (unsigned long long)r.offset);
                     break;
             }
+            if (write_slot) nxrt::guest::store<uint64_t>(slot_addr, new_value);
         }
     }
     // DT_RELR: packed RELATIVE relocations (the addend is the value already in the slot). An even entry is the address of
@@ -443,13 +443,14 @@ bool LoaderAccess::link(Module& m, bool guest_relinks) {
                 m.stats_.total++;
                 if (off < lo || off + 8 > hi) { m.stats_.out_of_range++; return; }
                 m.stats_.relative++;
-                uint64_t* slot = reinterpret_cast<uint64_t*>(m.bias_ + off);
-                if (guest_relinks) written.emplace_back(off, *slot);
-                *slot += m.bias_;
+                const uint64_t slot_addr = m.bias_ + off;
+                const uint64_t old = nxrt::guest::load<uint64_t>(slot_addr);
+                if (guest_relinks) written.emplace_back(off, old);
+                nxrt::guest::store<uint64_t>(slot_addr, old + m.bias_);
             };
             uint64_t where = 0;
             for (uint64_t i = 0; i + 8 <= m.relr_sz_; i += 8) {
-                const uint64_t e = *reinterpret_cast<const uint64_t*>(m.bias_ + m.relr_ + i);
+                const uint64_t e = nxrt::guest::load<uint64_t>(m.bias_ + m.relr_ + i);
                 if (!(e & 1)) {
                     fix(e);
                     where = e + 8;
@@ -465,7 +466,7 @@ bool LoaderAccess::link(Module& m, bool guest_relinks) {
     auto read_array = [&](uint64_t vaddr, uint64_t bytes, std::vector<uint64_t>& out) {
         if (!vaddr || !bytes) return;
         if (vaddr < lo || vaddr > hi || bytes > hi - vaddr) { NXLOG_E(kTag, "%s: init/fini array is outside the image", m.name_.c_str()); ok = false; return; }
-        for (uint64_t i = 0; i + 8 <= bytes; i += 8) out.push_back(*reinterpret_cast<const uint64_t*>(m.bias_ + vaddr + i));
+        for (uint64_t i = 0; i + 8 <= bytes; i += 8) out.push_back(nxrt::guest::load<uint64_t>(m.bias_ + vaddr + i));
     };
     m.init_.clear();
     m.fini_.clear();
@@ -476,7 +477,7 @@ bool LoaderAccess::link(Module& m, bool guest_relinks) {
     // hold the image's PLT value). Every slot goes back to the image's value, newest write first; the checks, statistics and the
     // init/fini arrays above keep the host's result.
     if (guest_relinks && !written.empty()) {
-        for (auto it = written.rbegin(); it != written.rend(); ++it) *reinterpret_cast<uint64_t*>(m.bias_ + it->first) = it->second;
+        for (auto it = written.rbegin(); it != written.rend(); ++it) nxrt::guest::store<uint64_t>(m.bias_ + it->first, it->second);
         NXLOG_I(kTag, "%s: %zu relocated slots restored to the image's values for the guest's dynamic linker", m.name_.c_str(), written.size());
     }
     if (m.tls_.present() && !g_tls.present()) g_tls = m.tls_;

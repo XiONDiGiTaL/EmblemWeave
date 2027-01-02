@@ -18,7 +18,9 @@ set(CMAKE_C_STANDARD 11)
 # have a backend; only the host's is compiled. Both build the whole runtime and are expected to keep doing so (docs/LINUX.md).
 # NXRT_PLATFORM_ONLY builds just the layer and its self-test, which is how a new backend is brought up without the rest.
 set(NXRT_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32")
-if(NOT WIN32)
+if(EMSCRIPTEN)
+    set(NXRT_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/web")
+elseif(NOT WIN32)
     set(NXRT_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/posix")
 endif()
 # Default: Windows builds the whole runtime; Linux and SteamOS build the platform layer and its self-test, the part of the
@@ -41,10 +43,16 @@ if(NXRT_PLATFORM_ONLY)
         find_package(Threads REQUIRED)
         target_link_libraries(nxrt_platform PUBLIC Threads::Threads)
     endif()
+    if(EMSCRIPTEN)
+        # Wasm pthreads require SharedArrayBuffer (COOP/COEP at the serving layer) and the main() is proxied to a
+        # pthread so blocking waits/sleeps are legal. The C1 platform self-test is served to Chrome by web/c1.
+        target_compile_options(nxrt_platform PUBLIC -pthread)
+        target_link_options(nxrt_platform PUBLIC -pthread -sPROXY_TO_PTHREAD=1 -sENVIRONMENT=web -sEXIT_RUNTIME=1)
+    endif()
     # A diagnostic binary, not a test: it reports the loader and the devices a Linux bug report has to name. The
     # desktop Linux probe is not built for Android; the Android bridge reports its own device facts.
     option(NXRT_BUILD_LINUX_PROBE "Build nxrt_linux_probe (Vulkan loader and device report)" ON)
-    if(NXRT_BUILD_LINUX_PROBE AND NOT WIN32 AND NOT ANDROID)
+    if(NXRT_BUILD_LINUX_PROBE AND NOT WIN32 AND NOT ANDROID AND NOT EMSCRIPTEN)
         add_executable(nxrt_linux_probe tools/linux_probe.cpp)
         target_link_libraries(nxrt_linux_probe PRIVATE nxrt_platform ${CMAKE_DL_LIBS})
     endif()
