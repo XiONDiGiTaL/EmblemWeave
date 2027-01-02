@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Check local links in tracked Markdown and site HTML without network access."""
+"""Check documentation links, anchors, hub coverage, and house style."""
 
 from __future__ import annotations
 
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -86,17 +87,124 @@ def check_file(path: Path) -> list[str]:
     return errors
 
 
+def heading_slug(text: str) -> str:
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"<[^>]+>", "", text).replace("`", "").strip().lower()
+    text = re.sub(r"[^\w\- ]", "", text, flags=re.UNICODE)
+    return text.replace(" ", "-")
+
+
+def markdown_anchors(path: Path) -> set[str]:
+    text = blank_code(path.read_text(encoding="utf-8"))
+    anchors: set[str] = set()
+    seen: Counter[str] = Counter()
+    for match in re.finditer(r"(?m)^#{1,6}\s+(.+?)\s*#*\s*$", text):
+        slug = heading_slug(match.group(1))
+        count = seen[slug]
+        seen[slug] += 1
+        anchors.add(slug if count == 0 else f"{slug}-{count}")
+    return anchors
+
+
+def check_anchors(path: Path, anchor_cache: dict[Path, set[str]]) -> list[str]:
+    rel = path.relative_to(ROOT).as_posix()
+    if rel != "README.md" and not rel.startswith("docs/"):
+        return []
+    text = blank_code(path.read_text(encoding="utf-8"))
+    patterns = [MD_LINK_RE, MD_REF_RE, HTML_ATTR_RE] if path.suffix.lower() == ".md" else [HTML_ATTR_RE]
+    errors = []
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            raw = next((group for group in match.groups() if group), "").strip()
+            if SCHEME_RE.match(raw) or raw.startswith(("/", "//")) or "#" not in raw:
+                continue
+            target_name, fragment = raw.split("#", 1)
+            fragment = unquote(fragment.split("?", 1)[0]).lower()
+            if not fragment:
+                continue
+            target = path if not target_name else (path.parent / unquote(target_name)).resolve()
+            if target.suffix.lower() != ".md" or not target.exists():
+                continue
+            if target not in anchor_cache:
+                anchor_cache[target] = markdown_anchors(target)
+            if fragment not in anchor_cache[target]:
+                line = text.count("\n", 0, match.start()) + 1
+                errors.append(f"{rel}:{line}: missing anchor {raw}")
+    return errors
+
+
+def linked_top_docs(text: str) -> list[str]:
+    return [
+        match.group(1)
+        for match in re.finditer(r"\]\(([A-Z0-9_]+\.md)(?:#[^)]+)?\)", text)
+    ]
+
+
+def check_hubs(files: list[Path]) -> list[str]:
+    top_docs = sorted(
+        path.name
+        for path in files
+        if path.parent == ROOT / "docs" and path.suffix.lower() == ".md"
+    )
+    errors = []
+
+    guides = (ROOT / "docs" / "GUIDES.md").read_text(encoding="utf-8")
+    start = guides.find("## 🚀 Start here")
+    end = guides.find("## 🎮 Two in-game menus")
+    if start < 0 or end < 0 or end <= start:
+        errors.append("docs/GUIDES.md: category section markers are missing")
+    else:
+        listed = linked_top_docs(guides[start:end])
+        if sorted(listed) != top_docs or len(listed) != len(set(listed)):
+            missing = sorted(set(top_docs) - set(listed))
+            extra = sorted(set(listed) - set(top_docs))
+            duplicates = sorted(name for name, count in Counter(listed).items() if count > 1)
+            errors.append(
+                "docs/GUIDES.md: category coverage mismatch "
+                f"(missing={missing}, extra={extra}, duplicates={duplicates})"
+            )
+
+    index = (ROOT / "docs" / "INDEX.md").read_text(encoding="utf-8")
+    start = index.find("## 🔤 Alphabetical index")
+    end = index.find("## 🗂️ Subfolders")
+    if start < 0 or end < 0 or end <= start:
+        errors.append("docs/INDEX.md: alphabetical section markers are missing")
+    else:
+        listed = linked_top_docs(index[start:end])
+        if listed != top_docs:
+            errors.append(
+                "docs/INDEX.md: alphabetical index must list every top-level "
+                f"document once, in order (expected={top_docs}, found={listed})"
+            )
+    return errors
+
+
+def check_house_style(files: list[Path]) -> list[str]:
+    errors = []
+    for path in files:
+        rel = path.relative_to(ROOT).as_posix()
+        if rel != "README.md" and not rel.startswith("docs/"):
+            continue
+        if "\u2014" in path.read_text(encoding="utf-8"):
+            errors.append(f"{rel}: contains an em dash")
+    return errors
+
+
 def main() -> int:
     files = tracked_docs()
     errors: list[str] = []
+    anchor_cache: dict[Path, set[str]] = {}
     for path in files:
         errors.extend(check_file(path))
+        errors.extend(check_anchors(path, anchor_cache))
+    errors.extend(check_hubs(files))
+    errors.extend(check_house_style(files))
     if errors:
-        print("Broken local documentation links:", file=sys.stderr)
+        print("Documentation check failed:", file=sys.stderr)
         for error in errors:
             print(f"  {error}", file=sys.stderr)
         return 1
-    print(f"Checked {len(files)} documentation files; all local links resolve.")
+    print(f"Checked {len(files)} documentation files; links, anchors, hubs, and house style pass.")
     return 0
 
 

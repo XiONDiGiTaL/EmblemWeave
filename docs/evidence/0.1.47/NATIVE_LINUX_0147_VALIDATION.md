@@ -152,7 +152,7 @@ this validation did not repeat it. These are the records:
 * **Native Linux, 2026-12-12.** The native engine ran a play session past the boot screen into the opening
   cutscenes, the character creator and the tutorial battle, on Arch Linux with a Radeon RX 7900 XT (RADV
   NAVI31). The evidence log
-  [LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#2026-12-12-arch-linux-desktop-native-build-first-real-frames-and-the-host-import-limit)
+  [LINUX_PORT_STATUS.md](../../LINUX_PORT_STATUS.md#evidence-levels)
   records the result: 60 fps held, the picture correct in all three scenes with no missing or wrong textures and no
   black frames, audio at 48 kHz with 0 dropped voices, and saves written to and read back from
   `save/account/.../000/Global` and `000/Auto`. The same entry lists that day's limits: no mods, no controller, no

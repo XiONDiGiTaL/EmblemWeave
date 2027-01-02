@@ -88,46 +88,55 @@ Full steps: [Install and play](docs/INSTALL.md).
 
 | | |
 | --- | --- |
+| 🧭 **Find a document** | [Guides hub](docs/GUIDES.md) groups every document by audience and task. [Documentation index](docs/INDEX.md) is the alphabetical lookup. |
 | 🚀 **Start here** |  |
 | [Overview](docs/OVERVIEW.md) | What EmblemWeave does, the engine underneath, and the feature list. |
-| [Documentation hub](docs/GUIDES.md) | Task-first index for the launcher, F1 menu, saves and troubleshooting. |
-| [Launcher guide](docs/LAUNCHER_GUIDE.md) | Step-by-step first run, build, Play, saves, mods and updates. |
-| [F1 menu guide](docs/F1_MENU_GUIDE.md) | The engine's in-game settings overlay, tab by tab, and how it differs from F10. |
 | [Install and play](docs/INSTALL.md) | Download, unzip, choose your dump, build once, play. |
+| [System requirements](docs/REQUIREMENTS.md) | Hardware, Windows and Linux requirements, and the build tools the game needs. |
+| [Launcher guide](docs/LAUNCHER_GUIDE.md) | Step-by-step first run, build, Play, saves, mods and updates. |
 | [Using EmblemWeave](docs/USAGE.md) | The rail of pages and the full page-by-page guide. |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | When the build or the game stops, and how to report it. |
-| [Save recovery](docs/SAVE_RECOVERY_GUIDE.md) | An old save the game does not read: use it, keep it as a profile, or recover a stamped slot. |
-| [Save editor](docs/SAVE_EDITOR.md) | Editable fields, checksum and native-frame validation, `.orig` restore and known limits. |
+| 🎮 **Play and features** |  |
+| [F1 menu guide](docs/F1_MENU_GUIDE.md) | The engine's in-game settings overlay, tab by tab, and how it differs from F10. |
 | [Feature Center](docs/FEATURES.md) | The hardware-aware component catalog: compatibility rules, statuses, installers and the `--components` command line. |
-| [Save states](docs/SAVE_STATES.md) | The F6 Save State Manager, slot storage and what capture and restore can do today. |
-| [Mod information cards](docs/MOD_INFO_CARDS.md) | GameBanana hover cards, the local metadata cache, Trinity's bundled card and fallbacks. |
-| 🛠️ **Build and run** |  |
-| [System requirements](docs/REQUIREMENTS.md) | Hardware, Windows and Linux requirements, and the build tools the game needs. |
-| [Building from source](docs/BUILDING.md) | The launcher, the command-line tools and the engine build. |
-| [How the recompilation works](docs/ARCHITECTURE.md#how-the-recompilation-works) | The pipeline, the stages and what each piece owns. |
-| [Android (in development)](docs/PLATFORMS.md#android-in-development) | Build workflow, APK layout and verification limits. Not a supported release target. |
-| 📊 **Status** |  |
-| [Current status](docs/STATUS.md#current-status) | The game is playable, and this page covers what was measured and what is next. |
-| [Development snapshot](docs/DEVELOPMENT.md) | Historical playable-build measurements, engine integration and earlier limitations. |
-| [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
-| [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
-| [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, with notes on which captures predate later UI additions. |
-| 📚 **Reference** |  |
-| [Key capabilities](docs/CAPABILITIES.md) | Technical capabilities of the separate Rust research recompiler and runtime, not the shipping fefw-recomp path. |
-| [Trinity Core](docs/TRINITY.md) | The managed plugin layer, in-launcher updates, verification and runtime evidence. |
-| [GameBanana main-menu entry](docs/GAMEBANANA_MENU.md) | The opt-in main-menu entry, the DLC/eShop text and the browser action. |
-| [Engine](docs/ENGINE.md) | The engine research log and the supporting Rust crates. |
 | [Graphics](docs/GRAPHICS.md) | Upscalers, frame generation and ReShade. |
 | [Performance](docs/PERFORMANCE.md) | Measured performance and the hardware matrix. |
+| [Screenshots](docs/SCREENSHOTS.md) | The launcher's pages, with notes on which captures predate later UI additions. |
+| 💾 **Saves** |  |
+| [Save recovery](docs/SAVE_RECOVERY_GUIDE.md) | An old save the game does not read: use it, keep it as a profile, or recover a stamped slot. |
+| [Save editor](docs/SAVE_EDITOR.md) | Editable fields, checksum and native-frame validation, `.orig` restore and known limits. |
+| [Save states](docs/SAVE_STATES.md) | The F6 Save State Manager, slot storage and what capture and restore can do today. |
+| 🧩 **Mods and cheats** |  |
+| [Mod installation](docs/MOD_INSTALL.md) | Install RomFS mods from archives, folders and GameBanana, and switch them on or off. |
+| [Mod compatibility](docs/MOD_COMPATIBILITY.md) | Which mod kinds and formats work on Windows and native Linux. |
+| [Mod information cards](docs/MOD_INFO_CARDS.md) | GameBanana hover cards, the local metadata cache, Trinity's bundled card and fallbacks. |
+| [Cheats](docs/CHEATS.md) | What each cheat does, where it lives, and what it needs to run. |
+| [Trinity Core](docs/TRINITY.md) | The managed plugin layer, in-launcher updates, verification and runtime evidence. |
+| [GameBanana main-menu entry](docs/GAMEBANANA_MENU.md) | The opt-in main-menu entry, the DLC/eShop text and the browser action. |
+| 🐧 **Platforms** |  |
+| [Platform support](docs/PLATFORMS.md) | Native Windows, native Linux, Proton and Android, kept as separate execution paths. |
 | [Linux](docs/LINUX.md) | Native Linux installation, compatibility, and known limitations. |
+| [Linux dependencies](docs/LINUX_DEPENDENCIES.md) | Linux AppImage dependencies and installation for players. |
 | [Handheld and Steam Deck](docs/STEAMDECK.md) | The controller-first handheld layout, Steam shortcut and Gamescope advice. |
 | [Proton validation](docs/PROTON_VALIDATION.md) | The Steam-desktop test for Play through Proton, and the evidence it collects. |
-| [Security](docs/SECURITY.md) | What the launcher runs and reaches, and how to report a problem. |
-| 📁 **Project** |  |
+| [Android (in development)](docs/ANDROID.md) | Build workflow, APK layout and verification limits. Not a supported release target. |
+| 📊 **Status and history** |  |
+| [Current status](docs/STATUS.md#current-status) | The game is playable, and this page covers what was measured and what is next. |
+| [Roadmap](docs/ROADMAP.md) | What is planned next, in priority order. |
+| [Changelog](docs/changelog/README.md) | What changed in each release, newest first. |
+| [Development snapshot](docs/DEVELOPMENT.md) | Historical playable-build measurements, engine integration and earlier limitations. |
+| 🛠️ **Build and reference** |  |
+| [Building from source](docs/BUILDING.md) | The launcher, the command-line tools and the engine build. |
+| [How the recompilation works](docs/ARCHITECTURE.md#how-the-recompilation-works) | The pipeline, the stages and what each piece owns. |
+| [Engine](docs/ENGINE.md) | The engine research log and the supporting Rust crates. |
+| [Key capabilities](docs/CAPABILITIES.md) | Technical capabilities of the separate Rust research recompiler and runtime, not the shipping fefw-recomp path. |
+| ⚖️ **Project and legal** |  |
 | [Legal](docs/LEGAL.md) | Not affiliated with Nintendo or Intelligent Systems; no game code, assets or keys. |
 | [Terms](docs/TERMS.md) | Disclaimer, acceptable use and contributions. |
 | [Copyright and takedown](docs/DMCA.md) | Copyright notices, the host DMCA process and the project's takedown policy. |
 | [Privacy](docs/PRIVACY.md) | What stays on your PC and what the report bundle contains. |
+| [Security](docs/SECURITY.md) | What the launcher runs and reaches, and how to report a problem. |
+| [Third-party code](docs/THIRD_PARTY.md) | Code adapted from other projects and their licenses. |
 | [Credits](#-credits) | The people and projects behind EmblemWeave. |
 
 ## 📁 Project copies

@@ -55,7 +55,7 @@ build of it in this repository. The archive itself contains no game data.
   kept the reference build, its build scripts and its tested-dump manifest
   available after the original repository was removed.
 
-Both are credited in the [README](../README.md#credits) and on the launcher's
+Both are credited in the [README](../README.md#-credits) and on the launcher's
 About page.
 
 ## The 0.2.0 package, audited
