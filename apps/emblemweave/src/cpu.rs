@@ -2,7 +2,7 @@
 //! that calls for.
 //!
 //! fefw-recomp compiles the guest code in one of three variants (the engine's
-//! `game-build/release/fefw_build.py` CPU_VARIANTS):
+//! `game-build/release/weavecore_build.py` CPU_VARIANTS):
 //!
 //! - `v3`: the `fma` set plus AVX2 and BMI2 (x86-64-v3). Guest vector work and
 //!   16-byte copies may use 256-bit AVX2, and variable shifts and bit tests
@@ -22,7 +22,7 @@
 //! which feature is missing instead of letting the build produce a binary
 //! that dies on its first instruction.
 //!
-//! The engine re-checks at start (`fefw_cpu.h`) and ends with code 4 and a
+//! The engine re-checks at start (`weavecore_cpu.h`) and ends with code 4 and a
 //! message naming the missing feature, so a build that was moved to another
 //! PC still says what is wrong.
 //!
@@ -61,7 +61,7 @@ pub enum Variant {
 }
 
 impl Variant {
-    /// The value the build reads from `FEFW_CPU_VARIANT`.
+    /// The value the build reads from `WEAVECORE_CPU_VARIANT`.
     pub fn key(self) -> &'static str {
         match self {
             Variant::V3 => "v3",

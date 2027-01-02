@@ -12,14 +12,14 @@ runtime validation.
                       +-------------------------------+
                       |        EmblemWeave repo       |
                       |  apps/emblemweave (Rust/egui) |
-                      |  engine/fefw-recomp (C++/CMake)|
+                      |  engine/weavecore (C++/CMake)|
                       +---------------+---------------+
                                       |
               +-----------------------+-----------------------+
               |                                               |
    NATIVE LINUX PATH                                  PROTON PATH (optional)
    launcher: cargo build --target x86_64-unknown-linux-gnu               launcher: EmblemWeave.exe
-   engine:   clang + CMake + Ninja                    engine:   fefw.exe
+   engine:   clang + CMake + Ninja                    engine:   weavecore.exe
    host:     nxrt::platform POSIX backend             host:     Steam Proton / umu-run / Wine + Win32 + Vulkan
    graphics: libvulkan.so.1 + SDL3                    graphics: libvulkan.so.1 (passthrough)
    audio:    PipeWire/ALSA                            audio:    Wine XAudio2
@@ -34,7 +34,7 @@ ELF) and the engine's Vulkan renderer. They do **not** share a process, a prefix
 * **Launcher**: the Rust binary built for `x86_64-unknown-linux-gnu`. It keeps `platform.rs` as the OS boundary.
   Native Linux build and Play workflows are implemented; capability checks select the native engine path rather
   than refusing the build as Windows-only.
-* **Engine**: the production `fefw-recomp` runtime, compiled by clang against the POSIX platform backend. The
+* **Engine**: the production WeaveCore runtime, compiled by clang against the POSIX platform backend. The
   graphics shell stays SDL3 + Vulkan; no second engine, no Rust runtime substitution.
 * **Build**: CMake selects the platform implementation by host. The Linux build uses clang/clang++, the POSIX
   backend and ELF outputs; the lifted game modules are rebuilt for the host target by the same recompiler.

@@ -115,9 +115,9 @@ class PackageLinuxTests(unittest.TestCase):
             launcher = base / "EmblemWeave"
             fake_launcher(launcher, stamp)
             engine = base / "engine"
-            release = engine / "game-build" / "fefw" / "build" / "release"
+            release = engine / "game-build" / "weavecore" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw.exe").write_bytes(b"MZ fake engine")
+            (release / "weavecore.exe").write_bytes(b"MZ fake engine")
             (release / "renhdrum.dll").write_bytes(b"MZ fake dll")
             out = base / "out"
             result = subprocess.run(
@@ -150,13 +150,26 @@ class PackageLinuxTests(unittest.TestCase):
                 modes = {m.name: m.mode for m in tar.getmembers()}
             self.assertIn("EmblemWeave-v9.9.9-linux-x64/EmblemWeave", names)
             self.assertIn(
-                "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw.exe",
+                "EmblemWeave-v9.9.9-linux-x64/engine/weavecore/game-build/weavecore/build/release/weavecore.exe",
                 names,
+            )
+            self.assertIn(
+                "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/README-LEGACY.txt",
+                names,
+                "older launchers still accept the archive through the legacy folder",
+            )
+            legacy_entries = sorted(
+                n for n in names if n.startswith("EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/")
+            )
+            self.assertEqual(
+                legacy_entries,
+                ["EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/README-LEGACY.txt"],
+                "the archive carries no retired fefw-recomp engine files",
             )
             self.assertFalse(any("\\" in n for n in names), names)
             self.assertTrue(all(not n.startswith("/") for n in names), names)
             self.assertTrue(modes["EmblemWeave-v9.9.9-linux-x64/EmblemWeave"] & 0o111)
-            engine_exe = "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw.exe"
+            engine_exe = "EmblemWeave-v9.9.9-linux-x64/engine/weavecore/game-build/weavecore/build/release/weavecore.exe"
             self.assertTrue(modes[engine_exe] & 0o111, oct(modes[engine_exe]))
             desktop_installer = "EmblemWeave-v9.9.9-linux-x64/tools/install_linux_desktop.py"
             self.assertTrue(modes[desktop_installer] & 0o111, oct(modes[desktop_installer]))
@@ -201,9 +214,9 @@ class PackageLinuxTests(unittest.TestCase):
             launcher = base / "EmblemWeave"
             fake_launcher(launcher, stamp)
             engine = base / "engine"
-            release = engine / "game-build" / "fefw" / "build" / "release"
+            release = engine / "game-build" / "weavecore" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(fake_native_engine())
+            (release / "weavecore").write_bytes(fake_native_engine())
             shader = engine / "tools/shaders/prebuilt/linux-x64"
             shader.mkdir(parents=True)
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
@@ -254,9 +267,9 @@ class PackageLinuxTests(unittest.TestCase):
             launcher = base / "EmblemWeave"
             fake_launcher(launcher, stamp)
             engine = base / "engine"
-            release = engine / "game-build" / "fefw" / "build" / "release"
+            release = engine / "game-build" / "weavecore" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(fake_native_engine())
+            (release / "weavecore").write_bytes(fake_native_engine())
             result = subprocess.run(
                 [
                     sys.executable,
@@ -289,9 +302,9 @@ class PackageLinuxTests(unittest.TestCase):
             launcher = base / "EmblemWeave"
             fake_launcher(launcher, stamp)
             engine = base / "engine"
-            release = engine / "game-build" / "fefw" / "build" / "release"
+            release = engine / "game-build" / "weavecore" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(fake_native_engine(needed=()))
+            (release / "weavecore").write_bytes(fake_native_engine(needed=()))
             shader = engine / "tools/shaders/prebuilt/linux-x64"
             shader.mkdir(parents=True)
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
@@ -324,7 +337,7 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertIn("libdav1d", result.stderr)
             self.assertIn("#177", result.stderr)
             # Another dav1d soname is refused too: the package documents libdav1d.so.7, and the AppImage bundles that name.
-            (release / "fefw").write_bytes(fake_native_engine(needed=("libdav1d.so.5",)))
+            (release / "weavecore").write_bytes(fake_native_engine(needed=("libdav1d.so.5",)))
             result = subprocess.run(
                 [
                     sys.executable,
@@ -358,9 +371,9 @@ class PackageLinuxTests(unittest.TestCase):
             launcher = base / "EmblemWeave"
             fake_launcher(launcher, stamp)
             engine = base / "engine"
-            release = engine / "game-build" / "fefw" / "build" / "release"
+            release = engine / "game-build" / "weavecore" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(fake_native_engine())
+            (release / "weavecore").write_bytes(fake_native_engine())
             shader = engine / "tools/shaders/prebuilt/linux-x64"
             shader.mkdir(parents=True)
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
@@ -400,7 +413,7 @@ class PackageLinuxTests(unittest.TestCase):
             with tarfile.open(archive) as tar:
                 names = tar.getnames()
             wheel = (
-                "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/wheels/"
+                "EmblemWeave-v9.9.9-linux-x64/engine/weavecore/wheels/"
                 "capstone-5.0.9-py3-none-any.whl"
             )
             self.assertIn(wheel, names)
@@ -430,16 +443,16 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertIn("--native", refused.stderr)
 
     def test_native_package_ships_the_hook_site_list_next_to_the_engine(self):
-        """fefw.sites lets the runtime check its hook sites and code-mod sites; never ship without it."""
+        """weavecore.sites lets the runtime check its hook sites and code-mod sites; never ship without it."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             source, stamp = clean_source_tree(base)
             launcher = base / "EmblemWeave"
             fake_launcher(launcher, stamp)
             engine = base / "engine"
-            release = engine / "game-build" / "fefw" / "build" / "release"
+            release = engine / "game-build" / "weavecore" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw").write_bytes(fake_native_engine())
+            (release / "weavecore").write_bytes(fake_native_engine())
             shader = engine / "tools/shaders/prebuilt/linux-x64"
             shader.mkdir(parents=True)
             (shader / "spirv_harness").write_bytes(b"\x7fELF fake shader translator")
@@ -476,7 +489,7 @@ class PackageLinuxTests(unittest.TestCase):
             self.assertIn("hook-site list", missing.stderr)
 
             site_path = (
-                "EmblemWeave-v9.9.9-linux-x64/engine/fefw-recomp/game-build/fefw/build/release/fefw.sites"
+                "EmblemWeave-v9.9.9-linux-x64/engine/weavecore/game-build/weavecore/build/release/weavecore.sites"
             )
             fallback = engine / "recomp" / "games" / "fefw" / "main.sites"
             fallback.parent.mkdir(parents=True)
@@ -492,16 +505,16 @@ class PackageLinuxTests(unittest.TestCase):
             for rel in (
                 "EmblemWeave",
                 "tools/install_linux_desktop.py",
-                "engine/fefw-recomp/game-build/fefw/build/release/fefw",
-                "engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness",
-                "engine/fefw-recomp/tools/shaders/scripts/setup_ryujinx.sh",
+                "engine/weavecore/game-build/weavecore/build/release/weavecore",
+                "engine/weavecore/tools/shaders/prebuilt/linux-x64/spirv_harness",
+                "engine/weavecore/tools/shaders/scripts/setup_ryujinx.sh",
             ):
                 self.assertTrue(modes[f"{top}/{rel}"] & 0o111, f"{rel}: {oct(modes[f'{top}/{rel}'])}")
             self.assertIn("RECOMPLAUNCHER_DATA", readme)
             self.assertIn("data/ beside the launcher", readme)
 
-            # A release folder that already carries fefw.sites is the source the build produced.
-            (release / "fefw.sites").write_text(
+            # A release folder that already carries weavecore.sites is the source the build produced.
+            (release / "weavecore.sites").write_text(
                 "release-site 0x2000 0x0\n", encoding="utf-8", newline="\n"
             )
             out2 = base / "release-out"
@@ -545,7 +558,7 @@ class PackageLinuxTests(unittest.TestCase):
                 names = tar.getnames()
                 readme = tar.extractfile("EmblemWeave-v9.9.9-linux-x64/README-LINUX.txt").read().decode()
             self.assertIn("EmblemWeave-v9.9.9-linux-x64/EmblemWeave", names)
-            self.assertFalse(any("fefw.exe" in n for n in names), names)
+            self.assertFalse(any("weavecore.exe" in n for n in names), names)
             # No engine, so no Play test: the harness is only useful where the game can start.
             self.assertFalse(any("proton_validation.sh" in n for n in names), names)
             # RecompLauncher reads recomplauncher.json as an installable backup; this archive
@@ -706,9 +719,9 @@ class RecompLauncherGateTests(unittest.TestCase):
             }
             fake_repo = self.fake_repo(base, bad)
             engine = base / "engine"
-            release = engine / "game-build" / "fefw" / "build" / "release"
+            release = engine / "game-build" / "weavecore" / "build" / "release"
             release.mkdir(parents=True)
-            (release / "fefw.exe").write_bytes(b"MZ fake engine")
+            (release / "weavecore.exe").write_bytes(b"MZ fake engine")
             packager = load_packager()
             saved_root = packager.ROOT
             packager.ROOT = fake_repo

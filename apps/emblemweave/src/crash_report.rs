@@ -1,6 +1,6 @@
 //! Automatic reports for a game process that ended unexpectedly.
 //!
-//! The launcher starts `fefw.exe` itself, so it can see how that process ended.
+//! The launcher starts `weavecore.exe` itself, so it can see how that process ended.
 //! A normal exit and a stop the player asked for are not crashes; an unhandled
 //! Windows exception, a crash file the engine wrote, or a process that vanished
 //! with an error in its log is. When the evidence says the run failed, this
@@ -10,7 +10,7 @@
 //! Native minidumps are left to Windows Error Reporting. A process that has
 //! already ended cannot be dumped from outside without a postmortem debugger,
 //! so the launcher offers an optional per-user WER LocalDumps setting for
-//! `fefw.exe`; the textual report is always written, with or without a dump.
+//! `weavecore.exe`; the textual report is always written, with or without a dump.
 //! The report is never uploaded and is never deleted automatically.
 
 use crate::config::Config;
@@ -146,7 +146,7 @@ pub struct Evidence {
     pub exit_code: Option<i32>,
     /// Unix signal that ended the process, when it did not exit normally.
     pub exit_signal: Option<i32>,
-    /// The child exited but a `fefw.exe` process it started kept running, so the
+    /// The child exited but a `weavecore.exe` process it started kept running, so the
     /// launcher followed that process instead of treating the wrapper's exit as
     /// the game's.
     pub adopted: bool,
@@ -505,7 +505,7 @@ pub fn classify(e: &Evidence) -> Verdict {
             ),
         );
     }
-    // No exit code: the launcher followed a `fefw.exe` that outlived the process
+    // No exit code: the launcher followed a `weavecore.exe` that outlived the process
     // it started, and that process disappeared without a code it could read.
     if e.crash_artifact || e.windows_event {
         return unexpected(
@@ -987,7 +987,7 @@ fn newest_file(paths: &[PathBuf]) -> Option<PathBuf> {
     best.map(|(path, _)| path)
 }
 
-/// The engine writes these beside `fefw.exe`; older layouts and hand-made folders
+/// The engine writes these beside `weavecore.exe`; older layouts and hand-made folders
 /// have put them in the run folder, so both are checked. If both exist, the newest
 /// file is the one this run most likely wrote.
 fn game_artifact(run: &Path, exe: &Path, name: &str) -> Option<PathBuf> {
@@ -1729,7 +1729,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
                 p.display(),
                 file_meta(p).unwrap_or_else(|| "no metadata".into())
             ),
-            None => "(not found beside fefw.exe or in the run folder)".into(),
+            None => "(not found beside weavecore.exe or in the run folder)".into(),
         },
         match &reshade_log {
             Some(p) => format!(
@@ -1891,7 +1891,7 @@ pub fn report_for(inc: &Incident, verdict: &Verdict) -> Report {
     if r.dump.is_none() {
         r.dump_note = Some(if cfg!(windows) {
             "Windows did not leave a dump for this run. The Troubleshooter can turn on optional Windows crash dumps \
-             for fefw.exe (a per-user setting, no administrator rights); the next crash may then leave a minidump \
+             for weavecore.exe (a per-user setting, no administrator rights); the next crash may then leave a minidump \
              beside these reports. The textual report above does not depend on it."
                 .into()
         } else {
@@ -2378,7 +2378,7 @@ pub fn launcher_closing() -> bool {
     CLOSING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// A `fefw.exe` another process started, when the launcher's own child exited
+/// A `weavecore.exe` another process started, when the launcher's own child exited
 /// first. `find` is polled for `grace`: a wrapper can exit just before the
 /// process list shows the game it started. `find` is passed in so this rule is
 /// testable without a game. The wrapper's exit code must be discarded when this
@@ -2455,7 +2455,7 @@ pub fn process_started_after(_pid: u32, _since: SystemTime) -> bool {
 // ---- Optional native dumps ------------------------------------------------
 
 pub const DUMP_KEY: &str =
-    r"HKCU\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\fefw.exe";
+    r"HKCU\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\weavecore.exe";
 
 pub fn dump_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -2469,7 +2469,7 @@ pub fn dump_dirs() -> Vec<PathBuf> {
 }
 
 /// The newest dump for `stem` written at or after `since`. WER may write with
-/// the process id in the name (`fefw.exe.1234.dmp`), so the stem is a substring,
+/// the process id in the name (`weavecore.exe.1234.dmp`), so the stem is a substring,
 /// not a full name.
 pub fn find_dump_in(dirs: &[PathBuf], since: SystemTime, stem: &str) -> Option<PathBuf> {
     let needle = stem.to_ascii_lowercase();
@@ -2550,7 +2550,7 @@ fn forget_dump_cache() {
     *DUMP_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Whether the optional per-user LocalDumps setting for `fefw.exe` is on. It
+/// Whether the optional per-user LocalDumps setting for `weavecore.exe` is on. It
 /// needs no administrator rights; it affects only this Windows user and only
 /// this executable.
 pub fn dumps_enabled() -> bool {
@@ -2574,7 +2574,7 @@ pub fn dumps_enabled() -> bool {
     }
 }
 
-/// Turn on a small Windows minidump for fefw.exe only, in the launcher's crash
+/// Turn on a small Windows minidump for weavecore.exe only, in the launcher's crash
 /// folder. This is the postmortem mechanism Windows supports without a debugger,
 /// administrator rights or a service; it is opt-in because dumps take disk space
 /// and contain process memory.
@@ -2872,12 +2872,12 @@ mod tests {
     #[test]
     fn a_windows_event_names_the_faulting_module_and_exception() {
         let event = "Log Name: Application\n\
-                     Faulting application name: fefw.exe, version: 0.0.0.0, time stamp: 0x1\n\
+                     Faulting application name: weavecore.exe, version: 0.0.0.0, time stamp: 0x1\n\
                      Faulting module name: nvoglv64.dll, version: 1.2.3.4, time stamp: 0x2\n\
                      Exception code: 0xc0000005\n\
                      Faulting module path: C:\\Windows\\System32\\DriverStore\\nvoglv64.dll\n";
         let fault = parse_event_fault(event).expect("the event has fault fields");
-        assert_eq!(fault.application.as_deref(), Some("fefw.exe"));
+        assert_eq!(fault.application.as_deref(), Some("weavecore.exe"));
         assert_eq!(fault.module.as_deref(), Some("nvoglv64.dll"));
         assert_eq!(fault.exception_code, Some(0xC000_0005));
         let summary = fault.summary();
@@ -3115,7 +3115,7 @@ mod tests {
         let dir = temp();
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
         let launched = SystemTime::now();
@@ -3164,7 +3164,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(run.join("ReShade.ini"), "[GENERAL]\nPresetPath=Vivid.ini\n").unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let mut cfg = Config::default();
         cfg.graphics = crate::config::safe_graphics();
@@ -3212,7 +3212,7 @@ mod tests {
         std::fs::create_dir_all(&run).unwrap();
         let old_log = "gfx: using GPU 0: Old GPU (override)\n  GPU: Old GPU (vendor 0x10DE, device 0x1234, discrete, driver 0x12345678, Vulkan 1.3.0)\nboot: last line from the earlier run\n";
         std::fs::write(run.join("fefw.log"), old_log).unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
         let verdict = classify(&Evidence {
@@ -3265,7 +3265,7 @@ mod tests {
         let old = "gfx: using GPU 0: Old GPU (override)\nboot: earlier run line\n";
         let new = "gfx: using GPU 0: New GPU (override)\nboot: this run line\n";
         std::fs::write(run.join("fefw.log"), format!("{old}{new}")).unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
         let verdict = classify(&Evidence {
@@ -3310,7 +3310,7 @@ mod tests {
             "gfx: using GPU 0: New GPU (override)\nboot: restarted log line\n",
         )
         .unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
         let verdict = classify(&Evidence {
@@ -3402,7 +3402,7 @@ mod tests {
         // rewrites the same number of bytes before the start-up failure (#160).
         let launched = SystemTime::now() - Duration::from_secs(30);
         std::fs::write(run.join("fefw.log"), new).unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
         let verdict = classify(&Evidence {
@@ -3561,9 +3561,9 @@ mod tests {
     #[test]
     fn the_event_log_picks_the_block_that_names_the_game() {
         let text = "Log Name: Application\nProvider: Application Error\nMessage: other.exe failed\n\n\
-                    Log Name: Application\nProvider: Application Error\nMessage: fefw.exe faulting module nvoglv64.dll exception 0xc0000005\n";
-        let picked = pick_event_block(text, "fefw").unwrap();
-        assert!(picked.contains("fefw.exe"), "{picked}");
+                    Log Name: Application\nProvider: Application Error\nMessage: weavecore.exe faulting module nvoglv64.dll exception 0xc0000005\n";
+        let picked = pick_event_block(text, "weavecore").unwrap();
+        assert!(picked.contains("weavecore.exe"), "{picked}");
         assert!(!picked.contains("other.exe"), "{picked}");
     }
 
@@ -3584,14 +3584,14 @@ mod tests {
     #[test]
     fn a_dump_for_another_program_is_not_collected() {
         let dir = temp();
-        std::fs::write(dir.path().join("fefw.exe.1234.dmp"), b"dump").unwrap();
+        std::fs::write(dir.path().join("weavecore.exe.1234.dmp"), b"dump").unwrap();
         std::fs::write(dir.path().join("other.exe.999.dmp"), b"dump").unwrap();
         let found = find_dump_in(
             &[dir.path().to_path_buf()],
             SystemTime::now() - Duration::from_secs(60),
-            "fefw",
+            "weavecore",
         );
-        assert_eq!(found.unwrap().file_name().unwrap(), "fefw.exe.1234.dmp");
+        assert_eq!(found.unwrap().file_name().unwrap(), "weavecore.exe.1234.dmp");
     }
 
     #[test]
@@ -3619,7 +3619,7 @@ mod tests {
         let dir = temp();
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         std::fs::write(
             dir.path().join("fefw_fatal.txt"),
@@ -3661,7 +3661,7 @@ mod tests {
         let dir = temp();
         let run = dir.path().join("play");
         std::fs::create_dir_all(&run).unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let stale = dir.path().join("fefw_fatal.txt");
         std::fs::write(&stale, "stale fatal beside exe\n").unwrap();
@@ -3722,7 +3722,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
         let verdict = classify(&Evidence {
@@ -3895,7 +3895,7 @@ mod tests {
             format!("[fs]\nromfs = {}\n", external.display()),
         )
         .unwrap();
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let stale = dir.path().join("fefw_fatal.txt");
         std::fs::write(
@@ -3995,7 +3995,7 @@ mod tests {
             "{rendered}"
         );
 
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let cfg = Config::default();
         let verdict = classify(&Evidence {

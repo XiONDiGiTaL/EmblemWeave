@@ -9,7 +9,7 @@ stored, and what remains unverified. It does not advertise cheats that the code 
 - **Launcher (`apps/emblemweave/src/cheats.rs`, `pages/cheats.rs`)**: finds units, shows the unit table, holds the
   per-person switches in the shared file, runs the background enforcement thread, writes metadata and configuration,
   and performs one-shot actions with live identity checks.
-- **Engine (`engine/fefw-recomp/runtime/src/units.cpp`, `include/nxrt/units.h`, `src/cheats.cpp`)**: keeps unit rows from
+- **Engine (`engine/weavecore/runtime/src/units.cpp`, `include/nxrt/units.h`, `src/cheats.cpp`)**: keeps unit rows from
   the game's own record-copy hook and heap walks, enforces Infinite HP and EXP +99, revalidates rows, rebinds relocated
   people, rescans when rows drop, and reads the same shared files as the launcher.
 - **Atmosphere code runner**: unchanged. It still runs user supplied cheat code files. This document is about the unit
@@ -334,7 +334,7 @@ Run from the repository root:
   file parsing for own and other processes, recent-offer cache, concurrent config-save merge, shared-push merge with a
   launcher row and saved switch, and concurrent switches across processes.
 - `target/engine-build/nxrt-tests/nxrt_tests cheats` (1 test): state files are not loaded as cheat codes.
-- Native Linux (`engine/fefw-recomp/runtime/scripts/build_linux.sh --tests`, clang + CMake + Ninja): builds the runtime
+- Native Linux (`engine/weavecore/runtime/scripts/build_linux.sh --tests`, clang + CMake + Ninja): builds the runtime
   and runs the full ctest suite, including `nxrt_tests units` (17 tests) and `nxrt_tests cheats` (1 test).
 - `cargo test -p emblemweave --bin EmblemWeave -- cheats::tests::classify_side`: side classification from the team
   marker first (1 Player, 4 Enemy in any list) and then the list index (0 Player, 1-2 Enemy, 3 Ally, 4 and up

@@ -1063,7 +1063,7 @@ impl ToolchainManager {
         // have refreshed since a tool was installed.
         for base in [
             self.toolchain_root.clone(),
-            self.toolchain_root.join("fefw-recomp"),
+            self.toolchain_root.join("weavecore"),
         ] {
             for name in tool_names(tool) {
                 let bundled = base.join("tools").join("bin").join(name);
@@ -1476,7 +1476,7 @@ mod tests {
         // The Nov 21 lock in the engine checkout names a Windows SDK with no path and still requires .NET. It must be
         // discarded if the manager is ever rooted at the checkout, not reused until verification fails.
         let stale_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../engine/fefw-recomp/tools.lock");
+            .join("../../engine/weavecore/tools.lock");
         if let Ok(text) = std::fs::read_to_string(stale_path) {
             let stale: ToolsLock = serde_json::from_str(&text).unwrap();
             assert!(
@@ -1538,7 +1538,7 @@ mod tests {
     fn a_carried_tool_is_found_in_the_engine_checkout() {
         let root = std::env::temp_dir().join(format!("ew-tool-carried-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let checkout = root.join("fefw-recomp");
+        let checkout = root.join("weavecore");
         let bin = checkout.join("tools").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("ninja.exe"), b"").unwrap();

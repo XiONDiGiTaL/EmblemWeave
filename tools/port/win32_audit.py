@@ -21,7 +21,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = ROOT / "engine" / "fefw-recomp" / "runtime"
+RUNTIME = ROOT / "engine" / "weavecore" / "runtime"
 
 # One entry per thing that has to be replaced by something on the other side.
 # The order is the order the port should go in: nothing runs until threads,

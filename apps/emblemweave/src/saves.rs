@@ -210,7 +210,7 @@ pub fn launcher_sources(save_dir: &Path) -> Vec<Found> {
 }
 
 /// The `data\save` of the install a remembered `engine.txt` names, when that folder still exists. The file holds the
-/// checkout (`…\engine\fefw-recomp`); two levels up is the EmblemWeave folder it belongs to.
+/// checkout (`…\engine\weavecore`); two levels up is the EmblemWeave folder it belongs to.
 fn remembered_install_root(text: &str) -> Option<PathBuf> {
     let checkout = Path::new(text.trim());
     let install = checkout.parent()?.parent()?;
@@ -4384,7 +4384,7 @@ mod tests {
     fn a_remembered_engine_names_an_older_portable_install() {
         let root = temp("remembered-engine");
         let install = root.join("EmblemWeave-0.1.41");
-        let checkout = install.join("engine").join("fefw-recomp");
+        let checkout = install.join("engine").join("weavecore");
         let save = install.join("data").join("save");
         std::fs::create_dir_all(&checkout).unwrap();
         assert_eq!(

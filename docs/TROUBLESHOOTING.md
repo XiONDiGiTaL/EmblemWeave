@@ -19,8 +19,8 @@ Only **Overview > Build the game** needs these. A release package player build n
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
 | --- | --- | --- | --- |
-| Game runtime | Build the game | any | fefw_rt.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside fefw.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK. |
-| Zig compiler (player build) | Build the game | 0.17.0 | `EmblemWeave downloads Zig 0.17.0 into engine\fefw-recomp\tools and checks its pinned SHA-256 automatically; no separate install is needed.` |
+| Game runtime | Build the game | any | weavecore.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside weavecore.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK. |
+| Zig compiler (player build) | Build the game | 0.17.0 | `EmblemWeave downloads Zig 0.17.0 into engine\weavecore\tools and checks its pinned SHA-256 automatically; no separate install is needed.` |
 | Visual Studio C++ tools | Build the game (source builds only) | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
 | Windows 10/11 SDK | Build the game (source builds only) | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
 | LLVM (clang-cl and lld-link) | Build the game (source builds only) | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |
@@ -41,7 +41,7 @@ Only **Overview > Build the game** needs these. A release package player build n
 `EmblemWeave.exe --check-toolchain` runs the same checks in a console (exit 0 ready, 1 missing something, 2 the check
 itself could not run), and `EmblemWeave.exe --print-requirements` prints the table above.
 
-A release zip carries the prebuilt game runtime in `engine/fefw-recomp/tools/build/` and downloads the pinned Zig
+A release zip carries the prebuilt game runtime in `engine/weavecore/tools/build/` and downloads the pinned Zig
 compiler automatically. In that package the `Game runtime` and `Zig compiler (player build)` rows are what the player
 build needs; on the Requirements page `Visual Studio C++ tools`, `Windows 10/11 SDK`, `LLVM (clang-cl and lld-link)`,
 `CMake`, `Ninja` and `NASM` show as Not needed and are only checked in a source checkout without the prebuilt runtime.
@@ -182,15 +182,15 @@ A bug report with the failing task's log attached is worth more than any descrip
 | Message | Meaning | Fix |
 | --- | --- | --- |
 | `the game build needs tools this PC does not have: …` | One or more build tools are absent. The list now includes Visual Studio's C++ tools, which the engine's scripts call through `vcvars64.bat` | Each tool is followed by its install command; install them and press Build the game again. All of them are in the README's prerequisites. **Overview** has an **Install the missing build tools** button that runs those winget lines for you, Visual Studio included; restart the launcher when it finishes |
-| `the engine folder engine/fefw-recomp is missing beside the launcher` | The launcher was moved out of the repository, or the folder was deleted | Unpack the repository whole, or set `EW_ENGINE` to a folder that holds `game-build/` |
-| `the game is not built yet: run Build the game on Game Setup` (the button is on **Overview**) | `fefw.exe` is absent | Build the game. If you have just updated, see [Updating without rebuilding the game](#updating-without-rebuilding-the-game-56) first. |
+| `the engine folder engine/weavecore is missing beside the launcher` | The launcher was moved out of the repository, or the folder was deleted | Unpack the repository whole, or set `EW_ENGINE` to a folder that holds `game-build/` |
+| `the game is not built yet: run Build the game on Game Setup` (the button is on **Overview**) | `weavecore.exe` is absent | Build the game. If you have just updated, see [Updating without rebuilding the game](#updating-without-rebuilding-the-game-56) first. |
 | `pwsh … failed (exit code: 1): <error line>` | A build step failed. The message carries the line that explains it, picked out of the run rather than the summary at the end, so `CMake Generate step failed. Build files cannot be regenerated correctly.` arrives together with the `CMake Error` that caused it | The `engine` log holds the whole output. Send it together with the exported report, which now ends with the tail of the newest log |
 | `CMake 3.x is too old: the engine's projects need 3.25 or newer` | CMake is installed but older than the engine's projects ask for. CMake reports that as a generate failure, not as a version problem | `winget upgrade Kitware.CMake` (or `winget install Kitware.CMake`), restart the launcher, press Build the game again |
 | `the Python at … cannot create tools\.venv: No module named venv` or Requirements shows **Incomplete** for Python | The carried Python is the old embeddable 3.12 package, which has no `venv` or `ensurepip`; its version looks correct, so an older launcher reused it. The Python stage now probes the capabilities and names this error instead of starting `venv` and failing with a bare traceback | Run `EmblemWeave.exe --fetch-tools` (or **Repair** on Overview) to replace the carried Python with the full 3.12 distribution, then press Build the game again. Do not install a separate Python for this: the carried copy is the one the build uses |
 | `Python environment: … failed the probe: …` / `tools\.venv was created but does not pass the Python probe` | A `tools\.venv` left by an older release or another Python install still has a `python.exe`, but that interpreter cannot start (for example `Module use of python311.dll conflicts with this version of Python`), is not the interpreter the launcher started, or its packages are incomplete. The log names the interpreter path, version, the probe result and the recovery | Nothing: the launcher removes **only** the generated engine `tools\.venv` and creates it again before the next step. Do not uninstall other Python versions; they are not used by that environment. If recreation itself fails, run `EmblemWeave.exe --fetch-tools` to restore the carried Python 3.12, then press Build the game again; no separate Python install is needed |
-| `Files found` shows `missing` for DLSS, FSR 3 or XeSS (the game's F1 menu, Graphics tab) | The vendor DLLs AMD, NVIDIA and Intel do not let us ship are not in a folder the engine looks in, so it falls back to its own temporal upscaler (#26) | **Graphics > Upscaler files > Download** fetches the official vendor files over HTTPS and verifies every pinned SHA-256 before installing them into `<data>\play\upscalers`; **Look for the files** copies what it finds in Downloads, the Desktop, the launcher folder and the engine folder there; or put them there by hand in `fsr`, `streamline` and `xess`. The runtime also searches `upscalers` or `upscaler` folders beside `fefw.exe` and in every folder above it, up through the engine checkout, so a copy left in `engine/fefw-recomp/upscaler/fsr` is found too. Restart the game after adding them. A DLL built for another architecture (for example ARM64) is ignored and named under **Graphics > Upscaler files**; replace it with the Windows x64 build |
+| `Files found` shows `missing` for DLSS, FSR 3 or XeSS (the game's F1 menu, Graphics tab) | The vendor DLLs AMD, NVIDIA and Intel do not let us ship are not in a folder the engine looks in, so it falls back to its own temporal upscaler (#26) | **Graphics > Upscaler files > Download** fetches the official vendor files over HTTPS and verifies every pinned SHA-256 before installing them into `<data>\play\upscalers`; **Look for the files** copies what it finds in Downloads, the Desktop, the launcher folder and the engine folder there; or put them there by hand in `fsr`, `streamline` and `xess`. The runtime also searches `upscalers` or `upscaler` folders beside `weavecore.exe` and in every folder above it, up through the engine checkout, so a copy left in `engine/weavecore/upscaler/fsr` is found too. Restart the game after adding them. A DLL built for another architecture (for example ARM64) is ignored and named under **Graphics > Upscaler files**; replace it with the Windows x64 build |
 | `This game folder was built by an earlier release; press Rebuild to update its engine to …` | The engine is compiled from the sources in your copy, so a new launcher next to an old build keeps the old engine | Press **Rebuild** once. The line disappears when the build records the version it was made with |
-| `clang++: error: unknown argument: '-clang:-fmacro-prefix-map=…'` or `clang++: error: no such file or directory: '/W3'` | The build folder was configured by an older release for the clang++ driver, and the engine handed it the flags it writes for clang-cl. Its own check for which driver is running was true for both on Windows, which is why this reached clang++ (#25) | Update to 0.1.23 and press Build the game again: the script starts such a folder over, and the flag now goes by the frontend variant. If it repeats, delete `engine\fefw-recomp\game-build\fefw\build` |
+| `clang++: error: unknown argument: '-clang:-fmacro-prefix-map=…'` or `clang++: error: no such file or directory: '/W3'` | The build folder was configured by an older release for the clang++ driver, and the engine handed it the flags it writes for clang-cl. Its own check for which driver is running was true for both on Windows, which is why this reached clang++ (#25) | Update to 0.1.23 and press Build the game again: the script starts such a folder over, and the flag now goes by the frontend variant. If it repeats, delete `engine\weavecore\game-build\weavecore\build` |
 | `the build folder holds a cache CMake cannot reuse` (log line) | An earlier attempt left a CMake cache from another compiler or an older CMake | Nothing to do: the launcher clears that cache and configures once more by itself |
 | `no complete Windows SDK was found. Visual Studio's own environment names none, and …\Windows Kits\10 has no version with both …` | Visual Studio's `vcvars64.bat` selected no SDK, and the usual folder has no version with both `um\windows.h` and `um\x64\kernel32.lib`. An SDK on another drive is found through Visual Studio, so this means the workload really is missing | Add **Windows 11 SDK** in Visual Studio Installer (Individual components), or install one from Microsoft's download page |
 | `Visual Studio 16.x … is too old` | The newest C++ tools are 2019 (16). Its C++ library has no `<bit>`, which is the `'bit' file not found` failure reports used to show | Install Visual Studio 2022 Build Tools with the C++ workload; the message carries the `winget` line |
@@ -198,7 +198,7 @@ A bug report with the failing task's log attached is worth more than any descrip
 | `clang-cl 22.x is older than 23` | LLVM is installed but too old for the code the recompiler generates | `winget upgrade LLVM.LLVM` |
 | `lld-link.exe is missing beside …` | LLVM's `bin` folder is incomplete, so every link step would fail | Reinstall LLVM |
 | `the toolchain cannot build the smallest test file: compile with … failed` | The pieces were all found but disagree: a header from one install with libraries from another, or an SDK that is only half installed. It is reported before the recompile, not twenty minutes into it | The message carries the compiler's own error line and the `INCLUDE` list it used; adding "Desktop development with C++" or updating LLVM fixes the usual cases |
-| `another EmblemWeave build is already running (process N)` | Two builds would compile into the same folders and unpack the same sources | Wait for the other one. If no build is open, end that process, or delete `engine\fefw-recomp\work\build\.build.lock` |
+| `another EmblemWeave build is already running (process N)` | Two builds would compile into the same folders and unpack the same sources | Wait for the other one. If no build is open, end that process, or delete `engine\weavecore\work\build\.build.lock` |
 | A build stops with the compiler killed, or Windows becomes unresponsive while it runs | Too many compiler processes for the memory actually free; one lifted translation unit can need well over a gigabyte | The launcher now budgets 1.5 GiB per compiler and leaves 2 GiB for Windows, so a normal build chooses fewer jobs on a small machine. If it still happens, close other memory-heavy programs and set `NX_JOBS` to a lower number before starting the launcher (for example `$env:NX_JOBS = 4`). The job log's `build jobs:` line says what was chosen and why |
 | `could not download … after 4 attempts` or `… is incomplete (no CMakeLists.txt); discarding it and fetching again` | A dependency fetch failed or was interrupted; the fetcher never keeps anything it could not verify | Nothing: press Build the game again. The message names the URL and the last error, and the half-written folder was already removed |
 | The window closes at once | Usually the Vulkan driver | The launcher now watches the first minute of every launch: a run that exits early, or that has played sound for 90 s without presenting one frame, is reported in the window with the GPU it picked. Read `<data>\play\fefw.log`; update the graphics driver, try Windowed or Borderless, and a Vulkan 1.3 device is required |
@@ -213,15 +213,15 @@ A bug report with the failing task's log attached is worth more than any descrip
 
 | Message | Meaning | Fix |
 | --- | --- | --- |
-| The build fails on a path containing `&`, or on spaces, parentheses or a long folder name | Ninja put an object path on the command line, and `cmd.exe` split an unescaped `&` (issue #38, for example `G:\\Games\\PC Ports & Recomps\\emblemweave`) | Update to 0.1.39 or newer. The launcher builds such a folder through a temporary junction whose name has none of those characters, so the real project and saves stay where they are and CMake cannot write the long spelling back into a generated command; the junction is removed when the build ends. If a junction cannot be made, the build names the character, the path and the remedy instead of reporting a truncated `CMakeFiles\G_\Games\PC_Ports_` path. A release whose `build_game.cmd` and `build_fefw.ps1` also configure with `CMAKE_NINJA_FORCE_RESPONSE_FILE=ON` fixes the underlying command quoting for every path |
+| The build fails on a path containing `&`, or on spaces, parentheses or a long folder name | Ninja put an object path on the command line, and `cmd.exe` split an unescaped `&` (issue #38, for example `G:\\Games\\PC Ports & Recomps\\emblemweave`) | Update to 0.1.39 or newer. The launcher builds such a folder through a temporary junction whose name has none of those characters, so the real project and saves stay where they are and CMake cannot write the long spelling back into a generated command; the junction is removed when the build ends. If a junction cannot be made, the build names the character, the path and the remedy instead of reporting a truncated `CMakeFiles\G_\Games\PC_Ports_` path. A release whose `build_game.cmd` and `build_weavecore.ps1` also configure with `CMAKE_NINJA_FORCE_RESPONSE_FILE=ON` fixes the underlying command quoting for every path |
 | `this engine folder has no translator at …\\prebuilt\\win-x64\\spirv_harness.exe; building one from source` | Every release zip carries that file. An engine folder without it is not from this release, usually because a new `EmblemWeave.exe` was dropped into an older unzipped folder | Press **Update now** on Overview so the launcher and engine sources move together. If updating by hand, unzip the release into a folder of its own and point the launcher at that. Mixing a launcher from one release with another release's engine folder is what produced the `dav1d` and `control.nacp` messages in #17 |
 | `this folder's path cannot be handed to MSBuild (an apostrophe or non-ASCII character in it), so the shader translator is built from … instead` | The path has a `'` (as in "Fortune's Weave") or a non-ASCII character, and MSBuild ends its `@(Item->'…')` quoting there, printing the transform as a file name (`MSB3191`, `MSB3021`) | Nothing to fix: the translator is built from a copy under the launcher's work folder and copied back. The message is there so a slow first build is not mistaken for a hang |
 | `apply_patch: source file not found` / the patch step fails | The translator's patch step could not find its input, or a patch did not apply | The input is under `tools\shaders\third_party\ryubing`; the build stages it with `setup_ryujinx.ps1`. Delete `tools\shaders\build` and build again |
 | `add_subdirectory given source "…/third_party/dav1d" which is not an existing directory` | The engine folder is from 0.1.15 or older, which did not ship that tree (#17) | Use 0.1.16 or newer. Every release since carries `runtime/third_party/dav1d` |
-| `You have changed variables that require your cache to be deleted`, then `clang++: error: unknown argument: '-clang:-fmacro-prefix-map=…'` | 0.1.17 set the resource compiler after CMake had configured, so CMake wiped the cache and configured again with its defaults: Debug, and the `clang++` driver, which does not take a `-clang:` argument | Fixed in the next release. Until then, delete `engine\fefw-recomp\game-build\fefw\build` and build again |
+| `You have changed variables that require your cache to be deleted`, then `clang++: error: unknown argument: '-clang:-fmacro-prefix-map=…'` | 0.1.17 set the resource compiler after CMake had configured, so CMake wiped the cache and configured again with its defaults: Debug, and the `clang++` driver, which does not take a `-clang:` argument | Fixed in the next release. Until then, delete `engine\weavecore\game-build\weavecore\build` and build again |
 | `Title metadata: control.nacp not found` | The dump has no `control.nacp`, so the title name and display version are unknown. The build and the game do not need it | Nothing to fix unless you want the version line: extracted `.nsp` dumps keep it at `data\control\control.nacp` |
 
-| `main.npdm is compressed in the .nup`, `... is compressed in the .nup; the game reads RomFS files in place`, or the game exits two seconds after Play | 0.1.19 and older refused any `.nup` that packs some of its files with zstd (#24) | 0.1.20 and newer write those files into `engine\fefw-recomp\work\romfs-overlay` and the engine reads them from there: press Play, which writes them first and then starts the game, or **Check my game folder** on Game Setup if you would rather not start it yet. Neither compiles anything. A compressed ExeFS no longer matters at all |
+| `main.npdm is compressed in the .nup`, `... is compressed in the .nup; the game reads RomFS files in place`, or the game exits two seconds after Play | 0.1.19 and older refused any `.nup` that packs some of its files with zstd (#24) | 0.1.20 and newer write those files into `engine\weavecore\work\romfs-overlay` and the engine reads them from there: press Play, which writes them first and then starts the game, or **Check my game folder** on Game Setup if you would rather not start it yet. Neither compiles anything. A compressed ExeFS no longer matters at all |
 
 ## An emulator save is not offered
 
@@ -275,7 +275,7 @@ EmblemWeave only restores Windows HDR that it enabled itself. HDR you enabled be
 
 1. Check **F1 > Advanced > Game > Windows display HDR**. **Current Windows HDR state** shows the monitor's state, whether EmblemWeave changed it and the original state. **Restoration capability** shows whether Windows accepted the operation.
 2. **Windows 11 24H2 or later** is needed to switch Windows HDR through the public setter. On older Windows EmblemWeave can show the state but cannot change it; it reports the OS refusal instead of claiming success. Use Windows Settings > System > Display > HDR to change it yourself.
-3. If the game crashed or was force-killed, the snapshot `<run folder>\fefw.ini.display-state` is kept. The launcher runs `fefw.exe --restore-display --ini <run folder>\fefw.ini` after the game exits, and the next launch restores a stale snapshot before starting. You can run that command yourself while the game is closed; it prints `restore-display: done` when the snapshot is resolved.
+3. If the game crashed or was force-killed, the snapshot `<run folder>\fefw.ini.display-state` is kept. The launcher runs `weavecore.exe --restore-display --ini <run folder>\fefw.ini` after the game exits, and the next launch restores a stale snapshot before starting. You can run that command yourself while the game is closed; it prints `restore-display: done` when the snapshot is resolved.
 4. If automatic management is not wanted, set **Windows HDR management** to **Preserve** (the default). This leaves Windows HDR exactly as you configured it.
 
 ## The graphics device was lost on Intel graphics (#72)
@@ -304,7 +304,7 @@ looked like the immediate present path, but a reporter reproduced the reset with
 
    A module with a shape the lowering does not cover (a vector or struct of doubles, a non-constant
    `PackDouble2x32`, `UnpackDouble2x32`) is left unchanged and the log says so. Rebuild the game after updating, so the
-   new `fefw.exe` carries the lowering; a launcher update alone does not replace a built game.
+   new `weavecore.exe` carries the lowering; a launcher update alone does not replace a built game.
 
 If it still resets after the rebuild:
 
@@ -322,7 +322,7 @@ If it still resets, attach `fefw.log` and the crash report from the run folder t
 
 ## Updating without rebuilding the game (#56)
 
-A release zip carries a new launcher, docs and engine sources; the built game in `engine\fefw-recomp\game-build` is not in it.
+A release zip carries a new launcher, docs and engine sources; the built game in `engine\weavecore\game-build` is not in it.
 A freshly unzipped copy therefore opens with **Build the game**, which reads as though the old build is gone. It is not, and it
 does not have to be compiled again.
 
@@ -343,17 +343,17 @@ the decoded modules and the build are all still there.
 | Keep | Why |
 | --- | --- |
 | `data\` | Saves, settings, logs and the decoded modules (portable installs; a profile install keeps them in `<data>`) |
-| `engine\` | The engine checkout, its fetched tools and `game-build\fefw\build\release\fefw.exe` |
+| `engine\` | The engine checkout, its fetched tools and `game-build\weavecore\build\release\weavecore.exe` |
 
 For the engine specifically, nothing has to be moved: **Game Setup > Engine folder > Use another engine folder…** takes the
-old copy's `engine\fefw-recomp` (or the old copy itself), records it, and uses the build already there. The choice is written
+old copy's `engine\weavecore` (or the old copy itself), records it, and uses the build already there. The choice is written
 to `engine.txt` in this copy's settings folder (`data\engine.txt` portably, otherwise `<data>\engine.txt`), and
 every later start uses it. Only the engine is shared: if you did not copy `data\`, choose your game data on Game Setup again,
 and the old copy keeps its own saves.
 
 **The offer on first start.** A copy with no build of its own looks for one before it asks for a compile: `engine.txt` in its
 own settings, in the profile settings folder, and in the `data` folder of every EmblemWeave copy beside it, plus an
-`engine\fefw-recomp` under any sibling folder. When it finds one, Overview opens with **A build is already on this PC**, the
+`engine\weavecore` under any sibling folder. When it finds one, Overview opens with **A build is already on this PC**, the
 folder, and when it was built. **Use this build** points this copy at it and says so in a toast; **Not now** remembers that
 folder as declined and stops offering it, without changing anything. Nothing is compiled before you answer. If the new copy
 is somewhere else entirely, the Game Setup route above does the same thing.
@@ -365,7 +365,7 @@ only read.
 release** and names both versions. Press **Rebuild** beside Play once; the build folder is reused, so only what changed is
 compiled, and saves and mods are untouched. The card's **Repair now** does the same after clearing the old runtime build,
 which is the right choice if a mixed build is suspected. If that notice is absent, there is nothing to rebuild. Do not copy a
-lone `fefw.exe` into a different engine folder: the executable, the engine sources and the fetched tools go together, and a
+lone `weavecore.exe` into a different engine folder: the executable, the engine sources and the fetched tools go together, and a
 mixed folder is what the Repair card exists to fix.
 
 ## `PYTHONPATH` and `PYTHONHOME` on Windows
@@ -422,13 +422,13 @@ Clear them permanently for your user account (open a new terminal afterwards):
 [Environment]::SetEnvironmentVariable("PYTHONHOME", $null, "User")
 ```
 
-Since 0.1.38 every build step the launcher starts removes both variables and sets `PYTHONNOUSERSITE=1` itself, so an up-to-date launcher does not need this. A manual `build_fefw.ps1` run, an older release, or another build wrapper can still inherit them. Do not uninstall the other Python; clearing the variables is enough.
+Since 0.1.38 every build step the launcher starts removes both variables and sets `PYTHONNOUSERSITE=1` itself, so an up-to-date launcher does not need this. A manual `build_weavecore.ps1` run, an older release, or another build wrapper can still inherit them. Do not uninstall the other Python; clearing the variables is enough.
 
 ## Torch and brazier light breaks up in a dungeon (#29)
 
 The report is a lighting shader that glitches as the camera moves nearer or farther from a torch, not a crash. A still screenshot usually cannot show it, and the two logs attached to #29 now return 404, so the pass involved is not confirmed. Before changing settings, record a five-second clip that includes the distance where it starts, plus **Troubleshooter > Create report bundle**. Then isolate it in this order; none of these steps touches saves, profiles or the built game:
 
-1. **Rule out a stale shader or pipeline cache.** Close the game, delete `engine\fefw-recomp\work\shaders\spirv` and the engine's `pipeline_cache` file, and start it again. The caches are rebuilt; the first frames are slower.
+1. **Rule out a stale shader or pipeline cache.** Close the game, delete `engine\weavecore\work\shaders\spirv` and the engine's `pipeline_cache` file, and start it again. The caches are rebuilt; the first frames are slower.
 2. **Use the console shadow settings.** In `fefw.ini`, set `[fefw] shadow_size = 2048` and `quality = console`. A larger `shadow_size` is sharper but changes the depth precision, so test 2048 before 4096.
 3. **A/B the two lighting paths.** In `fefw.ini`, set `[nvn] int_fetch_retype = false` for one run (it defaults to `true`; with `false` some local lights can disappear entirely, which is itself useful to report). Then set `[nvn] robust_ubo = false` for one run (it defaults to `true`; the game's lighting compute shaders read past their uniform blocks). Change one key at a time, and put it back after the run.
 4. **Check whether HDR or an upscaler is involved.** Repeat with `[gfx] float16_scene = off`, and with the upscaler off. If the glitch only appears with one of them, say which.

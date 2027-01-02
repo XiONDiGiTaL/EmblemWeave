@@ -3,7 +3,7 @@
 #
 # Builds the Android arm64-v8a native libraries for the EmblemWeave launcher
 # shell into android/app/src/main/jniLibs/arm64-v8a/:
-#   libfefw_rt.so               NDK-built runtime platform layer + diagnostic bridge
+#   libweavecore.so               NDK-built runtime platform layer + diagnostic bridge
 #   libemblemweave_android.so   the Rust/egui launcher shell (cargo cdylib)
 #
 # Requirements: Android SDK with NDK 28.2.13676358, build-tools 35.0.0 and
@@ -101,8 +101,8 @@ cmake -S "$root/android/native" -B "$native_build" -G Ninja \
     -DANDROID_ABI="$abi" \
     -DANDROID_PLATFORM="android-$api" \
     -DANDROID_STL=c++_static
-cmake --build "$native_build" --target fefw_rt -j "$jobs"
-cp "$native_build/libfefw_rt.so" "$out/libfefw_rt.so"
+cmake --build "$native_build" --target weavecore -j "$jobs"
+cp "$native_build/libweavecore.so" "$out/libweavecore.so"
 
 echo "== launcher shell (Rust cdylib, aarch64-linux-android) =="
 export PATH="$HOME/.cargo/bin:$PATH"

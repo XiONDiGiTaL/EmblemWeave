@@ -40,15 +40,9 @@ fn build_state(app: &App) -> (&'static str, Tone) {
 }
 
 fn tools_state() -> (String, Tone) {
-    match crate::deps::cached() {
-        Some(rows) => {
-            let missing = crate::deps::blocking(&rows).len();
-            if missing == 0 {
-                ("Ready".into(), Tone::Ok)
-            } else {
-                (format!("{missing} missing"), Tone::Warn)
-            }
-        }
+    match crate::deps::cached_blocking_count() {
+        Some(0) => ("Ready".into(), Tone::Ok),
+        Some(missing) => (format!("{missing} missing"), Tone::Warn),
         None => ("Checking".into(), Tone::Neutral),
     }
 }
@@ -293,9 +287,10 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
             // native region and keep their normal pointer handling.
 
             let mut goto: Option<PageLink> = None;
-            let tools = tools_state();
-            let (data_text, data_tone) = data_state(app);
-            let (build_text, build_tone) = build_state(app);
+            // Only read the state each chip displays when the width leaves room for it.
+            let game_chip = (width >= 980.0).then(|| data_state(app));
+            let build_chip = (width >= 1080.0).then(|| build_state(app));
+            let tools_chip = (!handheld && width >= 1250.0).then(tools_state);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 ui.add_space(2.0);
@@ -333,29 +328,31 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 // Keep the right-hand controls reachable at narrow widths:
                 // the chips are the first thing to go, not the window buttons
                 // or Settings.
-                if width >= 980.0
-                    && widgets::header_chip(ui, &p, "Game", data_text, data_tone)
+                if let Some((data_text, data_tone)) = game_chip {
+                    if widgets::header_chip(ui, &p, "Game", data_text, data_tone)
                         .on_hover_text(crate::i18n::tr("Game data status · open Game Setup"))
                         .clicked()
-                {
-                    goto = Some(PageLink::page(Page::Setup));
+                    {
+                        goto = Some(PageLink::page(Page::Setup));
+                    }
                 }
-                if width >= 1080.0
-                    && widgets::header_chip(ui, &p, "Build", build_text, build_tone)
+                if let Some((build_text, build_tone)) = build_chip {
+                    if widgets::header_chip(ui, &p, "Build", build_text, build_tone)
                         .on_hover_text(crate::i18n::tr("Compiled game status · open Recompilation"))
                         .clicked()
-                {
-                    goto = Some(PageLink::page(Page::Recompile));
+                    {
+                        goto = Some(PageLink::page(Page::Recompile));
+                    }
                 }
-                if !handheld
-                    && width >= 1250.0
-                    && widgets::header_chip(ui, &p, "Tools", &tools.0, tools.1)
+                if let Some((tools_text, tools_tone)) = tools_chip.as_ref() {
+                    if widgets::header_chip(ui, &p, "Tools", tools_text, *tools_tone)
                         .on_hover_text(crate::i18n::tr(
                             "Build dependency status · open Requirements",
                         ))
                         .clicked()
-                {
-                    goto = Some(PageLink::page(Page::Requirements));
+                    {
+                        goto = Some(PageLink::page(Page::Requirements));
+                    }
                 }
 
                 let left_inset = ui.min_rect().right() + 8.0;
@@ -793,6 +790,7 @@ pub fn handheld_nav(app: &mut App, ui: &mut egui::Ui) {
 pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let ctx = ui.ctx().clone();
+    let width = ctx.content_rect().width();
     egui::Panel::bottom("status")
         .exact_size(theme::STATUSBAR_HEIGHT)
         .frame(
@@ -863,19 +861,19 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                             .color(p.accent),
                     );
                     let clean = message.split('[').next().unwrap_or(&message).trim();
-                    let limit = if ctx.content_rect().width() < 1000.0 {
+                    let limit = if width < 1000.0 {
                         30
-                    } else if ctx.content_rect().width() < 1300.0 {
+                    } else if width < 1300.0 {
                         46
                     } else {
                         72
                     };
-                    let clean = if clean.chars().count() > limit {
-                        format!("{}…", clean.chars().take(limit).collect::<String>())
+                    let clean: std::borrow::Cow<'_, str> = if clean.chars().count() > limit {
+                        format!("{}…", clean.chars().take(limit).collect::<String>()).into()
                     } else {
-                        clean.to_string()
+                        clean.into()
                     };
-                    ui.label(crate::i18n::text(clean).size(10.5).color(p.body));
+                    ui.label(crate::i18n::text(clean.as_ref()).size(10.5).color(p.body));
                     let frac = fraction.unwrap_or(0.0);
                     if fraction.is_some() {
                         let (bar, _) = ui.allocate_exact_size(Vec2::new(80.0, 5.0), Sense::hover());
@@ -900,7 +898,7 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                             .font(theme::mono(9.5))
                             .color(p.muted),
                     );
-                    if ctx.content_rect().width() > 1000.0 {
+                    if width > 1000.0 {
                         let left = eta
                             .map(|d| format!("· {} left", crate::jobs::short_eta(d)))
                             .unwrap_or_else(|| "· estimating".to_string());
@@ -967,16 +965,17 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                                 .iter()
                                 .filter(|j| !j.finished())
                                 .fold((0, 0), |(d, a), j| {
-                                    let d = d + j.snapshot(|pr| {
-                                        pr.stages
+                                    let (job_done, job_all) = j.snapshot(|pr| {
+                                        let done = pr
+                                            .stages
                                             .iter()
                                             .filter(|s| {
                                                 matches!(s.status, crate::jobs::StageStatus::Done)
                                             })
-                                            .count()
+                                            .count();
+                                        (done, pr.stages.len())
                                     });
-                                    let a = a + j.snapshot(|pr| pr.stages.len());
-                                    (d, a)
+                                    (d + job_done, a + job_all)
                                 });
                         if all > 0 {
                             ui.label(

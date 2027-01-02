@@ -1,6 +1,6 @@
 # Where the engine comes from
 
-`engine/fefw-recomp` is not EmblemWeave's own code. It is **fefw-recomp**, the
+WeaveCore (`engine/weavecore`) is not EmblemWeave's own code. It is derived from **fefw-recomp**, the
 static recompilation of *Fire Emblem: Fortune's Weave* by
 [Goldoire](https://github.com/Goldoire/fefw-recomp) and its contributors, GPL-3.0,
 used here as the baseline engine that the launcher sets up, builds and runs.
@@ -18,7 +18,7 @@ That archive is the only known copy of the 0.2.0 package.
 
 ## What this repository keeps
 
-- **The engine** in `engine/fefw-recomp`: the later tree Obersteinn kept, taken
+- **The engine** in `engine/weavecore`: the later tree Obersteinn kept, taken
   in whole (see [What the first audit got wrong](#what-the-first-audit-got-wrong)).
   It is committed here as ordinary files rather than as a submodule, since a
   submodule would point at a repository that no longer exists: a fresh clone is
@@ -37,13 +37,13 @@ That archive is the only known copy of the 0.2.0 package.
 
 ## What it does not ship
 
-The packaged `fefw_rt.dll`, the bundled Python and Zig runtimes and the
+The packaged `weavecore.dll`, the bundled Python and Zig runtimes and the
 standalone launcher's translation files stay out of this repository.
 EmblemWeave has its own launcher, and the runtime is built from source here;
 the engine's old standalone launcher has been removed from this tree.
 One library is the exception: `renhdrum.dll` is vendored with its licenses at
-`engine/fefw-recomp/runtime/third_party/renhdrum` (MIT OR Apache-2.0), because
-the haptics backends load it from beside `fefw.exe` and there is no source
+`engine/weavecore/runtime/third_party/renhdrum` (MIT OR Apache-2.0), because
+the haptics backends load it from beside `weavecore.exe` and there is no source
 build of it in this repository. The archive itself contains no game data.
 
 ## Credit
@@ -61,10 +61,10 @@ About page.
 ## The 0.2.0 package, audited
 
 The archive was compared against this tree file by file. Every build-tool file it carries is present here already: its
-`tools/build/recomp` (41 files) is a subset of this repository's `recomp/` (135), its `sdk/` pieces (`fefw.ico`,
-`fefw.manifest`, `fefw.rc`, `fefw_rt_api.h`, `fefw_stub.cpp`) live in `game-build/fefw`, `dump_hashes.json` is in
+`tools/build/recomp` (41 files) is a subset of this repository's `recomp/` (135), its `sdk/` pieces (`weavecore.ico`,
+`weavecore.manifest`, `weavecore.rc`, `weavecore_rt_api.h`, `weavecore_stub.cpp`) live in `game-build/weavecore`, `dump_hashes.json` is in
 `apps/emblemweave/data`, and the runtime font it ships (`fonts/DejaVuSans.ttf`) is already committed at
-`runtime/assets/fonts/`. `fefw_fma.c` and `fefw_rt.lib` are products of its release-only `FEFW_RT_DLL` build, which this
+`runtime/assets/fonts/`. `weavecore_fma.c` and `weavecore.lib` are products of its release-only `WEAVECORE_RT_DLL` build, which this
 project does not use. Nothing from the package is missing here.
 
 One delta is worth recording: the package's `recomp/games/fefw/main.sites` is the only file whose contents differ from
@@ -83,18 +83,18 @@ had 43 source files this repository did not, and 138 more had moved since:
   with the standard two-motor rumble as the fallback,
 - GPU ASTC decode and BC1 encode (`nvn_astc_gpu.cpp`, three compute shaders, a generator), and texture residency
   (`nvn_residency.cpp`), which ends the minutes-long CPU transcode on entering an area and gives video memory back,
-- the CPU-variant build (`fefw_cpu.h`, `fefw_fma.c`, the `CPU_VARIANTS` in
-  `fefw_build.py`), which builds the lifted code for FMA3 processors or for older ones, and refuses to start a build
+- the CPU-variant build (`weavecore_cpu.h`, `weavecore_fma.c`, the `CPU_VARIANTS` in
+  `weavecore_build.py`), which builds the lifted code for FMA3 processors or for older ones, and refuses to start a build
   the processor cannot run,
 - the F1 live render state, the Overwolf Vulkan layer filter, FidelityFX DLL discovery, XeSS, F1 menu translation
   (`locales/zh.ini`), and the Linux packaging script.
 
-So `fefw_fma.c` was not a release-only artefact to leave out; it is part of the
+So `weavecore_fma.c` was not a release-only artefact to leave out; it is part of the
 compatible build that pre-Haswell processors need. In November 2026 that folder
 was compared again and became the engine in this repository, with our launcher
 unchanged: the Controls page now writes `[pad] haptic` and `[pad] haptic_strength`
 instead of the `rumble` and `rumble_scale` keys nothing reads, the build copies
-`renhdrum.dll` beside `fefw.exe` where the runtime looks for it, and the shader
+`renhdrum.dll` beside `weavecore.exe` where the runtime looks for it, and the shader
 step relies on the harness's per-block journal instead of `--only-missing`.
 
 This repository's `.nx` archive reader (`runtime/src/loader/nx.cpp` and

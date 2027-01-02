@@ -32,13 +32,17 @@ fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[&str]) {
         .selected_text(crate::i18n::tr(value))
         .width(190.0)
         .show_ui(ui, |ui| {
-            let current = value.clone();
-            if !current.is_empty() && !options.iter().any(|o| *o == current) {
-                ui.selectable_value(value, current.clone(), crate::i18n::tr(&current));
+            if !value.is_empty() && !options.iter().any(|o| *o == value.as_str()) {
+                ui.selectable_label(true, crate::i18n::tr(value));
                 ui.separator();
             }
             for o in options {
-                ui.selectable_value(value, (*o).into(), crate::i18n::tr(o));
+                if ui
+                    .selectable_label(value.as_str() == *o, crate::i18n::tr(o))
+                    .clicked()
+                {
+                    *value = (*o).to_owned();
+                }
             }
         });
 }
@@ -358,13 +362,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
                 ui.label(egui::RichText::new(&r.evidence).size(12.0).color(p.muted));
                 ui.label(egui::RichText::new(&r.change).size(12.0).color(p.accent_hi));
-                if widgets::button(ui, &p, "Apply", true).clicked() {
+                if widgets::button(ui, &p, "Apply", true)
+                    .on_hover_text(crate::i18n::tr(
+                        "Applies this recommendation now. Restore previous settings can put back the settings from before the first applied recommendation.",
+                    ))
+                    .clicked()
+                {
                     apply_rec = Some(r.id);
                 }
                 ui.add_space(theme::SPACE_S);
             }
             if app.performance_backup.is_some()
-                && widgets::button(ui, &p, "Restore previous settings", true).clicked()
+                && widgets::button(ui, &p, "Restore previous settings", true)
+                    .on_hover_text(crate::i18n::tr(
+                        "Puts back the Performance settings saved before the first applied recommendation.",
+                    ))
+                    .clicked()
             {
                 restore_backup = true;
             }

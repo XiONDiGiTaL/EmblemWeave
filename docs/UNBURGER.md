@@ -226,7 +226,7 @@ progress are the same in all three runs.
   ranges and status `applied`, with `patched_sha256` `7ed3cbee…`; the patched
   `game/dump/exefs/main` hashes to the same value, so the code the build lifted
   is the patched code.
-- That build's game ran headless for 40 seconds (`fefw.exe --headless
+- That build's game ran headless for 40 seconds (`weavecore.exe --headless
   --max-seconds 40`, 12,282 frames). `fefw.log` names the mod's RomFS and reports
   `1 installed RomFS mod(s), 521 file(s) from mods`; the same log says the mod's
   `exefs` patches are left out at run time, which is correct because the build

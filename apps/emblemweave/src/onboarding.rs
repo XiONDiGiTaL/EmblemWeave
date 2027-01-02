@@ -12,8 +12,10 @@ use eframe::egui::{self};
 const STEP_BUILD: u8 = 3;
 const STEP_READY: u8 = 4;
 
-/// Whether the guide belongs on screen. A built game is already past it, and a
-/// screenshot/tour run must not have a dialog in the way.
+/// Whether the guide belongs on screen. A screenshot/tour run must not have a dialog in the
+/// way; otherwise an uncompleted first-run guide stays available even when the engine is
+/// already shipped (the native Linux package), because the player still has to choose game
+/// files before Play can work.
 pub fn wanted(app: &App) -> bool {
     app.config.onboarding.introduced
         && !app.config.onboarding.completed
@@ -21,7 +23,6 @@ pub fn wanted(app: &App) -> bool {
         && app.screenshot.is_none()
         && app.tour.is_none()
         && app.confirm.is_none()
-        && (!crate::engine::can_play() || app.config.onboarding.step >= STEP_BUILD)
 }
 
 /// Show the guide if it is wanted. Called after the page and floating panels so
@@ -50,15 +51,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // present, so using it here would hide the tools screen from exactly the user who needs to install them and
     // send them to the Proton path instead. The capability is the platform; the toolchain is checked on step 2.
     let native_platform = cfg!(windows) || cfg!(target_os = "linux");
+    // A Windows release player build carries its runtime and provisions Zig and Python itself. It has no
+    // build-tool checklist to finish, so the guide goes straight from the game files to preparing the game.
+    // Source checkouts and native Linux builds keep the tools screen.
+    let managed_player = crate::player_build::player_mode();
+    // A packaged Linux release ships its native engine; it needs no compiler, CMake, Ninja or
+    // dav1d development files to play, so the guide must not hold those over the player. If the
+    // prebuilt engine is missing, `native_engine` is false and the tools screen still explains
+    // how to restore or rebuild it.
+    let prebuilt_native = crate::engine::native_engine();
+    let tools_screen = native_platform && !managed_player && !prebuilt_native;
     let fetch = crate::portable::fetch_status();
     let step = guide_step(
         app.config.onboarding.step,
         native_platform,
+        tools_screen,
         data_ready || detecting || app.game.checks.is_empty(),
         // On a native host whose toolchain is not present yet, stay on the tools screen even before the first
         // background dependency report arrives. Otherwise a stored step 3 briefly shows the Proton path on a
         // Linux machine that is about to be told to install clang.
-        (native_platform && !host_builds) || (rows.is_some() && blocking > 0),
+        tools_screen
+            && ((native_platform && !host_builds) || (rows.is_some() && blocking > 0)),
         ready,
     );
 
@@ -67,7 +80,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             "Welcome to EmblemWeave",
             "Choose your game files",
             "Install the build tools",
-            "Build the native game",
+            "Preparing the game",
             "You are ready to play",
         ]
     } else {
@@ -79,14 +92,34 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             "You are ready to play",
         ]
     };
+    // On a build host the guide starts the build as soon as the game files are ready, so the
+    // player never has to find a separate Build button. One automatic attempt is remembered
+    // for this window: a failed build shows its reason and a manual Build button, not a loop.
+    let auto_build_id = egui::Id::new("first-run-auto-build");
+    let auto_build_started = ctx
+        .data(|d| d.get_temp::<bool>(auto_build_id))
+        .unwrap_or(false);
+    if step == STEP_BUILD
+        && host_builds
+        && data_ready
+        && !building
+        && !ready
+        && !auto_build_started
+        && last_build_failure(app).is_none()
+        && app.can_start_build()
+        && app.start_build()
+    {
+        ctx.data_mut(|d| d.insert_temp(auto_build_id, true));
+    }
+
     let title = titles[step as usize];
     let subtitle = if step == 0 {
         "A one-time setup, with the real state of your PC shown at every step.".to_string()
     } else {
         format!(
             "Step {} of {}  ·  saved automatically",
-            screen_number(native_platform, step),
-            screen_count(native_platform)
+            screen_number(tools_screen, step),
+            screen_count(tools_screen)
         )
     };
 
@@ -146,36 +179,53 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         "Point at your game files",
                         "Choose the folder that holds exefs and romfs. The guide checks what it can read before it lets you continue.",
                     );
-                    let tools_title = if cfg!(windows) {
-                        "Install the tools once"
-                    } else if native_platform {
-                        "Install the native tools"
+                    if managed_player {
+                        intro_row(
+                            ui,
+                            &p,
+                            2,
+                            "Nothing else to install",
+                            "EmblemWeave downloads and checks only the support files it needs inside its own folder. No developer tools or system-wide installs are needed.",
+                        );
+                        intro_row(
+                            ui,
+                            &p,
+                            3,
+                            "Press Play",
+                            "The first time, EmblemWeave builds the game from your copy and then starts it. Later launches only redo what changed.",
+                        );
                     } else {
-                        "Get the Windows engine"
-                    };
-                    let tools_body = if cfg!(windows) {
-                        "The guide asks Windows to install only what this PC is missing. A release with the bundled shader translator needs no .NET SDK."
-                    } else if native_platform {
-                        "The guide checks clang, clang++, CMake, Ninja, Python 3 and bash. Requirements names the packages for your distribution; nothing from Windows is needed."
-                    } else {
-                        "Point the launcher at an engine folder built on a Windows PC. Nothing is compiled on this Linux host."
-                    };
-                    intro_row(ui, &p, 2, tools_title, tools_body);
-                    intro_row(
-                        ui,
-                        &p,
-                        3,
-                        if native_platform {
-                            "Build once, then play"
+                        let tools_title = if cfg!(windows) {
+                            "Install the tools once"
+                        } else if native_platform {
+                            "Install the native tools"
                         } else {
-                            "Play through Proton"
-                        },
-                        if native_platform {
-                            "The first build is the slow one. Later builds only redo what changed, and this guide remembers where you stopped."
+                            "Get the Windows engine"
+                        };
+                        let tools_body = if cfg!(windows) {
+                            "The guide asks Windows to install only what this PC is missing. A release with the bundled shader translator needs no .NET SDK."
+                        } else if native_platform {
+                            "The guide checks clang, clang++, CMake, Ninja, Python 3 and bash. Requirements names the packages for your distribution; nothing from Windows is needed."
                         } else {
-                            "The engine runs through Proton, umu-run or Wine. Saves, mods and settings stay in this launcher's folder."
-                        },
-                    );
+                            "Point the launcher at an engine folder built on a Windows PC. Nothing is compiled on this Linux host."
+                        };
+                        intro_row(ui, &p, 2, tools_title, tools_body);
+                        intro_row(
+                            ui,
+                            &p,
+                            3,
+                            if native_platform {
+                                "Build once, then play"
+                            } else {
+                                "Play through Proton"
+                            },
+                            if native_platform {
+                                "The first build is the slow one. Later builds only redo what changed, and this guide remembers where you stopped."
+                            } else {
+                                "The engine runs through Proton, umu-run or Wine. Saves, mods and settings stay in this launcher's folder."
+                            },
+                        );
+                    }
                 }
                 1 => {
                     ui.label(
@@ -499,7 +549,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut engine_path)
-                                    .hint_text(crate::i18n::tr("…/engine/fefw-recomp"))
+                                    .hint_text(crate::i18n::tr("…/engine/weavecore"))
                                     .desired_width(380.0)
                                     .font(theme::mono(11.5)),
                             );
@@ -584,9 +634,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 &fetch.line,
                             );
                         }
-                        if rows
-                            .as_deref()
-                            .is_some_and(|r| !crate::deps::blocking(r).is_empty())
+                        if !managed_player
+                            && rows
+                                .as_deref()
+                                .is_some_and(|r| !crate::deps::blocking(r).is_empty())
                             && !fetch.running
                         {
                             widgets::error_note(
@@ -615,7 +666,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         }
                         ui.add_space(10.0);
                         let can_build = app.game.exefs.is_some()
-                            && (fetch.running
+                            && (managed_player
+                                || fetch.running
                                 || rows
                                     .as_deref()
                                     .is_some_and(|r| crate::deps::blocking(r).is_empty()));
@@ -697,9 +749,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         |ui| {
             ui.horizontal(|ui| {
                 if step > 0 && step != STEP_READY && !(step == STEP_BUILD && building) {
-                    // The tools screen is skipped where there is no Windows toolchain, so Back from the
-                    // engine screen returns to the game files rather than to a screen that does not exist.
-                    let back = if !host_builds && step == STEP_BUILD {
+                    // The tools screen is skipped where it is automatic or where there is no build toolchain,
+                    // so Back from the engine screen returns to the game files, not a screen that does not exist.
+                    let back = if step == STEP_BUILD && (!tools_screen || !host_builds) {
                         1
                     } else {
                         step - 1
@@ -729,7 +781,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             )
                             .clicked()
                             {
-                                action.set(Some(Action::Step(2)));
+                                action.set(Some(Action::Step(if tools_screen { 2 } else { STEP_BUILD })));
                             }
                             if !data_ready {
                                 ui.label(
@@ -836,7 +888,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             }
         }
         Action::PickEngine => match crate::pickers::FileDialog::new()
-            .set_title("Choose the engine folder (engine/fefw-recomp or an older EmblemWeave copy)")
+            .set_title("Choose the engine folder (engine/weavecore, legacy engine/fefw-recomp, or an older EmblemWeave copy)")
             .pick_folder()
         {
             Some(dir) => use_engine(app, &dir),
@@ -862,7 +914,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
             app.notify("Checking the build tools again", Tone::Neutral);
         }
-        Action::Build => app.start(JobKind::Engine),
+        Action::Build => {
+            app.start_build();
+        }
         Action::Finish => {
             app.config.onboarding.completed = true;
             app.config.onboarding.dismissed = false;
@@ -1010,6 +1064,7 @@ fn last_build_failure(app: &App) -> Option<String> {
 fn guide_step(
     stored: u8,
     build_host: bool,
+    tools_screen: bool,
     data_ready: bool,
     tools_blocking: bool,
     ready: bool,
@@ -1023,24 +1078,24 @@ fn guide_step(
     if step >= 2 && !data_ready {
         step = 1;
     }
-    // The tools screen only exists where the toolchain can run. A stored step from a Windows
-    // install, or from before this rule existed, lands on the engine screen instead of a
-    // screen whose only button can never become enabled.
-    if !build_host && step == 2 {
+    // The tools screen only exists where the launcher must show a build toolchain. A stored step
+    // from another install, or from before this rule existed, lands on the prepare screen instead
+    // of a screen whose only button can never become enabled.
+    if (!build_host || !tools_screen) && step == 2 {
         step = STEP_BUILD;
     }
     // A build that already exists and validates is ready whatever a tools report says: a tool
     // removed after the build must not send a playable install back to the install screen.
-    if build_host && !ready && step >= STEP_BUILD && tools_blocking {
+    if tools_screen && build_host && !ready && step >= STEP_BUILD && tools_blocking {
         step = 2;
     }
     step
 }
 
 /// How many numbered screens the guide has on this platform. The tools screen is not one of them
-/// where the launcher does not build.
-fn screen_count(build_host: bool) -> u8 {
-    if build_host {
+/// where the launcher does not show it.
+fn screen_count(tools_screen: bool) -> u8 {
+    if tools_screen {
         4
     } else {
         3
@@ -1048,8 +1103,8 @@ fn screen_count(build_host: bool) -> u8 {
 }
 
 /// The number shown for a screen, with the skipped tools screen left out of the count.
-fn screen_number(build_host: bool, step: u8) -> u8 {
-    if build_host || step <= 1 {
+fn screen_number(tools_screen: bool, step: u8) -> u8 {
+    if tools_screen || step <= 1 {
         step
     } else {
         step - 1
@@ -1072,13 +1127,22 @@ mod tests {
     #[test]
     fn a_build_host_follows_the_real_state_through_the_tools_screen() {
         // Missing game files always come first, even if a later step was stored.
-        assert_eq!(guide_step(3, true, false, false, false), 1);
+        assert_eq!(guide_step(3, true, true, false, false, false), 1);
         // Missing tools send a build host back to the screen that installs them.
-        assert_eq!(guide_step(STEP_BUILD, true, true, true, false), 2);
+        assert_eq!(guide_step(STEP_BUILD, true, true, true, true, false), 2);
         // With the tools present the build screen is kept.
-        assert_eq!(guide_step(STEP_BUILD, true, true, false, false), STEP_BUILD);
+        assert_eq!(guide_step(STEP_BUILD, true, true, true, false, false), STEP_BUILD);
         // A ready build is the last screen whatever was stored.
-        assert_eq!(guide_step(1, true, true, true, true), STEP_READY);
+        assert_eq!(guide_step(1, true, true, true, true, true), STEP_READY);
+    }
+
+    #[test]
+    fn a_managed_player_build_skips_the_tools_screen() {
+        // Zig and Python are provisioned by the release itself, so a missing tool report must not
+        // stop the guide before the game files are ready to prepare.
+        assert_eq!(guide_step(STEP_BUILD, true, false, true, true, false), STEP_BUILD);
+        assert_eq!(guide_step(2, true, false, true, true, false), STEP_BUILD);
+        assert_eq!(guide_step(1, true, false, true, true, false), 1);
     }
 
     #[test]
@@ -1086,13 +1150,13 @@ mod tests {
         // This is the reported dead end: the guide opened on "Install the build tools" and its only
         // button could never enable. The tools report is blocking here by definition, so it must not
         // matter at all.
-        assert_eq!(guide_step(2, false, true, true, false), STEP_BUILD);
-        assert_eq!(guide_step(STEP_BUILD, false, true, true, false), STEP_BUILD);
+        assert_eq!(guide_step(2, false, true, true, true, false), STEP_BUILD);
+        assert_eq!(guide_step(STEP_BUILD, false, true, true, true, false), STEP_BUILD);
         // A stored Windows step is carried to the engine screen, not dropped or reset.
-        assert_eq!(guide_step(2, false, true, false, false), STEP_BUILD);
+        assert_eq!(guide_step(2, false, false, true, false, false), STEP_BUILD);
         // The earlier screens still work.
-        assert_eq!(guide_step(3, false, false, false, false), 1);
-        assert_eq!(guide_step(1, false, true, false, true), STEP_READY);
+        assert_eq!(guide_step(3, false, true, false, false, false), 1);
+        assert_eq!(guide_step(1, false, true, true, false, true), STEP_READY);
     }
 
     #[test]

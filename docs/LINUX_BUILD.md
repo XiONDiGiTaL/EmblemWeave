@@ -87,7 +87,7 @@ sudo apt install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
 Build outside the repository so no artifact lands in the tree:
 
 ```bash
-W=$PWD/engine/fefw-recomp/runtime
+W=$PWD/engine/weavecore/runtime
 cmake -S "$W" -B "$BUILD_ROOT/platform" -G Ninja \
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
       -DCMAKE_BUILD_TYPE=Release
@@ -107,7 +107,7 @@ game** (no graphics shell, dump or guest code). It does link the SDL3 audio sink
 so the runtime build now needs SDL3's Linux audio development headers.
 
 ```bash
-cd engine/fefw-recomp/runtime
+cd engine/weavecore/runtime
 bash scripts/build_linux.sh --tests
 ```
 
@@ -128,7 +128,7 @@ Audio uses SDL3, which selects PipeWire, PulseAudio or ALSA at run time; `libaso
 configuration does not need X11/Wayland headers. The sink is selected with
 `[audio] sink=auto` (or `sdl` explicitly), `[audio] device=default` and
 `[audio] channels=2` (or `6`); see the Audio rows of
-[runtime/docs/CONFIG.md](../engine/fefw-recomp/runtime/docs/CONFIG.md). On a
+[runtime/docs/CONFIG.md](../engine/weavecore/runtime/docs/CONFIG.md). On a
 host with no audio server the engine logs `audio: no audio output device: using
 the null sink (no sound)` and keeps running. Live SDL3 playback was also
 verified during native Arch Linux gameplay at 48 kHz with zero dropped voices
@@ -151,20 +151,20 @@ usable Python 3.10+ the launcher downloads its pinned Python 3.12 runtime). No m
 that has `recomp/requirements-player.txt` installed (creating a local venv with `python3-venv` is one option):
 
 ```bash
-python3 -m venv engine/fefw-recomp/tools/.venv
-engine/fefw-recomp/tools/.venv/bin/pip install -r engine/fefw-recomp/recomp/requirements-player.txt
-export NX_PYTHON="$PWD/engine/fefw-recomp/tools/.venv/bin/python"
+python3 -m venv engine/weavecore/tools/.venv
+engine/weavecore/tools/.venv/bin/pip install -r engine/weavecore/recomp/requirements-player.txt
+export NX_PYTHON="$PWD/engine/weavecore/tools/.venv/bin/python"
 ```
 
-With the user's dump at `engine/fefw-recomp/game/dump/exefs/{main,sdk,subsdk0,subsdk1,subsdk2,rtld}`:
+With the user's dump at `engine/weavecore/game/dump/exefs/{main,sdk,subsdk0,subsdk1,subsdk2,rtld}`:
 
 ```bash
-engine/fefw-recomp/recomp/scripts/build_game.sh fefw
+engine/weavecore/recomp/scripts/build_game.sh fefw
 ```
 
-The script defaults to `work/build/fefw-linux`, builds all six module libraries,
+The script defaults to `work/build/weavecore-linux`, builds all six module libraries,
 runs `fefw_link_check`, and then builds the native executable at
-`work/build/fefw-linux/game/fefw`. The link check prints each `NxModule`
+`work/build/weavecore-linux/game/weavecore`. The link check prints each `NxModule`
 descriptor; it does **not** run game code. Use `--no-link-check` for only the
 libraries, `--no-game` for the libraries and link check, or set `NX_PYTHON`,
 `NX_BUILD`, `NX_GAME_BUILD`, `NX_JOBS`, `FEFW_GEN` or `FEFW_LIFT_JOBS` to
@@ -219,7 +219,7 @@ The launcher performs these steps; for a direct build or diagnosis, run them by
 hand after staging the translator:
 
 ```bash
-cd engine/fefw-recomp
+cd engine/weavecore
 tools/shaders/scripts/setup_ryujinx.sh
 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish tools/shaders/harness/SpirvHarness.csproj \
   -c Release -r linux-x64 --self-contained true \
@@ -333,7 +333,7 @@ python3 tools/package_linux.py \
   --version "$VERSION" \
   --native \
   --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
-  --engine /path/to/engine/fefw-recomp \
+  --engine /path/to/engine/weavecore \
   --out-dir target/pkg-linux \
   --sums target/pkg-linux/SHA256SUMS
 (cd target/pkg-linux && sha256sum -c SHA256SUMS)
@@ -372,7 +372,7 @@ is how Play finds it without a build step.
 
 ## 6. Proton compatibility mode
 
-The native Linux launcher now starts `fefw.exe` itself through the first runner it finds: Steam's Proton
+The native Linux launcher now starts `weavecore.exe` itself through the first runner it finds: Steam's Proton
 (Experimental, else the newest numbered Proton), then `umu-run`, then `wine`. The run configuration is written
 with `Z:` paths, `STEAM_COMPAT_MOUNTS` is set for dumps outside the Steam Linux Runtime's shared folders, and
 **Add to Steam** on Overview writes a non-Steam shortcut that Steam starts with Proton. This code is build-verified

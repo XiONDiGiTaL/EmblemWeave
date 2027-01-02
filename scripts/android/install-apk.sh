@@ -34,9 +34,9 @@ done
 
 if [ "$game" -eq 1 ]; then
     if [ "$release" -eq 1 ]; then
-        apk="$root/engine/fefw-recomp/android-game/app/build/outputs/apk/release/app-release.apk"
+        apk="$root/engine/weavecore/android-game/app/build/outputs/apk/release/app-release.apk"
     else
-        apk="$root/engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk"
+        apk="$root/engine/weavecore/android-game/app/build/outputs/apk/debug/app-debug.apk"
     fi
     component="com.emblemweave.game/.EmblemWeaveImportActivity"
     build_hint="scripts/android/build-game.sh"

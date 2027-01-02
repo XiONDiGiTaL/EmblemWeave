@@ -37,10 +37,10 @@ SHA256SUMS               combined checksums for the zip, translator and manifest
 ├── upscalers/
 │   └── ffmpeg/            the bundled FFmpeg 8.1 DLLs, GPLv3 text, hashes and source notes
 └── engine/
-    └── fefw-recomp/       the engine, in full source form (GPL-3.0-or-later, its own LICENSE and notices inside)
+    └── weavecore/         the engine, in full source form (GPL-3.0-or-later, its own LICENSE and notices inside)
         ├── LEGAL.md, LICENSE, README.md, SECURITY.md
         ├── docs/          the engine's own documentation, including BUILDING.md and CONFIG.md
-        ├── game-build/    the scripts and CMake projects that build fefw.exe and its shader step
+        ├── game-build/    the scripts and CMake projects that build weavecore.exe and its shader step
         ├── recomp/        the AArch64 lifter that turns your dump into C++ sources, and its headers
         ├── runtime/       the runtime: Vulkan renderer, audio, HLE services, the F1 menu, the tests
         └── tools/
@@ -83,10 +83,10 @@ before writing the archive, and each release manifest records the bundled Trinit
 
 The engine tree is not a filesystem copy. `tools/package_release.ps1` asks `tools/verify_engine_tree.py` for the
 `git ls-files` list, copies exactly those files, adds only the generated Windows shader translator with its notices and
-the prebuilt game runtime (`tools/build/fefw_rt.dll`, `tools/build/sdk/fefw_rt.lib` and the stub sources), and then
+the prebuilt game runtime (`tools/build/weavecore.dll`, `tools/build/sdk/weavecore.lib` and the stub sources), and then
 verifies the copied tree has no untracked extras. The dump, `work`, `.github`, fetched texture/shader/download trees and the Linux
 translator are not part of that list. A local object file or experimental source file therefore cannot enter a release
-even when it sits in `engine/fefw-recomp`. The generated translator is accompanied by its Ryujinx MIT notice and the
+even when it sits in `engine/weavecore`; new releases stage the engine at `engine/weavecore`. The generated translator is accompanied by its Ryujinx MIT notice and the
 Microsoft .NET redistribution notices; all three are required by archive verification.
 
 ## Deliberately not in the zip
@@ -94,7 +94,7 @@ Microsoft .NET redistribution notices; all three are required by archive verific
 | Left out | Why |
 | --- | --- |
 | `game/`, `work/` | Your dump and everything generated from it. Never shipped, never uploaded. |
-| `game-build/**/build/`, any `*.obj`, `*.pdb` under `engine/`, and `*.lib` outside `tools/build/sdk/` | Build output. The zip's only executables are `EmblemWeave.exe` and the translator above; `tools/build/fefw_rt.dll` (the prebuilt runtime) and `tools/build/sdk/` (its import library and stub sources) are the one deliberate engine build payload, compiled by the release process and required by the player build. |
+| `game-build/**/build/`, any `*.obj`, `*.pdb` under `engine/`, and `*.lib` outside `tools/build/sdk/` | Build output. The zip's only executables are `EmblemWeave.exe` and the translator above; `tools/build/weavecore.dll` (the prebuilt runtime) and `tools/build/sdk/` (its import library and stub sources) are the one deliberate engine build payload, compiled by the release process and required by the player build. |
 | `tools/textures/third_party/`, `tools/shaders/third_party/`, `work/refs/` (not `runtime/third_party/`, which the build needs) | Fetched from their upstreams during **Build the game**, pinned by URL and hash in `runtime/cmake/gfx_deps.cmake` and `tools/textures/scripts/fetch_third_party.ps1`. |
 | `node_modules/`, `dist/`, `.git/`, `.github/`, editor folders | Development leftovers, never part of a player package. `.github/` holds the engine's issue templates, which belong to the repository, not to a download. |
 | `.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/` | The engine's Python environment and byte-compiled caches, created on your PC by **Build the game**. |
@@ -105,7 +105,7 @@ DLLs are still the player's to obtain. The launcher finds the shipped folder bes
 into `[media] ffmpeg_dir`; `upscalers\ffmpeg\README.md` records the version, hashes, license and source links, and
 `SHA256SUMS` is checked by the packaging script before it writes the zip.
 
-`engine/fefw-recomp/game-build/release/BUNDLED_TOOLS.txt` describes the tool bundle the engine's own build ships (Zig, an
+`engine/weavecore/game-build/release/BUNDLED_TOOLS.txt` describes the tool bundle the engine's own build ships (Zig, an
 embedded Python, a prebuilt lifter). EmblemWeave does not use that bundle and does not ship those tools; the file is kept
 because it travels with the engine sources and states, correctly, that none of them contains game code.
 
@@ -128,7 +128,7 @@ zip is derived from a game dump: those live in `game/` and `work/` and never lea
 published for `linux-x64`. It is not inside the Windows zip because a Windows player cannot run it: 41 MB of ELF would
 double the download for nothing. The launcher looks for the translator under `tools/shaders/prebuilt/<platform>/` -
 `win-x64` on Windows (including Wine and Proton, which run the Windows binary) and `linux-x64` elsewhere - so untarring
-the asset into `engine/fefw-recomp/tools/shaders/prebuilt/` is all a Linux build needs. It is built and archived on an
+the asset into `engine/weavecore/tools/shaders/prebuilt/` is all a Linux build needs. It is built and archived on an
 Ubuntu runner by `.github/workflows/release.yml`, so the executable bit is recorded and checked by
 `tools/verify_archive.py`; if a copy somehow loses it, `chmod +x linux-x64/spirv_harness`.
 
@@ -214,7 +214,9 @@ Two things keep it that way, and both run on every release:
   a drive letter, climbs out with `..`, starts with `./` or `.\`, uses a backslash, contains a control character,
   or collides with another entry's name or case (which is how a Windows build produces a zip that drops a file on
   Linux). With `--require` it also checks that the files a player needs are at the paths the launcher reads:
-  `docs/PACKAGE.md`, `docs/changelog/`, `engine/fefw-recomp/`, `tools/` and the translator. With `--extract` it
+  `docs/PACKAGE.md`, `docs/changelog/`, `engine/weavecore/`, `tools/` and the translator. Official packages contain only
+  WeaveCore engine files; the README-only `engine/fefw-recomp/README-LEGACY.txt` marker is kept for older launchers and is
+  removed by startup migration. With `--extract` it
   unpacks the archive into a temporary folder, checks nothing landed outside it, and checks the executable bit.
   It runs on Windows and on Linux with only the Python standard library, so a Linux user can check a download
   before extracting it:
@@ -278,11 +280,11 @@ pwsh -File tools/package_release.ps1 -Version 0.1.12
 ```
 
 The script reads the version from `Cargo.toml` when `-Version` is omitted, builds the launcher and the translator if
-they are missing, then stages the prebuilt game runtime under `engine/fefw-recomp/tools/build/` (`fefw_rt.dll`,
-`sdk/fefw_rt.lib` and the `fefw_stub.cpp`/`fefw_rt_api.h`/`fefw_fma.c`/`fefw.rc`/`fefw.manifest`/`fefw.ico` files).
-The runtime comes from `-RuntimeDir` (default `engine\fefw-recomp\game-build\fefw\build\rtdll`) and is built
-beforehand with `pwsh engine\fefw-recomp\game-build\scripts\build_fefw.ps1 -Target fefw_rt -BuildDir build\rtdll
--CMakeArgs '-DFEFW_RT_DLL=ON'`; the release workflow does this on its Windows runner. The zip carries that payload so a
+they are missing, then stages the prebuilt game runtime under `engine/weavecore/tools/build/` (`weavecore.dll`,
+`sdk/weavecore.lib` and the `weavecore_stub.cpp`/`weavecore_rt_api.h`/`weavecore_fma.c`/`weavecore.rc`/`weavecore.manifest`/`weavecore.ico` files).
+The runtime comes from `-RuntimeDir` (default `engine\weavecore\game-build\weavecore\build\rtdll`) and is built
+beforehand with `pwsh engine\weavecore\game-build\scripts\build_weavecore.ps1 -Target weavecore_rt -BuildDir build\rtdll
+-CMakeArgs '-DWEAVECORE_RT_DLL=ON'`; the release workflow does this on its Windows runner. The zip carries that payload so a
 player build compiles only the lifted game code with the managed Zig compiler and never needs Visual Studio, the Windows
 SDK, LLVM, CMake or Ninja. The script copies the tree above, writes `target/pkg/EmblemWeave-vX.Y.Z-windows-x64.zip`,
 and prints its `sha256`.

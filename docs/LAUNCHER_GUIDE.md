@@ -10,6 +10,10 @@ This is the short, task-first path through EmblemWeave. For every page and contr
 
 A Windows release zip is portable by default: `portable.txt` keeps settings, saves, mods and logs in `data` beside `EmblemWeave.exe`. **About > Storage** shows which folder the running copy uses, including a profile install under `%APPDATA%\EmblemWeave`. When RecompLauncher starts EmblemWeave, its `{data}` folder takes precedence and is marked RecompLauncher-managed; `--portable` refuses there.
 
+When RecompLauncher provides your game dump, pressing **Play** in RecompLauncher uses **Straight to Game**: EmblemWeave receives `--game <your dump>` with `RECOMPLAUNCHER=1` and starts the game directly, without opening the launcher or asking for a second Play press. RecompLauncher's setup step validates the dump, builds or prepares the game, and reports a bad or incomplete dump. If direct startup cannot start (for example the dump is an unsupported format, is missing `exefs`/`romfs` or `main`, or preparation fails), EmblemWeave opens **Game Setup** with the reason, keeps the saved game selection and logs the error in `{data}/logs/launcher.log`; it does not open an empty game session.
+
+Launching `EmblemWeave.exe` or the AppImage normally, without RecompLauncher's automatic-start request, keeps the normal launcher, saved settings, game selection, mods, saves and manual **Play** button. `--game <path>` alone only selects a dump for that launcher session. Supported inputs are a `.nup`, `.nx`, plaintext `.nsp`, plaintext `.xci` or an extracted folder with valid `exefs` and `romfs`. The startup and manifest paths are covered by automated tests; full gameplay through a RecompLauncher launch with a real dump is still pending verification on Windows and Linux.
+
 The native Linux archive uses Linux profile/XDG data-root rules; **About > Storage** shows the active location. The Windows `portable.txt` and `%APPDATA%` examples above apply to Windows installs.
 
 ## First run in five steps
@@ -17,8 +21,8 @@ The native Linux archive uses Linux profile/XDG data-root rules; **About > Stora
 1. **Install the release** into a writable folder and run `EmblemWeave.exe` on Windows or `./EmblemWeave` on Linux.
 2. Open **Game Setup** and choose your dump: a `.nup`, `.nx`, plaintext `.nsp`, plaintext `.xci` or an extracted folder. The launcher validates the container and the build identity; it only reads your dump.
 3. If you chose a format that needs it, use **Decode main module** once. The launcher prepares its managed Python environment and `zbic` package automatically from verified wheels (downloading its own Python runtime on Linux when needed); it keeps the old segment files if decoding fails, and asks before replacing existing files.
-4. On Windows, or in a source checkout that needs a local engine build, open **Overview** and press **Build the game**. The first build takes the longest; later builds reuse what is still valid. The published native Linux package already includes its ELF engine, so skip this step there.
-5. Press **Play**. The game runs from the launcher's play folder, not from your dump. Native Linux launches the packaged ELF engine; the optional Proton route is a separate Windows-engine compatibility mode.
+4. Open **Overview** and press **Play**. On Windows or in a source checkout that needs a local engine build, Play builds the game from your dump automatically and starts it when the build finishes; later builds reuse what is still valid and only redo what changed. The published native Linux package already includes its ELF engine, so it goes straight to preparing the game.
+5. The game runs from the launcher's play folder, not from your dump. Native Linux launches the packaged ELF engine; the optional Proton route is a separate Windows-engine compatibility mode. **Build the game** remains available on Overview for a manual rebuild.
 
 If the build stops, read the failed stage and the command output in the status bar and **Diagnostics** (the activity log and last task log), then open **Troubleshooter**. The [Troubleshooting](TROUBLESHOOTING.md) page maps the common failures to the page that fixes them.
 
@@ -39,11 +43,11 @@ A new installation starts in **Standard** mode and follows the desktop's light o
 ## Build and play
 
 1. Choose the dump on **Game Setup** and wait for the validation line to finish.
-2. On Windows or when building the engine from source, press **Build the game** on **Overview** and wait for it to finish. Skip this step for the native Linux package.
-3. Press **Play**. On first launch, the native Linux package prepares the main module and shaders from your dump. **Stop** returns to the launcher; closing the game window does the same.
+2. Press **Play** on **Overview**. On Windows or when building the engine from source, the first Play runs the build automatically with live progress and continues into the game when it finishes. The native Linux package prepares the main module and shaders from your dump instead.
+3. **Stop** returns to the launcher; closing the game window does the same. A failed build shows its reason and a Build again action without restarting the whole setup.
 4. After changing mods, code patches, the engine revision or the toolchain, the launcher marks the build stale and asks for a rebuild.
 
-The built game is under `engine\fefw-recomp\game-build\fefw\build\release\fefw.exe` in a source checkout; in a normal Windows install the launcher owns that `engine` folder, and a RecompLauncher-managed install keeps the build under `{data}\build` (0.1.47 and later). Do not edit the built executable; change settings in the launcher or F1 instead.
+The built game is under `engine\weavecore\game-build\weavecore\build\release\weavecore.exe` in a source checkout; in a normal Windows install the launcher owns that `engine` folder, and a RecompLauncher-managed install keeps the build under `{data}\build` (0.1.47 and later). Do not edit the built executable; change settings in the launcher or F1 instead.
 
 ## Saves and profiles
 

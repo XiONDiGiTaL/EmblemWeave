@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           build="$RUNNER_TEMP/nxrt-tests"
-          cmake -S engine/fefw-recomp/runtime -B "$build" -G Ninja \
+          cmake -S engine/weavecore/runtime -B "$build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DNXRT_PLATFORM_ONLY=OFF -DNXRT_BUILD_GFX=OFF -DNXRT_BUILD_TESTS=ON \
@@ -81,6 +81,30 @@ jobs:
           EW_NXRT_TESTS_BIN: ${{ runner.temp }}/nxrt-tests/nxrt_tests
           EW_REQUIRE_NXRT_TESTS: "1"
         run: cargo test -p emblemweave --locked
+      - name: Test the WeaveCore layout migration, update archive and fallback
+        env:
+          RUST_BACKTRACE: 1
+        run: |
+          set -euo pipefail
+          # The migration crate has its own integration tests; `-p emblemweave` does not run them.
+          cargo test -p weave-core --locked
+          # The full emblemweave run above includes these too. Run them by name here so the Linux
+          # log shows the migrated-layout, packaged update-archive and WeaveCore fallback coverage.
+          check_test() {
+            local filter="$1"
+            local output
+            output=$(cargo test -p emblemweave --locked --lib "$filter" -- --exact 2>&1)
+            printf '%s\n' "$output"
+            if ! printf '%s\n' "$output" | grep -q '^test result: ok\. 1 passed; 0 failed'; then
+              echo "expected one test to run for $filter" >&2
+              exit 1
+            fi
+          }
+          check_test engine::tests::migrated_layout_prefers_weavecore_and_falls_back_to_legacy
+          check_test updater::tests::a_weavecore_release_installs_the_new_tree_and_keeps_legacy_fallback
+          check_test updater::tests::a_legacy_release_layout_updates_the_old_tree_and_keeps_its_build
+          check_test updater::tests::a_linux_update_runs_end_to_end_from_a_local_release
+          check_test updater::tests::a_packaged_linux_archive_keeps_the_carried_legacy_build
       - name: Validate native Linux DLC import and run configuration
         env:
           RUST_BACKTRACE: 1
@@ -129,7 +153,7 @@ jobs:
           sudo apt-get install -y clang lld cmake ninja-build libvulkan-dev
       - name: Build and test the POSIX backend
         run: |
-          cmake -S engine/fefw-recomp/runtime -B "$RUNNER_TEMP/build-platform" -G Ninja \
+          cmake -S engine/weavecore/runtime -B "$RUNNER_TEMP/build-platform" -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/build-platform"
@@ -150,15 +174,15 @@ jobs:
       # its no-server fallback, but is deliberately not a game build: the
       # graphics shell and lifted game modules are still absent.
       - name: Build and test the native runtime
-        run: bash engine/fefw-recomp/runtime/scripts/build_linux.sh --tests
+        run: bash engine/weavecore/runtime/scripts/build_linux.sh --tests
       # The runtime job above builds with NXRT_DAV1D=OFF; the game builds with NXRT_DAV1D=ON against the system
       # libdav1d (dav1d 1.x). Build and test that configuration too so a dav1d configure/link break and the AV1
       # decoder and movie-player tests (media_vdec) are covered on Linux, not only on Windows.
       - name: Build and test the native runtime with system dav1d
         run: |
           set -euo pipefail
-          build=engine/fefw-recomp/runtime/build/linux-native-dav1d
-          bash engine/fefw-recomp/runtime/scripts/build_linux.sh --tests --dav1d --build-dir "$build"
+          build=engine/weavecore/runtime/build/linux-native-dav1d
+          bash engine/weavecore/runtime/scripts/build_linux.sh --tests --dav1d --build-dir "$build"
           # The build must really need the dav1d 1.x soname, and the media_vdec group must run its real cases rather
           # than the 'built without dav1d' skip that a NXRT_DAV1D=OFF configure would leave in place.
           ldd "$build/nxrt_linux_link_check" | grep -F 'libdav1d.so.7 =>' >/dev/null
@@ -171,14 +195,14 @@ jobs:
           echo "$out" | grep -q '^SUMMARY media_vdec: [1-9][0-9]* passed, 0 failed, 0 skipped'
       - name: Validate native Linux runtime DLC exclusion
         run: |
-          ctest --test-dir engine/fefw-recomp/runtime/build/linux-native \
+          ctest --test-dir engine/weavecore/runtime/build/linux-native \
             -R '^(svc_misc|svc_fs)$' --no-tests=error --output-on-failure
       - name: Upload the native runtime smoke ELF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-runtime-link-check
           if-no-files-found: error
-          path: engine/fefw-recomp/runtime/build/linux-native/nxrt_linux_link_check
+          path: engine/weavecore/runtime/build/linux-native/nxrt_linux_link_check
 
   game:
     name: Native game executable (stub lifted modules)
@@ -196,7 +220,7 @@ jobs:
       - name: Fetch the pinned ASTC encoder sources
         run: |
           set -euo pipefail
-          dst=engine/fefw-recomp/tools/textures/third_party/astc-encoder
+          dst=engine/weavecore/tools/textures/third_party/astc-encoder
           if [ -f "$dst/Source/astcenc.h" ]; then
             exit 0
           fi
@@ -225,7 +249,7 @@ jobs:
           extern const uint32_t nxmod_main_abi = 3, nxmod_sdk_abi = 3, nxmod_subsdk0_abi = 3, nxmod_subsdk1_abi = 3, nxmod_subsdk2_abi = 3, nxmod_rtld_abi = 3;
           }
           EOF
-          clang++ -std=c++20 -fno-exceptions -fno-rtti -I engine/fefw-recomp/recomp/include \
+          clang++ -std=c++20 -fno-exceptions -fno-rtti -I engine/weavecore/recomp/include \
             -c "$RUNNER_TEMP/stub.cpp" -o "$RUNNER_TEMP/stub.o"
           for m in main sdk subsdk0 subsdk1 subsdk2 rtld; do
             ar rcs "$libs/libfefw_$m.a" "$RUNNER_TEMP/stub.o"
@@ -237,23 +261,23 @@ jobs:
       - name: Configure and link the native executable
         run: |
           set -euo pipefail
-          cmake -S engine/fefw-recomp/game-build/fefw -B "$RUNNER_TEMP/fefw-game" -G Ninja \
+          cmake -S engine/weavecore/game-build/weavecore -B "$RUNNER_TEMP/weavecore-game" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DFEFW_LIB_DIR="$RUNNER_TEMP/fefw-libs" \
-            -DFEFW_CPU_VARIANT=fma \
+            -DWEAVECORE_LIB_DIR="$RUNNER_TEMP/fefw-libs" \
+            -DWEAVECORE_CPU_VARIANT=fma \
             -DNXRT_PLATFORM_ONLY=OFF -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_TESTS=OFF \
             -DNXRT_ASTC2BC7=ON -DNXRT_UPSCALER_FSR=OFF -DNXRT_UPSCALER_DLSS=OFF \
             -DNXRT_UPSCALER_XESS=OFF -DNXRT_UPSCALER_NIS=ON -DNXRT_UPSCALER_MAKO=ON \
             -DNXRT_DAV1D=ON -DNXRT_LIBVPX=OFF \
             -DNXRT_DEPS_DIR="$RUNNER_TEMP/nxrt-deps" \
             -DSDL_X11_XSCRNSAVER=OFF
-          cmake --build "$RUNNER_TEMP/fefw-game" --target fefw fefw_shared_cheats_probe -j 4
+          cmake --build "$RUNNER_TEMP/weavecore-game" --target weavecore weavecore_shared_cheats_probe -j 4
       - name: Confirm MAKO and NIS spatial sources compiled (compile-only coverage)
         run: |
           set -euo pipefail
           for src in nis_spatial.cpp mako_spatial.cpp; do
-            obj=$(find "$RUNNER_TEMP/fefw-game" -type f -name "$src.o" -print -quit)
+            obj=$(find "$RUNNER_TEMP/weavecore-game" -type f -name "$src.o" -print -quit)
             if [ -z "$obj" ]; then
               echo "the Linux build did not compile $src"
               exit 1
@@ -264,7 +288,7 @@ jobs:
       - name: Verify the native executable starts
         run: |
           set -euo pipefail
-          bin="$RUNNER_TEMP/fefw-game/fefw"
+          bin="$RUNNER_TEMP/weavecore-game/weavecore"
           file "$bin"
           readelf -h "$bin" | grep 'Class:[[:space:]]*ELF64' >/dev/null
           readelf -h "$bin" | grep 'Machine:[[:space:]]*Advanced Micro Devices X86-64' >/dev/null
@@ -289,8 +313,8 @@ jobs:
           name: linux-native-game
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/fefw-game/fefw
-            ${{ runner.temp }}/fefw-game/fefw_shared_cheats_probe
+            ${{ runner.temp }}/weavecore-game/weavecore
+            ${{ runner.temp }}/weavecore-game/weavecore_shared_cheats_probe
 
   contention:
     name: Launcher and engine shared-cheats contention
@@ -310,15 +334,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-native-game
-          path: ${{ runner.temp }}/fefw
+          path: ${{ runner.temp }}/weavecore-game
       - name: Run real launcher and engine contention test
         env:
-          EW_FEFW_PROBE_BIN: ${{ runner.temp }}/fefw/fefw_shared_cheats_probe
-          EW_REQUIRE_FEFW_PROBE: "1"
+          EW_WEAVECORE_PROBE_BIN: ${{ runner.temp }}/weavecore-game/weavecore_shared_cheats_probe
+          EW_REQUIRE_WEAVECORE_PROBE: "1"
           RUST_BACKTRACE: 1
         run: |
           set -euo pipefail
-          chmod +x "$EW_FEFW_PROBE_BIN"
+          chmod +x "$EW_WEAVECORE_PROBE_BIN"
           cargo test -p emblemweave --locked --test shared_cheats_processes -- --nocapture
 
   packaging:
@@ -347,9 +371,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y clang lld cmake ninja-build
-          python3 -m pip install --disable-pip-version-check -r engine/fefw-recomp/recomp/requirements.txt
+          python3 -m pip install --disable-pip-version-check -r engine/weavecore/recomp/requirements.txt
       - name: Start the native lifter
-        working-directory: engine/fefw-recomp/recomp
+        working-directory: engine/weavecore/recomp
         run: python3 -m nxrecomp --help
       # This is the guest-code ABI gate, not a game build: the game's NSOs are
       # user-supplied and are not in the repository. The native game wrapper is
@@ -358,11 +382,11 @@ jobs:
         run: |
           set -euo pipefail
           clang++ -std=c++20 -O2 -mcx16 -fno-exceptions -fno-rtti \
-            -I engine/fefw-recomp/recomp/include \
-            engine/fefw-recomp/recomp/tests/native_guest_abi.cpp \
+            -I engine/weavecore/recomp/include \
+            engine/weavecore/recomp/tests/native_guest_abi.cpp \
             -o "$RUNNER_TEMP/native-guest-abi"
           "$RUNNER_TEMP/native-guest-abi"
       - name: Check the native build wrapper
         run: |
           set -euo pipefail
-          engine/fefw-recomp/recomp/scripts/build_game.sh --help >/dev/null
+          engine/weavecore/recomp/scripts/build_game.sh --help >/dev/null

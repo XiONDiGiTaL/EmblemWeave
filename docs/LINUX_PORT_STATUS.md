@@ -31,7 +31,7 @@ This page summarizes verified support. It is not a development diary. Build succ
 
 ## Native Linux versus Proton
 
-The native path uses the Linux launcher and Linux-built `fefw` ELF runtime with the POSIX platform backend. It does not require Wine or Proton.
+The native path uses the Linux launcher and Linux-built `weavecore` ELF runtime with the POSIX platform backend. It does not require Wine or Proton.
 
 The compatibility path launches the existing Windows engine under Proton, `umu-run` or Wine. It has a separate prefix and runtime environment. Do not describe a Proton run as native Linux gameplay.
 

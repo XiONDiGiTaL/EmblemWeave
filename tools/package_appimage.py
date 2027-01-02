@@ -13,7 +13,7 @@ libraries and the engine's AV1 decoder `libdav1d.so.7` beside the host's graphic
 
   python3 tools/package_linux.py --native --stage-only \\
       --version 0.1.48-beta.2 --launcher target/release/EmblemWeave \\
-      --engine engine/fefw-recomp --lifter-wheels /path/to/wheels --out-dir target/pkg-linux
+      --engine engine/weavecore --lifter-wheels /path/to/wheels --out-dir target/pkg-linux
   python3 tools/package_appimage.py --stage target/pkg-linux/EmblemWeave-v0.1.48-beta.2-linux-x64 \\
       --version 0.1.48-beta.2 --runtime-libs target/linux-runtime-libs \\
       --manifest target/pkg-linux/release-manifest-linux.json --out-dir target/pkg-linux
@@ -66,7 +66,11 @@ UPDATE_INFORMATION = (
     "gh-releases-zsync|XiONDiGiTaL|EmblemWeave|latest-all|"
     "EmblemWeave-*-x86_64.AppImage.zsync"
 )
-ENGINE_REL = "engine/fefw-recomp/game-build/fefw/build/release/fefw"
+ENGINE_REL = "engine/weavecore/game-build/weavecore/build/release/weavecore"
+
+def find_engine_rel(root: Path) -> str | None:
+    """The native WeaveCore engine path in a staged tree."""
+    return ENGINE_REL if (root / ENGINE_REL).is_file() else None
 # The launcher is packed for Ubuntu 22.04 and newer (glibc 2.35). A launcher linked on a newer build host
 # passes the host-only checks but fails on that baseline, so refuse it before packing.
 GLIBC_BASELINE = (2, 35)
@@ -131,7 +135,9 @@ ARGV0=AppRun
 export ARGV0
 PATH="$APPDIR/usr/bin:$PATH"
 export PATH
-EW_ENGINE="${EW_ENGINE:-$APPDIR/engine/fefw-recomp}"
+if [ -z "${EW_ENGINE:-}" ]; then
+  EW_ENGINE="$APPDIR/engine/weavecore"
+fi
 export EW_ENGINE
 exec "$APPDIR/usr/bin/emblemweave" "$@"
 """
@@ -197,27 +203,30 @@ def build_appdir(
     # Fortune's Weave's Obelisk Chamber crashes when its AV1 movie cannot open (#177). The stage
     # normally comes from package_linux.py, which already checks this; check again here so an
     # AppImage is never built from an older stage whose engine has no AV1 movie decoder.
-    engine = appdir / ENGINE_REL
-    if not engine.is_file():
-        fail(f"the staged release has no native engine at {ENGINE_REL}")
+    engine_rel = find_engine_rel(appdir)
+    if engine_rel is None:
+        fail(
+            "the staged release has no native WeaveCore engine at "
+            "engine/weavecore/game-build/weavecore/build/release/weavecore"
+        )
+    engine = appdir / engine_rel
     needed = linux_elf.elf64_needed(engine)
     if needed is None:
         fail(
-            f"the staged native engine {ENGINE_REL} is not a readable x86-64 ELF; cannot verify its "
+            f"the staged native engine {engine_rel} is not a readable x86-64 ELF; cannot verify its "
             "libdav1d dependency (#177). Stage a native engine built with build_game.sh fefw"
         )
     dav1d = [name for name in needed if name.startswith("libdav1d.so")]
     if not dav1d:
         fail(
-            f"the staged native engine {ENGINE_REL} does not link libdav1d.so; Fortune's Weave's "
+            f"the staged native engine {engine_rel} does not link libdav1d.so; Fortune's Weave's "
             "Obelisk Chamber crashes when its AV1 movie cannot open (#177). Rebuild the engine "
-            "with engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and "
-            "stage the package again"
+            "with recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) and stage the package again"
         )
     unsupported = [name for name in dav1d if name != DAV1D_SONAME]
     if unsupported:
         fail(
-            f"the staged native engine {ENGINE_REL} needs {', '.join(unsupported)}, but the AppImage "
+            f"the staged native engine {engine_rel} needs {', '.join(unsupported)}, but the AppImage "
             f"bundles {DAV1D_SONAME}. Rebuild the engine against dav1d 1.x (#177), or update "
             "RUNTIME_LIBS and --runtime-libs to carry the soname the engine needs"
         )
@@ -577,6 +586,12 @@ def verify_appimage(
         if done.returncode != 0:
             fail(f"the AppImage did not extract: {(done.stderr or done.stdout)[-1500:]}")
         extracted = tmp_path / "squashfs-root"
+        engine_rel = find_engine_rel(extracted)
+        if engine_rel is None:
+            fail(
+                "the extracted AppImage has no native WeaveCore engine at "
+                "engine/weavecore/game-build/weavecore/build/release/weavecore"
+            )
         required = [
             "AppRun",
             "recomplauncher.json",
@@ -585,7 +600,7 @@ def verify_appimage(
             ".DirIcon",
             "emblemweave.desktop",
             "usr/lib",
-            ENGINE_REL,
+            engine_rel,
         ]
         missing = [rel for rel in required if not (extracted / rel).exists()]
         if missing:
@@ -608,12 +623,12 @@ def verify_appimage(
                 f"the extracted AppImage library usr/lib/{DAV1D_SONAME} has DT_SONAME {bundled_soname!r}, "
                 f"not {DAV1D_SONAME!r}"
             )
-        extracted_engine = extracted / ENGINE_REL
+        extracted_engine = extracted / engine_rel
         engine_needed = linux_elf.elf64_needed(extracted_engine)
         if engine_needed is None:
-            fail(f"the extracted AppImage engine {ENGINE_REL} is not a readable x86-64 ELF")
+            fail(f"the extracted AppImage engine {engine_rel} is not a readable x86-64 ELF")
         if DAV1D_SONAME not in engine_needed:
-            fail(f"the extracted AppImage engine {ENGINE_REL} does not link {DAV1D_SONAME}")
+            fail(f"the extracted AppImage engine {engine_rel} does not link {DAV1D_SONAME}")
         if not os.access(extracted / "AppRun", os.X_OK):
             fail("the extracted AppRun is not executable")
         if not os.access(extracted / "usr/bin/emblemweave", os.X_OK):
@@ -658,7 +673,7 @@ def verify_appimage(
         ld_env = env.copy()
         ld_env["LD_LIBRARY_PATH"] = str(moved / "usr" / "lib")
         done = subprocess.run(
-            ["ldd", str(moved / ENGINE_REL)], cwd=other, env=ld_env, text=True, capture_output=True, check=False
+            ["ldd", str(moved / engine_rel)], cwd=other, env=ld_env, text=True, capture_output=True, check=False
         )
         if done.returncode != 0:
             fail(f"ldd failed on the extracted AppImage engine: {(done.stderr or done.stdout)[-1500:]}")

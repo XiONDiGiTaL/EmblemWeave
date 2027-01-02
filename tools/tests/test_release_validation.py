@@ -50,7 +50,7 @@ def release_zip(path: Path, extra: list[tuple[str, bytes]] | None = None) -> Pat
         (PREFIX + "EmblemWeave.exe", b"launcher"),
         (PREFIX + "portable.txt", b""),
         (PREFIX + "docs/PACKAGE.md", b"# package\n"),
-        (PREFIX + "engine/fefw-recomp/runtime/CMakeLists.txt", b"# cmake\n"),
+        (PREFIX + "engine/weavecore/runtime/CMakeLists.txt", b"# cmake\n"),
     ]
     entries.extend((PREFIX + name, data) for name, data in (extra or []))
     return make_zip(path, entries)
@@ -232,7 +232,7 @@ class ManifestTests(unittest.TestCase):
                 (prefix + "EmblemWeave.exe", b"launcher"),
                 (prefix + "portable.txt", b""),
                 (prefix + "docs/PACKAGE.md", b"# package\n"),
-                (prefix + "engine/fefw-recomp/runtime/CMakeLists.txt", b"# cmake\n"),
+                (prefix + "engine/weavecore/runtime/CMakeLists.txt", b"# cmake\n"),
             ],
         )
         manifest = release_manifest.create_manifest(
@@ -278,16 +278,16 @@ class ReleaseValidationWorkflowTests(unittest.TestCase):
     def test_package_job_builds_the_bundled_runtime_before_packaging(self):
         workflow = self.workflow("release-validation.yml")
         release = self.workflow("release.yml")
-        # package_release.ps1 refuses to pack without fefw_rt.dll; the validation job must
+        # package_release.ps1 refuses to pack without weavecore.dll; the validation job must
         # build it with the pinned LLVM and texture sources, as release.yml does.
-        runtime_build = "-Target fefw_rt -BuildDir build/rtdll -CMakeArgs '-DFEFW_RT_DLL=ON'"
+        runtime_build = "-Target weavecore_rt -BuildDir build/rtdll -CMakeArgs '-DWEAVECORE_RT_DLL=ON'"
         self.assertIn(runtime_build, release)
         self.assertIn(runtime_build, workflow)
         self.assertIn("llvm-23.1.5-win64-v4", workflow)
         self.assertIn("fetch_third_party.ps1", workflow)
-        self.assertIn("-RuntimeDir', 'engine/fefw-recomp/game-build/fefw/build/rtdll'", workflow)
+        self.assertIn("-RuntimeDir', 'engine/weavecore/game-build/weavecore/build/rtdll'", workflow)
         self.assertLess(
-            workflow.index("Build the prebuilt game runtime (fefw_rt.dll)"),
+            workflow.index("Build the prebuilt game runtime (weavecore.dll)"),
             workflow.index("Build the Windows release zip"),
         )
 
@@ -318,8 +318,11 @@ class InstallTests(unittest.TestCase):
         (self.install / "data" / "save.sav").write_bytes(b"save")
         (self.install / "upscalers").mkdir()
         (self.install / "upscalers" / "dlss.dll").write_bytes(b"dll")
-        (self.install / "engine" / "fefw-recomp" / "work").mkdir(parents=True)
-        (self.install / "engine" / "fefw-recomp" / "work" / "decoded.bin").write_bytes(b"game")
+        for engine_dir in ("fefw-recomp", "weavecore"):
+            (self.install / "engine" / engine_dir / "work").mkdir(parents=True)
+            (self.install / "engine" / engine_dir / "work" / "decoded.bin").write_bytes(b"game")
+        (self.install / "engine" / "weavecore" / "game-build" / "weavecore" / "build").mkdir(parents=True)
+        (self.install / "engine" / "weavecore" / "game-build" / "weavecore" / "build" / "weavecore.exe").write_bytes(b"built")
         (self.install / "release-manifest.json").write_bytes(b"kept beside the install")
         (self.install / "SHA256SUMS").write_bytes(b"checksums")
         failures, warnings = verify_install.verify_install(self.install, self.manifest, strict=True)
@@ -349,7 +352,7 @@ class EngineTreeTests(unittest.TestCase):
     def test_relative_list_excludes_fetched_and_github_trees(self):
         paths = [
             verify_engine_tree.ENGINE_PREFIX + "runtime/CMakeLists.txt",
-            verify_engine_tree.ENGINE_PREFIX + "game-build/fefw/CMakeLists.txt",
+            verify_engine_tree.ENGINE_PREFIX + "game-build/weavecore/CMakeLists.txt",
             verify_engine_tree.ENGINE_PREFIX + ".github/ISSUE_TEMPLATE/bug.yml",
             verify_engine_tree.ENGINE_PREFIX + "tools/shaders/third_party/x",
             verify_engine_tree.ENGINE_PREFIX + "tools/shaders/prebuilt/linux-x64/x",
@@ -360,12 +363,27 @@ class EngineTreeTests(unittest.TestCase):
         ]
         self.assertEqual(
             verify_engine_tree.package_paths(paths),
-            ["game-build/fefw/CMakeLists.txt", "runtime/CMakeLists.txt"],
+            ["game-build/weavecore/CMakeLists.txt", "runtime/CMakeLists.txt"],
         )
 
     def test_relative_path_rejects_escape(self):
         with self.assertRaises(verify_engine_tree.EngineTreeError):
             verify_engine_tree.relative_paths([verify_engine_tree.ENGINE_PREFIX + "../escape"])
+
+    def test_weavecore_engine_directory_is_accepted(self):
+        prefix = verify_engine_tree.normalize_engine_dir("engine\\weavecore")
+        self.assertEqual(prefix, "engine/weavecore/")
+        paths = [
+            prefix + "runtime/CMakeLists.txt",
+            prefix + "game-build/weavecore/CMakeLists.txt",
+            prefix + "work/generated.bin",
+        ]
+        self.assertEqual(
+            verify_engine_tree.package_paths(paths, prefix),
+            ["game-build/weavecore/CMakeLists.txt", "runtime/CMakeLists.txt"],
+        )
+        with self.assertRaises(verify_engine_tree.EngineTreeError):
+            verify_engine_tree.normalize_engine_dir("engine/somewhere-else")
 
     def test_matching_tree_passes(self):
         with tempfile.TemporaryDirectory() as tmp:

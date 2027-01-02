@@ -14,7 +14,7 @@ EmblemWeave-vX.Y.Z/
 ├── docs/                  guides, changelog and screenshots
 ├── tools/                 offline archive/manifest/install verifiers (Python standard library)
 ├── upscalers/ffmpeg/      pinned FFmpeg shared libraries and their licenses
-└── engine/fefw-recomp/    engine sources, runtime, game-build projects and tools
+└── engine/weavecore/    engine sources, runtime, game-build projects and tools
 ```
 
 The archive has one top-level `EmblemWeave-vX.Y.Z/` folder. Do not flatten it into an existing install; unzip it as a
@@ -34,10 +34,10 @@ sibling first, or overlay it deliberately as described below.
    extracted copy. Use a new empty `verify` folder.
 3. Extract into a folder of its own, for example `<install-folder>`.
 4. Run `EmblemWeave.exe`.
-5. On **Game Setup**, choose your dump. On **Overview**, press **Build the game** once, then **Play**.
+5. On **Game Setup**, choose your dump. On **Overview**, press **Play**: the first launch builds the game from your dump automatically and starts it.
 
-On Windows, release packages carry the prebuilt game runtime (`tools\build\fefw_rt.dll` and its import library) and the
-launcher downloads, verifies and manages the pinned Zig compiler and Python into `engine\fefw-recomp\tools` when needed,
+On Windows, release packages carry the prebuilt game runtime (`tools\build\weavecore.dll` and its import library) and the
+launcher downloads, verifies and manages the pinned Zig compiler and Python into `engine\weavecore\tools` when needed,
 keeping the checked archives for offline repair. A player build compiles only the lifted game code with Zig and links it
 against that runtime, so Visual Studio C++ tools, the Windows SDK, LLVM, CMake, Ninja and NASM are not needed. They are
 only checked by a developer build from a source checkout without the prebuilt payload. The shader translator ships in
@@ -50,9 +50,9 @@ the zip and carries its own .NET runtime; the .NET SDK is not required to play.
 | Data | Portable mode | Profile mode (no marker) |
 | --- | --- | --- |
 | Settings, saves, mods, logs | `<install>\data\` | `%APPDATA%\EmblemWeave\` (Windows) or `$XDG_CONFIG_HOME/EmblemWeave/` (Linux) |
-| Built game and engine output | `<install>\engine\fefw-recomp\game-build\fefw\build\` and `work\` | Same, beside the engine checkout |
+| Built game and engine output | `<install>\engine\weavecore\game-build\weavecore\build\` and `work\` | Same, beside the engine checkout |
 | Game dump | The folder chosen on Game Setup; never copied into the release | Same |
-| Fetched tools/third-party sources | `engine\fefw-recomp\tools\` | Same |
+| Fetched tools/third-party sources | `engine\weavecore\tools\` | Same |
 
 ### RecompLauncher storage
 
@@ -79,11 +79,11 @@ Do not move `data/` while the launcher is running.
 ## What must never be deleted during an update
 
 - `data\` (in a portable install): saves, settings, profiles, mods, logs, decoded modules.
-- `engine\fefw-recomp\game\` or a separately chosen game folder: the user's own dump. The release never contains it.
-- `engine\fefw-recomp\work\`: lifted and decoded output.
-- `engine\fefw-recomp\game-build\fefw\build\`: the compiled game and `fefw.exe` in an independent install.
+- `engine\weavecore\game\` or a separately chosen game folder: the user's own dump. The release never contains it.
+- `engine\weavecore\work\`: lifted and decoded output.
+- `engine\weavecore\game-build\weavecore\build\`: the compiled game and `weavecore.exe` in an independent install.
 - `{data}\build\` and `{data}\cache\sccache`: the compiled game and build caches in a RecompLauncher-managed install (0.1.47 and later).
-- `engine\fefw-recomp\tools\.venv`, `tools\bin`, `tools\download`, `tools\cache\deps`, `tools\textures\third_party`,
+- `engine\weavecore\tools\.venv`, `tools\bin`, `tools\download`, `tools\cache\deps`, `tools\textures\third_party`,
   `tools\shaders\third_party`, `tools\shaders\build`: fetched or generated tools and validated archives; expensive to
   recreate and used for offline repair.
 - `Old versions\` (Linux: `Old versions/`): previous launcher executables kept by the updater. Save and profile backups live under the save folder's `backups\`.
@@ -106,7 +106,7 @@ so a Quiver update does not present the kept build as a mixed folder that needs 
 Do not use a generic zip updater that deletes the install folder first. If updating by hand:
 
 - Unzip the new release into the existing folder, allowing it to replace `EmblemWeave.exe`, `docs/` and
-  `engine/fefw-recomp/` sources.
+  `engine/weavecore/` sources.
 - Do **not** delete `data/`, the built game, `work/`, fetched tools or the game dump.
 - Or unpack the new release into a fresh folder and keep the old `data/` and `engine/` as described in
   [INSTALL.md](INSTALL.md).

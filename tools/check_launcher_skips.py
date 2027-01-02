@@ -9,7 +9,7 @@ turns another case into a skip, must not pass because "two skips" still looks
 expected. This check pins both the skip names and the size of the whole suite.
 
     python tools/check_launcher_skips.py \
-        --binary engine/fefw-recomp/runtime/build/release/mpr_launcher_tests.exe
+        --binary engine/weavecore/runtime/build/release/mpr_launcher_tests.exe
 
 --log parses a saved run instead of starting the binary.
 """
@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--binary",
         type=Path,
-        default=ROOT / "engine/fefw-recomp/runtime/build/release/mpr_launcher_tests.exe",
+        default=ROOT / "engine/weavecore/runtime/build/release/mpr_launcher_tests.exe",
         help="the mpr_launcher_tests executable to run",
     )
     parser.add_argument("--log", type=Path, help="parse this saved run instead of starting the binary")

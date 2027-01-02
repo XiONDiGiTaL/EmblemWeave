@@ -579,9 +579,13 @@ fn build_tool_dirs() -> Vec<String> {
     // CMake and Ninja in `tools\bin` needs none of them installed, and this is the
     // only place that has to know: every probe and every build step reads this PATH.
     if let Some(root) = crate::engine::root() {
-        let carried = root.join("tools").join("bin");
-        if carried.is_dir() {
-            dirs.push(carried.display().to_string());
+        let shipped = root.join("tools").join("bin");
+        let carried = crate::engine::output_root(&root).join("tools").join("bin");
+        for dir in [shipped, carried] {
+            let text = dir.display().to_string();
+            if dir.is_dir() && !dirs.contains(&text) {
+                dirs.push(text);
+            }
         }
     }
     if let Some(dir) = clang_tool_dir(player, find_clang) {
@@ -1492,6 +1496,7 @@ pub fn clang_candidates() -> Vec<PathBuf> {
     // the same version the lifted code was built with, and `tool_path` already puts its folder first on the build's PATH.
     if let Some(root) = crate::engine::root() {
         dirs.push(root.join("tools").join("bin"));
+        dirs.push(crate::engine::output_root(&root).join("tools").join("bin"));
     }
     for root in program_files_roots() {
         dirs.push(root.join("LLVM").join("bin"));
@@ -2368,7 +2373,7 @@ mod tests {
 ",
             "CMAKE_GENERATOR:INTERNAL=Ninja
 ",
-            "CMAKE_TOOLCHAIN_FILE:UNINITIALIZED=C:/repo/engine/fefw-recomp/recomp/scripts/../cmake/clang-cl.cmake",
+            "CMAKE_TOOLCHAIN_FILE:UNINITIALIZED=C:/repo/engine/weavecore/recomp/scripts/../cmake/clang-cl.cmake",
         );
         let facts = cache_facts(cache);
         let compiler = Path::new("C:/llvm/bin/clang-cl.exe");
@@ -2376,7 +2381,7 @@ mod tests {
             &facts,
             compiler,
             "Ninja",
-            "C:/repo/engine/fefw-recomp/recomp/cmake/clang-cl.cmake",
+            "C:/repo/engine/weavecore/recomp/cmake/clang-cl.cmake",
         );
         assert_eq!(got, None);
         let other = cache_mismatch(

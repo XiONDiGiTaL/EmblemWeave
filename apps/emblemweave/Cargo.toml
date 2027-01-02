@@ -28,10 +28,18 @@ path = "src/bin/ew_shared_cheats_probe.rs"
 # EmblemWeave product binary.
 test = false
 
+[[bin]]
+name = "ew_fake_engine"
+path = "src/bin/ew_fake_engine.rs"
+# Test-support fake engine for the RecompLauncher direct-start end-to-end test;
+# not part of the EmblemWeave product binary.
+test = false
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+weave-core.workspace = true
 ew-format.workspace = true
 ew-cheats-shared.workspace = true
 ew-lift.workspace = true

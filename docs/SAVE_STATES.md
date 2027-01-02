@@ -28,8 +28,11 @@ runtime changes, what is unsupported, the phased plan, and the assessment.
     the demo flag, launcher slot heading fixes and the FNV-1a offset-basis fix (`14695981039346656037`).
   - Performance round (6): `docs/PERFORMANCE.md` and the five NVN pipeline/shader files. Not part of save states.
 - This round adds the audit changes on top: `runtime/include/nxrt/save_state.h`, two new source units
-  `runtime/src/save_state/snapshot_format.cpp` (manifest, reader support, validation) and
+  `runtime/src/save_state/snapshot_format.cpp` (manifest, reader support, validation),
   `runtime/src/save_state/capability_matrix.cpp`, `runtime/tests/gfx/test_save_state.cpp` and this document.
+  A later round adds `runtime/src/save_state/snapshot_coordinator.cpp` and the coordinator declarations in
+  `runtime/include/nxrt/save_state.h`; the following round registers the restricted `guest_memory` v1 and `execution` v1
+  subsystems and the cooperative execution barrier (capture and restore in production stay disabled).
   Nothing was committed. `save_state.cpp` keeps the settings, slots and container codec it already owned; the new
   files are picked up by the existing `GLOB_RECURSE CONFIGURE_DEPENDS` source list.
 
@@ -37,7 +40,7 @@ runtime changes, what is unsupported, the phased plan, and the assessment.
 
 | Surface | Where | What it does today |
 | --- | --- | --- |
-| Runtime core | `runtime/include/nxrt/save_state.h`, `runtime/src/save_state/{save_state.cpp, snapshot_format.cpp, capability_matrix.cpp}` | Honest capability gate, hotkeys and settings, five-slot storage, metadata JSON, versioned checksummed container, manifest and compatibility validator, subsystem capability matrix. |
+| Runtime core | `runtime/include/nxrt/save_state.h`, `runtime/src/save_state/{save_state.cpp, snapshot_format.cpp, capability_matrix.cpp, snapshot_coordinator.cpp, runtime_subsystems.cpp}`, `runtime/include/nxrt/execution.h`, `runtime/src/core/execution.cpp` | Honest capability gate, hotkeys and settings, five-slot storage, metadata JSON, versioned checksummed container, manifest and compatibility validator, subsystem capability matrix, snapshot coordinator framework (ordering, versioned chunks, barrier interface, rollback); real restricted `guest_memory` v1 + `execution` v1 subsystems and a cooperative execution barrier for checkpoint-lifted resumable modules (production capture/restore stays disabled). |
 | Save State Manager | `runtime/src/gfx/play/play_save_state_ui.cpp`, opened with F6 (configurable) inside the F1 overlay | Shows capability blockers, five slots, metadata, preview, hotkey settings, rebind capture; Save/Load are refused with the precise blocker; Load stays disabled unless a slot is valid and restore is available. |
 | F1 overlay and theme | `runtime/src/gfx/overlay.cpp`, `ui_theme.cpp`, `menu_i18n.cpp`, `locales/zh.ini` | ImGui menu on the Vulkan presentation path; the manager is a secondary page in the same overlay and shares palette, fonts, scale and localization. |
 | Hotkey routing | `runtime/src/gfx/play/play.cpp` (`handle_event`, `update_hook`, `menu_key`), `overlay.cpp` secondary key | F6/Shift+1..5/Ctrl+1..5 defaults, rebind capture before game/ImGui input, refusal notices when save/load is unavailable. |
@@ -49,7 +52,7 @@ today comes from tests or the user's own files.
 
 ### Runtime execution model (traced in source)
 
-- **Entry and shutdown.** `game-build/fefw/src/fefw_main.cpp::fefw_run` registers the game, calls `nxrt::init()`
+- **Entry and shutdown.** `game-build/weavecore/src/weavecore_main.cpp::fefw_run` registers the game, calls `nxrt::init()`
   (`src/core/runtime.cpp`), starts the NVN back end and `play::start`, maps and registers the NSO modules
   (`module_load_nso_file`, `nxmodule_register`), links or protects them, adopts the calling host thread as the
   guest main thread (`kernel::main_thread_adopt`), sets `x1` to its handle and calls `dispatch_call(ctx, entry)`.
@@ -96,8 +99,10 @@ today comes from tests or the user's own files.
   the NXP host to Trinity plugins; static mod libraries register through `mod_*` services. Diagnostics: watchdog,
   memory guard, sampler, soak and hitch loggers run host threads.
 - **Screenshots.** `Renderer::capture_next_frame` (`vk_renderer.cpp`) copies the next presented frame through the
-  render thread, and `save_png_rgba` writes PNG. The overlay is drawn before the readback, so the current capture
-  includes F1/F6; an overlay-free capture needs explicit suppression or an earlier readback.
+  render thread, and `save_png_rgba` writes PNG. `request_screenshot(path, include_overlay=false)` and
+  `capture_next_frame(..., include_overlay=false)` skip the overlay hook for the capture frame; a clean request
+  raised from inside the overlay hook is deferred to the next frame so F1/F6 are never baked into the image. The
+  default screenshot path still includes the overlay. `tests/gfx/test_gfx_overlay.cpp` covers both paths.
 - **Launcher boundary.** The launcher is a separate process. The F10 in-game window reads the runtime log, config
   and slot files from disk; its only process control is `ingame.rs::session::set_paused` / `stop` (Windows
   `SuspendThread`/`ResumeThread`/`TerminateProcess`) for pause and restart. There is no runtime RPC and no save/load
@@ -111,7 +116,7 @@ today comes from tests or the user's own files.
 | --- | --- | --- |
 | Guest registers, TLS, exclusive monitor | `KThread::ctx`, `KThread::tls/tp_block` (`kernel.h`, `thread.cpp`) | Per guest thread, host heap |
 | Guest stacks and heap | `mem::alloc_kernel`, NSO heap (`memory.cpp`, `svc_memory.cpp`) | Guest memory, identity mapped |
-| Module images and identities | `game-build/fefw/src/fefw_main.cpp`, `loader/module.cpp` | Process lifetime; no content hash stored yet |
+| Module images and identities | `game-build/weavecore/src/weavecore_main.cpp`, `loader/module.cpp` | Process lifetime; no content hash stored yet |
 | Kernel handles, events, waits | `src/kernel/handles.cpp`, `kernel_sync.cpp`, `KEvent` | Process lifetime; waits also in host mutex/cond |
 | NVN objects and GPU device | `src/gfx/nvn/nvn_objects.cpp`, `nvn_gpu.cpp`, `vk_device.cpp`, `vk_renderer.cpp` | Device/process lifetime |
 | Audio, input, files, mods | `src/services/audio*`, `hid.cpp`, `fs*.cpp`, `mods_dll.cpp`, `mod_nxp_host.cpp` | Process lifetime; guest buffers in guest memory |
@@ -124,30 +129,32 @@ devices; **3** requires subsystem quiescence or synchronization; **4** requires 
 load; **5** unsupported or unsafe to restore with the current architecture.
 
 The same rows are returned by `nxrt::save_state::subsystem_matrix()` (`src/save_state/capability_matrix.cpp`); every
-row has `restorable_today = false` and `capabilities()` returns `capture = false`, `restore = false`, because no
-working capture/restore path exists.
+row still has `restorable_today = false`, and production `capabilities()` returns `capture = false`, `restore = false`,
+because full-game capture and restore are not enabled. The restricted checkpoint path described below registers only
+the `guest_memory` v1 and `execution` v1 subsystems and the cooperative execution barrier; it is exercised by fixture
+and checkpoint-lifted module tests, not as a production save-state path.
 
 | Subsystem | Class | Implementation path (owner) | Why / what restore needs |
 | --- | --- | --- | --- |
-| `guest.memory` — guest memory regions and mappings | 1 | `src/mem/memory.cpp`; `src/kernel/svc_memory.cpp` | Identity-mapped regions with known bases; needs every writer stopped, committed-page/protection descriptors and alias pages recorded once. |
-| `guest.context` — per-thread guest registers (`Ctx`) | 1 | `include/nxrt/kernel.h`; `src/kernel/thread.cpp` (`host_thread_main`) | Plain data in `KThread::ctx`; only valid when the thread is frozen at a known point. |
-| `guest.threads` — thread objects, TLS, stacks, priorities | 1 | `src/kernel/thread.cpp` (`thread_create`); `src/kernel/svc_thread.cpp` | Names, priorities, core masks, entry arguments, TLS blocks and guest stack ranges live in `KThread` and guest memory. |
-| `guest.modules` — module list and executable identity | 1 | `game-build/fefw/src/fefw_main.cpp`; `src/loader/module.cpp` | Bases and `NxModule` ABI are known; no ExeFS content identity is computed or stored yet. |
-| `runtime.config` — configuration and mod list | 1 | `src/diag/config.cpp`; `src/services/mods_dll.cpp`; `mod_info.cpp` | Resolved values are readable; `modapi::mod_fingerprint()` publishes a deterministic identity of the enabled mods in loader order for the snapshot gate. |
-| `game.metadata` — scene, chapter, map, playtime, frame | 1 | `games/fefw/*.cpp` (no publication path yet) | Needs a game hook that publishes a stable scene id and session playtime; slot metadata fields are never filled today. |
-| `thread.host_stacks` — native stacks and lifted continuations | 5 | `src/kernel/thread.cpp` (`host_thread_main`); `src/platform/win32/platform_win32.cpp` and `src/platform/posix/platform_posix.cpp` (`thread_start`) | Lifted C++ calls nest on 64 MiB host stacks (128 MiB main) with return addresses and locals; copying `Ctx` and memory cannot rebuild them. |
-| `thread.sync` — wait state, events, mutex words, handle table | 3 | `src/kernel/kernel_sync.cpp`; `handles.cpp`; `kernel.h` | Waiters sit on host condition variables and mutexes with guest-memory words; a stop-the-world barrier must park every waiter and rebuild host waits. |
-| `time.clocks` — tick, timers, sleeps, frame limiter | 3 | `src/kernel/time.cpp` (`system_tick`); `kernel_sync.cpp` (`block_on_wake`); `src/gfx/frame_limiter.cpp` | The host monotonic clock feeds the guest tick; pending sleeps and pacing must be rebased from the captured tick. |
-| `input.state` — devices, held buttons, pending events | 2 | `src/services/hid.cpp`; `src/gfx/input.cpp`; `play.cpp` (`PlaySource`) | Sampled from live devices at 200 Hz; transient edges are dropped at the capture boundary and held state is re-read. |
-| `gpu.device` — Vulkan device, queues, swapchain, in-flight work | 4 | `src/gfx/vk_device.cpp`; `vk_renderer.cpp`; `nvn_gpu.cpp` | Device-lifetime handles and submitted work cannot be copied; capture must drain them, restore creates a new device, queues and swapchain. |
-| `gpu.nvn_objects` — NVN objects, textures, buffers, pipelines | 4 | `src/gfx/nvn/nvn_objects.cpp`; `nvn_cmd_handles.cpp`; `nvn_gpu_texture.cpp`; `nvn_pipeline.cpp`; `nvn_shaders.cpp` | Guest-visible definitions reference host pools and caches; definitions and pool bytes must be replayed; shader/pipeline/prewarm caches are rebuildable. |
-| `gpu.submission` — command queue, replay worker, render thread | 3 | `src/gfx/nvn/nvn_cmdq.cpp` (`worker_main`); `nvn_gpu.cpp` render thread; `nvn_replay.cpp` | Queues are host memory; worker and render thread must drain before capture. |
-| `audio.state` — renderers, voices, wave buffers, position | 4 | `src/services/audio.cpp`; `audren/`; `audio_sink.cpp`; `audio_xaudio2.cpp`; `audio_sdl.cpp` | Wave buffers are in guest memory, but renderer objects, DSP threads and the host device do not survive; playback resumes approximately after rebuild. |
-| `fs.handles` — open files, save volume, save journal | 3 | `src/services/fs.cpp`; `src/services/fs_volume.cpp` | Handles are service state; pending I/O must finish, files reopen by path, and the copy-on-write save journal must be consistent on disk. |
-| `io.streaming` — texture prep, shader compile, preload pack, prewarm | 3 | `src/gfx/nvn/nvn_texprep.cpp`; `nvn_prewarm.cpp`; `nvn_shaders.cpp` (`pack_build`) | Background queues and caches must drain; pending work is dropped or re-queued after restore, never serialized. |
-| `mods.hooks` — code mods (DLL), hook chains, NXP/Trinity plugins | 5 | `src/services/mods_dll.cpp`; `mod_nxp_host.cpp`; `src/core/hooks.cpp` | Hook registrations follow deterministic load order; the snapshot mod fingerprint covers each enabled mod's folder, manifests, code bytes and RomFS file bytes, but native plugin objects, heaps and captured interfaces are host memory and cannot be copied. |
-| `runtime.globals` — host statics, allocator, C++ runtime, TLS | 5 | `src/**` (host static and thread-local storage) | Process-lifetime C++ objects and allocator/TLS state are not guest memory; only a fresh process with rebuilt subsystems is safe. |
-| `presentation.overlay` — F1 overlay, manager, ImGui state | 4 | `src/gfx/overlay.cpp`; `play_save_state_ui.cpp`; `ui_theme.cpp` | Host-only UI state, recreated after restore; capture screenshots need an overlay-free frame. |
+| `guest.memory`: guest memory regions and mappings | 1 | `src/mem/memory.cpp`; `src/kernel/svc_memory.cpp` | Identity-mapped regions with known bases; needs every writer stopped, committed-page/protection descriptors and alias pages recorded once. |
+| `guest.context`: per-thread guest registers (`Ctx`) | 1 | `include/nxrt/kernel.h`; `src/kernel/thread.cpp` (`host_thread_main`) | Plain data in `KThread::ctx`; only valid when the thread is frozen at a known point. |
+| `guest.threads`: thread objects, TLS, stacks, priorities | 1 | `src/kernel/thread.cpp` (`thread_create`); `src/kernel/svc_thread.cpp` | Names, priorities, core masks, entry arguments, TLS blocks and guest stack ranges live in `KThread` and guest memory. |
+| `guest.modules`: module list and executable identity | 1 | `game-build/weavecore/src/weavecore_main.cpp`; `src/loader/module.cpp` | Bases and `NxModule` ABI are known; no ExeFS content identity is computed or stored yet. |
+| `runtime.config`: configuration and mod list | 1 | `src/diag/config.cpp`; `src/services/mods_dll.cpp`; `mod_info.cpp` | Resolved values are readable; `modapi::mod_fingerprint()` publishes a deterministic identity of the enabled mods in loader order for the snapshot gate. |
+| `game.metadata`: scene, chapter, map, playtime, frame | 1 | `games/fefw/*.cpp` (no publication path yet) | Needs a game hook that publishes a stable scene id and session playtime; slot metadata fields are never filled today. |
+| `thread.host_stacks`: native stacks and lifted continuations | 5 | `src/kernel/thread.cpp` (`host_thread_main`); `src/platform/win32/platform_win32.cpp` and `src/platform/posix/platform_posix.cpp` (`thread_start`) | Lifted C++ calls nest on 64 MiB host stacks (128 MiB main) with return addresses and locals; copying `Ctx` and memory cannot rebuild them. |
+| `thread.sync`: wait state, events, mutex words, handle table | 3 | `src/kernel/kernel_sync.cpp`; `handles.cpp`; `kernel.h` | Waiters sit on host condition variables and mutexes with guest-memory words; a stop-the-world barrier must park every waiter and rebuild host waits. |
+| `time.clocks`: tick, timers, sleeps, frame limiter | 3 | `src/kernel/time.cpp` (`system_tick`); `kernel_sync.cpp` (`block_on_wake`); `src/gfx/frame_limiter.cpp` | The host monotonic clock feeds the guest tick; pending sleeps and pacing must be rebased from the captured tick. |
+| `input.state`: devices, held buttons, pending events | 2 | `src/services/hid.cpp`; `src/gfx/input.cpp`; `play.cpp` (`PlaySource`) | Sampled from live devices at 200 Hz; transient edges are dropped at the capture boundary and held state is re-read. |
+| `gpu.device`: Vulkan device, queues, swapchain, in-flight work | 4 | `src/gfx/vk_device.cpp`; `vk_renderer.cpp`; `nvn_gpu.cpp` | Device-lifetime handles and submitted work cannot be copied; capture must drain them, restore creates a new device, queues and swapchain. |
+| `gpu.nvn_objects`: NVN objects, textures, buffers, pipelines | 4 | `src/gfx/nvn/nvn_objects.cpp`; `nvn_cmd_handles.cpp`; `nvn_gpu_texture.cpp`; `nvn_pipeline.cpp`; `nvn_shaders.cpp` | Guest-visible definitions reference host pools and caches; definitions and pool bytes must be replayed; shader/pipeline/prewarm caches are rebuildable. |
+| `gpu.submission`: command queue, replay worker, render thread | 3 | `src/gfx/nvn/nvn_cmdq.cpp` (`worker_main`); `nvn_gpu.cpp` render thread; `nvn_replay.cpp` | Queues are host memory; worker and render thread must drain before capture. |
+| `audio.state`: renderers, voices, wave buffers, position | 4 | `src/services/audio.cpp`; `audren/`; `audio_sink.cpp`; `audio_xaudio2.cpp`; `audio_sdl.cpp` | Wave buffers are in guest memory, but renderer objects, DSP threads and the host device do not survive; playback resumes approximately after rebuild. |
+| `fs.handles`: open files, save volume, save journal | 3 | `src/services/fs.cpp`; `src/services/fs_volume.cpp` | Handles are service state; pending I/O must finish, files reopen by path, and the copy-on-write save journal must be consistent on disk. |
+| `io.streaming`: texture prep, shader compile, preload pack, prewarm | 3 | `src/gfx/nvn/nvn_texprep.cpp`; `nvn_prewarm.cpp`; `nvn_shaders.cpp` (`pack_build`) | Background queues and caches must drain; pending work is dropped or re-queued after restore, never serialized. |
+| `mods.hooks`: code mods (DLL), hook chains, NXP/Trinity plugins | 5 | `src/services/mods_dll.cpp`; `mod_nxp_host.cpp`; `src/core/hooks.cpp` | Hook registrations follow deterministic load order; the snapshot mod fingerprint covers each enabled mod's folder, manifests, code bytes and RomFS file bytes, but native plugin objects, heaps and captured interfaces are host memory and cannot be copied. |
+| `runtime.globals`: host statics, allocator, C++ runtime, TLS | 5 | `src/**` (host static and thread-local storage) | Process-lifetime C++ objects and allocator/TLS state are not guest memory; only a fresh process with rebuilt subsystems is safe. |
+| `presentation.overlay`: F1 overlay, manager, ImGui state | 4 | `src/gfx/overlay.cpp`; `play_save_state_ui.cpp`; `ui_theme.cpp` | Host-only UI state, recreated after restore; capture screenshots need an overlay-free frame. |
 
 The launcher window and its F10 in-game menu are outside the runtime and never part of a state. Network services are
 offline by default (`[net] offline = true`) and carry no state.
@@ -268,7 +275,7 @@ anti-tamper protection.
 ## 4. Architecture: ownership and modules
 
 ```
-+------------------------------- Runtime process (fefw.exe) ---------------------------------+
++------------------------------- Runtime process (weavecore.exe) ---------------------------------+
 |  guest threads: lifted C++ on host stacks      render thread (nvn_gpu)   cmdq worker       |
 |        |  frame boundary: update_hook (play.cpp)       ^  NVN submissions                   |
 |        |                                               |                                    |
@@ -276,8 +283,9 @@ anti-tamper protection.
 |  +------------------------------- nxrt::save_state (runtime owns all state I/O) ---------+  |
 |  | existing: container codec, manifest, validate_snapshot, slots, metadata, hotkeys    |  |
 |  | existing: F6 Save State Manager, F1 overlay theme/localization, capability gate     |  |
-|  | TO BUILD: capture coordinator (quiesce -> serialize -> staging -> atomic replace)   |  |
-|  | TO BUILD: restore path (fresh process, validate -> rebuild subsystems -> resume)    |  |
+|  | FRAMEWORK: SnapshotCoordinator (ordering, chunks, barrier interface, rollback)       |  |
+|  | TO BUILD: runtime subsystems + stop-the-world barrier (quiesce -> capture/restore)   |  |
+|  | TO BUILD: restore path in a fresh process (validate -> rebuild subsystems -> resume) |  |
 |  | TO BUILD: runtime control interface (local request/result; session-scoped)          |  |
 |  +----------------------------------------------------------------------------------------+  |
 +----------------------^-----------------------------------------------------------------------+
@@ -291,12 +299,19 @@ anti-tamper protection.
 
 Ownership boundaries:
 
-- **Runtime snapshot serialization** (runtime, `src/save_state/` plus a capture coordinator): reads guest memory,
-  `KThread::ctx`, module list and runtime config after the stop-the-world barrier. It is the only code allowed to
-  write `state.ewstate` and `metadata.json`. Not implemented today.
+- **Runtime snapshot serialization** (runtime, `src/save_state/`): `SnapshotCoordinator` supplies the registry,
+  dependency-ordered capture/restore, versioned subsystem chunks, an `ExecutionBarrier` interface, validation before
+  mutation, busy rejection and rollback, and `capture_slot()` commits through `commit_slot()`.
+  `register_runtime_checkpoint_subsystems()` registers real `guest_memory` v1 and `execution` v1 subsystems and the
+  runtime execution barrier. They work only in `[execution] mode = resumable` with checkpoint-lifted modules; the
+  production capability gate stays closed because checked-in game modules are not checkpoint-lifted and GPU, audio,
+  filesystem, input, package, timer and mod state are not yet restore-capable. No production path calls the
+  restricted runtime capture/restore path or writes `state.ewstate` and `metadata.json`.
 - **Runtime snapshot restoration** (runtime, new-process boot path): validates with `validate_slot_state` (slot scan + container
   checksum + `validate_snapshot`), recreates host subsystems in dependency order, and reports success or failure.
-  The launcher never restores state. Not implemented today.
+  Fresh-process restoration of the restricted `guest_memory` + `execution` subsystem pair is implemented and tested
+  for eligible lifted modules; the full new-process runtime boot path and launcher supervisor are not implemented.
+  The launcher never restores state.
 - **Launcher save-state management** (`apps/emblemweave/src/save_states.rs`, `pages/saves.rs`, `ingame.rs`):
   browsing, renaming, deleting, opening folders, copying info, showing status and thumbnails. It validates the
   container structure/checksum in Rust to flag corrupt slots, and requests save/load only through the future
@@ -306,7 +321,11 @@ Ownership boundaries:
   and launcher cache); the manager currently downsamples `screenshot.png` at display time.
 - **Persistent storage** (`save_state.cpp`): per-slot folders under the launcher data folder, atomic temp+replace
   writes, no writes outside the storage folder. Each slot is independent; delete removes only that slot folder;
-  rename rewrites only that slot's metadata atomically and refuses unsupported metadata schemas.
+  rename rewrites only that slot's metadata atomically and refuses unsupported metadata schemas. `commit_slot()`
+  writes a complete payload into `slotN.tmp-<pid>-<token>/`, verifies it, then swaps it in with two same-volume
+  directory renames under a per-slot lock; `recover_slots()` (called at `play::start`) restores a missing slot from
+  a single `slotN.old-*` backup, removes superseded backups, and removes staging folders left by dead processes.
+  The capture coordinator that would supply the payload is still not implemented.
 - **Hotkeys and input** (`save_state.cpp`, `play.cpp`, `overlay.cpp`, `play_save_state_ui.cpp`): SDL scancodes
   plus Shift/Ctrl/Alt bits, persisted in `save_states.ini`, rebind capture consumes key edges before the game,
   conflict rules include reserved keys (F1/F2/F9 bare, F3/F4/F10/F11/F12), repeat and release handling, and
@@ -324,12 +343,16 @@ Ownership boundaries:
    interface. The runtime owns the operation and reports progress and the final result.
 2. The runtime waits for a safe point: the game's frame boundary (`update_hook` on the guest main thread), with no
    modal input/on-screen keyboard open. The screenshot is requested for the first frame after the capture point
-   with overlays suppressed (or read back before the overlay is drawn); today `capture_next_frame` includes the
-   overlay, so this is not ready.
+   with overlays suppressed (`request_screenshot(..., false)` is implemented). A cooperative runtime checkpoint
+   barrier now exists for eligible resumable modules (park every registered guest thread at a checkpoint, with
+   busy/timeout/unsafe/shutting-down/unavailable outcomes); frame-boundary orchestration, host-worker drain and the
+   screenshot request are not yet connected to it.
 3. Quiesce in a fixed order: stop admitting new guest work at the checkpoint; drain the NVN recording worker and
    render thread to an idle presented frame; drain pending file I/O and quiesce the save volume (commit or
    roll-forward the journal); park audio renderers; drain texture-prep, prewarm, shader-pack and pipeline workers;
-   park every guest thread at a defined checkpoint. None of these barriers exists yet (Phase 2-4).
+   park every guest thread at a defined checkpoint. Only the guest-thread checkpoint barrier exists (restricted
+   resumable mode); NVN recording/render, audio, filesystem, texture/prewarm/shader workers and diagnostics are not
+   yet covered.
 4. Serialize into a staging folder `slotN.tmp-<pid>-<token>/` beside the slot: compute each section checksum,
    write `state.ewstate`, `screenshot.png` and `metadata.json` with `capture_complete = false`, flush every file,
    rewrite metadata with `capture_complete = true`, flush again. Commit under a per-slot lock with two same-volume
@@ -337,7 +360,10 @@ Ownership boundaries:
    then remove the old folder. Files are never replaced one by one inside a live slot, so a failed or cancelled
    save leaves the previous slot intact. Recovery at next start or scan: if `slotN` is missing and exactly one
    `slotN.old-*` exists, rename it back to `slotN`; delete `slotN.tmp-<deadpid>-*` leftovers (the staging name
-   carries the PID, the same rule as the shader-pack temp cleanup).
+   carries the PID, the same rule as the shader-pack temp cleanup). **Step 4 is implemented as `commit_slot()` and
+   `recover_slots()` (tested in `test_save_state.cpp`). The `SnapshotCoordinator` framework calls `commit_slot()` from
+   `capture_slot()` after capture and manifest validation (also tested); restricted runtime subsystems and the
+   execution barrier exist, but `capabilities()` stays false and no production path calls `capture_slot()`.**
 5. Resume: release the barriers, resume audio/render and guest threads. Any failure or timeout deletes the staging
    folder and leaves the old slot intact. A slot-level lock plus a runtime-wide "operation in progress" flag makes
    a second save or load return busy instead of overlapping.
@@ -348,7 +374,7 @@ Ownership boundaries:
    restore support. Refuse with the exact reason before touching the running game.
 2. **Do not restore in place.** Pause the running process for the whole attempt (no guest execution, no file
    writes, so the save volume lock and save files cannot change) and start a fresh runtime process
-   (`fefw.exe --load-state <slot>`, new flag) that boots from the snapshot and must present a restored frame before
+   (`weavecore.exe --load-state <slot>`, new flag) that boots from the snapshot and must present a restored frame before
    reporting ready. The paused old process stays alive until the new process reports ready; it then stops cleanly.
    If validation or any restore step fails, the new process exits, the old process resumes unchanged, and the
    failure is reported. Keeping the old process paused is required: a running process could change save data or
@@ -374,8 +400,15 @@ Ordered by dependency; the execution checkpoint is the hard blocker.
    memory, host stack used only as scratch), or execution moves to a resumable dispatcher whose continuation is a
    guest `(function, pc, ctx)` tuple. Add a checkpoint hook at a defined function entry so a guest thread can park
    with a restorable continuation. Files: `recomp/include/nxrecomp/ctx.h`, the lifter in `recomp/`,
-   `src/core/dispatch.cpp`, `src/kernel/thread.cpp`. Until R1 exists, `thread.host_stacks` stays class 5 and
-   restore is impossible.
+   `src/core/dispatch.cpp`, `src/kernel/thread.cpp`.
+   *Restricted implementation (done for eligible lifted modules):* opt-in `[execution] mode = resumable` lifts an
+   eligible module with `GameConfig.checkpoint` (`recomp/nxrecomp/config.py`), entry and post-call (BL/BLR/SVC return)
+   `nx_checkpoint_site` polls (`recomp/include/nxrecomp/ctx.h`, `opt.py`, `program.py`), generated `u_<fn>(c,
+   resume_pc)` resume cases and `nxckpt_<name>` descriptors. At capture, active `Ctx` plus guest memory are recorded
+   and outer guest frames are reconstructed from generated CFI/unwind tables; no native host stack is serialized.
+   Restore dispatches each stored guest frame to `f_` (Entry) or `u_<fn>` (Call) and returns through native
+   epilogues (`runtime/src/core/execution.cpp`). Checked-in game modules are still legacy-lifted and are rejected;
+   `thread.host_stacks` remains class 5 for them, and whole-game re-lifting is outstanding.
 2. **Stop-the-world coordinator (R2).** A runtime-owned barrier that parks all guest threads at checkpoints and
    drains/parks every host worker: NVN recording worker (`nvn_cmdq.cpp`), render thread (`nvn_gpu.cpp`), audio
    sinks/DSP, filesystem, texture prep (`nvn_texprep.cpp`), prewarm (`nvn_prewarm.cpp`), shader-pack write
@@ -383,9 +416,16 @@ Ordered by dependency; the execution checkpoint is the hard blocker.
    inside lifted code or a hook) before capture and after restore. Files: `kernel_sync.cpp`, `thread.cpp`,
    `nvn_cmdq.cpp`, `nvn_gpu.cpp`, audio/fs/nvn worker files. OS-level thread suspension is not acceptable: a
    thread may hold runtime locks or sit inside a C++ call.
+   *Restricted implementation (guest threads only):* real barrier in `execution.cpp` distinguishes Quiesced,
+   Busy, TimedOut, Unsafe, ShuttingDown and Unavailable; polls park at safe sites, kernel waits and host imports
+   reject as unsafe, module registration/descriptor/FDE consistency is validated. Host workers (NVN, audio, FS,
+   texture/prewarm/shader, diagnostics) are not yet part of the barrier.
 3. **Memory serialization (R3).** Region descriptors from `mem/memory.cpp`: committed pages, protections, vm-map
    states, kernel region (TLS blocks, main stack), heap alias views and shared memory deduplicated to one copy;
    streaming reader/writer with bounds checks and layout validation on load (`svc_memory.cpp`).
+   *Restricted implementation:* `guest_memory` v1 captures tracked committed fixed segments, heap page bitmap,
+   classes and bytes, heap aliases, VM metadata blocks and the kernel heap cursor, validates before mutation and
+   restores with rollback support; it does not yet cover every guest memory/service region.
 4. **Executable and mod identity (R4).** `current_support()` now copies `game_build` from
    `game_identity::current()` (NSO build ID from the ExeFS main header, or the labeled exefs fingerprint, or empty
    when unknown) and `mod_fingerprint` from `modapi::mod_fingerprint()` (v2: enabled folders in load order, manifests,
@@ -419,16 +459,25 @@ Ordered by dependency; the execution checkpoint is the hard blocker.
    the command and slot number. The runtime main thread owns the operation: a request while another save or load
    runs returns `busy`; save is refused with the `capabilities()` blocker; load is refused unless
    `validate_slot_state` returns `None`. The launch path gains `--load-state` and the "start new process, stop old
-   only on ready" supervisor. Files: new `src/save_state/control.cpp`, `fefw_main.cpp`, the launcher's runtime
+   only on ready" supervisor. Files: new `src/save_state/control.cpp`, `weavecore_main.cpp`, the launcher's runtime
    launcher and `ingame.rs`.
-10. **Overlay-free screenshot and slot extras (R10).** Suppress the overlay for the capture frame or read the
-    frame back before the overlay draw; generate `thumbnail.jpg`; fill scene/playtime/build/mods metadata; add
-    progress/cancel UI only after capture works. Files: `vk_renderer.cpp`, `play.cpp`, `play_save_state_ui.cpp`.
+10. **Overlay-free screenshot and slot extras (R10).** Overlay suppression for the capture frame is implemented
+    (`request_screenshot` / `capture_next_frame` with `include_overlay=false`, tested). Still open: generate
+    `thumbnail.jpg`; fill scene/playtime/game metadata; add progress/cancel UI only after capture works. Files:
+    `vk_renderer.cpp`, `gfx.h`, `tests/gfx/test_gfx_overlay.cpp`, `play_save_state_ui.cpp`.
 
 ## 7. Unsupported or unresolved subsystems
 
-- **Host call stacks and continuations** (class 5): the main blocker. Raw stack copies would contain host code
-  addresses, C++ objects and pointers into host heaps and Vulkan handles; they cannot be relocated or re-entered.
+- **Legacy game lifted modules and continuations** (class 5): the main blocker for full game states. Checked-in
+  game modules are legacy-lifted (native host call stacks, return chains, locals and callee-saved state); raw stack
+  copies contain host code addresses, C++ objects, host heap pointers and Vulkan handles and cannot be relocated or
+  re-entered. Only checkpoint-lifted modules in `resumable` mode are eligible; the full game is not yet re-lifted.
+- **Kernel waits and host service calls at checkpoints**: a guest parked in a kernel wait or host import is
+  rejected as Unsafe; wait/SVC continuations are not implemented (`execution_records` WaitRecord/EhRecord arrays
+  are zero in format v1).
+- **Graphics, audio, filesystem, input, package, timers and mod state**: no capture/restore callbacks or
+  reconstruction ordering exist yet for NVN/Vulkan objects, audren/sinks, open files/save volume, HID state,
+  mounted packages, clocks/timers or code mods/plugins.
 - **Native host wait state** in `KThread` (`cv`, wait flags), C++ exception/unwind state, thread-local host
   storage and statics, allocator state (class 5).
 - **Code mods, NXP/Trinity plugin state** (class 5): hooks are reproducible, plugin native state is not.
@@ -437,8 +486,9 @@ Ordered by dependency; the execution checkpoint is the hard blocker.
 - **In-place restore**: rejected; restore must run in a fresh process.
 - **Timer exactness**: waits rebase to the captured tick; gameplay should stay frame-driven, and timer-sensitive
   behavior needs testing.
-- **Linux**: the new POSIX code paths (`pack_remove_stale_temps`, atomic replace, platform strings) are not built
-  or run in this Windows-only environment. Game capture/restore does not exist on either platform.
+- **Linux**: the POSIX save-state paths (transaction renames, stale-PID cleanup, fsync, atomic replace) compile
+  and the `save_state` and `gfx_overlay` test groups pass in the WSL Linux build; live display behavior, Linux
+  AppImage packaging and game capture/restore are not verified.
 - **Launcher pause** (`ingame.rs::session::set_paused`): an external pause only, Windows-only, not a checkpoint
   and not usable for save states.
 
@@ -447,8 +497,8 @@ Ordered by dependency; the execution checkpoint is the hard blocker.
 | Phase | Goal | Exit criterion |
 | --- | --- | --- |
 | 0. Groundwork (done) | Audit, container, manifest and validator, capability matrix, slots, hotkeys, manager, honest gate, tests. | Tests pass; `validate_snapshot` classifies every incompatible/incomplete case; capture/restore still refused. |
-| 1. Identity and metadata | ExeFS module hash, mod fingerprint, game metadata hook, reset of game statics, overlay-free screenshot, `thumbnail.jpg`. | `current_support()` reports real build/mod identities; manifest fields filled in a dry-run (capture still disabled); no game behavior change. |
-| 2. Execution checkpoint | R1 and R2: guest-stack or resumable lifted ABI, checkpoint hook, stop-the-world barrier covering all guest threads and host workers. | A headless scripted route can stop at a checkpoint, capture guest memory/contexts, and restore into a fresh process to the same guest state; no host-stack dependency remains. |
+| 1. Identity and metadata | ExeFS module hash, mod fingerprint, game metadata hook, reset of game statics, overlay-free screenshot (done), `thumbnail.jpg`. | `current_support()` reports real build/mod identities; manifest fields filled in a dry-run (capture still disabled); no game behavior change. |
+| 2. Execution checkpoint | R1 and R2: guest-stack or resumable lifted ABI, checkpoint hook, stop-the-world barrier covering all guest threads and host workers. | A headless scripted route can stop at a checkpoint, capture guest memory/contexts, and restore into a fresh process to the same guest state; no host-stack dependency remains. **Restricted part done:** checkpoint lift mode, cooperative guest-thread barrier, CFI frame reconstruction and fresh-process restore verified with lifted fixture tests. **Open:** full-game re-lift, kernel-wait continuations and host-worker barriers. |
 | 3. Kernel and host state | Memory descriptors, threads, kernel objects, sync, timers, files/save volume, input, mods re-registration (R3, R5, R7, R8). | Save, quit, load in a fresh process and continue the same route on Windows; corruption and failure tests show old state untouched. |
 | 4. GPU and audio | NVN/Vulkan rebuild and audio rebuild (R6, R7); rendered frame comparison. | Restored frame matches the reference within a pixel tolerance; VRAM and GPU time within budget; gameplay continues past the load point. |
 | 5. Productization | Launcher control interface and supervisor flow (R9), progress/cancel (R10), compression/streaming, Linux, long-session and cross-build tests. | Launcher Save/Load works only through the runtime interface; F6 Save/Load unlock automatically when `capabilities()` reports both; Linux and soak results recorded. |
@@ -486,28 +536,95 @@ C++ (`runtime/tests/gfx/test_save_state.cpp`, group `save_state`, `nxrt_gfx_test
   - `validate_slot_state_checks_slots_and_refuses_incompatible_ones`: a real slot folder passes; an empty slot gives
     `EmptySlot`; a mod mismatch gives `ModMismatch`; `current_support()` refuses the readable slot because it has no
     identity yet; a flipped state byte gives `InvalidContainer`.
+  - `commit_slot_writes_verified_slot_and_overwrites_atomically`: commits a manifest-valid slot with matching
+    metadata, checksum and screenshot; rejects invalid payloads without touching the existing slot; overwrites with
+    backup cleanup and leaves other slots untouched.
+  - `recover_slots_repairs_interrupted_commit_and_cleans_stale_folders`: restores a slot from a single `.old-*`
+    backup after an interrupted swap, removes dead-PID/malformed staging folders and superseded backups, and refuses
+    ambiguous backups instead of guessing.
+  - `concurrent_commits_to_one_slot_stay_consistent`: two threads commit to the same slot; both succeed under the
+    per-slot lock and the surviving slot is internally consistent.
+  - Coordinator framework tests (`src/save_state/snapshot_coordinator.cpp`): dependency ordering and invalid
+    registries/cycles/unknown dependencies; capture/restore of emulated memory plus host-side reconstructed resources
+    through an `ExecutionBarrier` (quiesce before capture/restore, resume on every path, including refused quiesce);
+    rejection before quiesce for incompatible, incomplete, truncated, missing, unknown-version and corrupt subsystem
+    data with no state mutation; rollback of partially applied restores, including callback exceptions
+    (`std::bad_alloc`), a failing rollback reporting `RollbackFailed`, and recovery on the next restore; capture
+    failures; `capture_slot()`/`restore_slot()` round trips over repeated cycles with manifest-derived metadata,
+    transactional old-slot preservation on failure, refusal of non-`Ok` slots (corrupt metadata, missing screenshot),
+    and busy rejection for overlapping operations across threads.
+- `tests/gfx/test_gfx_overlay.cpp` (`gfx_overlay` group) adds
+  `clean_capture_omits_the_open_overlay_and_defers_requests_from_inside_it`: an ordinary capture includes the open
+  overlay, an `include_overlay=false` capture is pixel-identical to the overlay-free baseline and skips the overlay
+  draw, and a clean request made from inside the overlay hook is deferred to the next frame.
 - Rust launcher tests (`apps/emblemweave/src/save_states.rs`) are unchanged and still cover slot scanning,
   container verification, rename/delete and storage resolution. The launcher does not parse the manifest yet.
-- Not tested: actual capture/restore (not implemented), the Windows/Linux supervisor flow, native Linux build.
 
-Build and run result (Windows, Release, 2026-12-27): `nxrt_gfx_tests save_state` reported **22 passed, 0 failed,
-0 skipped** (14 existing + 8 new tests). The native Linux build and its tests were not run. See
-`docs/PERFORMANCE.md` for the unrelated performance measurements of the same day.
+Restricted runtime checkpoint tests (`runtime/tests/test_checkpoint_runtime.cpp`, group `checkpoint_runtime`,
+`nxrt_tests`; fixture generated by `recomp/tools/gen_checkpoint_fixture.py` into
+`runtime/tests/fixtures/checkpoint_guest.inc` with real lifted `entry`/`mid`/`leaf` functions and CFI tables):
+
+- `end_to_end_capture_continue_and_fresh_restore`: starts a real lifted guest thread, advances state, captures
+  through `SnapshotCoordinator` + real runtime execution barrier/registered `guest_memory` + `execution` subsystems,
+  continues guest execution, captures again, serializes an `EWSC` container, launches a fresh child process that
+  restores through the runtime and resumes to advance the guest counter further.
+- `multi_thread_barrier_and_fresh_restore`: two real lifted guest threads are quiesced and captured together, then
+  restored and resumed in a fresh child with both thread objects and their guest stacks intact.
+- `barrier_rejects_loaded_legacy_module`, `barrier_distinguishes_unavailable_busy_and_wrong_mode`,
+  `barrier_times_out_for_non_polling_thread`, `barrier_rejects_kernel_wait_as_unsafe`,
+  `barrier_rejects_non_thread_kernel_object_handle`: every barrier outcome (Quiesced, Busy, TimedOut, Unsafe,
+  ShuttingDown, Unavailable) and rejection of legacy/uncovered modules, wrong execution mode, kernel waits and
+  non-thread kernel object handles are exercised.
+- `barrier_ownership_and_closed_thread_admission`: destroying a barrier object that only saw Busy does not release the
+  operation that owns the barrier, and guest thread creation is refused with `kInvalidState` while the barrier is held
+  (the pending thread can start after resume).
+- `malformed_subsystem_payloads_rejected`: malformed `EWMM` (guest memory) and `EWEX` (execution) payloads (trailing
+  bytes, bad magic, truncation) are rejected before mutation.
+- `failed_capture_resumes_execution`, `corrupted_snapshot_rejected_without_mutation`,
+  `runtime_shutdown_during_pending_quiesce`: failure paths release the barrier, validate before mutation and do not
+  wedge guest execution. The child fixture also injects a marker failure after memory/execution restoration to
+  verify rollback (`restored previous subsystem state`) and exit cleanly.
+- `execution_records` (`runtime/tests/test_execution_records.cpp`) still covers the fixed layout/validators of the
+  stage-1 `ExecFrame`/`WaitRecord`/`EhRecord` records (7 tests).
+- Not tested: live gameplay save/continue/load/restore, host-worker quiescence (GPU/audio/FS), full game module
+  re-lift, launcher/runtime supervisor flow, memory overhead and frame-time impact.
+
+Build and run result (2026-12-29, after the audit fixes): Windows Release (clang-cl) `nxrt_tests checkpoint_runtime`
+**12 passed, 0 failed, 0 skipped**; `nxrt_tests execution_records` **7 passed, 0 failed, 0 skipped**; `nxrt_gfx_tests
+save_state` **34 passed, 0 failed, 0 skipped**; `nxrt_gfx_tests gfx_overlay` **9 passed, 0 failed, 0 skipped**. Linux
+(WSL `ew-accept`, clang 18, Ninja Release, headless Vulkan) `nxrt_tests checkpoint_runtime` **12 passed, 0 failed,
+0 skipped**; `execution_records` **7 passed, 0 failed, 0 skipped**; `nxrt_gfx_tests save_state` **34 passed, 0 failed,
+0 skipped**; `gfx_overlay` **9 passed, 0 failed, 0 skipped**.
+
+Measured on the synthetic lifted fixture (not a game; do not extrapolate to frame time): Windows single-thread capture
+0.45-1.10 ms total including 0.005-0.073 ms quiesce, resume 0.004-0.006 ms, serialization 2.5-4.5 ms, container
+about 83.5-83.6 KB (section payloads about 83.4-83.5 KB), fresh-child restore 0.50-0.74 ms, start-to-advance
+0.17-6.4 ms (host-scheduler dependent); two-thread capture 1.0-1.1 ms, restore 0.84-1.09 ms, start-to-advance
+0.19-0.29 ms; a 120 ms timeout returned after 124.4-124.9 ms. Linux: capture 0.27-0.47 ms (quiesce 0.003-0.016 ms,
+resume 0.019-0.021 ms), serialization 8.5-8.6 ms, container 83,594 bytes, fresh-child restore 0.37-0.47 ms,
+start-to-advance 1.3 ms; two-thread capture 0.58-0.79 ms, restore 0.53 ms, start-to-advance 0.29-0.35 ms; timeout
+120.1 ms for a 120 ms setting. State size is dominated by the fixture's mapped fixed/heap regions; real-game size and
+frame-time/memory overhead are not measured.
 
 ## 10. Assessment
 
-Exact save-state restoration is **not achievable with the current runtime architecture**. The game executes as
-native C++ on one host thread per guest thread; guest-live return chains, locals and callee-saved values sit on
-host call stacks, and host waits, GPU objects, audio devices, file handles, host statics and plugin state are not
-guest memory. Copying guest memory and `Ctx` would not produce a resumable state, and suspending threads from the
-launcher captures nothing.
+Full-game save-state restoration is **still architecturally blocked**, but a restricted checkpoint path is now
+implemented and verified. The checked-in game executes as legacy-native C++ on one host thread per guest thread;
+guest-live return chains, locals and callee-saved values sit on host call stacks, and kernel waits, GPU objects,
+audio devices, file handles, package state and plugin state are not guest memory. For those modules, copying guest
+memory and `Ctx` would not produce a resumable state, and suspending threads from the launcher captures nothing.
 
-It becomes achievable only with the Phase 2 execution-model change (guest-visible stacks or resumable lifted
-continuations plus a real stop-the-world barrier), followed by subsystem rebuild work in Phases 3-4. That is a
-major, multi-phase engineering effort with real risk; it should be attempted only if a checkpoint-capable
-execution model is acceptable for the runtime's performance and debugging model. Until then, the honest state is
-what this build delivers: a tested versioned format, manifest and compatibility gate, storage, hotkeys, manager
-and launcher view that refuse save and load with the exact reason.
+The implemented smallest viable architecture is restricted cooperative checkpoints: opt-in checkpoint lifting adds
+entry/post-call polls, safe boundaries park every guest thread through a real barrier, guest frames are reconstructed
+from CFI tables instead of host stacks, and a fresh runtime process restores guest memory plus execution state and
+dispatches continuation frames through generated resume cases. This is verified end-to-end by lifted fixture tests on
+Windows and Linux, including two guest threads, repeated capture, failure rollback, timeouts and fresh-process
+restart. It is **not** a full game save state: the game modules are not re-lifted in checkpoint mode, kernel waits and
+host imports are rejected as unsafe rather than continued, and graphics/audio/filesystem/input/timer/mod subsystem
+capture and reconstruction are not implemented. `capabilities()` remains false and the launcher has no runtime
+control channel, so Save/Load stay refused. Full save states require Phase 2 completion (full-game re-lift plus
+wait/SVC continuations and host-worker barriers) followed by the Phase 3-4 subsystem rebuild work; that remains a
+major multi-phase effort with real risk.
 
 ## 11. Windows / Linux compatibility and earlier notes
 
@@ -515,8 +632,10 @@ and launcher view that refuse save and load with the exact reason.
   `$XDG_CONFIG_HOME`/`~/.config/EmblemWeave` on Linux) and `std::filesystem`; atomic replace exists for both
   `MoveFileExW` (Windows) and `rename` (POSIX). `current_support()` emits `windows-x64`/`windows-arm64` or
   `linux-x86_64`/`linux-aarch64`.
-- All new code is portable C++20; the new tests ran on Windows only. Native Linux compilation, display behavior
-  and file-manager integration were not verified in this environment.
+- All new code is portable C++20; the `save_state`, `gfx_overlay`, `execution_records` and `checkpoint_runtime`
+  test groups pass on Windows (clang-cl Release) and Linux (WSL clang Release, headless Vulkan). Live display
+  behavior, Linux AppImage packaging, file-manager integration and live gameplay checkpointing were not verified in
+  this environment.
 - Hotkeys: F6 manager (default), Shift+1..5 save, Ctrl+1..5 load; F1 overlay, F2 FPS counter and F9 trace are
   reserved bare; F3/F4 (ReShade), F10 (launcher menu), F11 and F12 are reserved with any modifiers. See
   `docs/F1_MENU_GUIDE.md` and `runtime/docs/CONFIG.md`.

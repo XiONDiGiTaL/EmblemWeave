@@ -24,7 +24,7 @@ DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4
 LEGACY_SIZES_DP = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 RES_DIRS = (
     "android/app/src/main/res",
-    "engine/fefw-recomp/android-game/app/src/main/res",
+    "engine/weavecore/android-game/app/src/main/res",
 )
 # The dominant dark navy of the emblem (shield interior).  A solid layer keeps the
 # logo's white and blue edges legible under every launcher mask.

@@ -1373,8 +1373,61 @@ impl<'a> Slider<'a> {
             Pos2::new(rect.left() + 2.0, rect.center().y - 3.5),
             Pos2::new(rect.right() - text_w - 12.0, rect.center().y + 3.5),
         );
+        if self.on && response.has_focus() {
+            // Left/Right adjust the value; Shift takes a fine step. This also lets the
+            // controller's D-pad change a focused slider instead of only moving focus.
+            // Lock horizontal arrows to the slider and cancel any focus move egui already
+            // started for this frame, so stepping never moves focus to a neighbour.
+            let step = if ui.input(|i| i.modifiers.shift) {
+                0.01
+            } else {
+                0.05
+            };
+            let mut t = to_t(*self.value);
+            let mut moved = false;
+            let mut horizontal = false;
+            ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                    horizontal = true;
+                    t = (t - step).clamp(0.0, 1.0);
+                    moved = true;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                    horizontal = true;
+                    t = (t + step).clamp(0.0, 1.0);
+                    moved = true;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
+                    t = 0.0;
+                    moved = true;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::End) {
+                    t = 1.0;
+                    moved = true;
+                }
+            });
+            ui.ctx().memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    response.id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        ..Default::default()
+                    },
+                );
+                if horizontal {
+                    m.move_focus(egui::FocusDirection::None);
+                }
+            });
+            if moved {
+                let v = from_t(t);
+                if v != *self.value {
+                    *self.value = v;
+                    response.mark_changed();
+                }
+            }
+        }
         let t = to_t(*self.value);
-        if self.on && (response.dragged() || response.clicked()) {
+        if self.on && (response.dragged() || response.clicked_by(egui::PointerButton::Primary)) {
             if let Some(pos) = response.interact_pointer_pos() {
                 let nt = ((pos.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
                 let v = from_t(nt);
@@ -1465,6 +1518,14 @@ impl<'a> Slider<'a> {
                 galley,
                 if self.on { p.ink } else { p.muted },
             );
+            if response.has_focus() {
+                painter.rect_stroke(
+                    rect.expand(2.0),
+                    CornerRadius::same(theme::RADIUS_S),
+                    Stroke::new(1.5_f32, p.electric),
+                    StrokeKind::Outside,
+                );
+            }
         }
         if self.on {
             response = response.on_hover_cursor(egui::CursorIcon::PointingHand);

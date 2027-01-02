@@ -1,7 +1,7 @@
 //! Linux launch support: run the Windows engine through Proton, umu-run or
 //! Wine, and add the game to Steam as a non-Steam shortcut.
 //!
-//! The launcher itself is native Linux. The engine is still `fefw.exe`; this
+//! The launcher itself is native Linux. The engine is still `weavecore.exe`; this
 //! module is the compatibility path that lets a Linux user play the same build
 //! without installing Visual Studio, PowerShell or `winget`. It is deliberately
 //! separate from the Windows launch in `engine::play`, so the production
@@ -65,7 +65,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 pub fn lifter_setup_problem() -> Option<String> {
     if crate::engine::root().is_none() {
         return Some(
-            "the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole".into(),
+            "the engine folder engine/weavecore (or legacy engine/fefw-recomp) is missing beside the launcher; unpack the archive whole".into(),
         );
     }
     if crate::config::Config::dir().is_none() {
@@ -98,10 +98,23 @@ fn shader_python(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String>
 /// Where the native build leaves its executable. Kept under the launcher's data
 /// folder so a launcher update does not delete a build the user just made.
 pub fn native_exe() -> Option<PathBuf> {
-    Some(crate::config::Config::dir()?.join("build/native-fefw/game/fefw"))
+    let build = crate::config::Config::dir()?.join("build");
+    let current = build.join("native-weavecore/game/weavecore");
+    if current.is_file() {
+        return Some(current);
+    }
+    for legacy in [
+        build.join("native-fefw/game/fefw"),
+        build.join("native-weavecore/game/fefw"),
+    ] {
+        if legacy.is_file() {
+            return Some(legacy);
+        }
+    }
+    Some(current)
 }
 
-/// Whether a path is a Linux executable rather than the Windows `fefw.exe`.
+/// Whether a path is a Linux executable rather than the Windows `weavecore.exe`.
 /// The first four bytes are enough to keep the two launch paths apart.
 pub fn is_native_exe(path: &Path) -> bool {
     use std::io::Read as _;
@@ -335,8 +348,42 @@ pub(crate) fn check_shader_validator(root: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+/// Check the shader validator, provisioning it inside this job when it is missing. A clean
+/// Linux install must not stop at a dependency message before its first Play: the launcher
+/// installs the validator it can manage, then repeats the normal check. Other failures keep
+/// their original message.
+fn ensure_shader_validator(ctx: &crate::jobs::Ctx, root: &Path) -> Result<PathBuf, String> {
+    match check_shader_validator(root) {
+        Ok(path) => Ok(path),
+        Err(first) => {
+            let status = crate::dep_manager::spirv_status();
+            if status.state == crate::dep_manager::State::Ready
+                && status.meets_min != Some(false)
+            {
+                return Err(first);
+            }
+            if ctx.canceled() {
+                return Err("canceled".into());
+            }
+            let mut log = |line: &str| ctx.log(line.to_string());
+            let mut progress = |line: &str, fraction: Option<f32>| {
+                ctx.log(line.to_string());
+                if let Some(f) = fraction {
+                    ctx.fraction(f * 0.05);
+                }
+            };
+            match crate::dep_manager::ensure_play_validator(&mut progress, &mut log) {
+                Ok(()) => check_shader_validator(root).map_err(|e| format!("{first}\n{e}")),
+                Err(e) => Err(format!(
+                    "{first}\nThe launcher could not prepare the shader validator automatically: {e}"
+                )),
+            }
+        }
+    }
+}
+
 fn shader_harness(ctx: &crate::jobs::Ctx, root: &Path) -> Result<ShaderHarness, String> {
-    check_shader_validator(root)?;
+    ensure_shader_validator(ctx, root)?;
     if let Some(exe) = crate::engine::bundled_harness_in(root) {
         make_executable(&exe)?;
         return Ok(ShaderHarness {
@@ -1171,7 +1218,7 @@ pub fn build_shaders_only(
         "Prepare the ExeFS",
         "Recompile the game code",
         "Texture transcoders",
-        "Build fefw.exe",
+        "Build weavecore.exe",
     ]
     .iter()
     .enumerate()
@@ -1248,9 +1295,9 @@ pub fn build_native(
 ) -> Result<crate::jobs::JobResult, String> {
     use crate::jobs::StageStatus;
     let data = crate::config::Config::dir().ok_or(crate::platform::NO_DATA_DIR)?;
-    let build = data.join("build/native-fefw");
+    let build = data.join("build/native-weavecore");
     // A native build can take hours before reaching shader translation.
-    check_shader_validator(root)?;
+    ensure_shader_validator(ctx, root)?;
     let game_build = build.join("game");
     std::fs::create_dir_all(&game_build)
         .map_err(|e| format!("creating {}: {e}", game_build.display()))?;
@@ -1397,7 +1444,7 @@ pub fn build_native(
         .env("NX_PYTHON", &python)
         .env("FEFW_SITES", &site_list)
         .env(
-            "FEFW_CPU_VARIANT",
+            "WEAVECORE_CPU_VARIANT",
             forced_cpu.map(|c| c.key()).unwrap_or("fma"),
         );
     if let Some(p) = &plain_file {
@@ -1420,7 +1467,7 @@ pub fn build_native(
         "ASTC to BC7 transcoder built from source",
     );
     ctx.start(4);
-    let exe = game_build.join("fefw");
+    let exe = game_build.join("weavecore");
     if !exe.is_file() {
         return Err(format!(
             "The native build finished without producing {}",
@@ -1717,7 +1764,7 @@ pub fn refresh_runtime() {
 
 static RUNTIME_RUNNER: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
 
-/// The command words that start `fefw.exe` on this machine. An explicit setting
+/// The command words that start `weavecore.exe` on this machine. An explicit setting
 /// wins; otherwise Steam's Proton, then `umu-run`, then `wine`.
 pub fn runner(setting: &str) -> Result<Vec<String>, String> {
     let configured = words(setting);
@@ -1732,7 +1779,7 @@ pub fn runner(setting: &str) -> Result<Vec<String>, String> {
             return Ok(vec![name.to_string()]);
         }
     }
-    Err("fefw.exe is a Windows program. On Linux it needs Proton, umu-run or Wine. Install Steam and Proton \
+    Err("weavecore.exe is a Windows program. On Linux it needs Proton, umu-run or Wine. Install Steam and Proton \
          Experimental (Library → Tools), install umu-launcher, or install Wine; then press Play again."
         .into())
 }
@@ -1863,7 +1910,7 @@ fn set_ini_key(text: &str, section: &str, key: &str, value: &str) -> String {
 }
 
 /// Write the runtime's own `fefw.ini` when the folder has a Windows-built
-/// `fefw.exe` but no configuration yet. Linux releases carry a prebuilt engine;
+/// `weavecore.exe` but no configuration yet. Linux releases carry a prebuilt engine;
 /// the player only chooses the dump, so the launcher can lay out the run folder
 /// without running the Windows build.
 pub fn ensure_run_config(
@@ -2123,7 +2170,7 @@ fn rewrite_ini_paths_with(
 // Launch
 // ---------------------------------------------------------------------------
 
-/// Build the command that starts `fefw.exe` through `runner`. Leading
+/// Build the command that starts `weavecore.exe` through `runner`. Leading
 /// `NAME=value` words become environment variables; the first other word is the
 /// program.
 pub fn exe_command(
@@ -2610,8 +2657,8 @@ fn change_shortcuts(
 }
 
 /// Add the game to every Steam account as a non-Steam game. The file can be the
-/// native Linux engine (`release/fefw`), which Steam starts directly, or
-/// `fefw.exe`, which Steam starts with Proton; either way the shortcut makes
+/// native Linux engine (`release/weavecore`), which Steam starts directly, or
+/// `weavecore.exe`, which Steam starts with Proton; either way the shortcut makes
 /// Game Mode work without a terminal. Steam holds `shortcuts.vdf` in memory, so
 /// it must be closed while the file changes; a running Steam is asked to quit.
 pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
@@ -2649,7 +2696,7 @@ pub fn add_to_steam(exe: &Path, start_dir: &Path) -> Result<String, String> {
     let starts = if native {
         "Steam starts the native Linux engine directly"
     } else {
-        "Steam runs fefw.exe with Proton"
+        "Steam runs weavecore.exe with Proton"
     };
     if summary.added == 0 {
         Ok(format!(
@@ -2958,7 +3005,7 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let root = dir.join("mount/engine/fefw-recomp");
+        let root = dir.join("mount/engine/weavecore");
         let data = dir.join("EmblemWeave");
         let tool = root.join("tools/nso/prepare_exefs.py");
         std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
@@ -3080,7 +3127,7 @@ mod tests {
 
     #[test]
     fn a_shortcut_round_trips_and_is_not_duplicated() {
-        let exe = Path::new("/home/deck/Games/fefw.exe");
+        let exe = Path::new("/home/deck/Games/weavecore.exe");
         let mut top = vec![];
         assert!(!upsert(&mut top, exe, Path::new("/home/deck/play")).unwrap());
         let bytes = write(&top);

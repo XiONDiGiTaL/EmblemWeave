@@ -1,7 +1,7 @@
 # Native Linux code-mod ABI
 
 EmblemWeave's code mods use one C ABI on Windows and Linux: the `NxModApi` table in
-`engine/fefw-recomp/runtime/include/nxrt/mod_api.h` (version 7). The runtime loads a Windows `.dll` on Windows and an
+`engine/weavecore/runtime/include/nxrt/mod_api.h` (version 7). The runtime loads a Windows `.dll` on Windows and an
 ELF `.so` on Linux. A Windows DLL is not loadable on Linux; there is no PE emulation or binary translation.
 
 ## Layout
@@ -62,12 +62,12 @@ overlay draws notices top-right in the presented frame; no mod renders or hooks 
 
 ```sh
 clang++ -std=c++20 -shared -fPIC -fvisibility=hidden \
-  -I engine/fefw-recomp/runtime/include \
-  -I engine/fefw-recomp/recomp/include \
+  -I engine/weavecore/runtime/include \
+  -I engine/weavecore/recomp/include \
   my_mod.cpp -o MyMod.so
 ```
 
-The fixtures in `engine/fefw-recomp/runtime/tests/mods/` are complete examples. `nxrt_test_mod` checks the table
+The fixtures in `engine/weavecore/runtime/tests/mods/` are complete examples. `nxrt_test_mod` checks the table
 layout, `nxrt_test_notice_mod` posts notices from all levels and a worker thread, and `nxrt_test_early_mod`,
 `nxrt_test_decline_mod` and `nxrt_test_no_entry_mod` cover `nxmod_early`, declining at load and rejecting a library
 without `nxmod_init`; `nxrt_tests mod_api` copies them into temporary mod folders and loads them through the real
@@ -79,8 +79,8 @@ A mod that depends on another shared library beside it should build with an orig
 ```sh
 clang++ -std=c++20 -shared -fPIC -fvisibility=hidden \
   -Wl,-rpath,'$ORIGIN' -L. -lmy_dependency \
-  -I engine/fefw-recomp/runtime/include \
-  -I engine/fefw-recomp/recomp/include \
+  -I engine/weavecore/runtime/include \
+  -I engine/weavecore/recomp/include \
   my_mod.cpp -o MyMod.so
 ```
 
@@ -91,7 +91,7 @@ call both, because logging and notices are thread-safe and copy what they keep. 
 join every worker there when play mode stops, or stop it with an atomic flag before host shutdown; the runtime does not
 unload a started library and discards notices submitted during shutdown. Check `api->version`/`api->size` or `nxp.notice` and log a
 fallback when the host has no notification service. A working example is in Trinity `examples/notice_demo/`; the
-runtime test fixture is `engine/fefw-recomp/runtime/tests/mods/test_notice_mod.cpp`.
+runtime test fixture is `engine/weavecore/runtime/tests/mods/test_notice_mod.cpp`.
 
 ## Hook sites
 

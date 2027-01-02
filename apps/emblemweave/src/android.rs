@@ -151,14 +151,14 @@ fn storage_probe(root: Option<&Path>) -> StorageProbe {
     }
 }
 
-/// Ask the NDK-built runtime platform layer (`libfefw_rt.so`, packaged in this
+/// Ask the NDK-built runtime platform layer (`libweavecore.so`, packaged in this
 /// APK) for its self-check report. The library is found by soname in the app's
 /// own linker namespace; a missing library or export is reported, not hidden.
 fn native_report() -> Result<String, String> {
     use std::ffi::{c_char, CStr};
     unsafe {
         let lib = libc::dlopen(
-            c"libfefw_rt.so".as_ptr(),
+            c"libweavecore.so".as_ptr(),
             libc::RTLD_NOW | libc::RTLD_LOCAL,
         );
         if lib.is_null() {
@@ -168,25 +168,25 @@ fn native_report() -> Result<String, String> {
             } else {
                 CStr::from_ptr(err).to_string_lossy().into_owned()
             };
-            return Err(format!("libfefw_rt.so did not load: {why}"));
+            return Err(format!("libweavecore.so did not load: {why}"));
         }
-        let sym = libc::dlsym(lib, c"fefw_android_platform_report".as_ptr());
+        let sym = libc::dlsym(lib, c"weavecore_android_platform_report".as_ptr());
         if sym.is_null() {
             return Err(format!(
-                "libfefw_rt.so has no fefw_android_platform_report export (stale library?)"
+                "libweavecore.so has no weavecore_android_platform_report export (stale library?)"
             ));
         }
         let report: extern "C" fn(*mut c_char, usize) -> i32 = std::mem::transmute(sym);
         let mut buf = [0u8; 4096];
         let n = report(buf.as_mut_ptr().cast::<c_char>(), buf.len());
         if n < 0 {
-            return Err("libfefw_rt.so platform report failed".into());
+            return Err("libweavecore.so platform report failed".into());
         }
         let text = CStr::from_ptr(buf.as_ptr().cast::<c_char>())
             .to_string_lossy()
             .into_owned();
         if text.is_empty() {
-            return Err("libfefw_rt.so returned an empty platform report".into());
+            return Err("libweavecore.so returned an empty platform report".into());
         }
         let _ = libc::dlclose(lib);
         Ok(text)
@@ -1362,7 +1362,7 @@ impl AndroidShell {
                     p,
                     Tone::Ok,
                     "Native runtime platform layer",
-                    "libfefw_rt.so is compiled for Android ARM64 and answered its platform self-check; details are under Diagnostics.",
+                    "libweavecore.so is compiled for Android ARM64 and answered its platform self-check; details are under Diagnostics.",
                 ),
                 Some(Err(e)) => {
                     widgets::status_line(ui, p, Tone::Bad, "Native runtime platform layer", e)

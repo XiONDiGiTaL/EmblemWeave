@@ -238,15 +238,15 @@ fn crashes(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
                 true,
             )
             .on_hover_text(crate::i18n::tr(
-                "Optional. A per-user Windows Error Reporting setting for fefw.exe only: no administrator rights and no debugger. It makes the next crash leave a minidump beside these reports.",
+                "Optional. A per-user Windows Error Reporting setting for weavecore.exe only: no administrator rights and no debugger. It makes the next crash leave a minidump beside these reports.",
             ))
             .clicked()
             {
                 let result = if on {
-                    crate::crash_report::disable_dumps().map(|_| "Windows crash dumps are off for fefw.exe.".to_string())
+                    crate::crash_report::disable_dumps().map(|_| "Windows crash dumps are off for weavecore.exe.".to_string())
                 } else {
                     crate::crash_report::enable_dumps()
-                        .map(|dir| format!("Windows crash dumps are on for fefw.exe only. The next dump goes to {}", dir.display()))
+                        .map(|dir| format!("Windows crash dumps are on for weavecore.exe only. The next dump goes to {}", dir.display()))
                 };
                 match result {
                     Ok(text) => app.notify(text, Tone::Ok),

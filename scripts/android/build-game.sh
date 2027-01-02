@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds the fefw-recomp Android game host: the full runtime (nxrt) + graphics shell (nxrt_gfx) + SDL3
+# Builds the WeaveCore Android game host: the full runtime (nxrt) + graphics shell (nxrt_gfx) + SDL3
 # static linked into libmain.so, then the separate `com.emblemweave.game` debug APK. It does NOT touch the launcher shell
 # (android/, com.emblemweave.android, scripts/android/build-deps.sh / build-apk.sh).
 #
 # PC-assisted lifted game: when work/lift/fefw (or --lifted DIR) holds the six generated lifted module
-# folders from the PC lifter, they are cross-compiled with the NDK and linked with fefw_main.cpp, so the
+# folders from the PC lifter, they are cross-compiled with the NDK and linked with weavecore_main.cpp, so the
 # APK runs the real game. Without them the host builds the milestone C/D graphics-shell test scene.
 #
 # Outputs (all gitignored):
-#   engine/fefw-recomp/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so
-#   engine/fefw-recomp/android-game/app/build/outputs/apk/debug/app-debug.apk
+#   engine/weavecore/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so
+#   engine/weavecore/android-game/app/build/outputs/apk/debug/app-debug.apk
 #   build/android/game-native/    CMake build tree
 #
 # Requirements: Android SDK with NDK 28.2.13676358, build-tools 35.0.0, platform android-35, JDK 17+, CMake, Ninja, Bash.
@@ -48,7 +48,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-game="$root/engine/fefw-recomp/android-game"
+game="$root/engine/weavecore/android-game"
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 if [ -z "$sdk" ] && [ -f "$game/local.properties" ]; then
     sdk=$(sed -n 's/^sdk\.dir=//p' "$game/local.properties" | head -1)
@@ -89,7 +89,7 @@ jobs="${JOBS:-4}"
 abi=arm64-v8a
 
 if [ -z "$lift_dir" ]; then
-    lift_dir="${FEFW_LIFT_DIR:-$root/engine/fefw-recomp/work/lift/fefw}"
+    lift_dir="${FEFW_LIFT_DIR:-$root/engine/weavecore/work/lift/fefw}"
 fi
 if [ "$lift_mode" = scene ]; then
     lift_dir=""
@@ -107,10 +107,10 @@ if [ "$lift_mode" = lifted ]; then
     lift_required=ON
 fi
 if [ -n "$lift_dir" ]; then
-    echo "== fefw-recomp Android game (PC-assisted lifted modules, arm64-v8a, API $api) =="
+    echo "== WeaveCore Android game (PC-assisted lifted modules, arm64-v8a, API $api) =="
     echo "lifted sources: $lift_dir"
 else
-    echo "== fefw-recomp Android runtime + graphics-shell test scene (arm64-v8a, API $api) =="
+    echo "== WeaveCore Android runtime + graphics-shell test scene (arm64-v8a, API $api) =="
 fi
 native_build="$root/build/android/game-native"
 cmake -S "$game/native" -B "$native_build" -G Ninja \

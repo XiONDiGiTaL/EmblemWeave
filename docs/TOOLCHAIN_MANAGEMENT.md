@@ -6,10 +6,10 @@ The Windows toolchain manager provides a reproducible way to discover, validate,
 
 ## Player build and developer build
 
-A release package carries the runtime compiled at release time under `engine/fefw-recomp/tools/build/` (`fefw_rt.dll`,
-`sdk/fefw_rt.lib` and the stub sources). The launcher then takes the player build path: it downloads only the pinned Zig
-compiler (`portable::PIECES`, key `zig`) and Python, and `game-build/release/fefw_build.py --emblemweave` lifts the prepared
-ExeFS, compiles the lifted game code with Zig (`zig c++ -target x86_64-windows-gnu`) and links `fefw.exe` against the
+A release package carries the runtime compiled at release time under `engine/weavecore/tools/build/` (`weavecore.dll`,
+`sdk/weavecore.lib` and the stub sources). The launcher then takes the player build path: it downloads only the pinned Zig
+compiler (`portable::PIECES`, key `zig`) and Python, and `game-build/release/weavecore_build.py --emblemweave` lifts the prepared
+ExeFS, compiles the lifted game code with Zig (`zig c++ -target x86_64-windows-gnu`) and links `weavecore.exe` against the
 prebuilt runtime library. Visual Studio C++ tools, the Windows SDK, LLVM, CMake, Ninja and NASM belong to the developer
 build from a source checkout (an engine tree with no prebuilt runtime); `deps.rs` marks those rows `Need::SourceOnly`,
 and the launcher reports them as Not needed when the player build path is available. The `Game runtime` and `Zig compiler
@@ -43,7 +43,7 @@ described below.
 
 ## tools.lock Manifest
 
-The `tools.lock` file is the single source of truth for the developer/source build toolchain. It lives at `engine/fefw-recomp/tools.lock` and contains the pinned versions, sources and hashes for that path. Release player builds use the prebuilt runtime and managed Zig and Python, and do not verify `tools.lock`.
+The `tools.lock` file is the single source of truth for the developer/source build toolchain. It lives at `engine/weavecore/tools.lock` and contains the pinned versions, sources and hashes for that path. Release player builds use the prebuilt runtime and managed Zig and Python, and do not verify `tools.lock`.
 
 ### Schema (Version 1)
 
@@ -341,7 +341,7 @@ Stages with structured events:
 2. `exefs` - ExeFS preparation
 3. `recompile` - Game code recompilation
 4. `textures` - Texture transcoders
-5. `fefw_exe` - fefw.exe build
+5. `fefw_exe` - weavecore.exe build
 6. `shader_translator` - SpirvHarness build
 7. `shaders` - Shader translation
 8. `fefw_ini` - Configuration file
@@ -358,7 +358,7 @@ close to cmd's 8191-character line limit no longer fails the build with `The inp
 
 ### PowerShell BuildEvents.psm1
 
-Located at `engine/fefw-recomp/runtime/scripts/BuildEvents.psm1`. Provides:
+Located at `engine/weavecore/runtime/scripts/BuildEvents.psm1`. Provides:
 - `Start-BuildEvent`, `Start-StageEvent`, `Progress-StageEvent`
 - `Complete-StageEvent`, `Fail-StageEvent`
 - `Warning-Event`, `Error-Event`

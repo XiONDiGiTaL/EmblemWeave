@@ -31,7 +31,7 @@ dav1d decoder.
 FFmpeg is free software. This GPL build is distributed under the GNU General Public License,
 version 2 or later; `LICENSE.txt` is the GPLv3 text that applies to this distribution, and
 `COPYING.GPLv3` is a second copy beside it. The FFmpeg public headers used to compile the loader are
-under `engine/fefw-recomp/runtime/third_party/ffmpeg/`.
+under `engine/weavecore/runtime/third_party/ffmpeg/`.
 
 Corresponding source and build information:
 

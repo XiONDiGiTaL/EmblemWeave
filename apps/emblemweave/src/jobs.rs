@@ -379,6 +379,10 @@ impl Ctx {
     pub fn canceled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
+    /// A copy of the progress state, for a console reporter running beside the job.
+    pub fn snapshot<R>(&self, f: impl FnOnce(&Progress) -> R) -> R {
+        self.with(|p| f(p))
+    }
     /// Append one line to the job's log file. The file is the record that
     /// survives the window, so it is written before the interface copies.
     fn write(&self, line: &str) {

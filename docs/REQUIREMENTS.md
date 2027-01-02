@@ -17,7 +17,7 @@ launcher refuses to build for it, and an existing build moved to such a PC stops
 missing features in `fefw_fatal.txt` instead of an illegal-instruction crash. The Diagnostics page shows the brand, the
 detected instruction sets and the target the next build will use.
 
-On Windows, release packages carry the prebuilt game runtime (`fefw_rt.dll`, compiled when the release was made) and the
+On Windows, release packages carry the prebuilt game runtime (`weavecore.dll`, compiled when the release was made) and the
 launcher downloads, verifies and manages its pinned Zig compiler and Python automatically. A player builds the game
 from their dump without installing Visual Studio, the Windows SDK, LLVM, CMake, Ninja or NASM. Visual Studio C++
 Build Tools and the Windows SDK are needed only by a developer build from a source checkout (the rows marked "source
@@ -37,8 +37,8 @@ needed; `EmblemWeave --provision-status` and `logs/dependencies.log` show the st
 <!-- requirements:start -->
 | Dependency | Needed for | Version | Missing it |
 | --- | --- | --- | --- |
-| Game runtime | Build the game | any | fefw_rt.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside fefw.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK. |
-| Zig compiler (player build) | Build the game | 0.17.0 | `EmblemWeave downloads Zig 0.17.0 into engine\fefw-recomp\tools and checks its pinned SHA-256 automatically; no separate install is needed.` |
+| Game runtime | Build the game | any | weavecore.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside weavecore.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK. |
+| Zig compiler (player build) | Build the game | 0.17.0 | `EmblemWeave downloads Zig 0.17.0 into engine\weavecore\tools and checks its pinned SHA-256 automatically; no separate install is needed.` |
 | Visual Studio C++ tools | Build the game (source builds only) | 2022 (17) or newer | `winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --source winget --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" --accept-package-agreements --accept-source-agreements` |
 | Windows 10/11 SDK | Build the game (source builds only) | 10.0 | `Add Windows 11 SDK under Individual components in the Visual Studio Installer, or install the standalone SDK, then press Check again.` |
 | LLVM (clang-cl and lld-link) | Build the game (source builds only) | 23 | `winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements` |

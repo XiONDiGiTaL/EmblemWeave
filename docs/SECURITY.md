@@ -25,9 +25,9 @@ Everything the launcher starts, and why:
 | `zig` | Build the game in a release-player build | managed Zig 0.17.0 compiles the generated code against the prebuilt runtime |
 | `uv` | Build the game | makes the engine's Python environment and installs its pinned requirements |
 | `python` | Decode and Build the game | managed CPython 3.12.8 on Windows or Python 3.10+ on Linux; runs the zbic bridge and the engine's Python steps |
-| `ReShade_Setup_*.exe` | **Graphics > Download & install ReShade** on Windows | the official installer you chose to download and run for this build's `fefw.exe` |
+| `ReShade_Setup_*.exe` | **Graphics > Download & install ReShade** on Windows | the official installer you chose to download and run for this build's `weavecore.exe` |
 | `clang` or `zig` | Recompilation | compiles the lifted C, and its verification program |
-| `fefw.exe` | Play | the game itself |
+| `weavecore.exe` | Play | the game itself |
 | `curl.exe` | update check, mod browsing | see the network table below |
 | `tar.exe` | unpacking a mod archive or an update | the archive you chose |
 | `winget` | Install the missing build tools | only when you press that button |

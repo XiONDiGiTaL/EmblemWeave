@@ -48,14 +48,14 @@ fn runtime_test_binary() -> Option<PathBuf> {
     };
     let root = repo_root();
     let roots = [
-        root.join("engine/fefw-recomp/runtime/build-linux"),
-        root.join("engine/fefw-recomp/runtime/build/linux-native"),
-        root.join("engine/fefw-recomp/runtime/build/linux-native-dav1d"),
-        root.join("engine/fefw-recomp/runtime/build/release"),
-        root.join("engine/fefw-recomp/runtime/build/debug"),
-        root.join("engine/fefw-recomp/runtime/build/engine-ci"),
-        root.join("engine/fefw-recomp/runtime/build/engine-units-ci"),
-        root.join("engine/fefw-recomp/runtime/build"),
+        root.join("engine/weavecore/runtime/build-linux"),
+        root.join("engine/weavecore/runtime/build/linux-native"),
+        root.join("engine/weavecore/runtime/build/linux-native-dav1d"),
+        root.join("engine/weavecore/runtime/build/release"),
+        root.join("engine/weavecore/runtime/build/debug"),
+        root.join("engine/weavecore/runtime/build/engine-ci"),
+        root.join("engine/weavecore/runtime/build/engine-units-ci"),
+        root.join("engine/weavecore/runtime/build"),
         root.join("build/engine-units-ci"),
         root.join("build/linux-native"),
         root.join("target/engine-build/runtime/release"),
@@ -287,9 +287,9 @@ fn normal_play_config_streams_packed_nup_with_mods_and_dlc_without_overlay() {
 
     // A built executable in the launcher data layout the real launcher resolves.
     #[cfg(windows)]
-    let exe = data.join("build/fefw/release/fefw.exe");
+    let exe = data.join("build/weavecore/release/weavecore.exe");
     #[cfg(not(windows))]
-    let exe = data.join("build/native-fefw/game/fefw");
+    let exe = data.join("build/native-weavecore/game/weavecore");
     std::fs::create_dir_all(exe.parent().unwrap()).expect("create exe folder");
     #[cfg(windows)]
     std::fs::write(&exe, b"MZ").expect("write exe fixture");

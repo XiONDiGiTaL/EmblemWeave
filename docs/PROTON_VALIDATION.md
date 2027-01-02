@@ -61,7 +61,7 @@ Until a run is recorded, the honest sentence for any release note is:
   frame in useful time.
 - The **engine-backed** build, i.e. an archive made with
   `python3 tools/package_linux.py --engine`, or an extracted release folder whose
-  `engine/fefw-recomp/game-build/fefw/build/release/fefw.exe` exists. The
+  `engine/weavecore/game-build/weavecore/build/release/weavecore.exe` exists. The
   `…-linux-x64-launcher.tar.gz` asset from CI contains no engine and **cannot
   play**; the preflight step says so if you point it at one.
 - Your own extracted game folder (the one holding `exefs/`, `romfs/` and
@@ -125,7 +125,7 @@ unless a frame reached the compositor.
 | What you see | Most likely cause |
 |---|---|
 | No `fefw.ini` | Play never ran: Game Setup paths wrong, or the launcher refused to start the game |
-| `fefw.ini` but no `fefw.log` | The runner started but the game did not: check `launcher-stdout.log`, prefix creation, and that `fefw.exe` exists |
+| `fefw.ini` but no `fefw.log` | The runner started but the game did not: check `launcher-stdout.log`, prefix creation, and that `weavecore.exe` exists |
 | `fefw.log` with no first-frame line | The device or driver: look at the error lines the report lists (`device lost`, `VK_ERROR…`) |
 | First frame but an empty save diff | Either `fs.save_dir` was not the folder the harness watched (the report says this outright), or the save did not complete before the game exited |
 

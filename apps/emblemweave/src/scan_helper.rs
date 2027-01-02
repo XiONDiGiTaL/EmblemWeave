@@ -51,6 +51,29 @@ fn publish(progress: Option<&Mutex<ScanProgress>>, next: &ScanProgress) {
     }
 }
 
+#[cfg(windows)]
+struct HelperOutput {
+    prog: ScanProgress,
+    units: Option<Vec<u64>>,
+}
+
+#[cfg(windows)]
+impl HelperOutput {
+    fn apply(&mut self, line: &str, progress: Option<&Mutex<ScanProgress>>) {
+        match win::parse(line) {
+            Some(win::Event::Progress(p)) => {
+                self.prog = p;
+                publish(progress, &self.prog);
+            }
+            Some(win::Event::Done(units, p)) => {
+                self.prog = p;
+                self.units = Some(units);
+            }
+            None => {}
+        }
+    }
+}
+
 /// The launcher-side half of the helper: run one Find Units scan in a supervised child process.
 ///
 /// Returns when the child finishes, when `cancel` is set, or at the deadline (plus a one-second grace). In the latter
@@ -63,56 +86,77 @@ pub fn scan_units_supervised(
     cancel: Option<&ScanCancelToken>,
     progress: Option<&Mutex<ScanProgress>>,
 ) -> (Vec<u64>, ScanProgress) {
-    let start = Instant::now();
-    let deadline = start + Duration::from_secs_f64(config.timeout_secs);
-    let mut prog = zero_progress(config.timeout_secs);
-    publish(progress, &prog);
+    scan_units_supervised_with_timeouts(pid, config, config, cancel, progress)
+}
 
-    let Some(mut run) = win::spawn(pid, &config) else {
+/// Supervises one helper scan with a separate helper configuration. Production passes the same config twice; a test
+/// gives the helper a longer timeout so the supervisor's deadline, not the helper's own timeout, must stop it.
+#[cfg(windows)]
+fn scan_units_supervised_with_timeouts(
+    pid: u32,
+    supervisor: ScanUnitsConfig,
+    helper: ScanUnitsConfig,
+    cancel: Option<&ScanCancelToken>,
+    progress: Option<&Mutex<ScanProgress>>,
+) -> (Vec<u64>, ScanProgress) {
+    let (start, deadline, prog) = begin_scan(supervisor.timeout_secs, progress);
+    let Some(run) = win::spawn(pid, &helper) else {
         // No second process available: the in-process scan is the old behavior, including its uninterruptible read.
         return match cheats::process::Process::open(pid) {
-            Some(p) => cheats::scan_units(&p, config, cancel, progress),
+            Some(p) => cheats::scan_units(&p, supervisor, cancel, progress),
             None => {
-                prog.device_lost = true;
-                publish(progress, &prog);
-                (Vec::new(), prog)
+                let mut lost = prog;
+                lost.device_lost = true;
+                publish(progress, &lost);
+                (Vec::new(), lost)
             }
         };
     };
+    supervise_run(run, start, deadline, prog, cancel, progress)
+}
 
-    let mut final_units: Option<Vec<u64>> = None;
+#[cfg(windows)]
+fn begin_scan(
+    timeout_secs: f64,
+    progress: Option<&Mutex<ScanProgress>>,
+) -> (Instant, Instant, ScanProgress) {
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs_f64(timeout_secs);
+    let prog = zero_progress(timeout_secs);
+    publish(progress, &prog);
+    (start, deadline, prog)
+}
+
+#[cfg(windows)]
+fn supervise_run(
+    mut run: win::Run,
+    start: Instant,
+    deadline: Instant,
+    prog: ScanProgress,
+    cancel: Option<&ScanCancelToken>,
+    progress: Option<&Mutex<ScanProgress>>,
+) -> (Vec<u64>, ScanProgress) {
+    let mut output = HelperOutput {
+        prog,
+        units: None,
+    };
     let mut canceled = false;
     let mut timed_out = false;
     let mut lost = false;
-    let apply_line = |line: &str, prog: &mut ScanProgress, final_units: &mut Option<Vec<u64>>| {
-        match win::parse(line) {
-            Some(win::Event::Progress(p)) => {
-                *prog = p;
-                publish(progress, prog);
-            }
-            Some(win::Event::Done(units, p)) => {
-                *prog = p;
-                *final_units = Some(units);
-            }
-            None => {}
-        }
-    };
 
     loop {
         while let Some(line) = run.next_line() {
-            apply_line(&line, &mut prog, &mut final_units);
+            output.apply(&line, progress);
         }
-        if let Some(units) = final_units.take() {
+        if output.units.is_some() {
             break;
         }
         if cancel.is_some_and(ScanCancelToken::is_cancelled) {
             canceled = true;
-            run.terminate();
             break;
         }
         if Instant::now() >= deadline + KILL_GRACE {
             timed_out = true;
-            run.terminate();
             break;
         }
         if run.exited() {
@@ -121,10 +165,10 @@ pub fn scan_units_supervised(
             // stdout pipe, so the join reaches EOF even if the helper left a process behind.
             run.finish();
             while let Some(line) = run.next_line() {
-                apply_line(&line, &mut prog, &mut final_units);
+                output.apply(&line, progress);
             }
-            if final_units.is_none() {
-                lost = !canceled && !timed_out;
+            if output.units.is_none() {
+                lost = true;
             }
             break;
         }
@@ -132,7 +176,8 @@ pub fn scan_units_supervised(
     }
 
     run.finish();
-    let units = final_units.unwrap_or_default();
+    let mut prog = output.prog;
+    let units = output.units.unwrap_or_default();
     prog.total_pieces = prog.total_pieces.max(prog.completed_pieces);
     prog.units_found = units.len();
     prog.elapsed_secs = start.elapsed().as_secs_f64();
@@ -280,7 +325,7 @@ mod win {
         if !exe.is_file() {
             return None;
         }
-        let mut child = Command::new(&exe)
+        let child = Command::new(&exe)
             .arg(HELPER_ARG)
             .arg(pid.to_string())
             .arg(format!("{:.3}", config.timeout_secs))
@@ -292,6 +337,12 @@ mod win {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .ok()?;
+        adopt(child)
+    }
+
+    /// Put a started child into the kill-on-close job and pipe its stdout into the line channel. Tests use this with
+    /// a child blocked on its own stdin so the supervisor deadline is exercised without the game.
+    pub fn adopt(mut child: Child) -> Option<Run> {
         let job = unsafe {
             let job = job_with_kill_on_close();
             if let Some(j) = job {
@@ -341,17 +392,6 @@ mod win {
 
         pub fn exited(&mut self) -> bool {
             matches!(self.child.try_wait(), Ok(Some(_)))
-        }
-
-        /// Terminate the whole job (or the child when no Job Object could be created) and reap it. Safe to call more
-        /// than once and on a child stuck in a kernel read.
-        pub fn terminate(&mut self) {
-            if let Some(job) = self.job {
-                unsafe { TerminateJobObject(job, 1) };
-            } else {
-                let _ = self.child.kill();
-            }
-            let _ = self.child.wait();
         }
 
         pub fn finish(&mut self) {
@@ -531,7 +571,7 @@ mod tests {
     use std::time::Instant;
 
     fn game_pid() -> Option<u32> {
-        let pid = crate::cheats::process::find(crate::cheats::GAME_EXE)?;
+        let pid = crate::cheats::find_game()?;
         if std::env::var_os("EW_HELPER_EXE").is_none() {
             eprintln!("EW_HELPER_EXE is not set; build the launcher and point it at target/release/EmblemWeave.exe");
             return None;
@@ -566,6 +606,17 @@ mod tests {
         assert_eq!(back.rejects, [0; cheats::UnitReject::COUNT]);
     }
 
+    #[test]
+    fn done_line_keeps_its_units() {
+        let mut output = HelperOutput {
+            prog: zero_progress(1.0),
+            units: None,
+        };
+        let line = win::json_done(&[0x1000u64, 0x2000], &output.prog);
+        output.apply(&line, None);
+        assert_eq!(output.units, Some(vec![0x1000, 0x2000]));
+    }
+
     fn config(timeout: f64, cap: u64) -> ScanUnitsConfig {
         ScanUnitsConfig {
             timeout_secs: timeout,
@@ -575,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a running fefw.exe and EW_HELPER_EXE pointing at the built launcher"]
+    #[ignore = "needs a running weavecore.exe and EW_HELPER_EXE pointing at the built launcher"]
     fn supervised_scan_matches_the_in_process_scan_and_reaps_the_helper() {
         let Some(pid) = game_pid() else { return };
         let cfg = config(30.0, 2 << 30);
@@ -601,14 +652,29 @@ mod tests {
             took < 20.0,
             "the capped scan finishes well inside the deadline"
         );
-        // The helper is reaped inside the call; a second scan must be able to start immediately.
+        // The helper is reaped inside the call; a second scan must be able to start immediately. The live game
+        // changes while the tests run, so the second scan can return a different address set than the first one;
+        // check that it completed a full pass and reported its result consistently.
         let (again, again_prog) = scan_units_supervised(pid, cfg, None, None);
-        assert_eq!(again, direct);
-        assert!(!again_prog.device_lost);
+        assert!(!again_prog.device_lost && !again_prog.timed_out && !again_prog.canceled);
+        assert!(
+            again_prog.total_pieces > 0 && again_prog.completed_pieces == again_prog.total_pieces,
+            "the second scan completes the pass: {}/{} pieces",
+            again_prog.completed_pieces,
+            again_prog.total_pieces
+        );
+        if !direct.is_empty() {
+            assert!(!again.is_empty(), "the second scan still sees the battle's units");
+        }
+        assert_eq!(again_prog.units_found, again.len());
+        assert!(
+            again.windows(2).all(|pair| pair[0] < pair[1]),
+            "the helper returns sorted, unique addresses"
+        );
     }
 
     #[test]
-    #[ignore = "needs a running fefw.exe and EW_HELPER_EXE"]
+    #[ignore = "needs a running weavecore.exe and EW_HELPER_EXE"]
     fn cancel_mid_scan_terminates_the_helper_promptly() {
         let Some(pid) = game_pid() else { return };
         // 64 GiB cap: the scan reaches the same 30 GB the 0.1.42 build read, where a single read blocks for ~20 s.
@@ -637,25 +703,103 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a running fefw.exe and EW_HELPER_EXE"]
-    fn the_deadline_kills_a_helper_that_is_stuck_in_a_read() {
-        let Some(pid) = game_pid() else { return };
-        let start = Instant::now();
-        let (units, prog) = scan_units_supervised(pid, config(0.5, 64 << 30), None, None);
+    fn the_deadline_kills_a_helper_blocked_in_a_read() {
+        use std::process::{Command, Stdio};
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/C", "set /p waiting="])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let child = command.spawn().expect("start the blocked helper");
+        let helper_pid = child.id();
+        let run = win::adopt(child).expect("put the blocked helper in a job");
+        // The child blocks on its stdin read because this process keeps the pipe's write end open in Run.child.
+        std::thread::sleep(Duration::from_millis(100));
+        let timeout = 0.3;
+        let (start, deadline, prog) = begin_scan(timeout, None);
+        let (units, prog) = supervise_run(run, start, deadline, prog, None, None);
         let took = start.elapsed().as_secs_f64();
         eprintln!(
-            "timed_out units={} taken={took:.2}s progress={prog:?}",
+            "blocked_read units={} taken={took:.2}s progress={prog:?}",
             units.len()
         );
-        assert!(prog.timed_out, "the scan reports the deadline");
+        assert!(prog.timed_out, "the supervisor reports the deadline: {prog:?}");
         assert!(
-            took < 4.0,
-            "the deadline plus grace must return even from a blocked read (took {took:.2}s)"
+            !prog.canceled && !prog.device_lost,
+            "the deadline is reported as a timeout, not a cancel or loss: {prog:?}"
+        );
+        assert!(units.is_empty(), "a timed-out helper returns no address list");
+        assert_eq!(prog.units_found, 0);
+        let grace = KILL_GRACE.as_secs_f64();
+        assert!(
+            took >= timeout + grace - 0.2,
+            "the supervisor killed the blocked helper before deadline plus grace (took {took:.2}s)"
+        );
+        assert!(
+            took < timeout + grace + 2.0,
+            "the deadline plus grace must return promptly (took {took:.2}s)"
+        );
+        assert!(
+            !cheats::process::pids().is_some_and(|pids| pids.contains(&helper_pid)),
+            "the supervisor reaped the blocked child"
         );
     }
 
     #[test]
-    #[ignore = "needs a running fefw.exe and EW_HELPER_EXE; terminates the game"]
+    #[ignore = "needs a running weavecore.exe and EW_HELPER_EXE"]
+    fn the_deadline_kills_a_live_helper_that_is_still_reading() {
+        let Some(pid) = game_pid() else { return };
+        // The supervisor gets a 0.3 s deadline while the helper gets 60 s, so the helper cannot end early from its
+        // own timeout, startup timing, or an early heap match. The supervisor must close the job while the helper is
+        // still reading the real game.
+        let timeout = 0.3;
+        let progress = Mutex::new(zero_progress(timeout));
+        let start = Instant::now();
+        let (units, prog) = scan_units_supervised_with_timeouts(
+            pid,
+            config(timeout, 64 << 30),
+            config(60.0, 64 << 30),
+            None,
+            Some(&progress),
+        );
+        let took = start.elapsed().as_secs_f64();
+        eprintln!(
+            "deadline units={} taken={took:.2}s progress={prog:?}",
+            units.len()
+        );
+        assert!(prog.timed_out, "the supervisor reports the deadline: {prog:?}");
+        assert!(
+            !prog.device_lost && !prog.canceled,
+            "the deadline is reported as a timeout, not a loss or cancel: {prog:?}"
+        );
+        assert!(
+            prog.total_pieces > 0 && prog.completed_pieces > 0,
+            "the helper was reading pieces when the deadline passed: {prog:?}"
+        );
+        assert!(
+            prog.completed_pieces < prog.total_pieces,
+            "the helper had not finished the pass before the deadline: {prog:?}"
+        );
+        assert!(
+            units.is_empty(),
+            "a timed-out helper returns no address list: {} addresses",
+            units.len()
+        );
+        assert_eq!(prog.units_found, 0);
+        let grace = KILL_GRACE.as_secs_f64();
+        assert!(
+            took >= timeout + grace - 0.2,
+            "the supervisor killed the helper before the deadline plus grace (took {took:.2}s)"
+        );
+        assert!(
+            took < timeout + grace + 2.0,
+            "the deadline plus grace must return promptly (took {took:.2}s)"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a running weavecore.exe and EW_HELPER_EXE; terminates the game"]
     fn the_game_exiting_mid_scan_is_device_lost_and_reaps_the_helper() {
         let Some(pid) = game_pid() else { return };
         std::thread::spawn(move || {

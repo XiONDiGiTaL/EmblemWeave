@@ -42,7 +42,7 @@ Chore-less file is in this repository.
 | Install | Installed through the launcher's Mods page as `Chore-less`: one IPS patch for build `DB93…FE77`, one code-mod DLL with its `.sites` file, and the RomFS overlay. |
 | Patch audit (`data/play/patch-audit.json`) | 1 patch, `name: Chore-less`, `format: IPS32`, `build_id` matches `main`, **39,101 ranges**, `status: applied`, **`conflicts: []`** (0). `original_sha256 980c9be0…a2a3736` → `patched_sha256 f70b5537…d8e07e4`. |
 | Patch landing (unit test, 2026-12-26) | `engine::tests::real_ips32_lands_on_the_lifted_copy_word_for_word` run with the real IPS32 and the original `main` (SHA-256 `980c9be0…`): the IPS32 has 39,101 records, all 4-byte words inside the text, rodata and data segments; `apply` wrote all 39,101 records, 8,132 merged word ranges, and the lifted copy matched the expected words byte for byte with SHA-256 `f70b5537…d8e07e4`, the same as the copy the launcher built and played. |
-| Rebuild (launcher build log, 2026-12-25 20:23–20:48) | `game\dump\exefs ready + 39101 patch record(s)`; 8,132 ranges in `work/build/fefw-mod-sites/main.plain` (functions holding patched bytes are lifted without the flags/tregs optimizations); merged hook sites 130 engine + 158 Chore-less = **288** (`fefw.sites`); `fefw.exe` 174,056,960 bytes (MD5 `619c6847…`); `fefw.exe is ready (1373 s)` logged at 20:46:53, `build_completed` at 20:48:43; a second build at 20:50:13–20:50:44 (31 s) reused the lift. |
+| Rebuild (launcher build log, 2026-12-25 20:23–20:48) | `game\dump\exefs ready + 39101 patch record(s)`; 8,132 ranges in `work/build/weavecore-mod-sites/main.plain` (functions holding patched bytes are lifted without the flags/tregs optimizations); merged hook sites 130 engine + 158 Chore-less = **288** (`weavecore.sites`); `weavecore.exe` 174,056,960 bytes (MD5 `619c6847…`); `weavecore.exe is ready (1373 s)` logged at 20:46:53, `build_completed` at 20:48:43; a second build at 20:50:13–20:50:44 (31 s) reused the lift. |
 | Mod load (log, `fefw.mods.json`) | `mods folder …: 2 installed`; `mods: Chore-less: exefs patches are left out (the game code is compiled ahead of time)`; `mod 'Chore-less': 4784 file(s) from RomFS`; `Customizer: Tables.bin loaded and verified`; `Customizer Regular (FEFW only): 74 hooks and 10 callbacks ready, combined Variable.bin`; `code mod started (74 hooks)`. `fefw.mods.json`: Chore-less `status: started`, `midhook 68`, `entryhook 6`, `missing_sites 0`; TrinityCore 0.4.0 `panel 1`. |
 | Save resume | The pre-mod save (`save-before-choreless/Auto`, 207,107 bytes) resumes to the Ch.4 "Unlikely Allegiances" battle map at Dagsion in both builds (3 enemies, 5 party units). The title screen resumes an `Auto` save only after a mouse click on the window; keys at the "press any button" prompt only cycle the class-reel screen. The baseline behaved the same way. |
 
@@ -70,18 +70,18 @@ folder was moved out of `mods/` (only `TrinityCore` left), and the same `save-be
 | Patch records | None: the build was made before the patch | 39,101 IPS32 records applied; 158 hook sites merged |
 | Save resume and flow | Same: Ch.4 battle map → battle resolves (8 → 7 → 6 → 5 units, new record level 1 HP 20, same save writes) → Begin Free Time → Gold 3,000 → dialogue → Dagsion hub (1449 3/1 Thu) | Same flow; Theodora Lv 6 34/34 on the map → Lv 7 35/35 |
 | Dagsion menus | Base Menu (8 entries: Inventory, Reclass, Information, Map, Navigate, Save, Tutorials, System); Reclass screen Theodora Soldier Lv 8 36/36, Phys 29, Hit 100, Prt 11, Rsl 7, Mahadu's Spear 20/20. No Chore-less entry was present on the screens checked (the Perch menu and the Quick Menu were not opened in the baseline run) | Base Menu: the same 8 entries; Perch menu adds `Boons of Salvation`; hold + opens the Quick Menu; the Perch ally data matches (Theodora Lv 8 36/36, Phys 29, Hit 100, Prt 11, Rsl 7) |
-| Log note | The baseline run's log line `this build's hook sites: 288 (fefw.sites)` reads the `fefw.sites` file left beside the exe, not the baseline exe | 288 merged sites in the rebuilt exe and its `fefw.sites` |
+| Log note | The baseline run's log line `this build's hook sites: 288 (weavecore.sites)` reads the `weavecore.sites` file left beside the exe, not the baseline exe | 288 merged sites in the rebuilt exe and its `weavecore.sites` |
 
 ### Follow-up sessions in the same installed build (runs 10–12, 2026-12-26)
 
-The same installed Windows build (`fefw.exe` MD5 `619c6847…`), the same save and the same mods were used. Run 10
+The same installed Windows build (`weavecore.exe` MD5 `619c6847…`), the same save and the same mods were used. Run 10
 (crashed at 06:53:03, 1,423.7 s into the session) and run 11 (06:53:52–07:01:52, 479.9 s) reproduced one crash; run 12
 (07:01:54–08:03:20, 3,686 s = 61 min 26 s) was the extended session. Screenshots and logs are kept in the test folder (`run10`/`run11` crash logs, `run12` log
 `play-choreless-run12-soak.log`).
 
 | Check | Result |
 | --- | --- |
-| **Inventory → Customize** | **Crash, 2 of 2 runs.** Base Menu → Inventory (cloud view) → Theodora → the unit rows are Items, Trade, Abilities, Combat Arts, Assign, Customize. The cursor wraps from Assign to Items and never selects the Customize row. A on the Assign row (the banner reads "Battalion", Novice Hunters) starts the Customizer, not the battalion screen, and 0.28 s (run 11) and 0.79 s (run 10) after the last Customizer line the game stops with `HOST EXCEPTION 0xC0000005` at `fefw.exe+0x45f2bd4`, reading address `0x18`, thread main; guest stack top `f_710149bf30` (callers `f_710149f780`, `f_7101430640`, `f_71013b7000`, `f_7100c296e0`); host stack `+0x45f2bd4, +0x4616f5f, +0x44986d5, +0x433f3bb, +0x2c3a85b, +0x86bf3ef, … fefw_rt.dll+0x5950db`. The last log lines are `Customizer: menu callback 27b8 reached`, `6344be0 reached`, `6344c78 reached`. The Customizer's editor UI therefore does not open in this runtime; the cause was not identified. |
+| **Inventory → Customize** | **Crash, 2 of 2 runs.** Base Menu → Inventory (cloud view) → Theodora → the unit rows are Items, Trade, Abilities, Combat Arts, Assign, Customize. The cursor wraps from Assign to Items and never selects the Customize row. A on the Assign row (the banner reads "Battalion", Novice Hunters) starts the Customizer, not the battalion screen, and 0.28 s (run 11) and 0.79 s (run 10) after the last Customizer line the game stops with `HOST EXCEPTION 0xC0000005` at `weavecore.exe+0x45f2bd4`, reading address `0x18`, thread main; guest stack top `f_710149bf30` (callers `f_710149f780`, `f_7101430640`, `f_71013b7000`, `f_7100c296e0`); host stack `+0x45f2bd4, +0x4616f5f, +0x44986d5, +0x433f3bb, +0x2c3a85b, +0x86bf3ef, … weavecore.dll+0x5950db`. The last log lines are `Customizer: menu callback 27b8 reached`, `6344be0 reached`, `6344c78 reached`. The Customizer's editor UI therefore does not open in this runtime; the cause was not identified. |
 | Inventory screens | Inventory opens (Base Menu → Inventory): unit page (HP, Lv, Mov, Bld, Phys/Mys, Hit, Prt, Rsl, equipped and held items), unit strip of 5, X Store All, Z Optimize for All, R Stats, C Toggle Display. C switches to the table view with tabs Status, Skills, Combat Stats, Basic Stats (Q/E switch pages). Party at this save: Theodora Soldier Lv 8, Lilian Hunter Lv 6, Lysander Ornius Rider Lv 6, Bonaventure Noble Lv 5, Tobias Noble Lv 5. |
 | Trade between units | **Works.** Theodora → Trade → partner list (E cycles the 5 deployed units; no convoy row) → Lilian → item pick Bronze Spear → target slot in Lilian's list. Result: Theodora had Mahadu's Spear only; Lilian had Bronze Bow 15/15 and Bronze Spear 15/15. The change was still there after leaving and reopening Inventory. |
 | X Store All | Pressed on Lilian's Items page with the cursor on the unit strip; no visible change. |
@@ -135,7 +135,7 @@ the window close at t=478.3 s with the same shutdown lines as run 13; 0 error li
 | EXP +99 and Infinite HP in the records | The three player rows with EXP +99 on sit at EXP 599 (Lv 6), 499 (Lv 5) and 499 (Lv 5): the last EXP of their level in this one snapshot. The Citizen row is held at 999 HP (max 4, Lv 1) by the Infinite HP switch kept in `cheats/unit-config.txt` (`0x2d72f85d 1 0`) from an earlier session; both switches are off on the wolves. |
 | Unit walk at overlay open | At t=89.70 s (08:52:12): `units: heap scan: looking for unit records (one walk of the committed heap)` (render thread) then `units: unit list walk: 9 unit(s) from 9 lists (5 with save names)` 0.23 ms later on its own thread; `scan_run` then took the list walk because the heap is larger than 256 MiB. The 10 s window with the open had 60.0 fps mean and a 26.9 ms worst frame: no stutter from the walk. |
 | Battle frame pacing | t=47–478 s: 427 `gfx: fps` lines, 422 at 60.0 (lowest 52.8 in the first second after the load; the rest 59.7–60.3); 43 ten-second hitch windows, mean fps 60.0 in 42 and 57.8 in the load window; worst frame median 28.5 ms, max 136.4 ms (end of the load); 1% low median 37.9 fps while the F1 overlay was drawn over the battle (08:51:57–08:58:32). |
-| Text defects found in the F1 Cheats tab | (1) The header said **"9 player unit(s)"** for a list that holds every side (5 player, 3 enemy, 1 neutral). (2) Every row read **Source `scan`** although the rows came from the unit walk, not the heap scan; the help text also said `scan` means a heap scan. (3) The "From the launcher: %d unit(s)…" line passed the count to a `%s` format, so `%d` would print as text. Fixed in commits `35b5dd54` and `d35b8a09`: the walk sets source 3 and `insert()` / `list_live()` keep it, `units::source_name()` prints `game`, `list` or `scan`, the count says "unit(s)", the help text says the list holds every side, and the launcher line formats its count. `nxrt_tests units` passed 19 of 19 on Windows and on Linux (WSL), including `the_unit_list_walk_stores_source_list_and_the_hook_stores_game`; `nxrt_gfx_tests` built on Windows (the `fefw_menu` group passes `l_and_r_walk_every_tab`, then stops at the existing `header_draws_the_logo_image` validation-layer assertion). Not re-run in the game after the fix (the installed `fefw.exe` was not rebuilt). |
+| Text defects found in the F1 Cheats tab | (1) The header said **"9 player unit(s)"** for a list that holds every side (5 player, 3 enemy, 1 neutral). (2) Every row read **Source `scan`** although the rows came from the unit walk, not the heap scan; the help text also said `scan` means a heap scan. (3) The "From the launcher: %d unit(s)…" line passed the count to a `%s` format, so `%d` would print as text. Fixed in commits `35b5dd54` and `d35b8a09`: the walk sets source 3 and `insert()` / `list_live()` keep it, `units::source_name()` prints `game`, `list` or `scan`, the count says "unit(s)", the help text says the list holds every side, and the launcher line formats its count. `nxrt_tests units` passed 19 of 19 on Windows and on Linux (WSL), including `the_unit_list_walk_stores_source_list_and_the_hook_stores_game`; `nxrt_gfx_tests` built on Windows (the `fefw_menu` group passes `l_and_r_walk_every_tab`, then stops at the existing `header_draws_the_logo_image` validation-layer assertion). Not re-run in the game after the fix (the installed `weavecore.exe` was not rebuilt). |
 | Not in run 14 | No turn was played, no hit was taken and no cheat button or switch was pressed; Restore HP, Level +1, Set Level 10, Reset Level and EXP on this battle were not exercised. The launcher's Cheats page was not part of the run. |
 
 ### Post-change test suites (2026-12-26, commits `df63a573` and `6024660d`)
@@ -165,7 +165,7 @@ the window close at t=478.3 s with the same shutdown lines as run 13; 0 error li
 
 ## Firebird's Weave (issue #151): in-game check, 2026-12-23
 
-**Incompatible as shipped: `G0.dll` fails to load with Windows error 126 because it imports `fefw_rt.dll`, which this
+**Incompatible as shipped: `G0.dll` fails to load with Windows error 126 because it imports `weavecore.dll`, which this
 build does not ship. In the test run, the mod's RomFS overlay loaded without the DLL and the game crashed at the title
 screen.**
 
@@ -177,16 +177,16 @@ reported separately in issue #151 (the mod menu did not appear after a Mods menu
 | Property | Result |
 | --- | --- |
 | Package | Combined mod: `exefs/G0.dll` (3,376,640 bytes; exports `nxmod_early` and `nxmod_init`), `exefs/G0.sites` (5,439 sites: 640 entryhook, 4,156 inline, 643 midhook, `@nsobid db93…fe77`), and `g0-data/` (installed as `romfs/`, 158 files logged at start). |
-| Install and build | Installed through the Mods page as `fefw_hn406_mod_10005_recomp - main`; **Build the game** merged its hook sites. The built engine reported `mods: this build's hook sites: 5568 (fefw.sites)`: 5,439 from the mod plus 129 without it. |
-| DLL load | **Failed.** Log: `mods: fefw_hn406_mod_10005_recomp - main/G0.dll: cannot be loaded (Windows error 126)` at t=1.53 s. `fefw.mods.json` records `status: "failed"`, `error: "Windows error 126"`; the Mods page shows `last run: failed to load: Windows error 126`. Error 126 is `ERROR_MOD_NOT_FOUND`. `G0.dll`'s import table names `fefw_rt.dll` (one imported symbol, `call_indirect`). This build links the runtime into `fefw.exe` (`FEFW_RT_DLL=OFF`) and ships no `fefw_rt.dll`, so Windows cannot resolve that import and refuses the DLL. |
+| Install and build | Installed through the Mods page as `fefw_hn406_mod_10005_recomp - main`; **Build the game** merged its hook sites. The built engine reported `mods: this build's hook sites: 5568 (weavecore.sites)`: 5,439 from the mod plus 129 without it. |
+| DLL load | **Failed.** Log: `mods: fefw_hn406_mod_10005_recomp - main/G0.dll: cannot be loaded (Windows error 126)` at t=1.53 s. `fefw.mods.json` records `status: "failed"`, `error: "Windows error 126"`; the Mods page shows `last run: failed to load: Windows error 126`. Error 126 is `ERROR_MOD_NOT_FOUND`. `G0.dll`'s import table names `weavecore.dll` (one imported symbol, `call_indirect`). This build links the runtime into `weavecore.exe` (`WEAVECORE_RT_DLL=OFF`) and ships no `weavecore.dll`, so Windows cannot resolve that import and refuses the DLL. |
 | RomFS overlay | **Loaded without the DLL.** Log: `mods: mod 'fefw_hn406_mod_10005_recomp - main': 158 file(s) from RomFS` and `mods: 1 installed RomFS mod(s), 158 file(s) from mods`. |
-| Game run | **Crash at the title screen.** `HOST EXCEPTION 0xC0000005` at `fefw.exe+0x3be1541` (`f_710138a080+0xb1`), reading address `0x28`, at t=107.98 s, during the title-screen load (the log never reaches `nvn.replay: startup ready`). 289 frames presented in all; the launcher recorded exit code 4. |
-| Restored state | After the mod was removed and the engine, hook sites, config and mods were restored (only `TrinityCore` left): `mods: this build's hook sites: 129 (fefw.sites)`. The title screen was reached (`nvn.replay: startup ready: first frame with 64+ draws (present 857, 547 draws)`) at 60 fps, with no crash lines up to the end of the log at 291 s. The screen showed "FIRE EMBLEM FORTUNE'S WEAVE", "PRESS ANY BUTTON" and "Ver. 131072". |
+| Game run | **Crash at the title screen.** `HOST EXCEPTION 0xC0000005` at `weavecore.exe+0x3be1541` (`f_710138a080+0xb1`), reading address `0x28`, at t=107.98 s, during the title-screen load (the log never reaches `nvn.replay: startup ready`). 289 frames presented in all; the launcher recorded exit code 4. |
+| Restored state | After the mod was removed and the engine, hook sites, config and mods were restored (only `TrinityCore` left): `mods: this build's hook sites: 129 (weavecore.sites)`. The title screen was reached (`nvn.replay: startup ready: first frame with 64+ draws (present 857, 547 draws)`) at 60 fps, with no crash lines up to the end of the log at 291 s. The screen showed "FIRE EMBLEM FORTUNE'S WEAVE", "PRESS ANY BUTTON" and "Ver. 131072". |
 | Status | **Incompatible.** The in-game Mod menu and features cannot run, because `G0.dll` never loads. The test run, with the mod's merged hook sites and RomFS overlay present and the DLL not loaded, crashed at the title screen; the restored build did not. |
 
 **Launcher review.** The launcher adds its own finding to Trinity's answer for a package: a selected `exefs/*.dll`
-whose import table names `fefw_rt.dll` is listed as unsupported (`unsupported on this host`, class `its code cannot be
-used`) with the reason `imports fefw_rt.dll, which this single-executable build does not ship ... (Windows error
+whose import table names `weavecore.dll` is listed as unsupported (`unsupported on this host`, class `its code cannot be
+used`) with the reason `imports weavecore.dll, which this single-executable build does not ship ... (Windows error
 126)`, directly under the review's Trinity line. The install review warns that building the game will not make the mod
 work, instead of saying the game needs building again. For an installed mod, the launcher reads the DLL's import table
 itself and leaves the mod's hook sites out of the merged build site list and the page's build prompts. This check was
@@ -194,19 +194,19 @@ added after the in-game check above; it is covered by launcher unit tests and th
 in-game run.
 
 **Update, 2026-12-27 (runtime DLL and activation).** The error 126 above is specific to a single-executable developer
-build: a Windows release package carries the prebuilt runtime under `engine/fefw-recomp/tools/build/` (`fefw_rt.dll`,
-`sdk/fefw_rt.lib`, the stub sources), and **Build the game** produces a player build whose `fefw.exe` imports
-`fefw_rt.dll` and which the launcher copies beside it (`player_build::stage_runtime`). That DLL exports the runtime
-interface of `game-build/fefw/src/fefw_rt.def`, including `call_indirect` (`void call_indirect(Ctx*, uint64_t)`, the
+build: a Windows release package carries the prebuilt runtime under `engine/weavecore/tools/build/` (`weavecore.dll`,
+`sdk/weavecore.lib`, the stub sources), and **Build the game** produces a player build whose `weavecore.exe` imports
+`weavecore.dll` and which the launcher copies beside it (`player_build::stage_runtime`). That DLL exports the runtime
+interface of `game-build/weavecore/src/weavecore_rt.def`, including `call_indirect` (`void call_indirect(Ctx*, uint64_t)`, the
 same signature as `recomp/include/nxrecomp/ctx.h`). Verified on 2026-12-27 with the exact 1.00.05 package (MD5
 `619d3e371d011a431abb15bc3b89ce49`): `LoadLibraryExW(G0.dll, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
-LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` fails with error 126 when no `fefw_rt.dll` is beside it, and succeeds with
-EmblemWeave's built `fefw_rt.dll` beside it; `nxmod_init`, `nxmod_early` and `fefw_rt.dll!call_indirect` resolve, and
+LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` fails with error 126 when no `weavecore.dll` is beside it, and succeeds with
+EmblemWeave's built `weavecore.dll` beside it; `nxmod_init`, `nxmod_early` and `weavecore.dll!call_indirect` resolve, and
 `SHELL32.dll` (`CommandLineToArgvW`) is the only other import. The runtime also leaves a mod's RomFS overlay out when
 its code mod failed to load or declined at load (`code_mod_inactive`, `runtime/docs/MOD_INTERFACES.md`, test
 `svc_fs_romfs.romfs_overlay_of_an_inactive_code_mod_is_left_out`), so the partial activation seen in the 2026-12-23 run
 (overlay active, no DLL, no hooks) cannot recur on any build. **Not re-run in game yet:** the title screen, mod menu and
-mod features with the player build and the merged 5,439 sites; the run above had no `fefw_rt.dll` beside `fefw.exe`.
+mod features with the player build and the merged 5,439 sites; the run above had no `weavecore.dll` beside `weavecore.exe`.
 
 ## 2026-12-17 API, Linux and audit update
 
@@ -221,7 +221,7 @@ mod features with the player build and the merged 5,439 sites; the run above had
 - **NxModApi 7 notices.** The runtime appends `notice(api, level, text)` and exposes `nxp.notice` version 1. Trinity's
   adapter forwards both, advertises `NXP_CAP_NOTICE` only when the host provides it, and falls back to logging when it
   does not. Existing NxModApi 3–6 mods keep their ABI. Queue policy, UTF-8/line limits, thread safety and shutdown are
-  documented in `engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md` and Trinity `docs/NXP.md`/
+  documented in `engine/weavecore/runtime/docs/MOD_INTERFACES.md` and Trinity `docs/NXP.md`/
   `docs/DEVELOPING.md`; the overlay draws notices in the presented frame and pauses expiry while the F1 menu is open.
 - **Linux source ports.** Trinity `ports/` contains eight upstream NxModApi mods built as ELF `.so` modules
   (One Tend, Inventory 9,999, Just Take Me There, Please No More Clicking, Carry Weight, Quick Save, Turn Control,
@@ -332,7 +332,7 @@ Disabled folders (leading `-` or `_`) are excluded. This is still an
 install-time check: a manifest can be incomplete or wrong about its own code,
 so the runtime's F1 Mods page and mods report also show live load state,
 manifest errors, API range mismatches and compatibility problems from the
-loaded runtime (see [MOD_INTERFACES.md](../engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md)).
+loaded runtime (see [MOD_INTERFACES.md](../engine/weavecore/runtime/docs/MOD_INTERFACES.md)).
 
 Runtime compatibility failures are enforced before code libraries load, not
 silently skipped: invalid manifests show `invalid manifest: <file>: <reason>`;
@@ -349,7 +349,7 @@ the labeled exefs fingerprint is shown as the unverified warning `game version
 requirement not checked by the runtime...`. Optional capabilities not provided
 and folders with no manifest (the explicit legacy policy) produce warnings and
 the mod stays eligible. The full policy is in
-[MOD_INTERFACES.md](../engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md).
+[MOD_INTERFACES.md](../engine/weavecore/runtime/docs/MOD_INTERFACES.md).
 
 ## Status vocabulary
 
@@ -527,7 +527,7 @@ mod in the inventory is affected today, because the only package that carries th
 | Trinity | Character Loader needs it if it used the registry (it does not) | Trinity 0.4.0 is bundled and updated by the launcher. |
 | Hook sites | `exefs/*.sites` with `@nsobid` | A site for another build ID is ignored; a site outside `main`'s code stops the build with file and line. |
 | Game update / build ID | stated on most pages (131072) | Read from `game/dump/exefs/main`; mismatched `@nsobid` sites are filtered, not applied. |
-| Rebuild | mods with `.sites`, patches, or a runtime patcher | `needs_build` at install, then `fefw.sites` vs the merged list on the Mods and Overview pages. |
+| Rebuild | mods with `.sites`, patches, or a runtime patcher | `needs_build` at install, then `weavecore.sites` vs the merged list on the Mods and Overview pages. |
 
 ## Documented conflicts between mods
 
@@ -554,12 +554,12 @@ run for this section.
 
 | Area | Finding |
 |---|---|
-| Version guard | `nxmod_init` declines with `-3` when the API is null, `version < 1`, or `log`/`is_mapped`/`on_frame` are missing (line 876). Settings need `version >= 3` and `write_file` (882); the panel needs `version >= 4` **and** `size >= offsetof(panel_visible) + 8` (898); the Obelisk list screen additionally needs the process to be `ObeliskChamber.exe` **and** `version >= 4` (675). On 0.3.0 (version 7, `size = sizeof(NxModApi)`) every gate passes and the Obelisk union member is never read, because `on_obelisk()` is false for `fefw.exe`. |
+| Version guard | `nxmod_init` declines with `-3` when the API is null, `version < 1`, or `log`/`is_mapped`/`on_frame` are missing (line 876). Settings need `version >= 3` and `write_file` (882); the panel needs `version >= 4` **and** `size >= offsetof(panel_visible) + 8` (898); the Obelisk list screen additionally needs the process to be `ObeliskChamber.exe` **and** `version >= 4` (675). On 0.3.0 (version 7, `size = sizeof(NxModApi)`) every gate passes and the Obelisk union member is never read, because `on_obelisk()` is false for `weavecore.exe`. |
 | Build guard | `known_build()` accepts the image only if `main+kScheduleVtable-8` points at `main+kScheduleTypeinfo` and that typeinfo's name is the string `N4game12_GLOBAL__N_14ImplE` (131-139), otherwise `nxmod_init` returns `-2`. This is a real guard, but it checks **one** RTTI name; the other hard-coded offsets (clock `+0x30`, `fnVarFind`, facility records, and the `kVtSystem`/`kVtMouseGuide` vtable slots used by the System sub-menu) are trusted once it passes. |
 | Hard-coded paths | None absolute: `settings.ini` is `"%s/settings.ini"` under `mod_dir` (885), and XInput comes from `xinput1_4/1_3/9_1_0.dll` by bare name (268-275). No `%APPDATA%`, no writes outside the mod folder and the game's own heap. |
 | Hook conflicts | No inline hooks on our runtime. Keys are polled with `GetAsyncKeyState`, only while the window has focus, only while the Mods panel is closed, and **ignored entirely while Shift is held** (246), which is what keeps F5 clear of Quick Save. The controller combo (LT+RT + D-pad) is read through XInput directly. The only patching is the System-menu vtable wrap (691-700), and that path is skipped whenever a panel exists (900), i.e. always on EmblemWeave. |
 | Teardown | No `nxmod_shutdown`; it registers one `on_frame` callback and one panel and never unregisters. Every decline path returns before either registration (876-895), so the host never holds a callback into a half-initialized module. Acceptable because EmblemWeave never unloads a module that started (see below); a future live-disable feature would need a shutdown export. |
-| Residual risk | The runtime is identified by exe filename and version number only, and "version ≥ 4 means the panel table" is assumed to hold across runtimes. A renamed exe or a fork with a different v4 table would be treated as EmblemWeave. On 131072 with `fefw.exe` this does not fire. |
+| Residual risk | The runtime is identified by exe filename and version number only, and "version ≥ 4 means the panel table" is assumed to hold across runtimes. A renamed exe or a fork with a different v4 table would be treated as EmblemWeave. On 131072 with `weavecore.exe` this does not fire. |
 
 ### Quick Save 1.0.0: `quick_save.cpp`
 
@@ -687,7 +687,7 @@ What its features actually rest on, from its own log strings and the call sites 
 | Static read of #5, #8, #11 (source, headers, PE tables) | Done; nothing executed. Findings in the sections above. |
 | Static read of #2 (source + DLL cross-check), #3, #6, #9, #12 (DLL exports, imports, strings, entry prologues) | Done; nothing executed |
 | Game run, any inventory mod (2026-12-04/06 audit) | **Blocked**: no decoded data or engine build on the audit machine |
-| Game run, Firebird's Weave 1.00.05 (Windows, EmblemWeave 0.1.48-beta.1, 2026-12-23) | **Incompatible**: `G0.dll` failed to load (Windows error 126; imports `fefw_rt.dll`); crash at the title screen with the 158-file RomFS overlay loaded without the DLL; the restored build reaches the title screen with no crash |
+| Game run, Firebird's Weave 1.00.05 (Windows, EmblemWeave 0.1.48-beta.1, 2026-12-23) | **Incompatible**: `G0.dll` failed to load (Windows error 126; imports `weavecore.dll`); crash at the title screen with the 158-file RomFS overlay loaded without the DLL; the restored build reaches the title screen with no crash |
 | Game run, Chore-less V1.5 (Windows, EmblemWeave 0.1.48-beta.2, 2026-12-26) | **Compatible in the tested flow, with one crash**: 39,101 IPS32 records applied with 0 conflicts, 288 merged hook sites, mod and Customizer load with 0 missing sites, Quick Menu opens on + in Dagsion, Perch menu lists Boons of Salvation, the Boons of Salvation list opens and its toggles persist (Clash to Skirmishes changes the hub Clash count 3 ↔ 4), Obelisk Chamber and Trade work, 61-minute session with a clean shutdown, Dagsion walked across the town for 6 min 49 s at 60.0 fps with 0 audio underruns, Ch.4 battle resumes (5 player, 3 enemy, 1 neutral unit listed in F1 → Cheats), pre-mod save resumes; **Inventory → Customize crashes (2 of 2)**; other cheat/rule/banes effects, Obelisk Chamber split lists, hub interactions and Retreat untested (see the Chore-less section) |
 
 Package hashes used: Character Loader 1.2.0 `5aea091fcb3587306fec962e3b726746`; Claude pack (1918728)
@@ -727,5 +727,5 @@ Limits, stated plainly:
   they are exercised by Trinity/runtime test plugins and fixtures, not by third-party gameplay.
 
 Next steps that would move a row from Automated to Verified: build the game once, install one mod, run it, and record the log
-line `mods: this build's hook sites: N (fefw.sites)` against the mod's `.sites`; then repeat per mod, then per
+line `mods: this build's hook sites: N (weavecore.sites)` against the mod's `.sites`; then repeat per mod, then per
 documented pair.

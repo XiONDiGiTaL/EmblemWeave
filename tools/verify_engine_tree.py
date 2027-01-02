@@ -10,10 +10,12 @@ prove the copied tree has no extras other than the generated Windows shader
 translator and its redistribution notices.
 
     python tools/verify_engine_tree.py list --source .
-    python tools/verify_engine_tree.py verify --source . --root target/pkg/.../engine/fefw-recomp
+    python tools/verify_engine_tree.py verify --source . --root target/pkg/.../engine/weavecore
 
-``list`` writes a JSON array of paths relative to ``engine/fefw-recomp/`` so a
-PowerShell caller can copy them without relying on native-command NUL handling.
+The source checkout uses ``engine/weavecore``. The retired
+``engine/fefw-recomp`` path is refused. ``list`` writes a JSON array of paths
+relative to that engine root so a PowerShell caller can copy them without
+relying on native-command NUL handling.
 """
 
 from __future__ import annotations
@@ -24,19 +26,35 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-ENGINE_PREFIX = "engine/fefw-recomp/"
+ENGINE_PREFIX = "engine/weavecore/"
+
+def normalize_engine_dir(value: str) -> str:
+    """Return the repository-relative engine prefix (with trailing slash)."""
+    normalized = str(value).replace("\\", "/").strip("/")
+    if normalized.startswith("./"):
+        normalized = normalized[2:]
+    prefix = normalized + "/"
+    if prefix != ENGINE_PREFIX:
+        raise EngineTreeError(
+            f"engine directory must be engine/weavecore, not {value!r}"
+        )
+    return prefix
+
+def find_engine_prefix(source: Path | str) -> str:
+    """Return the sole supported engine directory."""
+    return ENGINE_PREFIX
 
 # These are not player files: fetched toolchains, the fetched texture/shader
 # trees, the dump, generated work, the Linux translator and GitHub templates.
 # Everything else that is tracked in the engine is part of the source release.
-EXCLUDED_PREFIXES = (
-    ENGINE_PREFIX + ".github/",
-    ENGINE_PREFIX + "game/",
-    ENGINE_PREFIX + "work/",
-    ENGINE_PREFIX + "tools/download/",
-    ENGINE_PREFIX + "tools/textures/third_party/",
-    ENGINE_PREFIX + "tools/shaders/third_party/",
-    ENGINE_PREFIX + "tools/shaders/prebuilt/linux-x64/",
+EXCLUDED_RELATIVE = (
+    ".github",
+    "game",
+    "work",
+    "tools/download",
+    "tools/textures/third_party",
+    "tools/shaders/third_party",
+    "tools/shaders/prebuilt/linux-x64",
 )
 
 DEFAULT_ALLOWED = (
@@ -58,15 +76,22 @@ def normalize(path: str) -> str:
     return path
 
 
-def _excluded(path: str) -> bool:
-    return any(path == prefix.rstrip("/") or path.startswith(prefix) for prefix in EXCLUDED_PREFIXES)
+def _excluded(path: str, prefix: str = ENGINE_PREFIX) -> bool:
+    if not path.startswith(prefix):
+        return False
+    rel = path[len(prefix) :]
+    return any(
+        rel == excluded or rel.startswith(excluded + "/")
+        for excluded in EXCLUDED_RELATIVE
+    )
 
 
-def tracked_paths(source: Path | str) -> list[str]:
+def tracked_paths(source: Path | str, prefix: str = ENGINE_PREFIX) -> list[str]:
     """Tracked engine files, sorted and relative to the repository root."""
     source = Path(source)
+    prefix = normalize_engine_dir(prefix)
     proc = subprocess.run(
-        ["git", "-C", str(source), "ls-files", "-z", "--", ENGINE_PREFIX.rstrip("/")],
+        ["git", "-C", str(source), "ls-files", "-z", "--", prefix.rstrip("/")],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
@@ -82,24 +107,25 @@ def tracked_paths(source: Path | str) -> list[str]:
             path = normalize(raw.decode("utf-8"))
         except UnicodeDecodeError as e:
             raise EngineTreeError(f"git returned a path that is not UTF-8: {e}") from e
-        if not path.startswith(ENGINE_PREFIX):
-            raise EngineTreeError(f"git returned a path outside {ENGINE_PREFIX!r}: {path!r}")
-        if _excluded(path):
+        if not path.startswith(prefix):
+            raise EngineTreeError(f"git returned a path outside {prefix!r}: {path!r}")
+        if _excluded(path, prefix):
             continue
         paths.append(path)
     if not paths:
-        raise EngineTreeError(f"git tracks no engine files under {ENGINE_PREFIX!r} in {source}")
+        raise EngineTreeError(f"git tracks no engine files under {prefix!r} in {source}")
     return sorted(set(paths))
 
 
-def relative_paths(paths: list[str] | tuple[str, ...]) -> list[str]:
+def relative_paths(paths: list[str] | tuple[str, ...], prefix: str = ENGINE_PREFIX) -> list[str]:
     """Strip the engine prefix and validate the resulting relative paths."""
+    prefix = normalize_engine_dir(prefix)
     result: set[str] = set()
     for value in paths:
         path = normalize(value)
-        if not path.startswith(ENGINE_PREFIX):
-            raise EngineTreeError(f"path is outside {ENGINE_PREFIX!r}: {path!r}")
-        rel = path[len(ENGINE_PREFIX) :]
+        if not path.startswith(prefix):
+            raise EngineTreeError(f"path is outside {prefix!r}: {path!r}")
+        rel = path[len(prefix) :]
         pure = PurePosixPath(rel)
         if not rel or rel.startswith("/") or ".." in pure.parts:
             raise EngineTreeError(f"unsafe engine-relative path: {value!r}")
@@ -107,17 +133,21 @@ def relative_paths(paths: list[str] | tuple[str, ...]) -> list[str]:
     return sorted(result)
 
 
-def package_paths(paths: list[str] | tuple[str, ...]) -> list[str]:
+def package_paths(paths: list[str] | tuple[str, ...], prefix: str = ENGINE_PREFIX) -> list[str]:
     """Repository-relative engine paths with fetched/generated trees removed."""
+    prefix = normalize_engine_dir(prefix)
     normalized = [normalize(path) for path in paths]
-    return relative_paths([path for path in normalized if not _excluded(path)])
+    return relative_paths([path for path in normalized if not _excluded(path, prefix)], prefix)
 
 
-def relative_path(value: str) -> str:
+def relative_path(value: str, prefix: str = ENGINE_PREFIX) -> str:
     """Accept a path relative to the engine root, or a repository-relative one."""
     path = normalize(value)
-    if path.startswith(ENGINE_PREFIX):
-        path = path[len(ENGINE_PREFIX) :]
+    for candidate in (prefix, ENGINE_PREFIX):
+        candidate = normalize_engine_dir(candidate)
+        if path.startswith(candidate):
+            path = path[len(candidate) :]
+            break
     pure = PurePosixPath(path)
     if not path or path.startswith("/") or ".." in pure.parts:
         raise EngineTreeError(f"unsafe engine-relative path: {value!r}")
@@ -154,10 +184,20 @@ def main(argv: list[str] | None = None) -> int:
 
     list_cmd = sub.add_parser("list", help="print tracked engine-relative paths as a JSON array")
     list_cmd.add_argument("--source", default=".", help="repository root (default: .)")
+    list_cmd.add_argument(
+        "--engine-dir",
+        default=None,
+        help="engine directory to read (engine/weavecore; default: auto)",
+    )
 
     verify_cmd = sub.add_parser("verify", help="compare a copied engine tree with the tracked list")
     verify_cmd.add_argument("--source", default=".", help="repository root (default: .)")
-    verify_cmd.add_argument("--root", required=True, help="copied engine/fefw-recomp directory")
+    verify_cmd.add_argument("--root", required=True, help="copied engine directory such as engine/weavecore")
+    verify_cmd.add_argument(
+        "--engine-dir",
+        default=None,
+        help="engine source directory to compare against (engine/weavecore; default: auto)",
+    )
     verify_cmd.add_argument(
         "--allow",
         action="append",
@@ -167,10 +207,17 @@ def main(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     try:
+        prefix = (
+            normalize_engine_dir(args.engine_dir)
+            if args.engine_dir
+            else find_engine_prefix(args.source)
+        )
         if args.command == "list":
-            sys.stdout.write(json.dumps(package_paths(tracked_paths(args.source)), ensure_ascii=True) + "\n")
+            sys.stdout.write(
+                json.dumps(package_paths(tracked_paths(args.source, prefix), prefix), ensure_ascii=True) + "\n"
+            )
             return 0
-        expected = package_paths(tracked_paths(args.source))
+        expected = package_paths(tracked_paths(args.source, prefix), prefix)
         allowed = sorted({relative_path(value) for value in args.allow})
         problems = verify_tree(args.root, expected, allowed)
         if problems:

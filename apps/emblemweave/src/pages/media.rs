@@ -1280,7 +1280,7 @@ fn advanced_graphics(app: &mut App, ui: &mut egui::Ui) {
                 ui,
                 &p,
                 "Show debug console",
-                "Displays the runtime's console window (fefw.exe) for troubleshooting. Off by default to avoid an unwanted console window; logging to fefw.log continues regardless.",
+                "Displays the runtime's console window (weavecore.exe) for troubleshooting. Off by default to avoid an unwanted console window; logging to fefw.log continues regardless.",
                 |ui| {
                     widgets::toggle(ui, &p, &mut app.config.show_debug_console);
                 },
@@ -1715,7 +1715,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
             crate::i18n::text(
                 "ReShade adds its own post-processing layer and presets. Its Vulkan layer is installed once for Windows, \
                  then ReShadeApps.ini decides which executables load it. The official setup tool writes both; EmblemWeave \
-                 opens it for this build's fefw.exe with Vulkan preselected. Nothing from ReShade is bundled.",
+                 opens it for this build's weavecore.exe with Vulkan preselected. Nothing from ReShade is bundled.",
             )
             .size(12.5)
             .color(p.body),
@@ -1730,9 +1730,9 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
             },
         );
             let (tone, detail) = if !status.installed {
-                (Tone::Warn, "No ReShade64.dll and manifest were found in %ProgramData%\\ReShade. Run the official setup, choose this build's fefw.exe, then select Vulkan.".to_string())
+                (Tone::Warn, "No ReShade64.dll and manifest were found in %ProgramData%\\ReShade. Run the official setup, choose this build's weavecore.exe, then select Vulkan.".to_string())
             } else if !status.enabled {
-                (Tone::Warn, "ReShade is installed, but this build's fefw.exe is not in ReShadeApps.ini. Run setup for this executable; it adds the allowlist entry.".to_string())
+                (Tone::Warn, "ReShade is installed, but this build's weavecore.exe is not in ReShadeApps.ini. Run setup for this executable; it adds the allowlist entry.".to_string())
             } else if !status.configured {
                 (
                     Tone::Neutral,
@@ -1749,7 +1749,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
             ui.label(crate::i18n::text(detail).size(12.5).color(tone.color(&p)));
             ui.add_space(theme::SPACE_S);
 
-            // The presets the release ships. Applying one copies the shaders and the preset beside fefw.exe and points
+            // The presets the release ships. Applying one copies the shaders and the preset beside weavecore.exe and points
             // ReShade.ini at it, so the look is a single press instead of files a player has to find.
             let presets = crate::engine::ship_presets();
             if !presets.is_empty() {
@@ -1786,7 +1786,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                 });
                 ui.data_mut(|d| d.insert_temp(choice_id, choice.clone()));
                 let hint = if status.configured {
-                    "Copied beside fefw.exe. In game, F3 steps to the next preset, F4 to the previous one, and Home opens ReShade's overlay."
+                    "Copied beside weavecore.exe. In game, F3 steps to the next preset, F4 to the previous one, and Home opens ReShade's overlay."
                 } else {
                     "ReShade.ini is written the first time the game runs with ReShade on; the preset can be applied then."
                 };
@@ -1808,13 +1808,13 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                     });
                     if let Some(path) = picked {
                         match crate::engine::launch_reshade_setup(&path) {
-                            Ok(()) => app.notify("ReShade setup opened for fefw.exe. Choose Vulkan, effects and any add-ons there; Windows will ask for permission to register the layer.", Tone::Ok),
+                            Ok(()) => app.notify("ReShade setup opened for weavecore.exe. Choose Vulkan, effects and any add-ons there; Windows will ask for permission to register the layer.", Tone::Ok),
                             Err(e) => app.notify(e, Tone::Bad),
                         }
                     }
                 }
                 if widgets::button(ui, &p, "Download & install ReShade", true)
-                    .on_hover_text(crate::i18n::tr("Downloads the latest full add-on support setup from reshade.me and runs it for this build's fefw.exe with Vulkan selected. Windows asks for administrator approval."))
+                    .on_hover_text(crate::i18n::tr("Downloads the latest full add-on support setup from reshade.me and runs it for this build's weavecore.exe with Vulkan selected. Windows asks for administrator approval."))
                     .clicked()
                 {
                     match crate::engine::download_reshade_setup() {
@@ -1844,7 +1844,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
             if widgets::button(ui, &p, "Setup guide", true)
-                .on_hover_text(crate::i18n::tr("Step-by-step ReShade install instructions for this build's fefw.exe"))
+                .on_hover_text(crate::i18n::tr("Step-by-step ReShade install instructions for this build's weavecore.exe"))
                 .clicked()
             {
                 guide_open = true;
@@ -1876,7 +1876,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
         });
             ui.add_space(4.0);
             ui.label(
-            crate::i18n::text("Use the Add-on build if you want ReShade add-ons: it loads .addon64 files from beside fefw.exe. Presets and shader packs also live there. Depth-based effects depend on the depth buffer the engine exposes, which is not guaranteed.")
+            crate::i18n::text("Use the Add-on build if you want ReShade add-ons: it loads .addon64 files from beside weavecore.exe. Presets and shader packs also live there. Depth-based effects depend on the depth buffer the engine exposes, which is not guaranteed.")
                 .size(12.0)
                 .color(p.muted),
         );
@@ -1894,17 +1894,17 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
             &p,
             "reshade-setup-guide",
             "ReShade setup guide",
-            "Install ReShade's Vulkan layer for this build's fefw.exe.",
+            "Install ReShade's Vulkan layer for this build's weavecore.exe.",
             700.0,
             |ui| {
                 ui.label(
-                    crate::i18n::text("ReShade is a separate program. EmblemWeave does not bundle it; it downloads the official setup from reshade.me and points it at this build's fefw.exe.")
+                    crate::i18n::text("ReShade is a separate program. EmblemWeave does not bundle it; it downloads the official setup from reshade.me and points it at this build's weavecore.exe.")
                         .size(12.5)
                         .color(p.body),
                 );
                 ui.add_space(theme::SPACE_S);
                 ui.label(
-                    crate::i18n::text("This build's fefw.exe:")
+                    crate::i18n::text("This build's weavecore.exe:")
                         .font(theme::semibold(13.0))
                         .color(p.ink),
                 );
@@ -1920,9 +1920,9 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                     &p,
                     "1. Automatic install",
                     &[
-                        "Press Download & install ReShade. EmblemWeave downloads the latest full add-on support setup from reshade.me and runs it for the fefw.exe path above with Vulkan selected.",
-                        "Approve the Windows administrator prompt. The setup registers the Vulkan layer and writes ReShade.ini beside fefw.exe.",
-                        "The silent install skips optional effect packs and add-ons. To choose them, press Set up ReShade… and run the setup window for the same fefw.exe.",
+                        "Press Download & install ReShade. EmblemWeave downloads the latest full add-on support setup from reshade.me and runs it for the weavecore.exe path above with Vulkan selected.",
+                        "Approve the Windows administrator prompt. The setup registers the Vulkan layer and writes ReShade.ini beside weavecore.exe.",
+                        "The silent install skips optional effect packs and add-ons. To choose them, press Set up ReShade… and run the setup window for the same weavecore.exe.",
                     ],
                     None,
                 );
@@ -1933,7 +1933,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                     "2. Manual install",
                     &[
                         "Open reshade.me/#download and download ReShade with full add-on support.",
-                        "Run the downloaded setup, click Browse, and choose the fefw.exe path shown above.",
+                        "Run the downloaded setup, click Browse, and choose the weavecore.exe path shown above.",
                         "Select Vulkan, choose the effect packs and add-ons you want, then finish the setup.",
                     ],
                     Some(("Open ReShade download page", RESHADE_DOWNLOAD_PAGE)),
@@ -1945,7 +1945,7 @@ fn reshade_settings(app: &mut App, ui: &mut egui::Ui) {
                     "3. Start the game",
                     &[
                         "Start the game from EmblemWeave and press Home to open ReShade's overlay.",
-                        "Keep presets, reshade-shaders and .addon64 files beside fefw.exe. The Load ReShade switch only disables the layer for this game.",
+                        "Keep presets, reshade-shaders and .addon64 files beside weavecore.exe. The Load ReShade switch only disables the layer for this game.",
                     ],
                     None,
                 );
@@ -2788,7 +2788,7 @@ fn upscaler_files(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.add_space(theme::SPACE_S);
             ui.label(
-            crate::i18n::text("AMD Adrenalin can add fefw.exe as a game (Gaming > Add) for driver features such as Fluid Motion Frames 2.1. AFMF works with Vulkan on RX 7000 in borderless fullscreen, needs Adrenalin 25.3.1 or newer, and requires VSync off in both the game and the driver; the launcher cannot toggle a driver-side feature.")
+            crate::i18n::text("AMD Adrenalin can add weavecore.exe as a game (Gaming > Add) for driver features such as Fluid Motion Frames 2.1. AFMF works with Vulkan on RX 7000 in borderless fullscreen, needs Adrenalin 25.3.1 or newer, and requires VSync off in both the game and the driver; the launcher cannot toggle a driver-side feature.")
                 .size(12.0)
                 .color(p.muted),
         );

@@ -1,9 +1,9 @@
-//! The player build path: a runtime compiled at release time (`fefw_rt.dll` and
+//! The player build path: a runtime compiled at release time (`weavecore.dll` and
 //! its import library) plus the lifted game code compiled with Zig.
 //!
-//! The engine's `game-build/release/fefw_build.py` builds the game this way for
+//! The engine's `game-build/release/weavecore_build.py` builds the game this way for
 //! the engine's own release. An EmblemWeave release package carries the same
-//! payload under `engine/fefw-recomp/tools/build/`, so a player never installs
+//! payload under `engine/weavecore/tools/build/`, so a player never installs
 //! Visual Studio, the Windows SDK, LLVM, CMake or Ninja: the release compiles
 //! the runtime once, and the launcher downloads only the pinned Zig compiler
 //! (through `portable.rs`) and compiles what depends on the player's own dump.
@@ -25,31 +25,31 @@ pub const ZIG_BYTES: u64 = 100_268_137;
 
 /// Files that together make the prebuilt player runtime usable. The script is
 /// tracked in the engine tree; the rest is produced by the release pipeline
-/// (`game-build/scripts/build_fefw.ps1 -Target fefw_rt -CMakeArgs "-DFEFW_RT_DLL=ON"`).
+/// (`game-build/scripts/build_weavecore.ps1 -Target weavecore_rt -CMakeArgs "-DWEAVECORE_RT_DLL=ON"`).
 pub const RUNTIME_FILES: &[&str] = &[
-    "tools/build/fefw_rt.dll",
-    "tools/build/sdk/fefw_rt.lib",
-    "tools/build/sdk/fefw_stub.cpp",
-    "tools/build/sdk/fefw_rt_api.h",
-    "tools/build/sdk/fefw_fma.c",
-    "tools/build/sdk/fefw.rc",
-    "tools/build/sdk/fefw.manifest",
-    "tools/build/sdk/fefw.ico",
-    "game-build/release/fefw_build.py",
+    "tools/build/weavecore.dll",
+    "tools/build/sdk/weavecore.lib",
+    "tools/build/sdk/weavecore_stub.cpp",
+    "tools/build/sdk/weavecore_rt_api.h",
+    "tools/build/sdk/weavecore_fma.c",
+    "tools/build/sdk/weavecore.rc",
+    "tools/build/sdk/weavecore.manifest",
+    "tools/build/sdk/weavecore.ico",
+    "game-build/release/weavecore_build.py",
 ];
 
 /// A complete prebuilt runtime payload inside the engine tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Runtime {
-    /// The engine tree (`…/engine/fefw-recomp`).
+    /// The engine tree (`…/engine/weavecore`).
     pub root: PathBuf,
     /// The staged payload folder (`tools/build`).
     pub dir: PathBuf,
-    /// `fefw_rt.dll`: the runtime, copied beside `fefw.exe` when the game is built.
+    /// `weavecore.dll`: the runtime, copied beside `weavecore.exe` when the game is built.
     pub dll: PathBuf,
     /// Import library and stub sources (`tools/build/sdk`).
     pub sdk: PathBuf,
-    /// `game-build/release/fefw_build.py`.
+    /// `game-build/release/weavecore_build.py`.
     pub script: PathBuf,
 }
 
@@ -78,12 +78,12 @@ pub fn runtime(root: &Path) -> Option<Runtime> {
     Some(Runtime {
         root: root.to_path_buf(),
         dir: root.join("tools").join("build"),
-        dll: root.join("tools").join("build").join("fefw_rt.dll"),
+        dll: root.join("tools").join("build").join("weavecore.dll"),
         sdk: root.join("tools").join("build").join("sdk"),
         script: root
             .join("game-build")
             .join("release")
-            .join("fefw_build.py"),
+            .join("weavecore_build.py"),
     })
 }
 
@@ -123,7 +123,7 @@ pub fn ensure_zig(
     zig_in(root).ok_or_else(|| {
         format!(
             "Zig {ZIG_VERSION} was unpacked but zig.exe is not in {}",
-            root.join("tools").join("bin").display()
+            crate::portable::bin_dir_for(root).display()
         )
     })
 }
@@ -132,8 +132,9 @@ pub fn ensure_zig(
 /// copy bundled by a package (`tools/build/zig/zig.exe`).
 pub fn zig_in(root: &Path) -> Option<PathBuf> {
     [
-        root.join("tools").join("bin").join("zig.exe"),
+        crate::portable::bin_dir_for(root).join("zig.exe"),
         root.join("tools").join("build").join("zig").join("zig.exe"),
+        root.join("tools").join("bin").join("zig.exe"),
     ]
     .into_iter()
     .find(|p| p.is_file())
@@ -145,17 +146,24 @@ pub fn zig(root: &Path) -> Option<PathBuf> {
 }
 
 /// Copy the runtime files beside the executable a player build just wrote:
-/// `fefw_rt.dll` (the executable imports it), the two fonts the runtime loads
+/// `weavecore.dll` (the executable imports it), the two fonts the runtime loads
 /// from its own folder, and any ASTC decoder DLL the runtime build produced.
 pub fn stage_runtime(exe: &Path, rt: &Runtime) -> Result<(), String> {
     let beside = exe
         .parent()
         .ok_or_else(|| format!("{} has no folder", exe.display()))?;
     std::fs::create_dir_all(beside).map_err(|e| format!("creating {}: {e}", beside.display()))?;
-    let dst = beside.join("fefw_rt.dll");
+    let dst = beside.join("weavecore.dll");
     if rt.dll != dst {
         std::fs::copy(&rt.dll, &dst)
-            .map_err(|e| format!("copying {} beside fefw.exe: {e}", rt.dll.display()))?;
+            .map_err(|e| format!("copying {} beside weavecore.exe: {e}", rt.dll.display()))?;
+    }
+    // Existing code-mod DLLs import the legacy runtime file name. The exports
+    // are identical, so a copy beside the executable keeps those mods loading.
+    let legacy_dst = beside.join("fefw_rt.dll");
+    if legacy_dst != dst {
+        std::fs::copy(&dst, &legacy_dst)
+            .map_err(|e| format!("copying the legacy runtime name beside weavecore.exe: {e}"))?;
     }
     let fonts = beside.join("fonts");
     std::fs::create_dir_all(&fonts).map_err(|e| format!("creating {}: {e}", fonts.display()))?;
@@ -168,7 +176,7 @@ pub fn stage_runtime(exe: &Path, rt: &Runtime) -> Result<(), String> {
             .join(name);
         if from.is_file() {
             std::fs::copy(&from, fonts.join(name))
-                .map_err(|e| format!("copying font {name} beside fefw.exe: {e}"))?;
+                .map_err(|e| format!("copying font {name} beside weavecore.exe: {e}"))?;
         }
     }
     if let Ok(entries) = std::fs::read_dir(&rt.dir) {
@@ -184,7 +192,7 @@ pub fn stage_runtime(exe: &Path, rt: &Runtime) -> Result<(), String> {
 }
 
 /// Search a file for an ASCII marker without loading a 170 MB executable into
-/// memory. Used to tell a player build (which imports `fefw_rt.dll`) from a
+/// memory. Used to tell a player build (which imports `weavecore.dll`) from a
 /// developer build (one self-contained executable).
 pub fn file_contains_ascii(path: &Path, needle: &[u8]) -> bool {
     let Ok(mut file) = std::fs::File::open(path) else {
@@ -238,17 +246,17 @@ fn pe_machine(path: &Path) -> Result<u16, String> {
     Ok(u16::from_le_bytes([coff[4], coff[5]]))
 }
 
-/// Whether an executable imports `fefw_rt.dll` and what stops it from starting
+/// Whether an executable imports `weavecore.dll` and what stops it from starting
 /// because of that: a missing DLL beside it, or one that is not an x64 image.
 /// A self-contained developer build imports nothing like that and passes.
 pub fn runtime_defect(exe: &Path) -> Option<String> {
-    if !file_contains_ascii(exe, b"fefw_rt.dll") {
+    if !file_contains_ascii(exe, b"weavecore.dll") {
         return None;
     }
     let Some(dir) = exe.parent() else {
-        return Some("has no folder for the fefw_rt.dll it needs".to_string());
+        return Some("has no folder for the weavecore.dll it needs".to_string());
     };
-    let dll = dir.join("fefw_rt.dll");
+    let dll = dir.join("weavecore.dll");
     if !dll.is_file() {
         return Some(format!(
             "needs the bundled runtime {} beside it; press Build the game again so the launcher copies it there",
@@ -298,13 +306,13 @@ mod tests {
         assert!(!payload_started(root), "an empty tree is a source checkout");
         payload_fixture(root);
         let rt = runtime(root).expect("complete payload");
-        assert_eq!(rt.dll, root.join("tools/build/fefw_rt.dll"));
+        assert_eq!(rt.dll, root.join("tools/build/weavecore.dll"));
         assert_eq!(rt.sdk, root.join("tools/build/sdk"));
         assert!(payload_started(root));
-        std::fs::remove_file(root.join("tools/build/sdk/fefw_rt.lib")).unwrap();
+        std::fs::remove_file(root.join("tools/build/sdk/weavecore.lib")).unwrap();
         assert!(runtime(root).is_none());
         let why = payload_problem(root).unwrap_err();
-        assert!(why.contains("fefw_rt.lib"), "{why}");
+        assert!(why.contains("weavecore.lib"), "{why}");
         assert!(
             payload_started(root),
             "a partial payload is not a source checkout"
@@ -331,7 +339,7 @@ mod tests {
         assert_eq!(piece.sha256, ZIG_SHA256);
         assert_eq!(piece.bytes, ZIG_BYTES);
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../engine/fefw-recomp/game-build/scripts/make-release.ps1");
+            .join("../../engine/weavecore/game-build/scripts/make-release.ps1");
         let text = std::fs::read_to_string(&script).unwrap_or_default();
         assert!(
             text.contains(ZIG_VERSION),
@@ -347,20 +355,20 @@ mod tests {
     fn a_player_executable_needs_a_real_x64_runtime_beside_it() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
-        let exe = dir.join("fefw.exe");
-        // A self-contained developer build names no fefw_rt.dll and needs no sibling file.
+        let exe = dir.join("weavecore.exe");
+        // A self-contained developer build names no weavecore.dll and needs no sibling file.
         std::fs::write(&exe, fake_pe(0x8664)).unwrap();
         assert_eq!(runtime_defect(&exe), None);
         // A player build imports it: without the sibling DLL the game is not playable.
-        std::fs::write(&exe, b"MZ ... fefw_rt.dll ...").unwrap();
+        std::fs::write(&exe, b"MZ ... weavecore.dll ...").unwrap();
         let why = runtime_defect(&exe).expect("missing runtime DLL");
-        assert!(why.contains("fefw_rt.dll"), "{why}");
+        assert!(why.contains("weavecore.dll"), "{why}");
         // A truncated or foreign DLL is refused, an x64 PE is accepted.
-        std::fs::write(dir.join("fefw_rt.dll"), b"not a dll").unwrap();
+        std::fs::write(dir.join("weavecore.dll"), b"not a dll").unwrap();
         assert!(runtime_defect(&exe).unwrap().contains("damaged"));
-        std::fs::write(dir.join("fefw_rt.dll"), fake_pe(0x14c)).unwrap();
+        std::fs::write(dir.join("weavecore.dll"), fake_pe(0x14c)).unwrap();
         assert!(runtime_defect(&exe).unwrap().contains("not x64"));
-        std::fs::write(dir.join("fefw_rt.dll"), fake_pe(0x8664)).unwrap();
+        std::fs::write(dir.join("weavecore.dll"), fake_pe(0x8664)).unwrap();
         assert_eq!(runtime_defect(&exe), None);
     }
 
@@ -376,12 +384,12 @@ mod tests {
             std::fs::write(p, b"font").unwrap();
         }
         std::fs::write(rt.dir.join("astcdec-avx2-shared.dll"), b"dll").unwrap();
-        let out = temp.path().join("release/fefw.exe");
+        let out = temp.path().join("release/weavecore.exe");
         std::fs::create_dir_all(out.parent().unwrap()).unwrap();
         std::fs::write(&out, b"exe").unwrap();
         stage_runtime(&out, &rt).unwrap();
         let beside = out.parent().unwrap();
-        assert!(beside.join("fefw_rt.dll").is_file());
+        assert!(beside.join("weavecore.dll").is_file());
         assert!(beside.join("fonts/Sora.ttf").is_file());
         assert!(beside.join("astcdec-avx2-shared.dll").is_file());
     }

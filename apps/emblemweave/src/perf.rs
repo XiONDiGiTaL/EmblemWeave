@@ -72,11 +72,19 @@ impl Frames {
                 .min(n - 1);
             times[i] * 1000.0
         };
-        // The rate of the slowest `1 - p` of the frames: the 1 % low is the worst
-        // frame of the slowest hundredth, not whichever frame sits at that rank.
-        let low = |p: f32| {
-            let k = ((n as f32) * (1.0 - p)).ceil().max(1.0) as usize;
-            1.0 / times[n - k.min(n)]
+        // The rate over the slowest bucket: frames divided by the time those
+        // frames took (the mean of their frame times). This is the true 1 % /
+        // 0.1 % low, not the rate of one frame sitting at a rank. The bucket
+        // sizes use integer division for the same rounding as the runtime.
+        let low = |count: usize| {
+            let k = count.max(1).min(n);
+            let start = n - k;
+            let slow_s: f32 = times[start..].iter().sum();
+            if slow_s > 0.0 {
+                k as f32 / slow_s
+            } else {
+                0.0
+            }
         };
         Stats {
             frames: n,
@@ -84,8 +92,8 @@ impl Frames {
             max_ms: times[n - 1] * 1000.0,
             p99_ms: pct(0.99),
             avg_fps: 1.0 / (sum / n as f32),
-            low1_fps: low(0.99),
-            low01_fps: low(0.999),
+            low1_fps: low(n / 100),
+            low01_fps: low(n / 1000),
         }
     }
 }
@@ -99,9 +107,9 @@ pub struct Stats {
     /// The 99th percentile frame time, in milliseconds: what the graph scales
     /// to, so one rare hitch does not flatten everything else.
     pub p99_ms: f32,
-    /// The rate at the 99th percentile frame time: the 1 % low.
+    /// The rate over the slowest 1 % of frames (their mean frame time).
     pub low1_fps: f32,
-    /// The rate at the 99.9th percentile frame time: the 0.1 % low.
+    /// The rate over the slowest 0.1 % of frames (at least one frame).
     pub low01_fps: f32,
 }
 
@@ -138,6 +146,24 @@ mod tests {
         );
         assert!((s.max_ms - 100.0).abs() < 0.01);
         // The rank-based 99th percentile is still a normal frame.
+        assert!((s.p99_ms - 1000.0 / 60.0).abs() < 0.5, "p99 {}", s.p99_ms);
+    }
+
+    #[test]
+    fn lows_average_the_slowest_bucket() {
+        // 297 steady frames and three slow frames (30, 50, 70 ms).
+        // The slowest 1 % is three frames: 0.15 s / 3 = 50 ms -> 20 fps.
+        // P99 is still a steady frame, and the 0.1 % bucket is the single worst frame.
+        let mut t = vec![1.0 / 60.0; 297];
+        t.extend_from_slice(&[0.03, 0.05, 0.07]);
+        let s = with(&t).stats();
+        assert!((s.low1_fps - 20.0).abs() < 0.05, "1% low {}", s.low1_fps);
+        assert!(
+            (s.low01_fps - 1.0 / 0.07).abs() < 0.05,
+            "0.1% low {}",
+            s.low01_fps
+        );
+        assert!(s.low01_fps < s.low1_fps);
         assert!((s.p99_ms - 1000.0 / 60.0).abs() < 0.5, "p99 {}", s.p99_ms);
     }
 

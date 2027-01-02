@@ -1,6 +1,6 @@
 # F1 menu guide
 
-The **F1** overlay is the engine's own settings menu. It is drawn by the fefw-recomp runtime over the game, and it is separate from EmblemWeave's **F10** menu.
+The **F1** overlay is the engine's own settings menu. It is drawn by the WeaveCore runtime over the game, and it is separate from EmblemWeave's **F10** menu.
 
 | Key | Menu | What it is for |
 | --- | --- | --- |
@@ -109,7 +109,7 @@ The Game tab holds every Fortune's Weave setting, grouped in this order. Restart
 - The launcher writes its display, graphics and audio keys to the run folder's `fefw.ini` and `controls.ini` before each start. It writes only values that changed since the last start, so a setting changed in F1 is not overwritten on the next Play.
 - The launcher adopts `[perf]`, `[nvn]` and `[gfx]` values changed in F1 back into its pages. The Audio page reads the master value back; a 185% write and a 200% value adopted from the engine have a regression test.
 - Some settings apply live (for example master gain or sharpening); others are read at the next start (resolution, display mode and some upscaler choices). **What the game will start with** on the Graphics/Audio pages is the authoritative "next start" view.
-- The engine's full key reference is [runtime/docs/CONFIG.md](../engine/fefw-recomp/runtime/docs/CONFIG.md).
+- The engine's full key reference is [runtime/docs/CONFIG.md](../engine/weavecore/runtime/docs/CONFIG.md).
 
 ## Configuration files and backup
 

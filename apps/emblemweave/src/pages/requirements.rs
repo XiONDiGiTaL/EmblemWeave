@@ -351,9 +351,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .is_some_and(|root| crate::player_build::payload_started(&root));
             ui.label(
                 crate::i18n::text(if player_mode {
-                    "EmblemWeave downloads these pinned tools itself when needed. They stay in engine\\fefw-recomp\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline."
+                    "EmblemWeave downloads these pinned tools itself when needed. They stay in engine\\weavecore\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline."
                 } else {
-                    "EmblemWeave downloads these pinned tools itself when this PC has no usable copy. They stay in engine\\fefw-recomp\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline."
+                    "EmblemWeave downloads these pinned tools itself when this PC has no usable copy. They stay in engine\\weavecore\\tools and are not added to the system PATH. Checked archives stay in tools\\download so a repair can work offline."
                 })
                     .size(12.0)
                     .color(p.body),

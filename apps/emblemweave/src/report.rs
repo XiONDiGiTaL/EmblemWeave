@@ -672,7 +672,7 @@ pub fn bundle(app: &App, note: &str) -> Result<PathBuf, String> {
             copy_file(&dir.join(name), &dst.join(name));
         }
     }
-    // ReShade writes beside fefw.exe, not in the run folder. Its log names a
+    // ReShade writes beside weavecore.exe, not in the run folder. Its log names a
     // preset that failed to compile, which is invisible to fefw.log: the shader
     // error happens in the layer before the engine gets a frame (#121).
     if let Some(dir) = crate::engine::game_folder() {

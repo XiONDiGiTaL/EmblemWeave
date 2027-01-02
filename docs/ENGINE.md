@@ -1,13 +1,13 @@
 # Engine research and tooling
 
-EmblemWeave plays the game through [fefw-recomp](https://github.com/Goldoire/fefw-recomp), its **permanent primary engine**: the
+EmblemWeave plays the game through **WeaveCore**, based on [fefw-recomp](https://github.com/Goldoire/fefw-recomp), its **permanent primary engine**: the
 lifter, generated game code, runtime, graphics, audio and services that Build the game and Play use. EmblemWeave is the launcher
 around it, and that division does not change.
 
 The Rust crates described here are supporting work: the recompiler in `crates/ew-lift` and the host services in `crates/ew-boot`,
 reached through the opt-in `ew-run`/`ew-native` research path. They exist to verify the lifter, test host-service behavior and
-measure how NVN work maps to Vulkan. They are not a second shipping engine, they do not replace fefw-recomp, and Play does not
-start them. fefw-recomp remains the reference for every behavior the launcher ships; where it has already worked something out,
+measure how NVN work maps to Vulkan. They are not a second shipping engine, they do not replace WeaveCore, and Play does not
+start them. WeaveCore remains the reference for every behavior the launcher ships; where it has already worked something out,
 this work reads its code and docs, which its GPL-3.0 license allows.
 
 This page is a research log, not a replacement roadmap. [docs/STATUS.md](STATUS.md) records the project's state and the
@@ -59,7 +59,7 @@ The game draws with NVN. EmblemWeave already tracks NVN's devices, memory pools,
    BGRA8 and RGB10A2 so far) and uploads it on every present, scaled to the window. `ew-run --window` turns it on. What is on screen is still whatever
    the game last left in that texture, because clears and draws are not executed yet: that is the next step, and the first frame that is the game's own.
 2. Textures: the Switch's block-linear layouts and its compressed formats, uploaded to Vulkan.
-3. Shaders: the game's Maxwell/Ampere shader binaries translated to SPIR-V. This is the largest single piece; fefw-recomp uses
+3. Shaders: the game's Maxwell/Ampere shader binaries translated to SPIR-V. This is the largest single piece; WeaveCore uses
    a MIT-licensed shader translator offline, and EmblemWeave can do the same as a build step before writing its own.
 4. Draw calls, render targets, blending, depth and the rest of the pipeline state.
 
@@ -70,9 +70,12 @@ to the game's HID state (`hid.rs`), with the bindings from the launcher's Contro
 
 ## 5. Launcher integration
 
-There is no launcher switch to this research path. **Play** and **Build the game** continue to target fefw-recomp; the
+There is no launcher switch to this research path. **Play** and **Build the game** continue to target WeaveCore; the
 `ew-run`/`ew-native` binaries are built and tested separately, and are not shipped as the game. Saves and mods remain in the
-layout fefw-recomp uses, and any future experiment here must keep that layout and the launcher's existing workflows intact.
+layout WeaveCore uses, and any future experiment here must keep that layout and the launcher's existing workflows intact.
+
+WeaveCore is the only engine the launcher selects. Older `engine/fefw-recomp` installations use the automatic startup
+migration and cleanup described in [MIGRATION.md](MIGRATION.md); the retired engine is not a launch fallback.
 
 The runtime already maps the game's memory in one host block rather than at the game's own addresses. That is a difference a
 cheat engine would have to account for, and one reason this path stays research until it can be proven without changing what

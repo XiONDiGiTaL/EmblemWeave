@@ -2,7 +2,7 @@
 
 EmblemWeave can install code patches for `main` as an ExeFS mod and apply them
 before the recompiler lifts the game. This is **not** a runtime patch: the built
-`fefw.exe` contains the changed code, so installing, editing, enabling,
+`weavecore.exe` contains the changed code, so installing, editing, enabling,
 disabling or removing a patch requires **Build the game** before **Play**.
 
 > **Status:** the patch formats in this document have shipped since 0.1.37.
@@ -147,7 +147,7 @@ into memory using that table before changing any byte.
 ## Recompilation and patched code
 
 Applying an IPS/IPS32/PCHTXT patch to `main` is only half the path: the launcher
-then lifts that patched `main` into C++ and compiles it into `fefw.exe`. The
+then lifts that patched `main` into C++ and compiles it into `weavecore.exe`. The
 lifter must not assume that hand-written mod code follows the game compiler's
 AAPCS64 conventions. Mod code may:
 
@@ -307,7 +307,7 @@ build's `main.plain` range list and merged hook-site list are inputs to the lift
 stamp as well, so adding, removing or editing a patch or `.sites` file cannot
 reuse an executable built from different bytes or hooks.
 
-Starting `fefw.exe` directly bypasses this guard. It runs the executable as it
+Starting `weavecore.exe` directly bypasses this guard. It runs the executable as it
 was last built; the launcher cannot change that from outside.
 
 ## Troubleshooting

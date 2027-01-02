@@ -91,7 +91,7 @@ law.
 ## Third-party software and services
 
 EmblemWeave includes or invokes third-party components with their own licenses
-and terms. `docs/THIRD_PARTY.md` and the notices in `engine/fefw-recomp` name
+and terms. `docs/THIRD_PARTY.md` and the notices in `engine/weavecore` name
 them. GitHub, GameBanana, LLVM, AMD, NVIDIA, Intel, Microsoft, Python, and the
 other services and tools mentioned in the documentation are independent of this
 project and have their own terms and privacy practices. Discord is optional:

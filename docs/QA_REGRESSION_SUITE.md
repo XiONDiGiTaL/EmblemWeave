@@ -12,7 +12,7 @@ copy and the in-game save → relaunch → reload check were not run (see "Not d
 
 | File | What it does |
 | --- | --- |
-| `tools/qa/gameplay_suite.py` | Reads a case file (JSON), copies the case's save to the test install's `Auto` slot, launches `fefw.exe --ini <install>/data/play/fefw.ini`, sends real clicks and key events to the game window, waits for log lines, takes screenshots, samples the process every second, and closes the game with `WM_CLOSE`. It keeps the `Auto` that was there before the suite and puts it back at the end. |
+| `tools/qa/gameplay_suite.py` | Reads a case file (JSON), copies the case's save to the test install's `Auto` slot, launches `weavecore.exe --ini <install>/data/play/fefw.ini`, sends real clicks and key events to the game window, waits for log lines, takes screenshots, samples the process every second, and closes the game with `WM_CLOSE`. It keeps the `Auto` that was there before the suite and puts it back at the end. |
 | `tools/qa/gpu_sampler.ps1` | Samples `\GPU Engine(*)\Utilization Percentage` (sum of the 3D engines) once a second into a CSV while the game runs. |
 | `tools/qa/analyze_gameplay_log.py` | Turns a run's `fefw.log` plus its CSVs into one block of numbers: load time and load hitches, fps and 10-second windows, 1% low, worst frame, frame spikes with their cause, footprint, RAM, video memory, working set, handles, threads, guest pool census per map load, audio queue/underruns/dropped, CPU per core, GPU present time and utilization, error lines, shutdown lines. `--json` writes the same as JSON. |
 
@@ -23,8 +23,8 @@ loaded screenshot as the check. The case files are in `tools/qa/cases/` (`hub_ro
 `probe_library.json`, `soak_15cycles.json`); they name the save folders of the library below.
 
 Slow-frame profile: add `[prof] sample_hz = 500` and `hitch_ms = 20` (and `sample_out = <folded file>`) to the install's
-`fefw.ini`, run one case, then `python engine/fefw-recomp/tools/perf/prof_hitch.py <folded> --log <run log> --map
-<fefw_rt.map> --min-ms 50`. The map comes from a runtime build linked with `/MAP` (`build_fefw.ps1 ... -Target fefw_rt
+`fefw.ini`, run one case, then `python engine/weavecore/tools/perf/prof_hitch.py <folded> --log <run log> --map
+<weavecore_rt.map> --min-ms 50`. The map comes from a runtime build linked with `/MAP` (`build_weavecore.ps1 ... -Target weavecore_rt
 -CMakeArgs '-DCMAKE_SHARED_LINKER_FLAGS=/MAP'`). Samples are 2 ms each at 500 Hz; frames under `hitch_ms` are not
 sampled.
 
@@ -67,7 +67,7 @@ not used for the library: it edits existing rows in place only and cannot create
 
 ## Cases and results (2026-12-26)
 
-Build: local development package `EmblemWeave-v0.1.48-beta.2` (not a published release; `<accept-root>/r2-34f9c701`, `fefw.exe` MD5 `619c6847…`), test commit
+Build: local development package `EmblemWeave-v0.1.48-beta.2` (not a published release; `<accept-root>/r2-34f9c701`, `weavecore.exe` MD5 `619c6847…`), test commit
 `bba2dc18` plus this tool change (no runtime code changed). 1.1.0 dump, Chore-less and TrinityCore mods on, AMD Radeon
 RX 7900 XT (19.2 GB budget), 16 cores, 32 GB RAM, Windows. Every case ended with `ok=True`, `closed_by_window=True`,
 `0` error lines and the shutdown lines (`the window was closed`, `ending the process (pass)`, `Trinity ... stopped`).
@@ -139,8 +139,8 @@ largest copy (44 MB) is on the 65.9 ms frame. These five are the only hitch line
 
 ## Second pass (2026-12-26, later): dialogue spikes, load stall and soak
 
-Build: the runtime was rebuilt from `main` (`182c2733`; `fefw_rt.dll` 17,070,592 bytes, MD5 `7ed23fe2…`, linked with
-`/MAP` from `game-build/fefw/build/rtdll`) and copied over the installed beta.2 `fefw_rt.dll` for the profiled run; the
+Build: the runtime was rebuilt from `main` (`182c2733`; `weavecore.dll` 17,070,592 bytes, MD5 `7ed23fe2…`, linked with
+`/MAP` from `game-build/weavecore/build/rtdll`) and copied over the installed beta.2 `weavecore.dll` for the profiled run; the
 rest of the install, its mods (Chore-less, TrinityCore) and the save library are unchanged. The soak ran on the original
 installed files.
 
@@ -148,7 +148,7 @@ installed files.
 
 `DLG_advance` (case `S05`) ran again with the sampling profiler on in the install's `fefw.ini` (`[prof] sample_hz =
 500`, `hitch_ms = 20`, `sample_out` in the run folder), analysed with `prof_hitch.py <folded> --log <log> --map
-fefw_rt.map --min-ms 50`. One sample is 2 ms, so a 60–70 ms frame has about 20–26 main-thread samples. The run passed
+weavecore_rt.map --min-ms 50`. One sample is 2 ms, so a 60–70 ms frame has about 20–26 main-thread samples. The run passed
 (`ok=True`, 51/51 steps), 49 fps lines in the play window (lowest 55.3), 1% low median 51.7, 0 error lines, 0 audio
 underruns, footprint 4.38 GB, guest pools 1335 MiB, images 6842 MiB, as in the first pass. It reproduced the spikes:
 six frames of 50 ms or more in the play window (65.5 ms at t=52.7 s, 63.7 at 52.8 s, 70.6 at 58.4 s, 70.7 at 58.5 s,
@@ -200,11 +200,11 @@ describes. It does not replace the 1 h and ≥2 h sessions with repeated scene t
 
 ## Third pass (2026-12-26, later): suite and soak on the published commit 31d2aaec
 
-Build: `31d2aaec` exported with `git archive` and built outside the repository: runtime `fefw_rt.dll` 17,070,592
-bytes MD5 `92ced041…` (671 build steps), player `fefw.exe` 174,058,496 bytes MD5 `5f589766…` (built with the
+Build: `31d2aaec` exported with `git archive` and built outside the repository: runtime `weavecore.dll` 17,070,592
+bytes MD5 `92ced041…` (671 build steps), player `weavecore.exe` 174,058,496 bytes MD5 `5f589766…` (built with the
 install's Zig 0.17.0, 850 s), `main.sites` = the commit's file plus the 158 Chore-less hook lines (MD5
 `8c8e2751…`), `main.plain` = the install's (MD5 `375b546f…`). Those engine files were swapped into the beta.2
-install for the runs and restored afterwards (MD5s match the backups: `fefw.exe` `619c6847…`, `fefw_rt.dll`
+install for the runs and restored afterwards (MD5s match the backups: `weavecore.exe` `619c6847…`, `weavecore.dll`
 `54807043…`); launcher, data, mods (Chore-less 74 hooks, TrinityCore 0.4.0) and the save library are the beta.2
 ones. Full record, logs and screenshots: [GAMEPLAY_31D2AAEC_EVIDENCE.md](evidence/0.1.48/GAMEPLAY_31D2AAEC_EVIDENCE.md).
 
@@ -212,7 +212,7 @@ ones. Full record, logs and screenshots: [GAMEPLAY_31D2AAEC_EVIDENCE.md](evidenc
 `DLG_advance` and `BAT_resume` timed out at the title (`fs: save data opened` after the click, 2 steps done);
 `DAG_cold` ran the title flow, reached `nvn.replay: loading end` at 43.0 s (run 3: 21.7 s, `nvn.census: loaded`
 42.5 s), and timed out waiting for `nvn.census: loaded`. Run 2 passed in steps for all four cases, but
-`DLG_advance` crashed on the host at t=47.68 s (`HOST EXCEPTION 0xC0000005`, `fefw.exe+0x8973c86`, reading
+`DLG_advance` crashed on the host at t=47.68 s (`HOST EXCEPTION 0xC0000005`, `weavecore.exe+0x8973c86`, reading
 `0xffffffffffffffff`, last guest function `f_750084c7a0`, exit code 4, 144 `E` lines, no shutdown lines). Run 3
 is the clean full result: 0 error lines, 0 `HOST EXCEPTION` and clean shutdown in all four logs.
 
@@ -270,4 +270,29 @@ the cycle 5, 10 and 15 screenshots.
 This adds engine evidence for the published commit, not a new long session: no 1 h or 2 h run, no in-game save,
 no Save Editor copy, no controller, one 1280x720 windowed configuration. The launcher was not rebuilt from
 31d2aaec (beta.2 launcher and data), both QA mods were on, and the `DLG_advance` crash and the frame spikes stay
+open.
+## Hardening pass: Cetus animation scene and vendor matrix (not yet run)
+
+The shared-engine hardening pass adds two QA items that still need real hardware
+runs. They are recorded here so the next gameplay pass can execute them without
+changing the existing cases:
+
+- **Cetus-animation regression scene:** a battle on the Cetus map, loaded from
+  a save with the Cetus battle animation, observed until the animation ends and
+  the map returns. Capture the log (with `NXRT_GFX_LOG_FPS=1`), the device-lost
+  report if one occurs, and `docs/PERFORMANCE.md` gauges. Repeat on Intel Arc,
+  AMD iGPU/RADV and NVIDIA. The device-lost report now names the perf scene,
+  last GPU marker, CPU breadcrumbs and recent submissions
+  (`runtime/docs/HARDENING.md`). This scenario has not been run in this pass.
+- **Vendor matrix:** record GPU, driver version, Vulkan version, window mode,
+  HDR on/off and whether device loss occurred for each of:
+  - Intel Arc (integrated and discrete);
+  - AMD iGPU / RADV (including Steam Deck/RADV handoff);
+  - NVIDIA (Windows driver).
+  No vendor hardware was available for this pass; all hardening guards are
+  covered only by synthetic tests.
+
+The 2-hour soak harness for scene transitions and audio batch loads is
+`tools/qa/soak_harness.py` (`runtime/docs/HARDENING.md`). Its synthetic smoke
+mode was run locally; the real 2-hour run and its memory-curve acceptance remain
 open.

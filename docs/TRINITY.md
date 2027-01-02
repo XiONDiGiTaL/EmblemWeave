@@ -216,7 +216,7 @@ usable only when:
   architecture, declares a valid ABI range, and includes this runtime's NXP ABI.
 
 Asset selection follows the active game backend (`engine::native_engine()`),
-the same choice the Play button makes. A native Linux engine (`fefw` ELF) uses
+the same choice the Play button makes. A native Linux engine (`weavecore` ELF) uses
 the `-linux-x64.tar.gz` asset with `lib/libTrinity.so`. A Windows engine uses
 the `-windows-x64.zip` asset with `exefs/Trinity.dll`; this includes a Linux
 launcher running a Windows engine through Proton or Wine. Windows always uses
@@ -484,15 +484,15 @@ asked again. When the tool is missing the row says `Trinity: unavailable` and na
 back to a classification of its own.
 
 One rule is the launcher's own, because only this build can know it: a selected `exefs/*.dll` whose import table names
-`fefw_rt.dll` needs that shared runtime DLL beside `fefw.exe`. A player build ships `fefw_rt.dll` from
-`engine/fefw-recomp/tools/build` and stages it beside `fefw.exe`, so those imports are available there. A
+`weavecore.dll` needs that shared runtime DLL beside `weavecore.exe`. A player build ships `weavecore.dll` from
+`engine/weavecore/tools/build` and stages it beside `weavecore.exe`, so those imports are available there. A
 developer/single-executable build that does not carry the runtime payload cannot load such a DLL: Windows refuses it
 with error 126 (the reason recorded for Firebird's Weave in `docs/MOD_COMPATIBILITY.md`). In that case the launcher
 reports the state as `unsupported on this host` with the class `its code cannot be used`, adds
-`{file}: imports fefw_rt.dll, which this single-executable build does not ship ... (Windows error 126)` at the front of
+`{file}: imports weavecore.dll, which this single-executable build does not ship ... (Windows error 126)` at the front of
 the unsupported list, and puts the warning directly under the review's Trinity line. The install review warns that
 building the game will not make the mod work instead of saying that the game needs building again. For an installed
-mod whose `exefs/*.dll` (read from the file, with no Trinity answer needed) imports `fefw_rt.dll`, its `.sites` files
+mod whose `exefs/*.dll` (read from the file, with no Trinity answer needed) imports `weavecore.dll`, its `.sites` files
 are left out of the site list and out of the Mods page and Overview build prompts **only when the host has no runtime
 payload**; the build log names the mod, and the install message does not ask for a build for its hook sites. A Windows
 DLL that a package leaves out for another platform (a Linux `.so` is selected) is not flagged. The rule runs in the
@@ -534,6 +534,6 @@ reported as `native-port-required` or `unsupported`.
   Windows builds do not embed the Linux shared object. The package checks
   validate both binaries statically, but a Windows runtime/gameplay run with
   Trinity loaded was not available in this environment.
-- Mixed-mode Linux verification (native `fefw` and Proton `fefw.exe` on the same
+- Mixed-mode Linux verification (native `fefw` and Proton `weavecore.exe` on the same
   profile, switching back and forth with a real Trinity release) has unit and
   payload-selection coverage but needs a real Linux desktop run.

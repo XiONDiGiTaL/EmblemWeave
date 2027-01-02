@@ -13,7 +13,7 @@
 //! Before the game code is compiled, the build merges `main.sites` with the installed mods' sites (switched-off mods included:
 //! a site with no hook attached only passes through, so switching a mod needs no rebuild) and hands the list to the engine
 //! (`FEFW_SITES`). The list is rewritten only when it changes, and the engine lifts `main` again exactly then. The game build
-//! puts the list it was lifted with next to `fefw.exe` as `fefw.sites`, which is how [`stale`] tells that installed mods
+//! puts the list it was lifted with next to `weavecore.exe` as `weavecore.sites`, which is how [`stale`] tells that installed mods
 //! need the game built again, and what the runtime checks hooks against.
 
 use std::path::{Path, PathBuf};
@@ -43,13 +43,20 @@ pub fn base_list(root: &Path) -> PathBuf {
 pub fn merged_path(root: &Path) -> PathBuf {
     root.join("work")
         .join("build")
-        .join("fefw-mod-sites")
+        .join("weavecore-mod-sites")
         .join("main.sites")
 }
 
-/// The list the built game was lifted with (`fefw.sites` next to `fefw.exe`).
+/// The list the built game was lifted with (`weavecore.sites` next to `weavecore.exe`).
 pub fn built_list(root: &Path) -> PathBuf {
-    crate::engine::game_exe(root).with_file_name("fefw.sites")
+    let exe = crate::engine::game_exe(root);
+    let new = exe.with_file_name("weavecore.sites");
+    let legacy = exe.with_file_name("fefw.sites");
+    if !new.is_file() && legacy.is_file() {
+        legacy
+    } else {
+        new
+    }
 }
 
 /// Write the built game's marker from the list this build was handed, after the build succeeded. The game build's CMake
@@ -59,7 +66,7 @@ pub fn built_list(root: &Path) -> PathBuf {
 /// written once more beside the executable that was just built.
 ///
 /// The marker names the main build it was lifted for (`@nsobid <build ID>`) when the list does not. The runtime reads
-/// `fefw.sites` to check code mods' hooks, and uses that line to tell which of a mod's `.sites` files belong to this
+/// `weavecore.sites` to check code mods' hooks, and uses that line to tell which of a mod's `.sites` files belong to this
 /// build: a mod that ships one list per game build (the RNC pack carries lists for two) would otherwise have the other
 /// build's addresses counted as missing and be reported as "its hooks will not run" on every start.
 pub fn stamp(root: &Path, list: &Path) -> Result<(), String> {
@@ -510,7 +517,7 @@ pub fn problem_for(root: &Path, installed: &[crate::mods::Mod]) -> Option<String
 }
 
 /// Whether the built game lacks hook sites the installed mods need: `Some(true)` when the game should be built again,
-/// `Some(false)` when it has them all, `None` when that cannot be told (no game built yet, or built before fefw.sites).
+/// `Some(false)` when it has them all, `None` when that cannot be told (no game built yet, or built before weavecore.sites).
 pub fn stale(root: &Path, mods: &Path) -> Option<bool> {
     stale_for(root, &crate::mods::list(mods))
 }
@@ -1148,7 +1155,7 @@ entryhook 0x71010a2280",
         }
     }
 
-    /// Firebird's Weave (issue #151): a DLL that imports fefw_rt.dll cannot
+    /// Firebird's Weave (issue #151): a DLL that imports weavecore.dll cannot
     /// load on this build, so its hook sites must not lengthen the build, ask
     /// for one or hide another mod's sites. A clean DLL's sites still count.
     #[test]
@@ -1178,7 +1185,7 @@ entryhook 0x71010a2280",
         std::fs::create_dir_all(&blocked).unwrap();
         std::fs::write(
             blocked.join("G0.dll"),
-            crate::compat::test_pe(&["fefw_rt.dll"]),
+            crate::compat::test_pe(&["weavecore.dll"]),
         )
         .unwrap();
         std::fs::write(

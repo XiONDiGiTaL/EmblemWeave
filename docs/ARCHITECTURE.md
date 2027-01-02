@@ -2,15 +2,15 @@
 
 ## Shipping engine (production)
 
-EmblemWeave has one shipping engine: `engine/fefw-recomp`. **Build the game** and **Play** in the launcher
+EmblemWeave has one shipping engine: `engine/weavecore`. **Build the game** and **Play** in the launcher
 target it. The launcher is the management layer around it: game-data validation, build orchestration,
 configuration, saves, mods, cheats and diagnostics. It does not execute the game itself.
 
 | Part | Responsibility |
 | --- | --- |
-| `engine/fefw-recomp/recomp` | The lifter: AArch64 decode, function and block discovery, C++ emission and hook-site generation |
-| `engine/fefw-recomp/game-build` | Configure and build the generated game, the runtime checks and the tooling |
-| `engine/fefw-recomp/runtime` | Execution: module loader, generated-code ABI, kernel and scheduler, IPC and HLE services, memory and memory guard, NVN on Vulkan, audio (audren and host sinks), input/HID, filesystem and saves, mods, overlay and diagnostics |
+| `engine/weavecore/recomp` | The lifter: AArch64 decode, function and block discovery, C++ emission and hook-site generation |
+| `engine/weavecore/game-build` | Configure and build the generated game, the runtime checks and the tooling |
+| `engine/weavecore/runtime` | Execution: module loader, generated-code ABI, kernel and scheduler, IPC and HLE services, memory and memory guard, NVN on Vulkan, audio (audren and host sinks), input/HID, filesystem and saves, mods, overlay and diagnostics |
 | `apps/emblemweave` | Launcher and management layer; never a second runtime |
 
 The shipping runtime has native Windows x64 and Linux x86-64 builds. On Linux, the native launcher can build and
@@ -18,8 +18,8 @@ launch the ELF game runtime directly; the separate compatibility mode can launch
 Proton, `umu-run` or Wine. These are distinct execution paths and must not be described interchangeably. The
 native Linux path uses the POSIX platform backend, SDL3 and Vulkan; the Windows path retains its Win32 backend.
 Runtime sessions are identified by a process session id, and crash, watchdog, memory-limit, snapshot and fatal
-reports carry that id plus a bounded ring of lifecycle breadcrumbs (see `engine/fefw-recomp/runtime/README.md`
-and `engine/fefw-recomp/runtime/docs/CONFIG.md`).
+reports carry that id plus a bounded ring of lifecycle breadcrumbs (see `engine/weavecore/runtime/README.md`
+and `engine/weavecore/runtime/docs/CONFIG.md`).
 
 ## Research path (not shipped)
 
@@ -195,7 +195,7 @@ components), `gamedata` (detection and validation), `toolchain` (the developer t
 
 ## Shipping platform layer
 
-| Area | Implementation in `engine/fefw-recomp/runtime` |
+| Area | Implementation in `engine/weavecore/runtime` |
 | --- | --- |
 | Graphics | NVN front end and NVN-on-Vulkan backend: device and pools, block-linear textures, ASTC transcode, shader translation, persistent shader and pipeline caches, command replay and present |
 | Audio | `src/services/audren` audio renderer; `audout` plus XAudio2 (Windows), SDL3 (Linux) and paced/WAV sinks |
@@ -207,7 +207,7 @@ components), `gamedata` (detection and validation), `toolchain` (the developer t
 ## Directory layout
 
 ```
-engine/fefw-recomp  shipping engine: recompiler, game build and runtime
+engine/weavecore  shipping engine: recompiler, game build and runtime
 apps/emblemweave    launcher
 crates/ew-format    containers, romfs, probes
 crates/ew-lift      decoder, interpreter, C emitter, ew-lift CLI
@@ -221,7 +221,7 @@ docs/               feasibility, architecture, status, legal
 
 ## How the recompilation works
 
-The pipeline below is fefw-recomp's, and the launcher orchestrates it:
+The pipeline below is WeaveCore's (adapted from fefw-recomp), and the launcher orchestrates it:
 
 ```
   your game data (folder, .nsp, .nx, .nup, .xci)
@@ -230,10 +230,10 @@ The pipeline below is fefw-recomp's, and the launcher orchestrates it:
   ExeFS ──► unpack main (ZBIC) ──► fefw-recomp lifter (recomp/)
         │                              decode AArch64, recover functions, emit C++
         ▼
-  generated C++ per module ──► compiler + linker ──► fefw.exe or fefw (six modules, runtime, hook sites)
+  generated C++ per module ──► compiler + linker ──► weavecore.exe or fefw (six modules, runtime, hook sites)
         │
         ▼
-  fefw.exe / fefw: module mapping, console SDK start-up, kernel and service HLE,
+  weavecore.exe / fefw: module mapping, console SDK start-up, kernel and service HLE,
             NVN on Vulkan, XAudio2/SDL3 audio, RomFS and save data ──► the game runs
 ```
 
@@ -243,10 +243,10 @@ Developer builds on Windows use clang-cl and lld-link; native Linux builds use c
 
 | Piece | Responsibility |
 | --- | --- |
-| `engine/fefw-recomp/recomp` | The lifter, its C++ emitter, the module build definitions and the hook-site format |
-| `engine/fefw-recomp/runtime` | Execution: scheduler, kernel objects, services, RomFS and saves, NVN/Vulkan, audio, input, in-game menu and diagnostics |
-| `engine/fefw-recomp/game-build` | Configure and build `fefw.exe`, the runtime checks and the tooling |
+| `engine/weavecore/recomp` | The lifter, its C++ emitter, the module build definitions and the hook-site format |
+| `engine/weavecore/runtime` | Execution: scheduler, kernel objects, services, RomFS and saves, NVN/Vulkan, audio, input, in-game menu and diagnostics |
+| `engine/weavecore/game-build` | Configure and build `weavecore.exe`, the runtime checks and the tooling |
 | `apps/emblemweave` | The launcher: dump validation, build orchestration, toolchain and CPU target, configuration, saves, mods, cheats and diagnostics |
 | `crates/` | Supporting Rust tools: format parsing, the reference interpreter and experimental runtime work, used for verification and tooling |
 
-The engine's own documentation is in `engine/fefw-recomp/README.md` and `engine/fefw-recomp/runtime/docs/`.
+The engine's own documentation is in `engine/weavecore/README.md` and `engine/weavecore/runtime/docs/`.

@@ -252,7 +252,7 @@ The shared evaluator also checks missing or ambiguous dependencies, active
 conflicts, duplicate mod identifiers, dependency cycles, transitive rejection
 through required dependencies and invalid manifests; the loader enforces the
 same result before loading any library. The deterministic policy is in
-`engine/fefw-recomp/runtime/docs/MOD_INTERFACES.md` ("Compatibility enforcement
+`engine/weavecore/runtime/docs/MOD_INTERFACES.md` ("Compatibility enforcement
 policy"): invalid manifests, unsupported API requirements, incompatible
 runtime/game/capability requirements, missing dependencies, duplicate ids and
 active conflicts (both sides) reject the mod; a rejected provider rejects its

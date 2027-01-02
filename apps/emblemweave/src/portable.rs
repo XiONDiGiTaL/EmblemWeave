@@ -1,5 +1,5 @@
 //! The portable toolchain: clang-cl + lld-link, CMake, Ninja and a relocatable Python, fetched into
-//! `engine/fefw-recomp/tools/bin`.
+//! `engine/weavecore/tools/bin`.
 //!
 //! `toolchain::tool_path` already puts that folder first on the PATH every probe and build step reads, so a piece that
 //! lands there is found before anything installed on the PC, and the Requirements page reports it as carried rather than
@@ -92,7 +92,7 @@ const PYTHON_KEEP: &[&str] = &[
     "bin/DLLs/_socket.pyd",
 ];
 
-/// Zig is the player build's compiler: `game-build/release/fefw_build.py` compiles the lifted game code with
+/// Zig is the player build's compiler: `game-build/release/weavecore_build.py` compiles the lifted game code with
 /// `zig c++` against the prebuilt runtime, so the archive must carry `zig.exe` and the standard library beside it.
 const ZIG_KEEP: &[&str] = &[
     "bin/zig.exe",
@@ -352,17 +352,29 @@ impl Drop for ToolsLock {
     }
 }
 
-/// `engine/fefw-recomp/tools`: next to the engine the launcher runs.
-pub fn dir() -> Option<PathBuf> {
-    crate::engine::root().map(|r| r.join("tools"))
+/// The carried tools' folder for the engine checkout at `root`. An independent copy keeps them in
+/// `engine/weavecore/tools`; a RecompLauncher-managed copy keeps them under its `{data}` folder,
+/// because the launcher replaces the install folder on every update.
+pub(crate) fn dir_for(root: &Path) -> PathBuf {
+    crate::engine::output_root(root).join("tools")
 }
 
-/// `engine/fefw-recomp/tools/bin`: the one folder `toolchain::tool_path` puts first.
+/// The `bin` folder of [`dir_for`].
+pub(crate) fn bin_dir_for(root: &Path) -> PathBuf {
+    dir_for(root).join("bin")
+}
+
+/// `engine/weavecore/tools`: next to the engine the launcher runs.
+pub fn dir() -> Option<PathBuf> {
+    crate::engine::root().map(|r| dir_for(&r))
+}
+
+/// `engine/weavecore/tools/bin`: the one folder `toolchain::tool_path` puts first.
 pub fn bin_dir() -> Option<PathBuf> {
     dir().map(|d| d.join("bin"))
 }
 
-/// `engine/fefw-recomp/tools/cache/deps`: the archives the runtime's CMake `FetchContent` reads. Build scripts pass
+/// `engine/weavecore/tools/cache/deps`: the archives the runtime's CMake `FetchContent` reads. Build scripts pass
 /// this as `NXRT_DEPS_DIR` when it exists, so the sources travel with the install instead of coming from the user's
 /// `%LOCALAPPDATA%` cache or the network.
 pub fn fetchcontent_dir() -> Option<PathBuf> {
@@ -807,7 +819,7 @@ pub fn verify_report() -> (String, bool) {
     }
     let Some(tools) = dir() else {
         return (
-            "the engine folder engine/fefw-recomp was not found".into(),
+            "the engine folder engine/weavecore was not found".into(),
             false,
         );
     };
@@ -887,7 +899,7 @@ fn system_ready(piece: &Piece) -> bool {
 /// the downloading thread, so the UI can keep drawing. `force` re-fetches a piece that is already carried; the CLI's
 /// `--fetch-tools` uses it so an install from before manifests existed can gain recorded hashes.
 pub fn install(piece: &'static Piece, progress: &dyn Fn(f32, String)) -> Result<(), String> {
-    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let tools = dir().ok_or("the engine folder engine/weavecore was not found")?;
     let _lock = ToolsLock::acquire(&tools)?;
     install_inner(piece, progress, false)
 }
@@ -904,7 +916,7 @@ fn install_inner(
         );
         return Ok(());
     }
-    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let tools = dir().ok_or("the engine folder engine/weavecore was not found")?;
     let downloads = tools.join("download");
     let bin = tools.join("bin");
     fs::create_dir_all(&downloads).map_err(|e| format!("creating {}: {e}", downloads.display()))?;
@@ -1075,7 +1087,7 @@ pub fn install_all(progress: &dyn Fn(f32, String)) -> Result<(), String> {
                 .into(),
         );
     }
-    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let tools = dir().ok_or("the engine folder engine/weavecore was not found")?;
     let _lock = ToolsLock::acquire(&tools)?;
     // A release package carries the prebuilt runtime: its player build needs only Python and Zig, so a repair must not
     // pull the developer-only LLVM/CMake/Ninja/NASM archives or the CMake source archives.
@@ -1112,7 +1124,7 @@ pub fn repair_damaged(progress: &dyn Fn(f32, String)) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("there is no carried Windows toolchain to repair on this platform".into());
     }
-    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let tools = dir().ok_or("the engine folder engine/weavecore was not found")?;
     let _lock = ToolsLock::acquire(&tools)?;
     let damaged = damaged_in(&tools);
     if damaged.is_empty() {
@@ -1136,15 +1148,15 @@ fn missing_fetchcontent_archives_in(deps: &Path) -> Vec<&'static FetchArchive> {
 
 /// Downloads the six pinned CMake source archives into [`fetchcontent_dir`] and verifies each against its SHA-256.
 /// A valid archive is never downloaded again, so a configure after the first one is offline. The caller runs this
-/// before the runtime build; `build_fefw.ps1` passes the folder as `NXRT_DEPS_DIR` when it exists.
+/// before the runtime build; `build_weavecore.ps1` passes the folder as `NXRT_DEPS_DIR` when it exists.
 pub fn ensure_fetchcontent_archives(progress: &dyn Fn(f32, String)) -> Result<PathBuf, String> {
-    let tools = dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let tools = dir().ok_or("the engine folder engine/weavecore was not found")?;
     let _lock = ToolsLock::acquire(&tools)?;
     ensure_fetchcontent_archives_locked(progress)
 }
 
 fn ensure_fetchcontent_archives_locked(progress: &dyn Fn(f32, String)) -> Result<PathBuf, String> {
-    let deps = fetchcontent_dir().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let deps = fetchcontent_dir().ok_or("the engine folder engine/weavecore was not found")?;
     fs::create_dir_all(&deps).map_err(|e| format!("creating {}: {e}", deps.display()))?;
     let missing = missing_fetchcontent_archives_in(&deps);
     if missing.is_empty() {
@@ -1398,7 +1410,7 @@ pub fn auto_start() {
     std::thread::spawn(|| {
         let Some(tools) = dir() else {
             finish_fetch(
-                Some("the engine folder engine/fefw-recomp was not found".into()),
+                Some("the engine folder engine/weavecore was not found".into()),
                 "The automatic build-tool download did not finish".into(),
             );
             return;
@@ -2603,7 +2615,7 @@ mod tests {
     #[test]
     fn fetch_archive_pins_match_the_cmake_declarations() {
         let cmake =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/fefw-recomp/runtime/cmake");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/weavecore/runtime/cmake");
         let text = ["sdl_deps.cmake", "zstd_deps.cmake", "gfx_deps.cmake"]
             .iter()
             .map(|name| {

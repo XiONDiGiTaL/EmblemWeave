@@ -1,7 +1,7 @@
 //! Cross-process contention for the unit cheat state files.
 //!
 //! These tests start the test-support `ew_shared_cheats_probe` executable and
-//! the test-support native `fefw_shared_cheats_probe` executable. Both use the
+//! the test-support native `weavecore_shared_cheats_probe` executable. Both use the
 //! production shared-file modules (`ew-cheats-shared` and `cheat_files.cpp`)
 //! against one sandboxed run folder, so the Rust/C++ sidecar-lock handoff,
 //! read-merge-write steps and atomic replacements are exercised together.
@@ -16,7 +16,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// Keep in sync with apps/emblemweave/src/bin/ew_shared_cheats_probe.rs and
-/// engine/fefw-recomp/game-build/fefw/tests/shared_cheats_probe.cpp.
+/// engine/weavecore/game-build/weavecore/tests/shared_cheats_probe.cpp.
 const ROUNDS: usize = 101;
 const ENGINE_PERSON_BASE: u32 = 0x1000;
 const LAUNCHER_PERSON_BASE: u32 = 0x2000;
@@ -34,32 +34,32 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The test-support engine probe executable: `EW_FEFW_PROBE_BIN` when set,
+/// The test-support engine probe executable: `EW_WEAVECORE_PROBE_BIN` when set,
 /// otherwise the usual local build folders. The launcher test suite can run
 /// without an engine build, so a missing probe skips this test unless
-/// `EW_REQUIRE_FEFW_PROBE` is set.
+/// `EW_REQUIRE_WEAVECORE_PROBE` is set.
 fn engine_probe_binary() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("EW_FEFW_PROBE_BIN") {
+    if let Some(path) = std::env::var_os("EW_WEAVECORE_PROBE_BIN") {
         let path = PathBuf::from(path);
         assert!(
             path.is_file(),
-            "EW_FEFW_PROBE_BIN points to {}, which is not a file",
+            "EW_WEAVECORE_PROBE_BIN points to {}, which is not a file",
             path.display()
         );
         return Some(path);
     }
     let exe = if cfg!(windows) {
-        "fefw_shared_cheats_probe.exe"
+        "weavecore_shared_cheats_probe.exe"
     } else {
-        "fefw_shared_cheats_probe"
+        "weavecore_shared_cheats_probe"
     };
     let root = repo_root();
     let roots = [
         root.join("target/engine-build/game"),
-        root.join("engine/fefw-recomp/game-build/fefw/build"),
-        root.join("engine/fefw-recomp/game-build/fefw/build/release"),
-        root.join("engine/fefw-recomp/game-build/fefw/build/engine-ci"),
-        root.join("engine/fefw-recomp/game-build/fefw/build/debug"),
+        root.join("engine/weavecore/game-build/weavecore/build"),
+        root.join("engine/weavecore/game-build/weavecore/build/release"),
+        root.join("engine/weavecore/game-build/weavecore/build/engine-ci"),
+        root.join("engine/weavecore/game-build/weavecore/build/debug"),
     ];
     roots
         .into_iter()
@@ -357,11 +357,11 @@ fn parse_config(text: &str) -> BTreeMap<u32, [bool; 2]> {
 fn real_launcher_and_engine_contend_on_shared_cheats() {
     let Some(probe) = engine_probe_binary() else {
         assert!(
-            std::env::var_os("EW_REQUIRE_FEFW_PROBE").is_none(),
-            "EW_REQUIRE_FEFW_PROBE is set, but no fefw_shared_cheats_probe binary was found; build the probe or set EW_FEFW_PROBE_BIN"
+            std::env::var_os("EW_REQUIRE_WEAVECORE_PROBE").is_none(),
+            "EW_REQUIRE_WEAVECORE_PROBE is set, but no weavecore_shared_cheats_probe binary was found; build the probe or set EW_WEAVECORE_PROBE_BIN"
         );
         eprintln!(
-            "skipping real launcher/engine shared-cheats test: build fefw_shared_cheats_probe or set EW_FEFW_PROBE_BIN"
+            "skipping real launcher/engine shared-cheats test: build weavecore_shared_cheats_probe or set EW_WEAVECORE_PROBE_BIN"
         );
         return;
     };

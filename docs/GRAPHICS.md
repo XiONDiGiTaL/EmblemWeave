@@ -2,7 +2,7 @@
 
 This page records what the integrated engine actually does with the picture, which upscalers it runs itself, and the
 status of the technologies that were evaluated but are not part of the renderer. It is written from the engine source
-(`engine/fefw-recomp/runtime/src/gfx/`), its configuration reference (`runtime/docs/CONFIG.md`) and runs on the test
+(`engine/weavecore/runtime/src/gfx/`), its configuration reference (`runtime/docs/CONFIG.md`) and runs on the test
 machine, not from vendor marketing.
 
 ## The pipeline
@@ -101,7 +101,7 @@ FFmpeg's native `av1` decoder is hardware-only: its source returns `ENOSYS` with
 software path uses FFmpeg's `libdav1d` decoder. The point of the FFmpeg option is the D3D11VA path, not a faster software
 decoder; dav1d remains the default. The headers in `runtime/third_party/ffmpeg/include` pin the ABI. The release's
 `upscalers\ffmpeg` folder contains the FFmpeg 8.1 GPL shared build pinned for this release; FFmpeg is not linked into
-`fefw.exe`.
+`weavecore.exe`.
 
 What was checked: FFmpeg 8.1 (libavcodec 62, libavutil 60, swresample 6) decoded raw AV1 and movie-shaped packets (an
 av1C record plus packets with their sequence header removed) through the dynamic loader in both software and D3D11VA modes
@@ -119,7 +119,7 @@ reported slow, so use the log's decoder line and a frame-time capture to compare
 | DLSS Frame Generation | Implemented, untested here | Streamline frame generation needs `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` and `NvLowLatencyVk.dll`, an RTX 40 class GPU and hardware-accelerated GPU scheduling. The engine has the path and detects the files; this project has not run it on RTX 40 hardware. |
 | XeSS Frame Generation | Not integrated | Separate SDK capability from XeSS Super Resolution; needs its own inputs and validation. |
 | OptiScaler | Incompatible as designed | It redirects an upscaler interface a game already calls (DLSS/FSR/XeSS shims). This engine calls FidelityFX, Streamline and XeSS directly, so there is no vendor interface to intercept, and DLL replacement would be an unsupported hook. |
-| ReShade | Optional external tool, launcher-managed | The Graphics page detects the 64-bit Vulkan layer in `%ProgramData%\ReShade`, checks this build's entry in `ReShadeApps.ini`, offers a setup guide, downloads the latest official full add-on support setup from `reshade.me`, and can install it silently for this build's `fefw.exe` or open the guided setup with `--api vulkan`. It can disable the layer for this game only. ReShade is not bundled. Its own overlay applies shaders on the presented swap chain; depth-dependent effects depend on the depth resources the engine exposes and are not guaranteed. |
+| ReShade | Optional external tool, launcher-managed | The Graphics page detects the 64-bit Vulkan layer in `%ProgramData%\ReShade`, checks this build's entry in `ReShadeApps.ini`, offers a setup guide, downloads the latest official full add-on support setup from `reshade.me`, and can install it silently for this build's `weavecore.exe` or open the guided setup with `--api vulkan`. It can disable the layer for this game only. ReShade is not bundled. Its own overlay applies shaders on the presented swap chain; depth-dependent effects depend on the depth resources the engine exposes and are not guaranteed. |
 | vkBasalt | Optional external tool, untested | Same reasoning as ReShade; a presentation-time Vulkan layer, no engine integration. |
 | Other spatial sharpeners | Reusable only with a clean pass | The engine already has FSR 1 and NIS sharpening; a second post chain on top would duplicate work. |
 
@@ -141,14 +141,14 @@ Verified end to end with the Add-on build of ReShade 6.8.0 and this build of the
 opens, and the launcher's switch keeps it out of the game process.
 
 1. On **Graphics**, expand **ReShade (optional)**. Press **Download & install ReShade** to fetch the latest official
-   full add-on support setup from `https://reshade.me/#download` and run it for this build's `fefw.exe` in silent mode,
-   or press **Setup guide** for the exact `fefw.exe` path, manual steps and the same automatic install button. The
+   full add-on support setup from `https://reshade.me/#download` and run it for this build's `weavecore.exe` in silent mode,
+   or press **Setup guide** for the exact `weavecore.exe` path, manual steps and the same automatic install button. The
    guided **Set up ReShade…** button opens the setup window if you want to choose effect packs and add-ons.
-2. The setup opens with this build's `fefw.exe` and the Vulkan API already selected. Use the **Add-on** build when you
+2. The setup opens with this build's `weavecore.exe` and the Vulkan API already selected. Use the **Add-on** build when you
    want `.addon64` add-ons; choose the effect packs you want. Windows asks for administrator approval when the setup
    registers the Vulkan layer and writes `ReShadeApps.ini`. The same install from a console, with no window, is
-   `ReShade_Setup_6.8.0_Addon.exe "<engine>\game-build\fefw\build\release\fefw.exe" --api vulkan --headless`.
-3. Keep presets, `reshade-shaders`, and `.addon64` files beside `fefw.exe`. In game, press **Home** to open ReShade's
+   `ReShade_Setup_6.8.0_Addon.exe "<engine>\game-build\weavecore\build\release\weavecore.exe" --api vulkan --headless`.
+3. Keep presets, `reshade-shaders`, and `.addon64` files beside `weavecore.exe`. In game, press **Home** to open ReShade's
    overlay and select a preset. Effect packs come from the setup's download step; without them the overlay opens but
    has nothing to apply.
 4. The **Load ReShade** switch on the same card only changes the game process: it sets the Vulkan loader's disable
@@ -159,7 +159,7 @@ What the 6.8 setup writes, and what the launcher reads:
 | Path | What it is |
 | --- | --- |
 | `%ProgramData%\ReShade\ReShade64.dll` and `ReShade64.json` | The layer and its manifest. The manifest is registered under `HKLM\SOFTWARE\Khronos\Vulkan\ImplicitLayers` and names `DISABLE_VK_LAYER_reshade_1` as its own disable switch. |
-| `%ProgramData%\ReShade\ReShadeApps.ini` | The allowlist. Its `Apps=` value must contain this build's `fefw.exe`, or the layer is installed and never loaded. |
+| `%ProgramData%\ReShade\ReShadeApps.ini` | The allowlist. Its `Apps=` value must contain this build's `weavecore.exe`, or the layer is installed and never loaded. |
 | `<build folder>\ReShade.ini`, `ReShade.log`, `ReShadePreset.ini` | This game's settings, its log, and its preset, written beside the executable the setup was pointed at. |
 
 Two things in 6.8's own files would otherwise read as "broken" here, and both are handled:
@@ -170,7 +170,7 @@ Two things in 6.8's own files would otherwise read as "broken" here, and both ar
   launcher sets that back to 0 when it starts the game and when the setup creates the file.
 
 The proof it loaded is in `ReShade.log`: `Initializing crosire's ReShade version '6.8.0...' (64-bit) loaded from
-'C:\ProgramData\ReShade\ReShade64.dll' into '...fefw.exe'`, then `Redirecting vkCreateSwapchainKHR` and `Recreated
+'C:\ProgramData\ReShade\ReShade64.dll' into '...weavecore.exe'`, then `Redirecting vkCreateSwapchainKHR` and `Recreated
 runtime environment`. With **Load ReShade** off, the game starts normally and `ReShade.log` is not touched at all.
 
 Depth-based effects depend on the depth buffer the engine exposes and are not guaranteed; color, sharpening and
@@ -195,7 +195,7 @@ redesigned and tested".
 1. Set the mode in **Graphics > Upscaling**, start the game, and read `%APPDATA%\EmblemWeave\logs\engine-*.log` for the
    line naming the upscaler that ran, or the reason it was not used.
 2. The engine's F1 page reports the same, plus `Files found` for the vendor DLLs.
-3. `[upscale] mode` and its neighbors in `fefw.ini` are documented in `engine/fefw-recomp/runtime/docs/CONFIG.md`; the
+3. `[upscale] mode` and its neighbors in `fefw.ini` are documented in `engine/weavecore/runtime/docs/CONFIG.md`; the
    launcher writes the same keys, so a mode chosen in the launcher and in F1 cannot disagree.
 
 ## Known gaps
@@ -242,7 +242,7 @@ Earlier builds captured a display snapshot and restored it at exit, but the rest
 2. **Ownership.** Windows HDR is enabled only when the user chose `[display] windows_hdr` = `auto` (and game HDR is Auto/On/Native) or `on`, or pressed **Enable Windows HDR now** in F1 > Advanced > Game. `preserve` is the default and never touches Windows HDR. HDR that is already on is left alone and never adopted or disabled. Exclusive fullscreen owns a mode only when the mode actually changed after the switch.
 3. **Protect user changes.** Before restoring, the runtime reads the monitor's current state and compares it with the last value it applied. A value changed by the user, Windows or another process releases ownership and is not put back. Unplugged, disconnected or reassigned monitors fail their device-path identity check and are skipped.
 4. **Normal exit.** Every normal path (F10 Quit game, window close, Alt+F4, launcher stop, graphics teardown) leaves fullscreen first so exclusive ownership cannot block the change, then restores only owned values and removes the snapshot. A failed write keeps the remaining work and retries up to three attempts; after that the snapshot is dropped.
-5. **Abnormal exit.** The snapshot stays on disk when the process is killed or crashes. The launcher's process watcher runs `fefw.exe --restore-display --ini <run dir>\fefw.ini` after the game exits if the snapshot is still there, and the next launch also recovers a stale snapshot before capturing a new one. If both the launcher and game are force-killed, the snapshot survives for the next start.
+5. **Abnormal exit.** The snapshot stays on disk when the process is killed or crashes. The launcher's process watcher runs `weavecore.exe --restore-display --ini <run dir>\fefw.ini` after the game exits if the snapshot is still there, and the next launch also recovers a stale snapshot before capturing a new one. If both the launcher and game are force-killed, the snapshot survives for the next start.
 6. **Compatibility.** Windows 11 24H2 and later uses the public `SET_HDR_STATE` request and verifies the result by reading the state back. Older Windows can read HDR state but rejects the setter; the log and F1 report that reason and never claim success. No registry manipulation, undocumented API or display-mode change is used as an HDR setter.
 
 The launcher's Graphics page exposes the same setting as **Windows HDR** (`[display] windows_hdr` in controls.ini) on Windows, maps Preserve/Auto/On to `preserve`/`auto`/`on`, adopts F1 changes back, and on Linux always writes `preserve` and never adopts an active value. F1 **Advanced > Game** shows the current state, ownership, capability and last result, with Enable/Restore/Refresh buttons. Mocked-backend tests cover ten ownership, external-change, multi-monitor, missing-monitor, crash-recovery and failed-restore cases. A real Windows HDR hardware end-to-end test is not recorded in this tree. Issue #78 was closed on 2026-11-23.

@@ -54,7 +54,7 @@ Fire Emblem: Fortune's Weave uses **WebM container with AV1 video** for cinemati
 
 ### movie_vdec.cpp (Video Decoder)
 
-**Location**: `engine/fefw-recomp/runtime/src/media/movie_vdec.cpp`
+**Location**: `engine/weavecore/runtime/src/media/movie_vdec.cpp`
 
 **Features**:
 - Dual backend: dav1d (default) + FFmpeg (optional on Windows; unavailable on Linux)
@@ -78,7 +78,7 @@ Fire Emblem: Fortune's Weave uses **WebM container with AV1 video** for cinemati
 
 ### movie_mf.cpp (Extractor)
 
-**Location**: `engine/fefw-recomp/runtime/src/media/movie_mf.cpp`
+**Location**: `engine/weavecore/runtime/src/media/movie_mf.cpp`
 
 **Features**:
 - HLE of `movie::Extractor` and `movie::MediaExtractor`
@@ -90,7 +90,7 @@ Fire Emblem: Fortune's Weave uses **WebM container with AV1 video** for cinemati
 
 ### hwopus (Audio Decoder) - IMPLEMENTED
 
-**Location**: `engine/fefw-recomp/runtime/src/services/misc.cpp` (lines 36-400, 590-680)
+**Location**: `engine/weavecore/runtime/src/services/misc.cpp` (lines 36-400, 590-680)
 
 **Implementation**: FFmpeg libavcodec (libopus) via dynamic library loading (`avcodec-62.dll` on Windows, `libavcodec.so.62` on native Linux)
 
@@ -172,7 +172,7 @@ video_decoder_log = 1      # Per-call movie decoder logging
 
 **Solution**:
 1. Run game once (generates `shader_cache/programs.bin`)
-2. Run `fefw.exe --prepare-shaders` to pre-compile
+2. Run `weavecore.exe --prepare-shaders` to pre-compile
 3. Subsequent runs have no shader compilation stalls
 
 **Files**:

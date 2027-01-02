@@ -1,6 +1,6 @@
 # Builds the Windows program icon from a supplied PNG.
 #
-# The launcher, the built fefw.exe and the taskbar read apps/emblemweave/assets/icon.ico.
+# The launcher, the built weavecore.exe and the taskbar read apps/emblemweave/assets/icon.ico.
 # Nothing is drawn here: the artwork is taken as given, trimmed to its visible edge,
 # centered on a transparent square and written at every size Windows asks for.
 #

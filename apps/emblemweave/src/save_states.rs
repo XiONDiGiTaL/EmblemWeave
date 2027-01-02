@@ -5,7 +5,7 @@
 //! a state can only be restored by a compatible running game session, and this runtime build refuses restore, so the Load
 //! action is disabled and explains why.
 //!
-//! Layout shared with `engine/fefw-recomp/runtime/src/save_state/save_state.cpp`:
+//! Layout shared with `engine/weavecore/runtime/src/save_state/save_state.cpp`:
 //!   SaveStates/slotN/state.ewstate, screenshot.png, thumbnail.jpg, metadata.json
 //! under `%APPDATA%\EmblemWeave` on Windows and `$XDG_CONFIG_HOME/EmblemWeave` (else `~/.config/EmblemWeave`) on Linux.
 

@@ -215,7 +215,7 @@ struct CompatReady {
     summary: String,
     reasons: Vec<String>,
     unsupported: Vec<String>,
-    /// Selected `exefs` DLLs whose import table names `fefw_rt.dll`, which
+    /// Selected `exefs` DLLs whose import table names `weavecore.dll`, which
     /// this single-executable build does not ship. Their code cannot load.
     runtime_dll: Vec<String>,
     /// Dependencies the package declares, when the report lists them.
@@ -896,7 +896,7 @@ fn runtime_block_note(runtime_dll: &[String]) -> Option<String> {
         "import"
     };
     Some(format!(
-        "cannot load: {} {verb} {}, which this build does not ship (the runtime is inside fefw.exe): building the game will not make the mod work",
+        "cannot load: {} {verb} {}, which this build does not ship (the runtime is inside weavecore.exe): building the game will not make the mod work",
         runtime_dll.join(", "),
         crate::compat::UNSHIPPED_RUNTIME_DLL
     ))
@@ -6143,7 +6143,7 @@ mod tests {
         let block = runtime_block_note(&blocked_files)
             .expect("the blocked DLL is named under the Trinity line");
         assert!(
-            block.starts_with("cannot load: exefs/G0.dll imports fefw_rt.dll, "),
+            block.starts_with("cannot load: exefs/G0.dll imports weavecore.dll, "),
             "{block}"
         );
         assert!(block.contains("this build does not ship"), "{block}");
@@ -6157,7 +6157,7 @@ mod tests {
         assert!(!blocked.contains("needs building again"), "{blocked}");
         let two = runtime_block_note(&["exefs/A.dll".into(), "exefs/B.dll".into()]).unwrap();
         assert!(
-            two.contains("exefs/A.dll, exefs/B.dll import fefw_rt.dll"),
+            two.contains("exefs/A.dll, exefs/B.dll import weavecore.dll"),
             "{two}"
         );
         assert_eq!(hook_review_note(false, &blocked_files), None);

@@ -1,7 +1,7 @@
 name: Release validation
 
 # Fast, artifact-free checks for the release tooling and the `tools/` harnesses, plus one Windows job that builds the
-# bundled runtime DLL (`fefw_rt.dll`), packs the real release zip and validates the extracted launcher. The Windows job
+# bundled runtime DLL (`weavecore.dll`), packs the real release zip and validates the extracted launcher. The Windows job
 # builds the runtime the same way the full release workflow does; this one can run on every pull request and catches a
 # broken verifier, a manifest schema change, a stale version pointer, a malformed packaging script, a missing runtime
 # file and a packaged launcher that fails to start its read-only requirements command before a tag is cut.
@@ -10,7 +10,7 @@ on:
   push:
     paths:
       - 'tools/**'
-      - 'engine/fefw-recomp/tools/shaders/scripts/**'
+      - 'engine/weavecore/tools/shaders/scripts/**'
       - '.github/workflows/release*.yml'
       - 'docs/release.json'
       - 'Cargo.toml'
@@ -39,7 +39,7 @@ jobs:
         run: python -m unittest tools.test_cutscene_matrix tools.test_issue79_fixture -v
       # The shader-cache validator test lives beside it and mocks spirv-val, so this remains artifact-free.
       - name: Shader cache validator tests
-        run: python -m unittest discover -s engine/fefw-recomp/tools/shaders/scripts -p 'test_validate_cache.py' -v
+        run: python -m unittest discover -s engine/weavecore/tools/shaders/scripts -p 'test_validate_cache.py' -v
       - name: Check the checked-in release pointers
         run: python tools/check_release.py
 
@@ -84,7 +84,7 @@ jobs:
           set -euo pipefail
           git clone --quiet --filter=blob:none --no-checkout https://git.ryujinx.app/ryubing/ryujinx.git "$RUNNER_TEMP/ryubing"
           git -C "$RUNNER_TEMP/ryubing" checkout --quiet "$RYUBING_REV"
-          dst=engine/fefw-recomp/tools/shaders/third_party/ryubing
+          dst=engine/weavecore/tools/shaders/third_party/ryubing
           mkdir -p "$dst/src"
           for p in Ryujinx.Common Spv.Generator Ryujinx.Graphics.Shader; do
             cp -a "$RUNNER_TEMP/ryubing/src/$p" "$dst/src/"
@@ -93,7 +93,7 @@ jobs:
           for f in Directory.Build.props Directory.Packages.props global.json nuget.config LICENSE.txt; do
             cp "$RUNNER_TEMP/ryubing/$f" "$dst/$f"
           done
-      # The packager refuses to pack without fefw_rt.dll and its import library. Build the
+      # The packager refuses to pack without weavecore.dll and its import library. Build the
       # bundled runtime with the same pinned LLVM and third-party sources as release.yml, so
       # the zip carries the runtime the player build links against.
       - name: Restore pinned LLVM 23.1.5
@@ -134,17 +134,17 @@ jobs:
       - name: Fetch pinned ASTC and BC7 sources
         shell: pwsh
         run: |
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/fefw-recomp/tools/textures/scripts/fetch_third_party.ps1
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/weavecore/tools/textures/scripts/fetch_third_party.ps1
           if ($LASTEXITCODE -ne 0) { throw "fetching third-party texture sources failed ($LASTEXITCODE)" }
-      - name: Build the prebuilt game runtime (fefw_rt.dll)
+      - name: Build the prebuilt game runtime (weavecore.dll)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/fefw-recomp/game-build/scripts/build_fefw.ps1 `
-            -Target fefw_rt -BuildDir build/rtdll -CMakeArgs '-DFEFW_RT_DLL=ON' -Jobs 4
-          if ($LASTEXITCODE -ne 0) { throw "building fefw_rt.dll failed ($LASTEXITCODE)" }
-          $rt = 'engine/fefw-recomp/game-build/fefw/build/rtdll'
-          foreach ($f in 'fefw_rt.dll', 'fefw_rt.lib') {
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/weavecore/game-build/scripts/build_weavecore.ps1 `
+            -Target weavecore_rt -BuildDir build/rtdll -CMakeArgs '-DWEAVECORE_RT_DLL=ON' -Jobs 4
+          if ($LASTEXITCODE -ne 0) { throw "building weavecore.dll failed ($LASTEXITCODE)" }
+          $rt = 'engine/weavecore/game-build/weavecore/build/rtdll'
+          foreach ($f in 'weavecore.dll', 'weavecore.lib') {
             if (-not (Test-Path (Join-Path $rt $f))) { throw "$f was not built" }
           }
       - name: Build the Windows release zip
@@ -159,7 +159,7 @@ jobs:
           if (-not $line) { throw 'no version in Cargo.toml' }
           $cargoVersion = $line.Matches[0].Groups[1].Value
           $publishedVersion = (Get-Content docs/release.json -Raw | ConvertFrom-Json).version
-          $pkgArgs = @('-NoProfile', '-File', 'tools/package_release.ps1', '-RequireConfigureCheck', '-RuntimeDir', 'engine/fefw-recomp/game-build/fefw/build/rtdll')
+          $pkgArgs = @('-NoProfile', '-File', 'tools/package_release.ps1', '-RequireConfigureCheck', '-RuntimeDir', 'engine/weavecore/game-build/weavecore/build/rtdll')
           if ($cargoVersion -ne $publishedVersion) { $pkgArgs += '-Candidate' }
           pwsh @pkgArgs
           if ($LASTEXITCODE -ne 0) { throw "package_release.ps1 failed ($LASTEXITCODE)" }

@@ -1,0 +1,97 @@
+// fefw-recomp Android game host APK (com.emblemweave.game). Separate from the launcher shell in android/.
+// libmain.so is built by native/CMakeLists.txt (scripts/android/build-game.sh) and copied into src/main/jniLibs.
+import java.util.Properties
+
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing is read from EMBLEMWAVE_KEYSTORE / EMBLEMWAVE_KEYSTORE_PASSWORD /
+// EMBLEMWAVE_KEY_ALIAS / EMBLEMWAVE_KEY_PASSWORD or the ignored android-game/keystore.properties file
+// (storeFile, storePassword, keyAlias, keyPassword). No key or password lives in Git.
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file('keystore.properties')
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def signingValue = { String envName, String propName ->
+    def value = System.getenv(envName) ?: signingProps.getProperty(propName)
+    value == null ? null : value.toString()
+}
+// Trim only the store path and alias; passwords are used exactly as supplied.
+def releaseStoreValue = signingValue('EMBLEMWAVE_KEYSTORE', 'storeFile')?.trim()
+def releaseStoreFile = null
+if (releaseStoreValue) {
+    def f = new File(releaseStoreValue)
+    releaseStoreFile = f.isAbsolute() ? f : rootProject.file(releaseStoreValue)
+}
+def releaseStorePassword = signingValue('EMBLEMWAVE_KEYSTORE_PASSWORD', 'storePassword')
+def releaseKeyAlias = signingValue('EMBLEMWAVE_KEY_ALIAS', 'keyAlias')?.trim()
+def releaseKeyPassword = signingValue('EMBLEMWAVE_KEY_PASSWORD', 'keyPassword')
+def hasReleaseSigning = releaseStoreFile?.isFile() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+def wantsRelease = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
+if (wantsRelease && !hasReleaseSigning) {
+    throw new GradleException('Release signing is not configured. Set EMBLEMWAVE_KEYSTORE, EMBLEMWAVE_KEYSTORE_PASSWORD, ' +
+        'EMBLEMWAVE_KEY_ALIAS and EMBLEMWAVE_KEY_PASSWORD, or create an ignored android-game/keystore.properties file.')
+}
+
+android {
+    namespace 'com.emblemweave.game'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.emblemweave.game'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.48-android.1'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            // SafBridge and ImportRules are shared with the launcher (android/shared).
+            java.srcDir rootProject.file('../../../android/shared/src/main/java')
+            // libmain.so (SDL3 + nxrt + nxrt_gfx + the lifted game when present + SDL_main), built by scripts/android/build-game.sh.
+            jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Keep the library uncompressed and 16 KB aligned so the Android loader maps it directly from the APK.
+            useLegacyPackaging = false
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) signingConfig signingConfigs.release
+        }
+    }
+}
+
+// No AndroidX or Kotlin dependencies: plain framework Activity + the SDL3 Java bridge checked in under org.libsdl.app.

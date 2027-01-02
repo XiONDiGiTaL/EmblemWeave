@@ -104,7 +104,7 @@ if [ -z "$INSTALL" ]; then
     # From a checkout the script sits in tools/, so the release layout is one up.
     # From a release archive the script is not shipped; run it from anywhere with
     # --install. Falling back to the working directory keeps that usable.
-    if [ -d "$here/../engine/fefw-recomp" ] && { [ -x "$here/../EmblemWeave" ] || [ -x "$here/../target/release/EmblemWeave" ]; }; then
+    if { [ -d "$here/../engine/weavecore" ] || [ -d "$here/../engine/fefw-recomp" ]; } && { [ -x "$here/../EmblemWeave" ] || [ -x "$here/../target/release/EmblemWeave" ]; }; then
         INSTALL=$(CDPATH= cd -- "$here/.." && pwd -P)
         [ -x "$INSTALL/EmblemWeave" ] || LAUNCHER=$INSTALL/target/release/EmblemWeave
     else
@@ -113,7 +113,11 @@ if [ -z "$INSTALL" ]; then
     fi
 fi
 LAUNCHER=${LAUNCHER:-$INSTALL/EmblemWeave}
-ENGINE=$INSTALL/engine/fefw-recomp
+if [ -d "$INSTALL/engine/weavecore" ] && [ -f "$INSTALL/engine/weavecore/recomp/CMakeLists.txt" ] && [ -f "$INSTALL/engine/weavecore/runtime/CMakeLists.txt" ]; then
+    ENGINE=$INSTALL/engine/weavecore
+else
+    ENGINE=$INSTALL/engine/fefw-recomp
+fi
 
 # --- helpers -----------------------------------------------------------------
 
@@ -311,14 +315,22 @@ preflight() {
     fi
     if [ -d "$ENGINE/game-build" ]; then
         say "  engine:   $ENGINE"
-        if [ -f "$ENGINE/game-build/fefw/build/release/fefw.exe" ]; then
-            say "            fefw.exe present"
+        game_exe=""
+        for candidate in \
+            "$ENGINE/game-build/weavecore/build/release/weavecore.exe" \
+            "$ENGINE/game-build/weavecore/build/release/fefw.exe" \
+            "$ENGINE/game-build/fefw/build/release/weavecore.exe" \
+            "$ENGINE/game-build/fefw/build/release/fefw.exe"; do
+            if [ -f "$candidate" ]; then game_exe=$candidate; break; fi
+        done
+        if [ -n "$game_exe" ]; then
+            say "            $(basename "$game_exe") present"
         else
-            say "  ! fefw.exe is missing: this build is the launcher only, so Play cannot start the game"
+            say "  ! weavecore.exe is missing: this build is the launcher only, so Play cannot start the game"
             problems=$((problems + 1))
         fi
     else
-        say "  ! no engine/fefw-recomp with game-build in $INSTALL"
+        say "  ! no engine/weavecore (or legacy engine/fefw-recomp) with game-build in $INSTALL"
         problems=$((problems + 1))
     fi
 

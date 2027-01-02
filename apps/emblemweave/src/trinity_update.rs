@@ -85,7 +85,7 @@ pub const LINUX_PAYLOAD: Payload = Payload {
 
 /// The payload for a game backend: `native_linux` is ignored on Windows, where
 /// every game runtime is the Windows PE runtime. On Linux a native `fefw` needs
-/// the ELF shared object, while a Windows `fefw.exe` under Proton, umu-run or
+/// the ELF shared object, while a Windows `weavecore.exe` under Proton, umu-run or
 /// Wine needs the PE DLL.
 pub fn payload_for(native_linux: bool) -> Payload {
     if cfg!(windows) {

@@ -9,24 +9,28 @@ This page describes the in-place updater in `apps/emblemweave/src/updater.rs` an
    The sources are written only after the staged executable exists; if that copy fails, the staged file is removed and
    the install is not changed.
 3. **Overlay the release.** The release's launcher-side files (README, docs, licenses, `upscalers`) are copied over the
-   install. `data`, `portable.txt`, `EmblemWeave.exe` and the `engine` folder are skipped during this overlay step. The engine
-   sources are copied separately into the engine folder the running launcher actually reads. The updater skips these
-   generated paths:
+   install. `data`, `portable.txt`, `EmblemWeave.exe` and the `engine` folder are skipped during this overlay step. The
+   WeaveCore engine sources are copied separately to `engine/weavecore` (or to a reused external WeaveCore checkout). A
+   release without `engine/weavecore` is refused. The updater skips these generated paths:
 
    ```text
-   engine/fefw-recomp/game-build/fefw/build
-   engine/fefw-recomp/work
-   engine/fefw-recomp/tools/.venv
-   engine/fefw-recomp/tools/bin
-   engine/fefw-recomp/tools/textures/third_party
-   engine/fefw-recomp/tools/shaders/third_party
-   engine/fefw-recomp/tools/shaders/build
+   game-build/weavecore/build
+   game-build/fefw/build
+   work
+   tools/.venv
+   tools/bin
+   tools/textures/third_party
+   tools/shaders/third_party
+   tools/shaders/build
    ```
 
    Files are replaced, never deleted. A stale file that the new release no longer ships remains; it is harmless but is
    reported by `verify_install.py` unless it is in a documented user-data/generated path.
 4. **Record the carried build.** If a play folder and an existing build are present, the updater writes `carried_by` to
    the build's `fefw.ini` so the restarted launcher does not demand a rebuild just because the launcher version changed.
+   When the update installs `engine/weavecore`, startup migration points the launcher at it, preserves user data and mods,
+   and removes allowlisted obsolete legacy engine files after WeaveCore is verified. The retired engine is never a launch
+   fallback. See [MIGRATION.md](MIGRATION.md).
    Quiver Launcher performs its own merge-based update and cannot write that key. On the first start after a Quiver
    update, `adopt_quiver_carried_build()` recognizes the matching `installed-build.txt` and `version.txt` and records
    the carry itself; a manual overlay has neither marker and still gets the mixed-folder warning.
@@ -45,9 +49,9 @@ for that case.
 | `data\` (portable mode) | Never copied from the release; preserved. |
 | `%APPDATA%\EmblemWeave\` (profile mode) | Not touched; the launcher keeps using it. |
 | `portable.txt` | Never added, removed or rewritten by the updater. |
-| Game dump / `engine/fefw-recomp/game/` | Never copied or deleted. |
-| `engine/fefw-recomp/work/` | Skipped. |
-| `engine/fefw-recomp/game-build/fefw/build/` | Skipped; the compiled game survives in an independent install. |
+| Game dump / `engine/weavecore/game/` or legacy `engine/fefw-recomp/game/` | Never copied or deleted. |
+| `engine/weavecore/work/` or legacy `engine/fefw-recomp/work/` | Skipped. |
+| `engine/weavecore/game-build/weavecore/build/` or legacy `engine/fefw-recomp/game-build/fefw/build/` | Skipped; the compiled game survives in an independent install. |
 | `{data}\build\` and `{data}\cache\sccache` (RecompLauncher, 0.1.47 and later) | Not touched; the compiled game and build caches survive. |
 | `tools/.venv`, `tools/bin`, `tools/download`, fetched `third_party` | Skipped/preserved. |
 | `Old versions\` (Linux: `Old versions/`) | Kept; each update adds an incrementing `.old` launcher copy, and the newest is the restore target. |

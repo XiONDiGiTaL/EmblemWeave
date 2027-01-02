@@ -10,9 +10,9 @@ is an inventory and distribution-compliance review, not legal advice. It does no
 - Read every `Cargo.toml` in the workspace and the direct dependency list in `Cargo.lock`.
 - Ran `cargo metadata --locked --format-version 1` against the locked tree: 477 packages, all with a declared license
   expression or license file.
-- Read the license files under `engine/fefw-recomp/runtime/third_party/`, `upscalers/ffmpeg/`, the root `LICENSE`, and
+- Read the license files under `engine/weavecore/runtime/third_party/`, `upscalers/ffmpeg/`, the root `LICENSE`, and
   `docs/LEGAL.md`, `docs/THIRD_PARTY.md`, and the translator notices under
-  `engine/fefw-recomp/tools/shaders/licenses/`.
+  `engine/weavecore/tools/shaders/licenses/`.
 - The Microsoft .NET files are the SDK's `LICENSE.txt` and `ThirdPartyNotices.txt`, copied as
   `DOTNET-LICENSE.txt` and `DOTNET-THIRD-PARTY-NOTICES.txt`. The Ryujinx MIT text is copied from the pinned translator
   source's license.
@@ -171,12 +171,12 @@ PY
 
 ```sh
 git ls-files upscalers/ffmpeg
-git ls-files engine/fefw-recomp/runtime/third_party | rg 'LICENSE|COPYING|NOTICE'
+git ls-files engine/weavecore/runtime/third_party | rg 'LICENSE|COPYING|NOTICE'
 python tools/verify_archive.py <zip> --require <prefix>/upscalers/ffmpeg/LICENSE.txt
 python tools/verify_archive.py <zip> \
-  --require <prefix>/engine/fefw-recomp/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt \
-  --require <prefix>/engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt \
-  --require <prefix>/engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt
+  --require <prefix>/engine/weavecore/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt \
+  --require <prefix>/engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt \
+  --require <prefix>/engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt
 ```
 
 This audit is a snapshot. Re-run it when a packaged dependency, codec build, SDK header or translator source changes.

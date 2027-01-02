@@ -75,12 +75,7 @@ pub fn options_from(args: &[String]) -> Option<Options> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|secs| *secs > 0)
         .unwrap_or(DEFAULT_CHEAT_WAIT_SECS);
-    let game = args
-        .iter()
-        .position(|a| a == "--game")
-        .and_then(|i| args.get(i + 1))
-        .filter(|p| !p.trim().is_empty() && !p.starts_with("--"))
-        .cloned();
+    let game = crate::startup::game_arg(args);
     Some(Options {
         wait: Duration::from_secs(wait),
         cheat_wait: Duration::from_secs(cheat_wait),
@@ -371,7 +366,7 @@ fn new_log_text(path: Option<&Path>, from: u64) -> String {
 fn wait_for_process() -> Result<u32, String> {
     let deadline = Instant::now() + PROCESS_GRACE;
     loop {
-        if let Some(pid) = crate::cheats::process::find(crate::cheats::GAME_EXE) {
+        if let Some(pid) = crate::cheats::find_game() {
             return Ok(pid);
         }
         if Instant::now() >= deadline {
@@ -424,34 +419,6 @@ fn last_log_line(text: &str) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(str::to_string)
-}
-
-/// Put the dump named on the command line in place of the saved game. `--play` starts the
-/// game through `engine::play`, which reads the ExeFS and RomFS paths, so `--game` has to
-/// reach those two the way Game Setup's detection does: a folder, a `.nup` dump and a
-/// package all resolve to the same pair.
-pub(crate) fn apply_game_arg(config: &mut crate::config::Config, game: &str) -> Result<(), String> {
-    if !Path::new(game).exists() {
-        return Err(format!("--game {game}: that path is not there"));
-    }
-    config.paths.game_root = game.to_string();
-    // The saved ExeFS and RomFS belong to the saved game. Detection keeps an explicit path
-    // over what it finds, so they have to go or the old game would still be used.
-    config.paths.exefs.clear();
-    config.paths.romfs.clear();
-    let found = crate::gamedata::detect_with(&config.paths, &mut |_, _| {}, &|| false);
-    let Some(exefs) = found.exefs else {
-        return Err(format!("--game {game}: no ExeFS folder under that path"));
-    };
-    let Some(romfs) = found.romfs else {
-        return Err(format!("--game {game}: no RomFS folder under that path"));
-    };
-    config.paths.exefs = exefs.display().to_string();
-    config.paths.romfs = romfs.display().to_string();
-    if let Some(dlc) = found.dlc {
-        config.paths.dlc = dlc.display().to_string();
-    }
-    Ok(())
 }
 
 /// Why the game's memory cannot be read when its process could not be opened at all. The
@@ -628,7 +595,7 @@ fn start_and_probe(options: &Options) -> Result<Report, String> {
     }
     let (mut config, _warning) = crate::config::Config::load();
     if let Some(game) = options.game.as_deref() {
-        apply_game_arg(&mut config, game)?;
+        crate::startup::apply_game_arg(&mut config, game)?;
     }
     #[cfg(target_os = "linux")]
     crate::linux::resolve_saved_game(&mut config);
@@ -991,36 +958,12 @@ mod tests {
         assert!(gone.problems().iter().any(|p| p.contains("exited")));
     }
 
-    /// `--game PATH` reaches the two paths the start reads, and a bad path is refused with
-    /// words instead of the Game Setup sentence.
-    #[test]
-    fn the_game_argument_names_the_exefs_and_romfs_of_that_dump() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join("exefs")).unwrap();
-        std::fs::create_dir_all(root.join("romfs")).unwrap();
-        let mut config = crate::config::Config::default();
-        config.paths.exefs = "/saved/exefs".into();
-        config.paths.romfs = "/saved/romfs".into();
-        apply_game_arg(&mut config, root.to_str().unwrap()).unwrap();
-        assert_eq!(config.paths.game_root, root.display().to_string());
-        assert_eq!(Path::new(&config.paths.exefs), root.join("exefs"));
-        assert_eq!(Path::new(&config.paths.romfs), root.join("romfs"));
-
-        let missing = root.join("not-a-dump");
-        let err = apply_game_arg(&mut config, missing.to_str().unwrap()).unwrap_err();
-        assert!(err.contains("is not there"), "{err}");
-
-        let empty = root.join("empty");
-        std::fs::create_dir_all(&empty).unwrap();
-        let err = apply_game_arg(&mut config, empty.to_str().unwrap()).unwrap_err();
-        assert!(err.contains("no ExeFS"), "{err}");
-    }
-
     #[test]
     fn play_reads_the_game_path_from_the_command_line() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let options = options_from(&args(&["EmblemWeave", "--play", "--game", "/d/dump"])).unwrap();
+        assert_eq!(options.game.as_deref(), Some("/d/dump"));
+        let options = options_from(&args(&["EmblemWeave", "--play", "--game=/d/dump"])).unwrap();
         assert_eq!(options.game.as_deref(), Some("/d/dump"));
         let none = options_from(&args(&["EmblemWeave", "--play", "--game", "--wait"])).unwrap();
         assert_eq!(none.game, None, "another option in its place is no path");

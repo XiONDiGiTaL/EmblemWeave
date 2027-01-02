@@ -1,9 +1,9 @@
 # What EmblemWeave does
 
-EmblemWeave is a launcher first, and the engine underneath it is fefw-recomp: the recompiler, build system and runtime
-in `engine/fefw-recomp` (GPL-3.0, with its own license and notices in that folder). It plays *Fire Emblem: Fortune's
+EmblemWeave is a launcher first, and the engine underneath it is WeaveCore: the recompiler, build system and runtime
+in `engine/weavecore` (GPL-3.0, with its own license and notices in that folder). It plays *Fire Emblem: Fortune's
 Weave* natively on Windows and Linux, without an emulator. The engine translates the game's code to C++, compiles it
-into `fefw.exe` on Windows or an ELF `fefw` executable on Linux, renders with Vulkan, and uses the platform's audio
+into `weavecore.exe` on Windows or an ELF `weavecore` executable on Linux, renders with Vulkan, and uses the platform's audio
 and movie-decoding backends. EmblemWeave is the application around it: it finds and checks your dump, drives the build,
 keeps your saves (including imports from Switch emulators), manages your mods, starts the game and shows what happened
 when something fails.
@@ -12,8 +12,8 @@ when something fails.
 | --- | --- |
 | **Validate** | Your dump is located and checked against the title's module hashes and build ID. |
 | **Prepare** | The console's compressed `main` is unpacked, and the RomFS is served from a folder, a plaintext `.nsp` or `.xci`, an `.nx`, or a `.nup`. |
-| **Recompile** | fefw-recomp's lifter decodes every AArch64 instruction, recovers functions and control flow, and emits C++ for each of the six modules. |
-| **Compile and link** | The platform toolchain compiles the emitted code and links it with the runtime, producing the native Windows `fefw.exe` or Linux `fefw` ELF for the processor and hook-site list this PC needs. Release player builds compile with the managed Zig compiler against a prebuilt runtime; developer builds use clang-cl on Windows or clang on Linux. |
+| **Recompile** | WeaveCore's lifter decodes every AArch64 instruction, recovers functions and control flow, and emits C++ for each of the six modules. |
+| **Compile and link** | The platform toolchain compiles the emitted code and links it with the runtime, producing the native Windows `weavecore.exe` or Linux `weavecore` ELF for the processor and hook-site list this PC needs. Release player builds compile with the managed Zig compiler against a prebuilt runtime; developer builds use clang-cl on Windows or clang on Linux. |
 | **Run** | The runtime maps the modules, starts them the way the console SDK does, serves their system calls natively, and drives NVN on the host GPU. |
 
 The launcher wraps all of this in one application: it shows exactly what is
@@ -36,8 +36,8 @@ feature as working before it is.
 
 ## The engine underneath
 
-The engine underneath is **fefw-recomp** by
-[Goldoire](https://github.com/Goldoire/fefw-recomp) and its contributors. Its
+The engine underneath is **WeaveCore**, based on
+[fefw-recomp](https://github.com/Goldoire/fefw-recomp) by Goldoire and its contributors. Its
 author stepped away and the repository was removed;
 [Obersteinn](https://github.com/Obersteinn) preserved the final 0.2.0 release with its build tools, so the
 reference build and its tested-dump manifest are still available. EmblemWeave

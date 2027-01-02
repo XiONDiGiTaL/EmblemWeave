@@ -159,7 +159,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Scan { paths } => {
             let search_paths: Vec<PathBuf> = if paths.is_empty() {
                 vec![
-                    PathBuf::from("engine/fefw-recomp/runtime"),
+                    PathBuf::from("engine/weavecore/runtime"),
                     PathBuf::from("build"),
                     cli.cache_root.clone(),
                 ]

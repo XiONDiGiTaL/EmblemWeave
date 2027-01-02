@@ -28,12 +28,22 @@ pub enum Popup {
 pub fn readiness(app: &App) -> (&'static str, Tone) {
     if app.running(JobKind::Boot).is_some() {
         ("Runtime running", Tone::Accent)
-    } else if crate::engine::can_play() {
+    } else {
+        readiness_built(app, crate::engine::ready())
+    }
+}
+
+fn readiness_built(app: &App, engine_built: bool) -> (&'static str, Tone) {
+    if app.running(JobKind::Boot).is_some() {
+        ("Runtime running", Tone::Accent)
+    } else if app.engine_migration_blocked() {
+        ("Engine update needed", Tone::Warn)
+    } else if crate::engine::can_play_built(engine_built) {
         // The built game is the strongest thing the user can do, and it is what
         // the Overview card says; without this the sidebar still read "Setup
         // incomplete" over a card that read "Ready to play".
         ("Ready to play", Tone::Accent)
-    } else if crate::engine::ready() {
+    } else if engine_built {
         ("Runtime missing", Tone::Warn)
     } else if app.game.bootable_inputs() {
         ("Boot test available", Tone::Accent)
@@ -41,6 +51,65 @@ pub fn readiness(app: &App) -> (&'static str, Tone) {
         ("Setup incomplete", Tone::Warn)
     } else {
         ("No game data", Tone::Neutral)
+    }
+}
+
+/// A small in-page notice near Play for the WeaveCore migration. ActionRequired
+/// explains what is kept and cleaned up, and offers retry or Engine setup.
+fn engine_migration_banner(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
+    let Some(notice) = app.engine_notice.clone() else {
+        return;
+    };
+    match notice {
+        weave_core::LauncherNotice::Migrated => {
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::new(1.0_f32, p.ok))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(weave_core::MIGRATION_SUCCESS_MESSAGE)
+                                .size(12.5)
+                                .color(p.ink),
+                        )
+                        .wrap(),
+                    );
+                    ui.horizontal(|ui| {
+                        if widgets::button(ui, p, "Dismiss", true).clicked() {
+                            app.engine_notice = None;
+                        }
+                    });
+                });
+        }
+        weave_core::LauncherNotice::ActionRequired {
+            message,
+            can_retry,
+        } => {
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::new(1.0_f32, p.warn))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(RichText::new(&message).size(12.5).color(p.ink)).wrap(),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if can_retry
+                            && widgets::button(ui, p, "Retry migration", true).clicked()
+                        {
+                            app.retry_engine_migration();
+                        }
+                        if widgets::button(ui, p, "Engine setup", true).clicked() {
+                            app.open(Page::Setup);
+                        }
+                    });
+                });
+        }
     }
 }
 
@@ -52,6 +121,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let host_builds = crate::platform::build_supported();
     let native = crate::engine::native_engine();
+    // Evaluate the filesystem checks once for this frame's hero, Play button and next steps.
+    let engine_built = crate::engine::ready();
+    let ready = crate::engine::can_play_built(engine_built);
     ui.add_space(theme::SPACE_L);
 
     // Hero: the lockup over a faint electric wash, then the title card.
@@ -74,6 +146,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             widgets::pill(ui, &p, &format!("Version {version}"), Tone::Neutral);
                         }
                         widgets::pill(ui, &p, crate::engine::target_label(), Tone::Accent);
+                        widgets::pill(ui, &p, "Engine: WeaveCore", Tone::Neutral);
                         if app.config.mod_safe_mode {
                             widgets::pill(ui, &p, "Mod safe mode: code mods off", Tone::Warn);
                         }
@@ -85,22 +158,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             .color(p.body),
                     );
                     ui.add_space(theme::SPACE_M);
-                    let ready = crate::engine::can_play();
-                    let engine_built = crate::engine::ready();
                     let building = app.running(JobKind::Engine).is_some();
+                    let migration_blocked = app.engine_migration_blocked();
                     let fetch = crate::portable::fetch_status();
+                    let can_autobuild = host_builds
+                        && app.game.files_readable()
+                        && app.running(JobKind::Detect).is_none();
                     ui.horizontal(|ui| {
-                        if widgets::primary_button(ui, &p, "▶  Play", ready && !building)
-                            .on_disabled_hover_text(if engine_built && !native {
+                        if widgets::primary_button(ui, &p, "▶  Play", (ready || can_autobuild) && !building && !migration_blocked)
+                            .on_disabled_hover_text(if migration_blocked {
+                                crate::i18n::tr("Finish the engine update before Play.")
+                            } else if engine_built && !native {
                                 crate::i18n::tr("Install Proton, umu-run or Wine to play.")
+                            } else if host_builds && !app.game.files_readable() {
+                                crate::i18n::tr("Choose your game files on Game Setup first.")
                             } else if !engine_built && host_builds {
-                                crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                                crate::i18n::tr("Play builds the game from your copy first, then starts it.")
                             } else if native && !engine_built {
                                 crate::i18n::tr("The native Linux engine is not ready. Restore it or set its folder on Game Setup.")
                             } else if engine_built && building {
                                 crate::i18n::tr("Wait for the current job to finish before Play.")
                             } else if host_builds {
-                                crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                                crate::i18n::tr("Choose your game files on Game Setup first.")
                             } else {
                                 crate::i18n::tr("Point the launcher at a built Windows engine first.")
                             })
@@ -116,11 +195,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .on_disabled_hover_text(if building {
                                     crate::i18n::tr("Wait for the current job to finish")
                                 } else {
-                                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                                    crate::i18n::tr("Choose your game files on Game Setup first.")
                                 })
                                 .clicked()
                             {
-                                app.start(JobKind::Engine);
+                                app.start_build();
                             }
                         } else {
                             let tip = if native {
@@ -136,6 +215,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             }
                         }
                     });
+                    engine_migration_banner(app, ui, &p);
                     ui.add_space(4.0);
                     let missing = if host_builds { crate::engine::missing_tools() } else { Vec::new() };
                     let damage = if cfg!(windows) { crate::portable::damage() } else { Vec::new() };
@@ -181,9 +261,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     } else if app.last_pipeline.is_some() {
                         // The recompilation card goes green when the code pipeline finishes; that is stage 3 of 8 of the game
                         // build, not the executable. Say so instead of "Not built yet", which reads as if the work was lost.
-                        (format!("The game code is recompiled; the engine itself is not built yet. Press Build the game to produce {}, then Play.", crate::engine::build_exe_name()), p.warn)
+                        (format!("The game code is recompiled; press Play to finish building {} and start it.", crate::engine::build_exe_name()), p.warn)
                     } else {
-                        ("Not built yet: press Build the game. It runs once, on this PC, from your own dump.".to_string(), p.warn)
+                        ("Not built yet: press Play. The first time, it builds the game from your dump on this PC; later launches only redo what changed.".to_string(), p.warn)
                     };
                     ui.label(RichText::new(text).size(12.5).color(color));
                     // An antivirus quarantine removes individual files but leaves the carried-toolchain stamps, so without
@@ -387,7 +467,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Next steps, while setup is incomplete.
     let build_step = if host_builds {
         (
-            crate::engine::ready(),
+            engine_built,
             "Build the game",
             format!(
                 "Compile the engine and write {} from your dump",
@@ -397,14 +477,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         )
     } else if native {
         (
-            crate::engine::ready(),
+            engine_built,
             "Restore the native engine",
             "Replace fefw from the release archive or set the engine folder".to_string(),
             Page::Setup,
         )
     } else {
         (
-            crate::engine::ready(),
+            engine_built,
             "Get the Windows engine",
             "Point the launcher at an engine built on a Windows PC".to_string(),
             Page::Setup,
@@ -669,10 +749,16 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         {
             app.open(crate::pages::Page::Saves);
         }
-        if widgets::button(ui, p, &quick.mods_label, true).clicked() {
+        if widgets::button(ui, p, &quick.mods_label, true)
+            .on_hover_text(crate::i18n::tr("Open the Mods page"))
+            .clicked()
+        {
             app.open(crate::pages::Page::Mods);
         }
-        if widgets::button(ui, p, &quick.cheats_label, true).clicked() {
+        if widgets::button(ui, p, &quick.cheats_label, true)
+            .on_hover_text(crate::i18n::tr("Open the Cheats page"))
+            .clicked()
+        {
             app.open(crate::pages::Page::Cheats);
         }
     });
@@ -715,15 +801,15 @@ fn quick_actions(app: &mut App, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::text("Steam").color(p.muted));
             // Either engine can be a non-Steam game: a native Linux archive ships
-            // `release/fefw`, and Steam starts that file directly. Asking only for
-            // `fefw.exe` grayed the button out on every native install.
+            // `release/weavecore`, and Steam starts that file directly. Asking only for
+            // `weavecore.exe` grayed the button out on every native install.
             let exe = crate::engine::root().map(|r| crate::engine::game_exe(&r));
             let can_add = exe.as_ref().is_some_and(|e| e.is_file());
             let native = exe.as_deref().is_some_and(crate::linux::is_native_exe);
             let tip = if native {
                 "Adds the native Linux engine as a non-Steam game to every signed-in Steam account. Steam starts it directly, so it also appears in Game Mode. Steam is restarted while the shortcut file is written."
             } else {
-                "Adds fefw.exe as a non-Steam game to every signed-in Steam account. Steam runs it with Proton, so it also appears in Game Mode. Steam is restarted while the shortcut file is written."
+                "Adds weavecore.exe as a non-Steam game to every signed-in Steam account. Steam runs it with Proton, so it also appears in Game Mode. Steam is restarted while the shortcut file is written."
             };
             if widgets::button(ui, p, "Add to Steam", can_add)
                 .on_hover_text(crate::i18n::tr(tip))
@@ -760,6 +846,8 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
     let p = app.config.theme.palette();
     let host_builds = crate::platform::build_supported();
     let native = crate::engine::native_engine();
+    let engine_built = crate::engine::ready();
+    let ready = crate::engine::can_play_built(engine_built);
     let device = app.device.clone();
     ui.add_space(theme::SPACE_M);
 
@@ -817,33 +905,40 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                 if device.steam_launch {
                     widgets::pill(ui, &p, "From Steam", Tone::Accent);
                 }
+                widgets::pill(ui, &p, "Engine: WeaveCore", Tone::Neutral);
                 if app.config.mod_safe_mode {
                     widgets::pill(ui, &p, "Mod safe mode", Tone::Warn);
                 }
             });
             ui.add_space(10.0);
-            let ready = crate::engine::can_play();
-            let engine_built = crate::engine::ready();
             let building = app.running(JobKind::Engine).is_some();
+            let migration_blocked = app.engine_migration_blocked();
+            let can_autobuild = host_builds
+                && app.game.files_readable()
+                && app.running(JobKind::Detect).is_none();
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
                 if widgets::large_button(
                     ui,
                     &p,
                     "▶  Play",
-                    ready && !building,
+                    (ready || can_autobuild) && !building && !migration_blocked,
                     true,
                 )
-                .on_disabled_hover_text(if engine_built && !native {
+                .on_disabled_hover_text(if migration_blocked {
+                    crate::i18n::tr("Finish the engine update before Play.")
+                } else if engine_built && !native {
                     crate::i18n::tr("Install Proton, umu-run or Wine to play.")
+                } else if host_builds && !app.game.files_readable() {
+                    crate::i18n::tr("Choose your game files on Game Setup first.")
                 } else if !engine_built && host_builds {
-                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                    crate::i18n::tr("Play builds the game from your copy first, then starts it.")
                 } else if native && !engine_built {
                     crate::i18n::tr("The native Linux engine is not ready. Restore it or set its folder on Game Setup.")
                 } else if engine_built && building {
                     crate::i18n::tr("Wait for the current job to finish before Play.")
                 } else if host_builds {
-                    crate::i18n::tr("Build the game first: it is compiled from your dump once, on this PC.")
+                    crate::i18n::tr("Choose your game files on Game Setup first.")
                 } else {
                     crate::i18n::tr("Point the launcher at a built Windows engine first.")
                 })
@@ -864,7 +959,7 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                         ))
                         .clicked()
                     {
-                        app.start(JobKind::Engine);
+                        app.start_build();
                     }
                 } else {
                     let tip = if native {
@@ -889,8 +984,9 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
                     app.open(Page::Handheld);
                 }
             });
+            engine_migration_banner(app, ui, &p);
             ui.add_space(6.0);
-            let (status, tone) = readiness(app);
+            let (status, tone) = readiness_built(app, engine_built);
             let detail = if building {
                 "Building the game from your dump. Progress and Cancel stay in the status bar.".to_string()
             } else if ready {
@@ -902,7 +998,7 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
             } else if !host_builds {
                 "Point the launcher at a built engine folder from Setup, then add it to Steam if you want a Game Mode shortcut.".to_string()
             } else if app.game.files_readable() {
-                "Game data is readable. Press Build the game once; later launches only rebuild what changed.".to_string()
+                "Game data is readable. Press Play: the first build runs from your copy, and later launches only rebuild what changed.".to_string()
             } else {
                 "Choose your own game dump on Game Setup: the cards below show what is still missing.".to_string()
             };
@@ -924,9 +1020,9 @@ fn show_handheld(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 "No game data yet"
             };
-            let engine = if crate::engine::can_play() {
+            let engine = if ready {
                 "Engine ready"
-            } else if crate::engine::ready() {
+            } else if engine_built {
                 "Runtime missing"
             } else if host_builds {
                 "Engine not built"

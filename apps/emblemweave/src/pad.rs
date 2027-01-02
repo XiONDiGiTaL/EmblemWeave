@@ -3,7 +3,7 @@
 //!
 //! The game takes player 1 from the first XInput gamepad and reads its pad
 //! settings from the `[pad]` section of `controls.ini` in its play folder
-//! (`engine/fefw-recomp/runtime/docs/CONFIG.md`): `deadzone`, `right_deadzone`,
+//! (`engine/weavecore/runtime/docs/CONFIG.md`): `deadzone`, `right_deadzone`,
 //! `stick_max`, `trigger_threshold`, and the haptics keys:
 //! - `haptic` (`auto`, `off`, `rumble`, `dualsense`)
 //! - `haptic_strength` (a percentage, or `-1` to follow the rumble strength)

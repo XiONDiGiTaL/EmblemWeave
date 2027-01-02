@@ -1140,7 +1140,7 @@ pub const CATALOG: &[Component] = &[
         name: "ReShade",
         category: Category::Graphics,
         summary: "Post-processing layer for ReShade effects and presets: shader folders, ReShade.ini and the F3/F4 preset hotkeys.",
-        details: "Windows: the launcher downloads the current ReShade full add-on setup from reshade.me and runs its Vulkan install for this build's fefw.exe; you review the effects in the setup program, then the Load ReShade switch keeps this build on its allow-list. Shader effects, shader folders and presets are managed on the Graphics page (Add-on effects and presets), including native effects and ReShade.ini presets. Linux: the layer is provided by your distribution or ReShade's Linux build as an implicit Vulkan layer; EmblemWeave only switches it on or off for this game process. ReShade effects are visual enhancements: many cost frame rate, and depth-based effects depend on the depth buffer the engine exposes.",
+        details: "Windows: the launcher downloads the current ReShade full add-on setup from reshade.me and runs its Vulkan install for this build's weavecore.exe; you review the effects in the setup program, then the Load ReShade switch keeps this build on its allow-list. Shader effects, shader folders and presets are managed on the Graphics page (Add-on effects and presets), including native effects and ReShade.ini presets. Linux: the layer is provided by your distribution or ReShade's Linux build as an implicit Vulkan layer; EmblemWeave only switches it on or off for this game process. ReShade effects are visual enhancements: many cost frame rate, and depth-based effects depend on the depth buffer the engine exposes.",
         publisher: "ReShade (crosire)",
         source: "reshade.me official full add-on setup (Windows); distribution layer on Linux",
         license: "ReShade licence (zlib-style). Shader packs and presets keep their own licences; EmblemWeave does not bundle ReShade.",
@@ -1990,7 +1990,7 @@ pub fn assess(spec: &Component, hw: &Hardware, ev: &Evidence) -> Assessment {
                 "Not installed. Install downloads the pinned runtime over HTTPS, verifies every SHA-256, and stages it in upscalers\\ffmpeg.".into()
             }
             Action::Reshade if hw.os == Os::Windows => {
-                "Not installed. Install downloads the current ReShade full add-on setup from reshade.me and runs its Vulkan install for this build's fefw.exe.".into()
+                "Not installed. Install downloads the current ReShade full add-on setup from reshade.me and runs its Vulkan install for this build's weavecore.exe.".into()
             }
             Action::Reshade => {
                 "Not installed. On Linux the ReShade Vulkan layer comes from your distribution or ReShade's own Linux build; EmblemWeave turns an installed layer on or off for this game.".into()
@@ -2258,26 +2258,22 @@ mod tests {
     #[test]
     fn adrenalin_cache_keeps_one_answer_per_adapter() {
         use std::cell::Cell;
-        let token = format!("test-{}", std::process::id());
-        let a = format!("Test Adapter A {token}");
-        let b = format!("Test Adapter B {token}");
         let calls = Cell::new(0);
         let fetch = |value| {
             calls.set(calls.get() + 1);
             Some(value)
         };
         assert_eq!(
-            read_adrenalin_cached(&a, || fetch((26, 10, 1))),
+            read_adrenalin_cached("Test Adapter A", || fetch((26, 10, 1))),
             Some((26, 10, 1))
         );
         assert_eq!(
-            read_adrenalin_cached(&b, || fetch((25, 12, 2))),
+            read_adrenalin_cached("Test Adapter B", || fetch((25, 12, 2))),
             Some((25, 12, 2)),
             "a second adapter asks for its own answer"
         );
-        let same_a = format!("  {}  ", a.to_uppercase());
         assert_eq!(
-            read_adrenalin_cached(&same_a, || fetch((99, 1, 1))),
+            read_adrenalin_cached("  TEST ADAPTER A  ", || fetch((99, 1, 1))),
             Some((26, 10, 1)),
             "the same adapter (normalized) reuses its cached answer"
         );

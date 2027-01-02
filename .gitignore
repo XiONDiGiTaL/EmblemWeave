@@ -9,8 +9,8 @@
 /build
 /target
 /tmp
-/engine/fefw-recomp/game-build/fefw/build
-/engine/fefw-recomp/runtime/build
+/engine/weavecore/game-build/weavecore/build
+/engine/weavecore/runtime/build
 
 # Derived from the user's own dump: never committed
 /work/
@@ -65,7 +65,7 @@ shots/*.b64
 /fefw_fatal.txt
 /controls.ini
 /shader_order.txt
-engine/fefw-recomp/runtime/shader_order.txt
+engine/weavecore/runtime/shader_order.txt
 /commit_message.txt
 /shot_*.png
 /build_test.cmd
@@ -74,10 +74,10 @@ engine/fefw-recomp/runtime/shader_order.txt
 /extract_exefs.py
 /extract_romfs.py
 /parse_nup.py
-/engine/fefw-recomp/runtime/build_new/
-/engine/fefw-recomp/runtime/test_dav1d/
-/engine/fefw-recomp/runtime/src/nxrt_pch.h
-/engine/fefw-recomp/runtime/src/gfx/nxrt_gfx_pch.h
+/engine/weavecore/runtime/build_new/
+/engine/weavecore/runtime/test_dav1d/
+/engine/weavecore/runtime/src/nxrt_pch.h
+/engine/weavecore/runtime/src/gfx/nxrt_gfx_pch.h
 _recovery/
 
 # Internal development notes and session reports: keep them private and out of the repository.

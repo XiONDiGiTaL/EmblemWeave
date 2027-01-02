@@ -8,7 +8,7 @@ This page preserves selected project milestones measured on the retail game (ver
 ## Playable build
 
 The Windows game build in this historical test used the user's dump, fefw-recomp's lifter, six compiled modules and
-`fefw.exe`. The current project also has a native Linux launcher and ELF game runtime; see [Linux status](LINUX_PORT_STATUS.md).
+`weavecore.exe`. The current project also has a native Linux launcher and ELF game runtime; see [Linux status](LINUX_PORT_STATUS.md).
 
 - **0.1.17 play test**, AMD Radeon RX 7900 XT: about 60 fps with sound, the opening movie and cutscenes, the title
   screen, an existing save loaded through **Continue** into chapter 4, the hub walked with `W`, the in-game menu on
@@ -24,12 +24,12 @@ Requirements are listed under [System requirements](REQUIREMENTS.md); failures a
 
 ## Engine integration
 
-- `engine/fefw-recomp` is the integrated primary engine: lifter, generated code, runtime, services, graphics, audio and
+- `engine/weavecore` is the integrated primary engine: lifter, generated code, runtime, services, graphics, audio and
   its own documentation. It is built from source in this repository, not launched as an external program.
 - The launcher owns the build around it: toolchain probe, CMake cache and build folder handling, the Python decode step,
   the lift, the per-module compile and the link, plus the hook-site merge for code mods.
 - The engine's configuration (`fefw.ini`, `controls.ini`, `NXRT_*` variables) is written by the launcher's pages and
-  documented in `engine/fefw-recomp/runtime/docs/CONFIG.md`.
+  documented in `engine/weavecore/runtime/docs/CONFIG.md`.
 - Crash reports from the engine are read back by the launcher, which shows the decoded stop, the modules and the log.
 
 ## Compiler and toolchain
@@ -38,10 +38,10 @@ Requirements are listed under [System requirements](REQUIREMENTS.md); failures a
   launcher validates the exact executables and the Visual Studio environment before a build starts, records their
   fingerprint, and refuses to mix builds from different compilers.
 - **Three processor targets.** The lifted code is built as `v3` (AVX2 + BMI2 + FMA3), `fma` (FMA3 + AVX) or `compat`
-  (SSE4.2 + POPCNT, no FMA3). `apps/emblemweave/src/cpu.rs` probes the processor and passes `FEFW_CPU_VARIANT`; the engine
+  (SSE4.2 + POPCNT, no FMA3). `apps/emblemweave/src/cpu.rs` probes the processor and passes `WEAVECORE_CPU_VARIANT`; the engine
   re-checks at start and writes `fefw_fatal.txt` and exit code 4 naming anything missing. Each tree contains only its own
   flags (`-mavx2 -mbmi2 -mfma -msse4.2 -mpopcnt`, `-mfma`, or neither) and compiles the stub with the matching
-  `FEFW_CPU_NEEDS_*_BUILD`.
+  `WEAVECORE_CPU_NEEDS_*_BUILD`.
 - Build folders are reused when the compiler, generator and toolchain file match, including a toolchain path spelled
   with `..`; a folder that lost its compiler is reset instead of failing.
 - An optional `sccache` is used when present. The build takes a lock so two builds cannot write the same objects.
@@ -64,12 +64,12 @@ Requirements are listed under [System requirements](REQUIREMENTS.md); failures a
 - Optional **ReShade**, verified end to end with the Add-on build of 6.8.0: the layer loads into the game, the overlay
   opens with `Home`, and the launcher's switch keeps it out of the game process. The launcher detects the 64-bit Vulkan
   layer, checks this build in `ReShadeApps.ini`, offers a setup guide, can download and silently install the latest
-  official full add-on support setup from `reshade.me` for `fefw.exe`, opens the guided setup with Vulkan preselected,
+  official full add-on support setup from `reshade.me` for `weavecore.exe`, opens the guided setup with Vulkan preselected,
   and clears the modifier rule 6.8 adds to the overlay key. ReShade stays a separate user install; the add-on build
   supports `.addon64` files and user presets.
   Expand **ReShade (optional)** on Graphics and press **Download & install ReShade**, or press **Setup guide** for the
-  exact `fefw.exe` path and manual steps. Use **Set up ReShade…** if you want to choose effect packs and add-ons during
-  setup. Put presets, shader packs and `.addon64` files beside `fefw.exe`; press `Home` in game for the overlay. The
+  exact `weavecore.exe` path and manual steps. Use **Set up ReShade…** if you want to choose effect packs and add-ons during
+  setup. Put presets, shader packs and `.addon64` files beside `weavecore.exe`; press `Home` in game for the overlay. The
   **Load ReShade** switch disables the layer for this game without uninstalling it.
 - The evaluation of further options (the DX12 FSR 4 shader overrides, OptiScaler, vkBasalt) and their status are in
   [GRAPHICS.md](GRAPHICS.md).

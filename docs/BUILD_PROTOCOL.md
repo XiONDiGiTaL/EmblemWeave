@@ -260,7 +260,7 @@ Emitted when build is explicitly canceled.
 | `exefs` | 2 | Prepare the ExeFS | Apply patches, prepare main NSO |
 | `recompile` | 3 | Recompile the game code | Build lifted C modules via build_game.cmd |
 | `textures` | 4 | Texture transcoders | Fetch/build astcenc and bc7enc_rdo (ISPC only for the developer `-Ispc` build) |
-| `fefw_exe` | 5 | Build fefw.exe | Runtime executable |
+| `fefw_exe` | 5 | Build weavecore.exe | Runtime executable |
 | `shader_translator` | 6 | Shader translator | Build SpirvHarness (.NET) |
 | `shaders` | 7 | Translate the shaders | Run translator on shader corpus |
 | `fefw_ini` | 8 | Write fefw.ini | Generate runtime config |

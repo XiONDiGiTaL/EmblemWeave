@@ -29,6 +29,13 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Push-Location $repo
 try {
+    # WeaveCore is the only source engine. The release stages it under
+    # engine\weavecore and never ships engine\fefw-recomp engine files.
+    $sourceEngineRel = 'engine\weavecore'
+    $sourceGameBuildRel = 'game-build\weavecore'
+    if (-not (Test-Path -LiteralPath (Join-Path $repo $sourceEngineRel) -PathType Container)) {
+        throw "missing $sourceEngineRel; WeaveCore is the only supported engine"
+    }
     if ($SkipConfigureCheck -and $RequireConfigureCheck) {
         throw '-SkipConfigureCheck and -RequireConfigureCheck cannot be used together'
     }
@@ -59,17 +66,17 @@ try {
     # report that about itself. Nothing else runs these checks automatically (there is no CI), so they run here,
     # before anything is built or packed. The check skips its Visual Studio case without the C++ tools.
     & powershell.exe -NoProfile -ExecutionPolicy Bypass `
-        -File 'engine\fefw-recomp\recomp\scripts\check_cmd_scripts.ps1'
-    if ($LASTEXITCODE -ne 0) { throw 'the cmd build scripts do not parse or answer as expected; fix engine\fefw-recomp\recomp\scripts before packing' }
-    $name = "EmblemWeave-v$Version"
+        -File (Join-Path $repo "$sourceEngineRel\recomp\scripts\check_cmd_scripts.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "the cmd build scripts do not parse or answer as expected; fix $sourceEngineRel\recomp\scripts before packing" }
+    $packageName = "EmblemWeave-v$Version"
     $pkgRoot = [System.IO.Path]::GetFullPath((Join-Path $repo 'target\pkg'))
-    $pkg = Join-Path $pkgRoot $name
-    $zip = Join-Path $pkgRoot "$name-windows-x64.zip"
+    $pkg = Join-Path $pkgRoot $packageName
+    $zip = Join-Path $pkgRoot "$packageName-windows-x64.zip"
     $pkgFull = [System.IO.Path]::GetFullPath($pkg)
     if (-not $pkgFull.StartsWith($pkgRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "package path $pkgFull escapes $pkgRoot"
     }
-    Write-Host "packing $name"
+    Write-Host "packing $packageName"
 
     # Provenance for the launcher. -SkipBuild must not silently package an executable from another version or tree.
     $commit = 'unknown'
@@ -127,30 +134,30 @@ try {
     }
 
     # 2. The shader translator, published once with its own .NET runtime. Kept out of git (engine .gitignore has *.exe).
-    $translator = Join-Path $repo 'engine\fefw-recomp\tools\shaders\prebuilt\win-x64\spirv_harness.exe'
+    $translator = Join-Path $repo "$sourceEngineRel\tools\shaders\prebuilt\win-x64\spirv_harness.exe"
     if (-not (Test-Path $translator)) {
-        dotnet publish 'engine\fefw-recomp\tools\shaders\harness\SpirvHarness.csproj' -c Release -r win-x64 `
+        dotnet publish (Join-Path $repo "$sourceEngineRel\tools\shaders\harness\SpirvHarness.csproj") -c Release -r win-x64 `
             --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true -p:DebugType=None `
-            -o 'engine\fefw-recomp\tools\shaders\prebuilt\win-x64'
+            -o (Join-Path $repo "$sourceEngineRel\tools\shaders\prebuilt\win-x64")
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
     }
     if (-not (Test-Path $translator)) { throw "missing $translator" }
 
-    # 2b. The prebuilt game runtime (fefw_rt.dll and its import library), compiled once here from the runtime sources.
-    # A release package carries it under engine\fefw-recomp\tools\build so a player build links the lifted game code
+    # 2b. The prebuilt game runtime (weavecore.dll and its import library), compiled once here from the runtime sources.
+    # A release package carries it under engine\weavecore\tools\build so a player build links the lifted game code
     # against it with Zig and never compiles the engine or installs Visual Studio / the Windows SDK.
-    if (-not $RuntimeDir) { $RuntimeDir = Join-Path $repo 'engine\fefw-recomp\game-build\fefw\build\rtdll' }
-    $rtDll = Join-Path $RuntimeDir 'fefw_rt.dll'
-    $rtLib = Join-Path $RuntimeDir 'fefw_rt.lib'
+    if (-not $RuntimeDir) { $RuntimeDir = Join-Path $repo "$sourceEngineRel\$sourceGameBuildRel\build\rtdll" }
+    $rtDll = Join-Path $RuntimeDir 'weavecore.dll'
+    $rtLib = Join-Path $RuntimeDir 'weavecore.lib'
     if (-not (Test-Path -LiteralPath $rtDll -PathType Leaf)) {
-        throw "missing $rtDll. Build it first: pwsh engine\fefw-recomp\game-build\scripts\build_fefw.ps1 -Target fefw_rt -BuildDir build\rtdll -CMakeArgs '-DFEFW_RT_DLL=ON'"
+        throw "missing $rtDll. Build it first: pwsh $sourceEngineRel\game-build\scripts\build_weavecore.ps1 -Target weavecore_rt -BuildDir build\rtdll -CMakeArgs '-DWEAVECORE_RT_DLL=ON'"
     }
     if (-not (Test-Path -LiteralPath $rtLib -PathType Leaf)) {
-        throw "missing $rtLib. Build it with: pwsh engine\fefw-recomp\game-build\scripts\build_fefw.ps1 -Target fefw_rt -BuildDir build\rtdll -CMakeArgs '-DFEFW_RT_DLL=ON'"
+        throw "missing $rtLib. Build it with: pwsh $sourceEngineRel\game-build\scripts\build_weavecore.ps1 -Target weavecore_rt -BuildDir build\rtdll -CMakeArgs '-DWEAVECORE_RT_DLL=ON'"
     }
     if (Select-String -LiteralPath $rtDll -SimpleMatch 'NXRT_ASTC2BC7=OFF' -Quiet) {
-        throw 'fefw_rt.dll was built without the ASTC transcoder (NXRT_ASTC2BC7=OFF); rebuild with -DFEFW_RT_DLL=ON alone or with -DNXRT_ASTC2BC7=ON'
+        throw 'weavecore.dll was built without the ASTC transcoder (NXRT_ASTC2BC7=OFF); rebuild with -DWEAVECORE_RT_DLL=ON alone or with -DNXRT_ASTC2BC7=ON'
     }
 
     # 3. The tree. Anything not listed here is not in the zip; docs/PACKAGE.md says why.
@@ -286,11 +293,11 @@ try {
     # the Windows shader translator and its notices, which are added explicitly below; the verifier proves the copied
     # tree contains nothing else. The list is produced by the same Python tool that verifies it, so the excluded
     # fetched/generated paths are defined in one place.
-    $engineRel = 'engine\fefw-recomp'
-    $engineRoot = Join-Path $repo $engineRel
-    $engineDst = Join-Path $pkg 'engine\fefw-recomp'
+    $engineRel = 'engine\weavecore'
+    $engineRoot = Join-Path $repo $sourceEngineRel
+    $engineDst = Join-Path $pkg $engineRel
     New-Item -ItemType Directory -Force $engineDst | Out-Null
-    $engineList = @(& $pyCheck.Source 'tools/verify_engine_tree.py' 'list' '--source' $repo)
+    $engineList = @(& $pyCheck.Source 'tools/verify_engine_tree.py' 'list' '--source' $repo '--engine-dir' $sourceEngineRel)
     if ($LASTEXITCODE -ne 0) { throw 'could not enumerate the tracked engine tree (tools/verify_engine_tree.py list)' }
     $parsedEngine = $engineList | ConvertFrom-Json
     # Windows PowerShell can keep the JSON array as one nested object. Unwrap it before iterating, or every file is
@@ -312,7 +319,7 @@ try {
     Copy-Item -LiteralPath $translator -Destination $translatorDst -Force
     # The translator binary carries Ryujinx and .NET code. These notices travel beside it; the source copies are also
     # tracked under tools/shaders/licenses, but a player looking at the binary must not have to find that tree.
-    $translatorNoticeDir = Join-Path $repo 'engine\fefw-recomp\tools\shaders\licenses'
+    $translatorNoticeDir = Join-Path $engineRoot 'tools\shaders\licenses'
     $translatorNotices = @('LICENSE.Ryujinx.MIT.txt', 'DOTNET-LICENSE.txt', 'DOTNET-THIRD-PARTY-NOTICES.txt')
     foreach ($notice in $translatorNotices) {
         $noticeSrc = Join-Path $translatorNoticeDir $notice
@@ -322,18 +329,38 @@ try {
     # The prebuilt runtime payload: DLL, import library and the stub/source files the player build compiles against.
     $rtDst = Join-Path $engineDst 'tools\build'
     New-Item -ItemType Directory -Force (Join-Path $rtDst 'sdk') | Out-Null
-    Copy-Item -LiteralPath $rtDll -Destination (Join-Path $rtDst 'fefw_rt.dll') -Force
-    Copy-Item -LiteralPath $rtLib -Destination (Join-Path $rtDst 'sdk\fefw_rt.lib') -Force
-    $rtAllowed = @('tools/build/fefw_rt.dll', 'tools/build/sdk/fefw_rt.lib')
-    foreach ($f in 'fefw_rt_api.h', 'fefw_stub.cpp', 'fefw_fma.c') {
-        Copy-Item -LiteralPath (Join-Path $engineRoot "game-build\fefw\src\$f") -Destination (Join-Path $rtDst "sdk\$f") -Force
-        $rtAllowed += "tools/build/sdk/$f"
+    Copy-Item -LiteralPath $rtDll -Destination (Join-Path $rtDst 'weavecore.dll') -Force
+    Copy-Item -LiteralPath $rtLib -Destination (Join-Path $rtDst 'sdk\weavecore.lib') -Force
+    $rtAllowed = @('tools/build/weavecore.dll', 'tools/build/sdk/weavecore.lib')
+    $sdkSources = @(
+        @('weavecore_rt_api.h', 'fefw_rt_api.h'),
+        @('weavecore_stub.cpp', 'fefw_stub.cpp'),
+        @('weavecore_fma.c', 'fefw_fma.c')
+    )
+    foreach ($pair in $sdkSources) {
+        $sdkName = $pair[0]
+        $src = Join-Path $engineRoot "$sourceGameBuildRel\src\$sdkName"
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+            $src = Join-Path $engineRoot "$sourceGameBuildRel\src\$($pair[1])"
+        }
+        Copy-Item -LiteralPath $src -Destination (Join-Path $rtDst "sdk\$sdkName") -Force
+        $rtAllowed += "tools/build/sdk/$sdkName"
     }
-    foreach ($f in 'fefw.rc', 'fefw.manifest', 'fefw.ico') {
-        Copy-Item -LiteralPath (Join-Path $engineRoot "game-build\fefw\res\$f") -Destination (Join-Path $rtDst "sdk\$f") -Force
-        $rtAllowed += "tools/build/sdk/$f"
+    $resSources = @(
+        @('weavecore.rc', 'fefw.rc'),
+        @('weavecore.manifest', 'fefw.manifest'),
+        @('weavecore.ico', 'fefw.ico')
+    )
+    foreach ($pair in $resSources) {
+        $resName = $pair[0]
+        $src = Join-Path $engineRoot "$sourceGameBuildRel\res\$resName"
+        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+            $src = Join-Path $engineRoot "$sourceGameBuildRel\res\$($pair[1])"
+        }
+        Copy-Item -LiteralPath $src -Destination (Join-Path $rtDst "sdk\$resName") -Force
+        $rtAllowed += "tools/build/sdk/$resName"
     }
-    $engineVerify = @('tools/verify_engine_tree.py', 'verify', '--source', $repo, '--root', $engineDst)
+    $engineVerify = @('tools/verify_engine_tree.py', 'verify', '--source', $repo, '--engine-dir', $sourceEngineRel, '--root', $engineDst)
     foreach ($notice in @('spirv_harness.exe') + $translatorNotices) {
         $engineVerify += @('--allow', "tools/shaders/prebuilt/win-x64/$notice")
     }
@@ -342,6 +369,20 @@ try {
     }
     & $pyCheck.Source @engineVerify
     if ($LASTEXITCODE -ne 0) { throw 'the copied engine tree contains missing or untracked files; refusing to package it' }
+
+    # Older published launchers check for an engine\fefw-recomp directory
+    # before accepting an update. This README-only marker keeps the one-time
+    # WeaveCore migration path working; it ships no retired engine files.
+    $legacyCompat = Join-Path $pkg 'engine\fefw-recomp'
+    New-Item -ItemType Directory -Force $legacyCompat | Out-Null
+    Set-Content -LiteralPath (Join-Path $legacyCompat 'README-LEGACY.txt') -Encoding ASCII -Value @(
+        'This release stores the engine at engine/weavecore.',
+        'This legacy folder is only a transition marker for older launchers; no fefw-recomp engine files are included.'
+    )
+    $legacyCompatFiles = @(Get-ChildItem -LiteralPath $legacyCompat -Recurse -File)
+    if ($legacyCompatFiles.Count -ne 1 -or $legacyCompatFiles[0].Name -ne 'README-LEGACY.txt') {
+        throw 'engine\fefw-recomp must contain only the README-LEGACY.txt transition marker'
+    }
 
     # 4. The zip, written entry by entry. `Compress-Archive` decides its own separators, and Windows' own zippers have
     # written `engine\recomp\foo.cpp` for years: an archive of those unpacks on Linux and macOS as a flat pile of files
@@ -353,7 +394,7 @@ try {
     $rootLen = $pkg.TrimEnd('\').Length + 1
     # Every entry sits inside `EmblemWeave-v<version>/`: the folder every release zip has extracted to since
     # 0.1.5. Dropping it would scatter the tree into whatever folder a player unpacks beside an older one.
-    $prefix = "$name/"
+    $prefix = "$packageName/"
     $nFiles = 0
     # A stable timestamp makes two runs over the same tree produce the same entry metadata. The deflate stream itself is
     # .NET's; pinning the timestamp removes the checkout-time variation that otherwise changes the zip bytes.
@@ -391,8 +432,8 @@ try {
     $dependencyFiles = @(
         (Join-Path $pkg 'EmblemWeave.exe'),
         (Join-Path $pkg 'TrinityCore\exefs\Trinity.dll'),
-        (Join-Path $pkg 'engine\fefw-recomp\tools\build\fefw_rt.dll'),
-        (Join-Path $pkg 'engine\fefw-recomp\tools\shaders\prebuilt\win-x64\spirv_harness.exe'),
+        (Join-Path $pkg "$engineRel\tools\build\weavecore.dll"),
+        (Join-Path $pkg "$engineRel\tools\shaders\prebuilt\win-x64\spirv_harness.exe"),
         (Join-Path $pkg 'upscalers\ffmpeg\avcodec-62.dll'),
         (Join-Path $pkg 'upscalers\ffmpeg\avutil-60.dll'),
         (Join-Path $pkg 'upscalers\ffmpeg\swresample-6.dll')
@@ -410,17 +451,17 @@ try {
         'docs/UPGRADE_AND_RECOVERY.md',
         'docs/screenshots/overview.png', 'docs/changelog/README.md',
         'tools/verify_archive.py', 'tools/release_manifest.py', 'tools/verify_install.py',
-        'engine/fefw-recomp/runtime/CMakeLists.txt', 'engine/fefw-recomp/game-build/fefw/CMakeLists.txt',
-        'engine/fefw-recomp/recomp/requirements.txt', 'engine/fefw-recomp/recomp/requirements-player.txt',
-        'engine/fefw-recomp/tools/shaders/harness/Program.cs',
+        'engine/weavecore/runtime/CMakeLists.txt', 'engine/weavecore/game-build/weavecore/CMakeLists.txt',
+        'engine/weavecore/recomp/requirements.txt', 'engine/weavecore/recomp/requirements-player.txt',
+        'engine/weavecore/tools/shaders/harness/Program.cs',
         # The CMake configure reads this before it builds anything; a zip without it failed every build (issues #16, #17).
-        'engine/fefw-recomp/runtime/third_party/dav1d/CMakeLists.txt',
+        'engine/weavecore/runtime/third_party/dav1d/CMakeLists.txt',
         # The configure check below fetches the pinned decoder sources; the script has to be in the zip even though
         # the fetched sources themselves are not.
-        'engine/fefw-recomp/tools/textures/scripts/fetch_third_party.ps1',
+        'engine/weavecore/tools/textures/scripts/fetch_third_party.ps1',
         # The optional FFmpeg movie decoder compiles against these; the license must travel with them.
-        'engine/fefw-recomp/runtime/third_party/ffmpeg/include/libavcodec/avcodec.h',
-        'engine/fefw-recomp/runtime/third_party/ffmpeg/COPYING.LGPLv2.1',
+        'engine/weavecore/runtime/third_party/ffmpeg/include/libavcodec/avcodec.h',
+        'engine/weavecore/runtime/third_party/ffmpeg/COPYING.LGPLv2.1',
         # The shipped decoder itself, beside the launcher where sdk_dirs()/sdk_ffmpeg() looks for it. A zip without
         # these would silently fall back to dav1d even though the Graphics page offers FFmpeg.
         'upscalers/ffmpeg/avcodec-62.dll',
@@ -428,27 +469,29 @@ try {
         'upscalers/ffmpeg/swresample-6.dll',
         'upscalers/ffmpeg/LICENSE.txt',
         'upscalers/ffmpeg/SHA256SUMS',
-        'engine/fefw-recomp/tools/shaders/ampere/extract_corpus.py',
-        'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/spirv_harness.exe',
-        'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt',
-        'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt',
-        'engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt',
+        'engine/weavecore/tools/shaders/ampere/extract_corpus.py',
+        'engine/weavecore/tools/shaders/prebuilt/win-x64/spirv_harness.exe',
+        'engine/weavecore/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt',
+        'engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt',
+        'engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt',
         # The prebuilt game runtime: the player build links the lifted code against it with Zig.
-        'engine/fefw-recomp/tools/build/fefw_rt.dll',
-        'engine/fefw-recomp/tools/build/sdk/fefw_rt.lib',
-        'engine/fefw-recomp/tools/build/sdk/fefw_rt_api.h',
-        'engine/fefw-recomp/tools/build/sdk/fefw_stub.cpp',
-        'engine/fefw-recomp/tools/build/sdk/fefw_fma.c',
-        'engine/fefw-recomp/tools/build/sdk/fefw.rc',
-        'engine/fefw-recomp/tools/build/sdk/fefw.manifest',
-        'engine/fefw-recomp/tools/build/sdk/fefw.ico'
+        'engine/weavecore/tools/build/weavecore.dll',
+        'engine/weavecore/tools/build/sdk/weavecore.lib',
+        'engine/weavecore/tools/build/sdk/weavecore_rt_api.h',
+        'engine/weavecore/tools/build/sdk/weavecore_stub.cpp',
+        'engine/weavecore/tools/build/sdk/weavecore_fma.c',
+        'engine/weavecore/tools/build/sdk/weavecore.rc',
+        'engine/weavecore/tools/build/sdk/weavecore.manifest',
+        'engine/weavecore/tools/build/sdk/weavecore.ico',
+        # Legacy transition marker for launchers that still look for engine/fefw-recomp.
+        'engine/fefw-recomp/README-LEGACY.txt'
     )
     # Keep the temporary extraction outside the checkout. A deep repository path plus the release folder can exceed
     # Windows' 260-character limit in CMake's object directory before the configure check starts.
     $unpacked = Join-Path ([System.IO.Path]::GetTempPath()) ("emblemweave-pkg-$Version-" + [guid]::NewGuid().ToString('N'))
     if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
     $verify = @('tools/verify_archive.py', $zip, '--extract', $unpacked)
-    foreach ($r in $required) { $verify += @('--require', "$name/$r") }
+    foreach ($r in $required) { $verify += @('--require', "$packageName/$r") }
     & $py.Source @verify
     if ($LASTEXITCODE -ne 0) { throw "the zip failed verification: $nFiles files written, tools/verify_archive.py is unhappy" }
     # RecompLauncher reads the manifest in the release zip/folder: check the actual
@@ -470,10 +513,10 @@ try {
     if ($SkipConfigureCheck) {
         Write-Host 'configure check: skipped (-SkipConfigureCheck)'
     } else {
-        $engine = Join-Path $unpacked "$name\engine\fefw-recomp"
-        $src = Join-Path $engine 'game-build\fefw'
+        $engine = Join-Path $unpacked "$packageName\engine\weavecore"
+        $src = Join-Path $engine 'game-build\weavecore'
         $envCmd = Join-Path $engine 'runtime\scripts\env.cmd'
-        $bd = Join-Path $unpacked "$name\configure-check"
+        $bd = Join-Path $unpacked "$packageName\configure-check"
         $checkLog = Join-Path $repo 'target\pkg\configure-check.log'
         # tools/textures/third_party is deliberately fetched, not shipped. The engine now requires the ASTC
         # transcoder for a playable build, so fetch the same pinned sources here before configuring. This also
@@ -527,7 +570,6 @@ try {
         '--archive', $zip,
         '--version', $Version,
         '--output', $manifestPath,
-        '--prefix', "$name/",
         '--source-commit', $commit,
         '--build-configuration', 'Release',
         '--build-target', 'windows-x64',
@@ -541,7 +583,7 @@ try {
     )
     if ($dirty) { $manifestArgs += '--source-dirty' } else { $manifestArgs += '--source-clean' }
     if ($builtDirty) { $manifestArgs += '--launcher-dirty' } else { $manifestArgs += '--launcher-clean' }
-    foreach ($r in $required) { $manifestArgs += @('--require', "$name/$r") }
+    foreach ($r in $required) { $manifestArgs += @('--require', "$packageName/$r") }
     & $py.Source @manifestArgs
     if ($LASTEXITCODE -ne 0) { throw "the zip failed manifest generation: $manifestPath" }
     & $py.Source 'tools/release_manifest.py' 'verify' '--archive' $zip '--manifest' $manifestPath

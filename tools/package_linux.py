@@ -5,12 +5,12 @@
 The default mode packs the native Linux launcher with a prebuilt Windows engine:
 
   * the native Linux `EmblemWeave` launcher,
-  * a prebuilt Windows `fefw.exe` and the files beside it,
+  * a prebuilt Windows `weavecore.exe` and the files beside it,
   * the shader/pipeline caches produced by the Windows build,
   * the Linux Steam integration that ships inside the launcher,
   * the game data the player supplies.
 
-`--native` packs the native Linux engine instead: an x86-64 ELF `fefw` at the
+`--native` packs the native Linux engine instead: an x86-64 ELF `weavecore` at the
 same path, started by the launcher directly, with no Proton, umu or Wine in the
 picture. That mode writes `EmblemWeave-v<version>-linux-x64.tar.gz` and carries
 no compatibility-runner text.
@@ -26,25 +26,28 @@ the backup format.
   python tools/package_linux.py \
       --version 0.1.42 \
       --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
-      --engine engine/fefw-recomp \
+      --engine engine/weavecore \
       --out-dir target/pkg-linux
 
   python tools/package_linux.py --native \
       --version 0.1.47 \
       --launcher target/x86_64-unknown-linux-gnu/release/EmblemWeave \
-      --engine engine/fefw-recomp \
+      --engine engine/weavecore \
       --out-dir target/pkg-linux
+
+The engine checkout is `engine/weavecore`. The staged archive always uses
+`engine/weavecore`; a legacy `engine/fefw-recomp` checkout is refused.
 
 A native package can carry the Python wheels the first build installs, so
 `Build the game` works with no network:
 
-  python3 -m pip wheel -r engine/fefw-recomp/recomp/requirements-player.txt -w wheels
+  python3 -m pip wheel -r engine/weavecore/recomp/requirements-player.txt -w wheels
   python tools/package_linux.py --native --lifter-wheels wheels ...
 
-`--engine` is the engine checkout that holds
-`game-build/fefw/build/release/fefw.exe`; in default mode that is normally copied
+`--engine` is the WeaveCore checkout that holds
+`game-build/weavecore/build/release/weavecore.exe`; in default mode that is normally copied
 from a Windows machine (or a future Windows CI build artifact). With `--native`
-it holds the built native `fefw` from `build_game.sh fefw`. Without `--engine`
+it holds the built native `weavecore` from `build_game.sh fefw`. Without `--engine`
 the archive is a launcher-only package: it carries the Linux launcher and says
 in its README that the engine has to be built separately (on Windows in the
 default mode, or with `build_game.sh fefw` in `--native` mode), because the
@@ -79,6 +82,32 @@ except ImportError:  # run as `python3 tools/package_linux.py`
 
 ROOT = Path(__file__).resolve().parent.parent
 VERIFY = ROOT / "tools" / "verify_archive.py"
+# Releases stage only the WeaveCore engine under engine/weavecore.
+STAGED_ENGINE_DIR = "weavecore"
+ENGINE_BUILD_DIRS = ("weavecore",)
+SITE_NAMES = ("weavecore.sites",)
+
+
+def engine_exe_names(native: bool) -> tuple[str, ...]:
+    return ("weavecore",) if native else ("weavecore.exe",)
+
+
+def find_engine_binary(engine: Path, native: bool) -> Path | None:
+    for build in ENGINE_BUILD_DIRS:
+        release = engine / "game-build" / build / "build" / "release"
+        for name in engine_exe_names(native):
+            candidate = release / name
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def find_site_file(release: Path) -> Path | None:
+    for name in SITE_NAMES:
+        candidate = release / name
+        if candidate.is_file():
+            return candidate
+    return None
 
 README = """EmblemWeave {version} for Linux and Steam Deck (Windows engine through Proton)
 ==============================================================================
@@ -104,13 +133,13 @@ First run
    python3 tools/install_linux_desktop.py --exec ./EmblemWeave
 4. Game Setup -> choose the folder holding exefs, romfs and control.nacp.
 5. Press Play. The launcher writes the run configuration with Z: paths and
-   starts fefw.exe through the detected compatibility runner.
+   starts weavecore.exe through the detected compatibility runner.
 
 Add to Steam
 ------------
 On Overview press "Add to Steam". Quit Steam first if asked: Steam keeps
 shortcuts.vdf in memory and would overwrite the change. The shortcut starts
-fefw.exe with Proton, so it works in Desktop Mode and Game Mode.
+weavecore.exe with Proton, so it works in Desktop Mode and Game Mode.
 
 If Steam asks for a compatibility tool, choose the same Proton the launcher
 found. The launcher sets STEAM_COMPAT_DATA_PATH to
@@ -149,7 +178,7 @@ AppImage. It carries the same application as the AppImage: the native Linux
 launcher, the native Linux engine it starts directly, the shader translator and
 tools, the native engine sources needed for an in-place rebuild, and the offline
 Python wheels. The engine is an x86-64 ELF executable at
-engine/fefw-recomp/game-build/fefw/build/release/fefw and the launcher spawns it
+engine/weavecore/game-build/weavecore/build/release/weavecore and the launcher spawns it
 with a generated fefw.ini.
 {engine_note}
 Requirements
@@ -283,7 +312,14 @@ def load_trinity_bundle(asset_dir: Path) -> dict:
 
 # The paths whose change moves the launcher. A commit that touches any of them
 # makes a launcher built before it out of date.
-LAUNCHER_SOURCES = ("apps/emblemweave", "Cargo.toml", "Cargo.lock", "assets/compat", "assets/trinity")
+LAUNCHER_SOURCES = (
+    "apps/emblemweave",
+    "crates/weave-core",
+    "Cargo.toml",
+    "Cargo.lock",
+    "assets/compat",
+    "assets/trinity",
+)
 # The stamp `build.rs` writes into the binary: one contiguous string, so the
 # packager can read it without running the launcher.
 STAMP_PATTERN = re.compile(rb"ew-build-commit:([0-9a-f]{40})")
@@ -387,36 +423,29 @@ def launcher_stamp_problem(launcher: Path, archive_commit: str | None, repo: Pat
     return None
 
 
-def request_exec(path: Path) -> bool:
-    """True when the staged file carries an executable bit."""
-    try:
-        return bool(path.stat().st_mode & 0o111)
-    except OSError:
-        return False
+class Stager:
+    """Copy files into the staging tree and remember each explicit mode."""
 
+    def __init__(self) -> None:
+        self.modes: dict[str, int] = {}
 
-def stage_file(src: Path, dst: Path, mode: int | None = None) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, dst)
-    if mode is not None:
-        dst.chmod(mode)
+    def file(self, src: Path, dst: Path, mode: int | None = None) -> None:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        if mode is not None:
+            dst.chmod(mode)
+            self.modes[dst.resolve().as_posix()] = mode
 
-
-# `main` shadows stage_file with a recorder for explicit modes; copy_tree still
-# calls this original through the module namespace.
-_stage_file_impl = stage_file
-
-
-def copy_tree(src: Path, dst: Path, skip=None) -> None:
-    if not src.is_dir():
-        return
-    for item in sorted(src.rglob("*")):
-        if item.is_dir():
-            continue
-        rel = item.relative_to(src)
-        if skip is not None and skip(rel):
-            continue
-        stage_file(item, dst / rel)
+    def tree(self, src: Path, dst: Path, skip=None) -> None:
+        if not src.is_dir():
+            return
+        for item in sorted(src.rglob("*")):
+            if item.is_dir():
+                continue
+            rel = item.relative_to(src)
+            if skip is not None and skip(rel):
+                continue
+            self.file(item, dst / rel)
 
 
 def is_local_only(rel: Path) -> bool:
@@ -424,9 +453,7 @@ def is_local_only(rel: Path) -> bool:
     return "local-only" in rel.parts
 
 
-def pack(
-    stage: Path, version: str, out: Path, staged_modes: dict[str, int] | None = None
-) -> None:
+def pack(stage: Path, version: str, out: Path, staged_modes: dict[str, int]) -> None:
     """Write a deterministic tar.gz with POSIX names and preserved executable bits."""
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "1704067200"))
     top = f"EmblemWeave-v{version}-linux-x64"
@@ -442,20 +469,15 @@ def pack(
             info.mtime = epoch
             # The archive's modes must not depend on the filesystem that built
             # it: a Windows NTFS copy reports 0o666, and the launcher then
-            # extracts without its executable bit. A file staged with an
-            # explicit mode keeps that mode from the staging map; any other
-            # entry that is executable on the staging disk keeps that bit too.
-            explicit = staged_modes.get(path.resolve().as_posix()) if staged_modes else None
-            if explicit is not None:
-                info.mode = explicit
-            elif request_exec(path):
-                info.mode = 0o755
-            if info.isfile():
-                with path.open("rb") as handle:
-                    tar.addfile(info, handle)
-            elif info.isdir():
+            # extracts without its executable bit. Stager records each
+            # explicit mode; other files are plain 0o644.
+            if info.isdir():
                 info.mode = 0o755
                 tar.addfile(info)
+            elif info.isfile():
+                info.mode = staged_modes.get(path.resolve().as_posix(), 0o644)
+                with path.open("rb") as handle:
+                    tar.addfile(info, handle)
     with out.open("wb") as handle:
         with gzip.GzipFile(fileobj=handle, mode="wb", mtime=epoch) as gz:
             gz.write(raw.getvalue())
@@ -468,13 +490,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--engine",
         type=Path,
-        help="engine checkout with a built fefw.exe (or a built fefw with --native); "
+        help="WeaveCore engine checkout with a built weavecore.exe (or a built weavecore with --native); "
         "without it the archive is launcher-only and says so",
     )
     parser.add_argument(
         "--native",
         action="store_true",
-        help="pack the native Linux engine (ELF fefw, no Proton/umu/Wine) instead of the Windows engine",
+        help="pack the native Linux engine (ELF weavecore, no Proton/umu/Wine) instead of the Windows engine",
     )
     parser.add_argument("--out-dir", type=Path, default=Path("target/pkg-linux"))
     parser.add_argument(
@@ -514,16 +536,23 @@ def main(argv: list[str] | None = None) -> int:
 
     launcher = args.launcher.resolve()
     engine = args.engine.resolve() if args.engine else None
-    exe_name = "fefw" if args.native else "fefw.exe"
-    site_name = Path(exe_name).stem.lower() + ".sites"
-    exe = engine / "game-build" / "fefw" / "build" / "release" / exe_name if engine else None
+    if (
+        engine is not None
+        and (engine / "game-build" / "fefw").is_dir()
+        and not (engine / "game-build" / "weavecore").is_dir()
+    ):
+        fail("legacy engine/fefw-recomp checkouts are refused; package engine/weavecore instead")
+    exe_name = "weavecore" if args.native else "weavecore.exe"
+    site_name = "weavecore.sites"
+    expected_exe = engine / "game-build" / "weavecore" / "build" / "release" / exe_name if engine else None
+    exe = (find_engine_binary(engine, args.native) or expected_exe) if engine else None
     if not launcher.is_file():
         fail(f"the Linux launcher was not found at {launcher}; build it with `cargo build -p emblemweave --release --target x86_64-unknown-linux-gnu`")
     if exe is not None and not exe.is_file():
         if args.native:
             fail(
                 f"no native Linux engine at {exe}. Build it with "
-                "engine/fefw-recomp/recomp/scripts/build_game.sh fefw, or omit --engine for a launcher-only package"
+                "engine/weavecore/recomp/scripts/build_game.sh fefw, or omit --engine for a launcher-only package"
             )
         fail(f"no built engine at {exe}. Build the game on Windows and copy the engine checkout, or omit --engine for a launcher-only package")
     if head_bytes(launcher, 4) != b"\x7fELF":
@@ -543,12 +572,12 @@ def main(argv: list[str] | None = None) -> int:
         if not wheels.is_dir():
             fail(
                 f"the wheels folder {wheels} was not found; make it with "
-                f"`python3 -m pip wheel -r engine/fefw-recomp/recomp/requirements-player.txt -w {wheels}`"
+                f"`python3 -m pip wheel -r engine/weavecore/recomp/requirements-player.txt -w {wheels}`"
             )
         if not any(wheels.glob("*.whl")):
             fail(
                 f"{wheels} holds no .whl files, so it would not let the build install offline; "
-                "make it with `python3 -m pip wheel -r engine/fefw-recomp/recomp/requirements-player.txt -w "
+                "make it with `python3 -m pip wheel -r engine/weavecore/recomp/requirements-player.txt -w "
                 f"{wheels}`"
             )
     source = args.source_tree.resolve() if args.source_tree else ROOT
@@ -566,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         # runtime logs that the sites behind its frame-rate fixes cannot be checked and code-mod site
         # checks stay off. A release folder can carry the file; a rebuild output often does not, so the
         # engine checkout's authoritative list under recomp/games/fefw is the fallback.
-        if not (exe.parent / site_name).is_file() and not (
+        if not find_site_file(exe.parent) and not (
             engine / "recomp" / "games" / "fefw" / "main.sites"
         ).is_file():
             fail(
@@ -595,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
                 fail(
                     f"{exe} {problem}; the native Linux package expects {linux_elf.DAV1D_SONAME} "
                     "(dav1d 1.x) for Fortune's Weave's Obelisk Chamber's AV1 movies (#177). Rebuild with "
-                    "engine/fefw-recomp/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) "
+                    "engine/weavecore/recomp/scripts/build_game.sh fefw (NXRT_DAV1D=ON) "
                     "after installing a dav1d 1.x development package"
                 )
 
@@ -606,24 +635,21 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
 
-    # Modes given to stage_file are the source of truth for the archive, so an
-    # explicit 0o755 survives an NTFS staging disk and a future executable
-    # cannot be forgotten in a separate packing list.
-    staged_modes: dict[str, int] = {}
-    def stage_file(src: Path, dst: Path, mode: int | None = None) -> None:
-        _stage_file_impl(src, dst, mode)
-        if mode is not None:
-            staged_modes[dst.resolve().as_posix()] = mode
+    # Explicit modes given while staging travel to pack, so executable bits
+    # survive an NTFS staging disk.
+    stager = Stager()
 
-    stage_file(launcher, stage / "EmblemWeave", 0o755)
+    stager.file(launcher, stage / "EmblemWeave", 0o755)
     # The bundled native Linux Trinity Core: the same verified payload build.rs
     # embeds in the launcher. It is shipped under TrinityCore/ so the archive is
     # usable as a repair/external payload, and the launcher installs that exact
     # release into the profile's authoritative mods/TrinityCore folder on first run.
     trinity = load_trinity_bundle(ROOT / "assets" / "trinity")
-    stage_file(trinity["binary"], stage / "TrinityCore" / "lib" / "libTrinity.so", 0o644)
-    stage_file(trinity["plugin"], stage / "TrinityCore" / "plugin.json")
-    stage_file(trinity["emblemweave"], stage / "TrinityCore" / "emblemweave.json")
+    stager.file(
+        trinity["binary"], stage / "TrinityCore" / "lib" / "libTrinity.so", 0o644
+    )
+    stager.file(trinity["plugin"], stage / "TrinityCore" / "plugin.json")
+    stager.file(trinity["emblemweave"], stage / "TrinityCore" / "emblemweave.json")
     wheel_names: list[str] = []
 
     # The desktop identity: the hicolor icon set and the `.desktop` entry, plus the
@@ -633,12 +659,12 @@ def main(argv: list[str] | None = None) -> int:
     icons = ROOT / "packaging" / "linux" / "icons"
     if not icons.is_dir():
         fail(f"{icons} is missing: run tools/make_linux_icons.py first")
-    copy_tree(icons, stage / "share" / "icons")
-    stage_file(
+    stager.tree(icons, stage / "share" / "icons")
+    stager.file(
         ROOT / "packaging" / "linux" / "emblemweave.desktop",
         stage / "share" / "applications" / "emblemweave.desktop",
     )
-    stage_file(
+    stager.file(
         ROOT / "tools" / "install_linux_desktop.py",
         stage / "tools" / "install_linux_desktop.py",
         0o755,
@@ -647,7 +673,7 @@ def main(argv: list[str] | None = None) -> int:
     engine_note = (
         "The Windows engine is not in this archive. It cannot be compiled on\n"
         "Linux, so build it on a Windows machine with `Build the game`, then copy\n"
-        "engine/fefw-recomp/game-build/fefw/build/release from that machine into\n"
+        "engine/weavecore/game-build/weavecore/build/release from that machine into\n"
         "the same path inside this folder. Until then Play reports that the game is\n"
         "not built. Releases that do carry the engine are named the same way and\n"
         "contain that folder already.\n"
@@ -666,7 +692,7 @@ def main(argv: list[str] | None = None) -> int:
         # also drop shared objects beside it, so both kinds travel.
         release = exe.parent
         release_stage = (
-            stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release"
+            stage / "engine" / STAGED_ENGINE_DIR / "game-build" / "weavecore" / "build" / "release"
         )
         wanted_suffixes = (".so", ".json") if args.native else (".dll", ".json")
         for item in sorted(release.iterdir()):
@@ -674,25 +700,30 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             name = item.name.lower()
             keep = (
-                name == exe_name
-                or name == site_name
-                or name.startswith(exe_name + ".so")
+                item.name == exe.name
+                or name in SITE_NAMES
+                or name.startswith(exe.name.lower() + ".so")
                 or item.suffix.lower() in wanted_suffixes
             )
             if keep:
-                stage_file(
+                dest_name = item.name
+                if item.name == exe.name:
+                    dest_name = exe_name
+                elif name in SITE_NAMES:
+                    dest_name = site_name
+                stager.file(
                     item,
-                    stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / item.name,
-                    0o755 if item.name == exe_name else None,
+                    release_stage / dest_name,
+                    0o755 if dest_name == exe_name else None,
                 )
-        copy_tree(
+        stager.tree(
             release / "fonts",
             release_stage / "fonts",
         )
         if args.native and not (release_stage / site_name).is_file():
             source_sites = engine / "recomp" / "games" / "fefw" / "main.sites"
             if source_sites.is_file():
-                stage_file(source_sites, release_stage / site_name, 0o644)
+                stager.file(source_sites, release_stage / site_name, 0o644)
 
         if args.native:
             # A native package can build the game on the player's machine, so it carries what that build
@@ -708,7 +739,7 @@ def main(argv: list[str] | None = None) -> int:
                 return rel.suffix.lower() in {".o", ".obj", ".a", ".lib", ".pdb", ".ilk", ".log"}
 
             for rel in ("runtime", "recomp", "game-build"):
-                copy_tree(engine / rel, stage / "engine" / "fefw-recomp" / rel, skip=is_build_output)
+                stager.tree(engine / rel, stage / "engine" / STAGED_ENGINE_DIR / rel, skip=is_build_output)
 
             if wheels is not None:
                 # The wheels the first build installs. They are the packages
@@ -717,8 +748,8 @@ def main(argv: list[str] | None = None) -> int:
                 # is present and asks the package index when it is not. Each
                 # wheel is pinned in SHA256SUMS beside it so the launcher
                 # verifies every bundled wheel before installing it.
-                wheels_stage = stage / "engine" / "fefw-recomp" / "wheels"
-                copy_tree(wheels, wheels_stage)
+                wheels_stage = stage / "engine" / STAGED_ENGINE_DIR / "wheels"
+                stager.tree(wheels, wheels_stage)
                 wheel_files = sorted(wheels_stage.glob("*.whl"))
                 sums = "".join(
                     f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in wheel_files
@@ -741,9 +772,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
             for rel in ("tiling", "textures"):
-                copy_tree(
+                stager.tree(
                     engine / "tools" / rel,
-                    stage / "engine" / "fefw-recomp" / "tools" / rel,
+                    stage / "engine" / STAGED_ENGINE_DIR / "tools" / rel,
                     skip=is_tool_extra,
                 )
 
@@ -752,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
         # presets are small and are part of the launcher's Graphics page.
         if args.include_caches:
             for rel in ("work/shaders/spirv", "work/bc7_cache"):
-                copy_tree(engine / rel, stage / "engine" / "fefw-recomp" / rel)
+                stager.tree(engine / rel, stage / "engine" / STAGED_ENGINE_DIR / rel)
         # The shader step runs on the player's machine: a package carries the engine executable,
         # not the recompiler, so Build there can only translate the dump's shaders. The extractor
         # and the validator are Python from the engine tree; the translator is the published ELF.
@@ -783,33 +814,49 @@ def main(argv: list[str] | None = None) -> int:
             src = engine / rel
             if src.is_file():
                 mode = 0o755 if src.name in ("spirv_harness", "setup_ryujinx.sh") else None
-                stage_file(src, stage / "engine" / "fefw-recomp" / rel, mode)
+                stager.file(src, stage / "engine" / STAGED_ENGINE_DIR / rel, mode)
 
-        copy_tree(engine / "reshade", stage / "engine" / "fefw-recomp" / "reshade")
+        stager.tree(engine / "reshade", stage / "engine" / STAGED_ENGINE_DIR / "reshade")
         for rel in ("runtime/docs/CONFIG.md", "runtime/third_party/renhdrum/renhdrum.dll"):
             src = engine / rel
             if src.is_file():
-                stage_file(src, stage / "engine" / "fefw-recomp" / rel)
+                stager.file(src, stage / "engine" / STAGED_ENGINE_DIR / rel)
 
         # The Proton Play test rides along with the only archive that can run it. It is not shipped in --native mode,
         # where no compatibility runner exists. The harness looks one folder up for
-        # `EmblemWeave` and `engine/fefw-recomp`, which is exactly this archive's root, so `./tools/proton_validation.sh`
+        # `EmblemWeave` and `engine/weavecore`, which is exactly this archive's root, so `./tools/proton_validation.sh`
         # works from an extracted copy with no arguments. A launcher-only package cannot play, so a Play test there would
-        # only reach preflight's "no fefw.exe" and does not ship it.
+        # only reach preflight's "no weavecore.exe" and does not ship it.
         if not args.native:
-            stage_file(ROOT / "tools" / "proton_validation.sh", stage / "tools" / "proton_validation.sh", 0o755)
+            stager.file(
+                ROOT / "tools" / "proton_validation.sh",
+                stage / "tools" / "proton_validation.sh",
+                0o755,
+            )
 
+    if engine is not None:
+        # Older launchers check for an engine/fefw-recomp directory before
+        # accepting an update. This README-only marker keeps that one-time
+        # transition path working without shipping any retired engine files;
+        # startup migration removes the marker on first launch.
+        compat = stage / "engine" / "fefw-recomp" / "README-LEGACY.txt"
+        compat.parent.mkdir(parents=True, exist_ok=True)
+        compat.write_text(
+            "This release stores the engine at engine/weavecore.\n"
+            "This legacy folder is only a transition marker for older launchers.\n",
+            encoding="utf-8",
+        )
     if args.translator:
-        copy_tree(args.translator.resolve(), stage / "engine" / "fefw-recomp" / "tools" / "shaders" / "prebuilt" / "win-x64")
+        stager.tree(args.translator.resolve(), stage / "engine" / STAGED_ENGINE_DIR / "tools" / "shaders" / "prebuilt" / "win-x64")
 
     # Optional files that live beside the launcher in a Windows install. The
     # Windows packager takes only Git-tracked docs; the Linux one copies the
     # folder, so it filters the untracked local-only working notes by name.
     for rel in ("upscalers", "docs"):
-        copy_tree(ROOT / rel, stage / rel, skip=is_local_only)
+        stager.tree(ROOT / rel, stage / rel, skip=is_local_only)
     license_file = ROOT / "LICENSE"
     if license_file.is_file():
-        stage_file(license_file, stage / "LICENSE")
+        stager.file(license_file, stage / "LICENSE")
     # RecompLauncher reads recomplauncher.json from the release root (and the AppImage carries
     # its own embedded copy) and can install any archive that carries it. Only an archive with an
     # engine can play, so the launcher-only archive leaves the manifest out: without it
@@ -818,13 +865,13 @@ def main(argv: list[str] | None = None) -> int:
         recomplauncher = ROOT / "recomplauncher.json"
         if not recomplauncher.is_file():
             fail(f"{recomplauncher} is missing")
-        stage_file(recomplauncher, stage / "recomplauncher.json")
+        stager.file(recomplauncher, stage / "recomplauncher.json")
     if args.native:
         # `engine_note` is empty once the engine is staged: an empty note must stay
         # empty, or the README would say both that the engine is here and that it is not.
         native_note = "" if engine is not None else (
             "The native engine is not in this archive. Build it with\n"
-            "engine/fefw-recomp/recomp/scripts/build_game.sh fefw and copy the\n"
+            "engine/weavecore/recomp/scripts/build_game.sh fefw and copy the\n"
             "release folder into the same path inside this folder. Until then Play\n"
             "reports that the game is not built.\n"
         )
@@ -833,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
             native_text += (
                 "\nOffline build\n-------------\n"
                 f"This archive carries the Python wheels the first build installs ({len(wheel_names)} files in\n"
-                "engine/fefw-recomp/wheels), so Build the game needs no network. If those wheels do not fit\n"
+                "engine/weavecore/wheels), so Build the game needs no network. If those wheels do not fit\n"
                 "this Python version, the build falls back to the package index.\n"
             )
         (stage / "README-LINUX.txt").write_text(native_text, encoding="utf-8")
@@ -867,7 +914,7 @@ def main(argv: list[str] | None = None) -> int:
     # keeps the -launcher suffix.
     suffix = "linux-x64" if args.native and engine is not None else "linux-x64-launcher"
     archive = out_dir / f"EmblemWeave-v{args.version}-{suffix}.tar.gz"
-    pack(stage, args.version, archive, staged_modes)
+    pack(stage, args.version, archive, stager.modes)
     top = f"EmblemWeave-v{args.version}-linux-x64"
     required = [
         f"{top}/EmblemWeave",
@@ -880,18 +927,18 @@ def main(argv: list[str] | None = None) -> int:
         f"{top}/TrinityCore/emblemweave.json",
     ]
     if args.native and wheel_names:
-        required.append(f"{top}/engine/fefw-recomp/wheels/SHA256SUMS")
+        required.append(f"{top}/engine/{STAGED_ENGINE_DIR}/wheels/SHA256SUMS")
     if engine is not None:
         required.append(f"{top}/recomplauncher.json")
-        required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{exe_name}")
+        required.append(f"{top}/engine/{STAGED_ENGINE_DIR}/game-build/weavecore/build/release/{exe_name}")
         if not args.native:
             required.append(f"{top}/tools/proton_validation.sh")
         if args.native:
-            required.append(f"{top}/engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/spirv_harness")
-            required.append(f"{top}/engine/fefw-recomp/tools/shaders/scripts/setup_ryujinx.sh")
-            required.append(f"{top}/engine/fefw-recomp/game-build/fefw/build/release/{site_name}")
+            required.append(f"{top}/engine/{STAGED_ENGINE_DIR}/tools/shaders/prebuilt/linux-x64/spirv_harness")
+            required.append(f"{top}/engine/{STAGED_ENGINE_DIR}/tools/shaders/scripts/setup_ryujinx.sh")
+            required.append(f"{top}/engine/{STAGED_ENGINE_DIR}/game-build/weavecore/build/release/{site_name}")
         for name in wheel_names:
-            required.append(f"{top}/engine/fefw-recomp/wheels/{name}")
+            required.append(f"{top}/engine/{STAGED_ENGINE_DIR}/wheels/{name}")
     command = [sys.executable, str(VERIFY), str(archive)]
     for name in required:
         command += ["--require", name]

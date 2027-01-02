@@ -1,6 +1,6 @@
 name: NSO tooling tests
 
-# `engine/fefw-recomp/tools/nso` turns the console's ExeFS `main` into the plain copy the lifter and the
+# `engine/weavecore/tools/nso` turns the console's ExeFS `main` into the plain copy the lifter and the
 # runtime read. Most tests build synthetic NSOs with the standard library; the two real-decoder tests use
 # the same `zbic` package the launcher installs, so a damaged stream and a valid ZBIC segment are exercised
 # through the actual binding instead of a mock. `release-validation.yml` covers `tools/`; this job covers the
@@ -8,11 +8,11 @@ name: NSO tooling tests
 on:
   push:
     paths:
-      - 'engine/fefw-recomp/tools/nso/**'
+      - 'engine/weavecore/tools/nso/**'
       - '.github/workflows/nso-python-tests.yml'
   pull_request:
     paths:
-      - 'engine/fefw-recomp/tools/nso/**'
+      - 'engine/weavecore/tools/nso/**'
       - '.github/workflows/nso-python-tests.yml'
   workflow_dispatch:
 
@@ -38,9 +38,9 @@ jobs:
         run: python -m pip install --disable-pip-version-check zbic lz4
 
       - name: Compile the NSO tools
-        working-directory: engine/fefw-recomp
+        working-directory: engine/weavecore
         run: python -m py_compile tools/nso/*.py
 
       - name: NSO preparation tests
-        working-directory: engine/fefw-recomp
+        working-directory: engine/weavecore
         run: python -m unittest discover -s tools/nso -v

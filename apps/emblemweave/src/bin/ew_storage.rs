@@ -17,6 +17,10 @@ mod engine {
         None
     }
 
+    pub fn output_root(root: &std::path::Path) -> PathBuf {
+        root.to_path_buf()
+    }
+
     pub const VS_INSTALL: &str = "";
 }
 

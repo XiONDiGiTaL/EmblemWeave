@@ -2,13 +2,17 @@
 
 This page distinguishes the supported game build path from the separate experimental Rust recompiler work.
 
-The supported game build path uses [fefw-recomp](https://github.com/Goldoire/fefw-recomp) in
-`engine/fefw-recomp`. EmblemWeave prepares the game from a copy of the game data supplied by the user and launches
-the resulting engine. Product support and platform limitations are documented in [Linux status](LINUX_PORT_STATUS.md),
-[development status](DEVELOPMENT.md), and the [roadmap](ROADMAP.md).
+The supported game build path uses **WeaveCore** in `engine/weavecore` (inherited from
+[fefw-recomp](https://github.com/Goldoire/fefw-recomp)). EmblemWeave prepares the game from a copy of the game data supplied by
+the user and launches the resulting engine. WeaveCore is the only active engine and the only engine the launcher selects.
+Older installations with the retired `engine/fefw-recomp` tree are migrated automatically at startup: user data, saves,
+mods, settings, controller profiles and game paths are preserved, and allowlisted obsolete engine files are removed after
+WeaveCore is verified. The retired engine is never a launch fallback. See [MIGRATION.md](MIGRATION.md). Product support
+and platform limitations are documented in [Linux status](LINUX_PORT_STATUS.md), [development status](DEVELOPMENT.md), and
+the [roadmap](ROADMAP.md).
 
 The separate Rust recompiler and runtime in the launcher repository is a research project. The compatibility matrix
-below describes that research path only; it must not be confused with the supported fefw-recomp game runtime.
+below describes that research path only; it must not be confused with the supported WeaveCore game runtime.
 
 ## Current status
 
@@ -21,8 +25,8 @@ below describes that research path only; it must not be confused with the suppor
 > [0.1.47 changelog](changelog/0.1.47.md), [0.1.48-beta.1 notes](changelog/0.1.48-beta.1.md), and
 > [0.1.48-beta.2 notes](changelog/0.1.48-beta.2.md).
 
-The supported game build path is the fefw-recomp engine. The separate Rust recompiler described in the compatibility
-matrix below is experimental research and is not the runtime used by the supported game build path.
+The supported game build path is WeaveCore. The separate Rust recompiler described in the compatibility matrix below is
+experimental research and is not the runtime used by the supported game build path.
 
 ## How to read the states
 
@@ -78,7 +82,7 @@ matrix below is experimental research and is not the runtime used by the support
 | `nn::mem::StandardAllocator`, `NumberLineAllocator` | Implemented | one heap per allocator object with a coalescing free list (the title creates three); number lines for pool offsets |
 | `nn::lmem` frame heaps | Implemented | head and tail allocation, `ZeroClear` |
 | `nn::fs` | Implemented | RomFS read-only, save data in the data folder's `save` directory (`data\save` portable, `%APPDATA%\EmblemWeave\save` profile), real result codes |
-| `nn::fs` add-on content | Implemented in fefw-recomp; blocked in this Rust path | `[aoc] dir` serves `<title id>/romfs` packs through `aoc:u` and `OpenDataStorageByDataId`; the Rust research runtime still has no DLC mount. |
+| `nn::fs` add-on content | Implemented in WeaveCore; blocked in this Rust path | `[aoc] dir` serves `<title id>/romfs` packs through `aoc:u` and `OpenDataStorageByDataId`; the Rust research runtime still has no DLC mount. |
 | `nn::oe`, `nn::account`, `nn::time`, `nn::aoc` | Implemented | language and profile from the launcher, version from `control.nacp`, time in UTC |
 | musl C runtime | Implemented | printf/scanf family, `strto*`, stdio, pthreads, `rand`, `errno`, fenv (round to nearest, with the flush-to-zero mode bits the game asks for) |
 | Math library | Verified | musl's libm through the `libm` crate; arguments now read from `s`/`d` registers |
@@ -125,7 +129,7 @@ matrix below is experimental research and is not the runtime used by the support
 | Settings only when changed | Implemented: a start writes only values that differ from the ones it wrote last (kept in `applied.json` in the data folder, `%APPDATA%\EmblemWeave\applied.json` by default), so settings changed in the game's F1 menu are not reset by the next launch |
 | Settings read back | Implemented: **Graphics** and **Audio** re-read `fefw.ini` and `controls.ini` (once a second, `engine::live`), show what the game will start with, name the settings still waiting for the next start, and take back the values the game's F1 menu changed (`engine::adopt`) so the pages agree with it, the render size too (pixels in the file, a ratio on the page) |
 | Quality and shader precompiling | Saved only; the page says so |
-| Taskbar icon | Implemented: the launcher puts its own icon into `fefw.exe` at startup, after a build and before a start (`exe_icon::brand` via `engine::brand_game`); a copy already running keeps the engine's icon until it closes |
+| Taskbar icon | Implemented: the launcher puts its own icon into `weavecore.exe` at startup, after a build and before a start (`exe_icon::brand` via `engine::brand_game`); a copy already running keeps the engine's icon until it closes |
 | Log files | Implemented: every job writes `<task>-<date>.log` in the data folder's `logs` directory (`%APPDATA%\EmblemWeave\logs` by default) with the build stamp, paths, arguments, each stage and the full output of the tools it ran (the C compiler's whole message, not a summary); **Diagnostics > Log** shows the folder and opens it |
 | Compiler preflight | Implemented: one short file is built before the shards, so a compiler that cannot run says so once instead of failing every shard |
 | Command line: `--page`, `--boot-test` | Implemented |

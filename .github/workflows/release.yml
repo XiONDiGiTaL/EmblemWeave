@@ -89,7 +89,7 @@ jobs:
           set -euo pipefail
           git clone --quiet --filter=blob:none --no-checkout https://git.ryujinx.app/ryubing/ryujinx.git "$RUNNER_TEMP/ryubing"
           git -C "$RUNNER_TEMP/ryubing" checkout --quiet "$RYUBING_REV"
-          dst=engine/fefw-recomp/tools/shaders/third_party/ryubing
+          dst=engine/weavecore/tools/shaders/third_party/ryubing
           mkdir -p "$dst/src"
           for p in Ryujinx.Common Spv.Generator Ryujinx.Graphics.Shader; do
             cp -a "$RUNNER_TEMP/ryubing/src/$p" "$dst/src/"
@@ -136,17 +136,17 @@ jobs:
       - name: Fetch pinned ASTC and BC7 sources
         shell: pwsh
         run: |
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/fefw-recomp/tools/textures/scripts/fetch_third_party.ps1
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/weavecore/tools/textures/scripts/fetch_third_party.ps1
           if ($LASTEXITCODE -ne 0) { throw "fetching third-party texture sources failed ($LASTEXITCODE)" }
-      - name: Build the prebuilt game runtime (fefw_rt.dll)
+      - name: Build the prebuilt game runtime (weavecore.dll)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/fefw-recomp/game-build/scripts/build_fefw.ps1 `
-            -Target fefw_rt -BuildDir build/rtdll -CMakeArgs '-DFEFW_RT_DLL=ON' -Jobs 4
-          if ($LASTEXITCODE -ne 0) { throw "building fefw_rt.dll failed ($LASTEXITCODE)" }
-          $rt = 'engine/fefw-recomp/game-build/fefw/build/rtdll'
-          foreach ($f in 'fefw_rt.dll', 'fefw_rt.lib') {
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/weavecore/game-build/scripts/build_weavecore.ps1 `
+            -Target weavecore_rt -BuildDir build/rtdll -CMakeArgs '-DWEAVECORE_RT_DLL=ON' -Jobs 4
+          if ($LASTEXITCODE -ne 0) { throw "building weavecore.dll failed ($LASTEXITCODE)" }
+          $rt = 'engine/weavecore/game-build/weavecore/build/rtdll'
+          foreach ($f in 'weavecore.dll', 'weavecore.lib') {
             if (-not (Test-Path (Join-Path $rt $f))) { throw "$f was not built" }
           }
       - name: Build and verify the Windows zip
@@ -159,7 +159,7 @@ jobs:
           # A tag run publishes, so every pointer already names this version. A dry run packs an unpublished
           # candidate, whose site, README and release.json still name the published release on purpose:
           # `-Candidate` is the switch that allows exactly that, and nothing it builds is published.
-          $pkgArgs = @('-NoProfile', '-File', 'tools/package_release.ps1', '-Version', $env:VERSION, '-RequireConfigureCheck', '-RuntimeDir', 'engine/fefw-recomp/game-build/fefw/build/rtdll')
+          $pkgArgs = @('-NoProfile', '-File', 'tools/package_release.ps1', '-Version', $env:VERSION, '-RequireConfigureCheck', '-RuntimeDir', 'engine/weavecore/game-build/weavecore/build/rtdll')
           if ($env:DRY_RUN -eq 'true') { $pkgArgs += '-Candidate' }
           pwsh @pkgArgs
           if ($LASTEXITCODE -ne 0) { throw "package_release.ps1 failed ($LASTEXITCODE)" }
@@ -178,7 +178,7 @@ jobs:
     uses: ./.github/workflows/launcher-tests.yml
 
   # The launcher tests configure the runtime with NXRT_ASTC2BC7=OFF. Build the
-  # full runtime and link fefw.exe with the transcoder required as well, so a
+  # full runtime and link weavecore.exe with the transcoder required as well, so a
   # release cannot carry a package that only passes the launcher test path.
   engine-gate:
     needs: prepare
@@ -202,7 +202,7 @@ jobs:
           set -euo pipefail
           git clone --quiet --filter=blob:none --no-checkout https://git.ryujinx.app/ryubing/ryujinx.git "$RUNNER_TEMP/ryubing"
           git -C "$RUNNER_TEMP/ryubing" checkout --quiet "$RYUBING_REV"
-          dst=engine/fefw-recomp/tools/shaders/third_party/ryubing
+          dst=engine/weavecore/tools/shaders/third_party/ryubing
           mkdir -p "$dst/src"
           for p in Ryujinx.Common Spv.Generator Ryujinx.Graphics.Shader; do
             cp -a "$RUNNER_TEMP/ryubing/src/$p" "$dst/src/"
@@ -216,8 +216,8 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          out="engine/fefw-recomp/tools/shaders/prebuilt/linux-x64"
-          dotnet publish engine/fefw-recomp/tools/shaders/harness/SpirvHarness.csproj \
+          out="engine/weavecore/tools/shaders/prebuilt/linux-x64"
+          dotnet publish engine/weavecore/tools/shaders/harness/SpirvHarness.csproj \
             -c Release -r linux-x64 --self-contained true \
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
             -p:EnableCompressionInSingleFile=true -p:DebugType=None -o "$out"
@@ -294,9 +294,9 @@ jobs:
           python tools/verify_archive.py "dist/EmblemWeave-v${VERSION}-windows-x64.zip" \
             --require "EmblemWeave-v${VERSION}/EmblemWeave.exe" \
             --require "EmblemWeave-v${VERSION}/recomplauncher.json" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/runtime/third_party/dav1d/CMakeLists.txt" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/runtime/third_party/ffmpeg/include/libavcodec/avcodec.h" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/runtime/third_party/ffmpeg/COPYING.LGPLv2.1" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/runtime/third_party/dav1d/CMakeLists.txt" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/runtime/third_party/ffmpeg/include/libavcodec/avcodec.h" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/runtime/third_party/ffmpeg/COPYING.LGPLv2.1" \
             --require "EmblemWeave-v${VERSION}/upscalers/ffmpeg/avcodec-62.dll" \
             --require "EmblemWeave-v${VERSION}/upscalers/ffmpeg/avutil-60.dll" \
             --require "EmblemWeave-v${VERSION}/upscalers/ffmpeg/swresample-6.dll" \
@@ -304,17 +304,18 @@ jobs:
             --require "EmblemWeave-v${VERSION}/upscalers/ffmpeg/SHA256SUMS" \
             --require "EmblemWeave-v${VERSION}/upscalers/ffmpeg/README.md" \
             --require "EmblemWeave-v${VERSION}/tools/verify_install.py" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/fefw_rt.dll" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw_rt.lib" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw_rt_api.h" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw_stub.cpp" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw_fma.c" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw.rc" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw.manifest" \
-            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/tools/build/sdk/fefw.ico"
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/weavecore.dll" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/sdk/weavecore.lib" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/sdk/weavecore_rt_api.h" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/sdk/weavecore_stub.cpp" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/sdk/weavecore_fma.c" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/sdk/weavecore.rc" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/sdk/weavecore.manifest" \
+            --require "EmblemWeave-v${VERSION}/engine/weavecore/tools/build/sdk/weavecore.ico" \
+            --require "EmblemWeave-v${VERSION}/engine/fefw-recomp/README-LEGACY.txt"
           python tools/check_recomplauncher.py \
             --zip "dist/EmblemWeave-v${VERSION}-windows-x64.zip" \
             --platform windows --expect-program EmblemWeave.exe
@@ -413,7 +414,7 @@ jobs:
             echo "linux_ready=false" >> "$GITHUB_OUTPUT"
             echo "The release stays a draft until these files are attached:$missing"
             echo "Add them from the machine that built the native engine and the AppImage:"
-            echo "  python tools/package_linux.py --native --version ${VERSION} --launcher <EmblemWeave> --engine engine/fefw-recomp --out-dir dist"
+            echo "  python tools/package_linux.py --native --version ${VERSION} --launcher <EmblemWeave> --engine <engine checkout: engine/weavecore or engine/fefw-recomp> --out-dir dist"
             echo "  python tools/package_appimage.py --stage dist/EmblemWeave-v${VERSION}-linux-x64 --version ${VERSION} --runtime-libs <dir> --manifest dist/$manifest --out-dir dist"
             echo "  python tools/publish_linux_native.py --tag ${tag} --archive dist/$archive --manifest dist/$manifest"
             echo "  gh release upload ${tag} dist/$appimage dist/$zsync dist/$manifest --clobber"

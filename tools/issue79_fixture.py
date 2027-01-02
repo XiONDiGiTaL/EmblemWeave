@@ -21,7 +21,7 @@ Examples:
     python tools/issue79_fixture.py --source <save-copy> ^
         --scratch target\\validation\\issue79\\run1 ^
         --live-root <install-folder> ^
-        --engine <install-folder>\\data\\play\\fefw.exe ^
+        --engine <install-folder>\\data\\play\\weavecore.exe ^
         --romfs <romfs-folder>
 
     python tools/issue79_fixture.py --verify target\\validation\\issue79\\run1
@@ -252,7 +252,7 @@ def format_command(parts: list[str]) -> str:
 
 
 def build_command(args: argparse.Namespace, ini: Path, log: Path) -> str:
-    engine = str(resolve_path(args.engine)) if args.engine else "<fefw.exe>"
+    engine = str(resolve_path(args.engine)) if args.engine else "<weavecore.exe>"
     parts = [engine]
     if args.exefs:
         parts += ["--exefs", str(resolve_path(args.exefs))]
@@ -378,7 +378,7 @@ def commands_text(run: dict[str, object], rows: list[int], args: argparse.Namesp
         "",
     ]
     if not args.engine:
-        lines.append("WARNING: --engine was not given; <fefw.exe> is a placeholder.")
+        lines.append("WARNING: --engine was not given; <weavecore.exe> is a placeholder.")
     if not args.romfs:
         lines.append("WARNING: --romfs was not given; <ROMFS> is a placeholder.")
     if not args.exefs or not args.main:
@@ -576,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", help="a COPY of the save tree to read (never the live save)")
     parser.add_argument("--scratch", help="new/empty scratch run folder (default: target/validation/issue79/<timestamp>)")
-    parser.add_argument("--engine", help="fefw.exe path for the printed commands")
+    parser.add_argument("--engine", help="weavecore.exe path for the printed commands")
     parser.add_argument("--romfs", help="RomFS folder or .nup for --romfs")
     parser.add_argument("--exefs", help="ExeFS folder for --exefs")
     parser.add_argument("--main", help="uncompressed main NSO for --main")

@@ -12,8 +12,8 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parent.parent
 EXCLUDED_PREFIXES = (
     "vendor/",
-    "engine/fefw-recomp/runtime/third_party/",
-    "engine/fefw-recomp/game-build/fefw/third_party/",
+    "engine/weavecore/runtime/third_party/",
+    "engine/weavecore/game-build/weavecore/third_party/",
 )
 FENCE_RE = re.compile(r"(?ms)^[ \t]*```[^\n]*\n.*?^[ \t]*```[ \t]*$")
 INLINE_CODE_RE = re.compile(r"`+[^`\n]*`+")
@@ -38,6 +38,8 @@ def tracked_docs() -> list[Path]:
         ]
     checked = []
     for path in files:
+        if not path.is_file():
+            continue
         rel = path.relative_to(ROOT).as_posix()
         suffix = path.suffix.lower()
         if rel.startswith(EXCLUDED_PREFIXES):

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/weave-core",
     "crates/ew-format",
     "crates/ew-cheats-shared",
     "crates/ew-lift",
@@ -35,6 +36,7 @@ lz4_flex = "0.14"
 ruzstd = "0.9"
 sha2 = "0.11"
 md-5 = "0.11"
+weave-core = { path = "crates/weave-core" }
 ew-format = { path = "crates/ew-format" }
 ew-cheats-shared = { path = "crates/ew-cheats-shared" }
 ew-lift = { path = "crates/ew-lift" }

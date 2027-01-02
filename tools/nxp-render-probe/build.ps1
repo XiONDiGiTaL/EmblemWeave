@@ -12,7 +12,7 @@ param([string]$OutDir = (Join-Path $PSScriptRoot 'out'))
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$runtime = Join-Path $repo 'engine\fefw-recomp\runtime'
+$runtime = Join-Path $repo 'engine\weavecore\runtime'
 $envcmd = Join-Path $runtime 'scripts\env.cmd'
 $source = Join-Path $PSScriptRoot 'probe.cpp'
 $include = Join-Path $runtime 'include'
@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $dll = Join-Path $OutDir 'nxp_probe.dll'
 
 # mod_api.h pulls nxrecomp/ctx.h, which lives in the recomp subtree beside the runtime.
-$recompInclude = Join-Path $repo 'engine\fefw-recomp\recomp\include'
+$recompInclude = Join-Path $repo 'engine\weavecore\recomp\include'
 $line = 'call "' + $envcmd + '" >nul && clang-cl /nologo /LD /O2 /std:c++17 /I "' + $include + '" /I "' + $recompInclude + '" "' + $source + '" /link /NOIMPLIB /OUT:"' + $dll + '"'
 & cmd /c $line
 if ($LASTEXITCODE -ne 0) { throw "clang-cl failed with exit code $LASTEXITCODE" }

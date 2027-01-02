@@ -511,7 +511,7 @@ pub fn activation_line(
 /// there. A launch that never reached play mode leaves an older file: the page
 /// shows its name so a stale report is visible as one.
 pub fn latest() -> Option<(PathBuf, Report)> {
-    // Play gives fefw.log in the run folder; a game started by hand from its build folder writes one beside fefw.exe.
+    // Play gives fefw.log in the run folder; a game started by hand from its build folder writes one beside weavecore.exe.
     let mut found: Option<(std::time::SystemTime, PathBuf)> = None;
     for candidate in [
         crate::engine::run_dir().map(|d| d.join("fefw.mods.json")),
@@ -564,7 +564,7 @@ mod tests {
          "declined_reason":"nxmod_init returned 4"},
         {"folder":"Broken","dll":"Broken/exefs/B.dll","status":"failed","state":"failed",
          "hooks":{"inline":0,"midhook":0,"entryhook":0},"hooks_missing":0,"panels":0,"edits":0,"frames":0,"missing_sites":-1,
-         "error":"Windows error 126 (The specified module could not be found): missing imported DLL fefw_rt.dll"}]}"#;
+         "error":"Windows error 126 (The specified module could not be found): missing imported DLL weavecore.dll"}]}"#;
 
     fn sample() -> Report {
         serde_json::from_str(SAMPLE).unwrap()
@@ -698,7 +698,7 @@ mod tests {
                 reason: "nxmod_init returned 4".into()
             }
         );
-        assert!(matches!(&r.mods[6].state(), State::Failed(why) if why.contains("fefw_rt.dll")));
+        assert!(matches!(&r.mods[6].state(), State::Failed(why) if why.contains("weavecore.dll")));
         assert_eq!(
             r.mods[0].stages(),
             Stages {

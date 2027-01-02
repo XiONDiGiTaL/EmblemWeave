@@ -1,7 +1,7 @@
 //! Gives the game executable EmblemWeave's icon.
 //!
 //! Windows draws a program's taskbar button from the icon stored in its .exe,
-//! and the engine builds its own artwork into `fefw.exe`. The game is built on
+//! and the engine builds its own artwork into `weavecore.exe`. The game is built on
 //! the player's PC, so after each build (and before each start) the launcher
 //! replaces that icon resource with EmblemWeave's: the old icon entries are
 //! removed and ours are written under the same group name and language.

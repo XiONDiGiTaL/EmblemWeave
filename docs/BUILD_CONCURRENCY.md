@@ -9,7 +9,7 @@ machine. Two separate decisions exist, plus the standalone developer scripts:
 | --- | --- | --- |
 | Supported game build | `apps/emblemweave/src/engine.rs` (`build_jobs`, `choose_jobs`) | A player or developer build started from the launcher or with `--build-engine` on Windows; `NX_JOBS` overrides it |
 | Launcher toolchain helper | `apps/emblemweave/src/toolchain_manager.rs` (`ConcurrencyCalculator`) | General adaptive job-count helper used by the launcher's tooling |
-| Runtime and game scripts | `engine/fefw-recomp/runtime/scripts/build.ps1`, `recomp/scripts/build_game.cmd`, `recomp/scripts/build_game.sh` | Developer/source builds run directly from a checkout |
+| Runtime and game scripts | `engine/weavecore/runtime/scripts/build.ps1`, `recomp/scripts/build_game.cmd`, `recomp/scripts/build_game.sh` | Developer/source builds run directly from a checkout |
 
 The release player build compiles lifted code with Zig. The memory limits below describe compiler processes in general
 (roughly 1.5 GiB per compiler); they apply to the held-in-memory translation units of the game build.
@@ -79,7 +79,7 @@ modes in this type.
 The scripts have their own defaults. The launcher always supplies its own `NX_JOBS` when it starts a game build, so
 these defaults apply only to a direct developer invocation.
 
-`engine/fefw-recomp/runtime/scripts/build.ps1` accepts `-Jobs N`, `-ConcurrencyMode conservative|aggressive|max`, and
+`engine/weavecore/runtime/scripts/build.ps1` accepts `-Jobs N`, `-ConcurrencyMode conservative|aggressive|max`, and
 falls back to the `NX_JOBS` environment variable when `-Jobs` is 0:
 
 ```powershell
@@ -114,7 +114,7 @@ $env:NX_JOBS = 4
 
 ```bash
 # Native developer script.
-NX_JOBS=4 ./engine/fefw-recomp/recomp/scripts/build_game.sh fefw
+NX_JOBS=4 ./engine/weavecore/recomp/scripts/build_game.sh fefw
 ```
 
 `NX_JOBS` must be between 1 and 64 for the launcher's game build; the launcher logs and ignores other values. The

@@ -56,7 +56,7 @@ pub enum Detect {
     /// The lifter's Python packages in the interpreter the Linux build will actually use.
     PythonReqs,
     Zbic,
-    /// The prebuilt runtime (`fefw_rt.dll` and its import library) a release package carries.
+    /// The prebuilt runtime (`weavecore.dll` and its import library) a release package carries.
     PlayerRuntime,
     /// The managed Zig compiler that builds the lifted game code in a player build.
     Zig,
@@ -151,7 +151,7 @@ pub static DEPS: &[Dep] = &[
         install: None,
         need: Need::Always,
         stages: &[Stage::Build],
-        note: "fefw_rt.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside fefw.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK.",
+        note: "weavecore.dll and its import library, compiled when the release was made and shipped in the release zip. The launcher copies it beside weavecore.exe after a player build, so nothing is compiled against Visual Studio or the Windows SDK.",
     },
     Dep {
         key: "zig",
@@ -160,7 +160,7 @@ pub static DEPS: &[Dep] = &[
         min_parts: &[0, 17],
         detect: Detect::Zig,
         install: Some(Install::Provisioned(
-            "EmblemWeave downloads Zig 0.17.0 into engine\\fefw-recomp\\tools and checks its pinned SHA-256 automatically; no separate install is needed.",
+            "EmblemWeave downloads Zig 0.17.0 into engine\\weavecore\\tools and checks its pinned SHA-256 automatically; no separate install is needed.",
         )),
         need: Need::Always,
         stages: &[Stage::Build],
@@ -501,7 +501,7 @@ pub enum Status {
     },
 }
 
-/// Whether a detected path is one of the release's own copies, in `engine/fefw-recomp/tools\bin`.
+/// Whether a detected path is one of the release's own copies, in `engine/weavecore/tools\bin`.
 fn carried(path: &Path) -> bool {
     crate::portable::bin_dir().is_some_and(|bin| path.starts_with(&bin))
 }
@@ -610,10 +610,10 @@ impl Status {
             // A tool the release carries itself is not "installed": it travels with the zip, its version is pinned by the
             // release, and it is found before anything on the PC (`toolchain::tool_path` puts `tools\bin` first).
             Status::Ready { path: Some(p), .. } if carried(p) => "Carried",
-            // The prebuilt game runtime travels inside the release zip as `fefw_rt.dll`.
+            // The prebuilt game runtime travels inside the release zip as `weavecore.dll`.
             Status::Ready { path: Some(p), .. }
                 if p.file_name()
-                    .is_some_and(|n| n.eq_ignore_ascii_case("fefw_rt.dll")) =>
+                    .is_some_and(|n| n.eq_ignore_ascii_case("weavecore.dll")) =>
             {
                 "Bundled"
             }
@@ -991,9 +991,13 @@ pub fn pythons() -> Vec<Py> {
     if let Some(root) = crate::engine::root() {
         if cfg!(windows) {
             // The interpreter the Windows release carries, before any the PC has: it is the one the translator runs.
-            let carried = root.join("tools").join("bin").join("python.exe");
-            if carried.is_file() {
-                candidates.push((carried, Vec::new()));
+            for carried in [
+                crate::portable::bin_dir_for(&root).join("python.exe"),
+                root.join("tools").join("bin").join("python.exe"),
+            ] {
+                if carried.is_file() {
+                    candidates.push((carried, Vec::new()));
+                }
             }
             let venv = root
                 .join("tools")
@@ -1236,7 +1240,7 @@ fn detect(dep: &'static Dep, bundled: Option<&Path>) -> Status {
                 return Status::Incomplete {
                     found: "the engine folder".into(),
                     path: None,
-                    why: "engine/fefw-recomp was not found, so the bundled runtime cannot be located".into(),
+                    why: "engine/weavecore was not found, so the bundled runtime cannot be located".into(),
                 };
             };
             if let Some(rt) = crate::player_build::runtime(&root) {
@@ -1680,6 +1684,14 @@ fn row_state(
 /// frame never waits for `vswhere`, `dotnet` and a `vcvars` run.
 pub fn cached() -> Option<Vec<Row>> {
     CACHE.lock().ok().and_then(|c| c.clone())
+}
+
+/// Number of required rows that block a build, without cloning the whole report.
+pub fn cached_blocking_count() -> Option<usize> {
+    CACHE.lock().ok().and_then(|c| {
+        c.as_ref()
+            .map(|rows| rows.iter().filter(|r| r.blocking()).count())
+    })
 }
 
 /// Compute the report again. This is what "Check again" calls, and it is the
@@ -2329,7 +2341,7 @@ Microsoft.NETCore.App 10.0.0 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCo
         let runtime = row_state(dep("runtime"), true, true, || Status::Incomplete {
             found: "the bundled runtime".into(),
             path: None,
-            why: "fefw_rt.lib is missing".into(),
+            why: "weavecore.lib is missing".into(),
         });
         assert!(runtime.required && runtime.blocking());
         // Zig is fetched automatically, so it never blocks on its own; a source build does not use it at all.

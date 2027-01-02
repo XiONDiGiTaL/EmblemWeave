@@ -69,7 +69,7 @@ def main():
             '',
             f'`sha256` of `{Path(args.tar).name}` (the shader translator for Linux, not needed on Windows): `{tar_sha}`',
             '',
-            'The Linux tarball is built by CI on Linux, so its executable bit is recorded. Extract it in `engine/fefw-recomp/tools/shaders/prebuilt/` and run `./linux-x64/spirv_harness`.',
+            'The Linux tarball is built by CI on Linux, so its executable bit is recorded. Extract it in `engine/weavecore/tools/shaders/prebuilt/` and run `./linux-x64/spirv_harness`.',
         ]
     if args.linux:
         linux_name = Path(args.linux).name
@@ -86,8 +86,9 @@ def main():
             '`recomplauncher.json`, so RecompLauncher cannot offer it as an installable backup.',
             '',
             f'1. Download **{linux_name}** and extract it anywhere you can write.',
-            '2. Build the game on a Windows machine, then copy',
-            '   `engine/fefw-recomp/game-build/fefw/build/release` into the same path inside the extracted folder.',
+            '2. Build the game on a Windows machine, then create that path inside the extracted folder and copy',
+            '   the release folder contents there: `engine/weavecore/game-build/weavecore/build/release` (or legacy',
+            '   `engine/fefw-recomp/game-build/fefw/build/release` for an older build).',
             '3. Run `./EmblemWeave`, choose your dump on **Game Setup**, then press **Play**. With the Windows',
             '   engine supplied in step 2, Proton Experimental (through Steam), `umu-launcher` or Wine is required.',
             '',

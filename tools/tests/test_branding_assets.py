@@ -111,7 +111,7 @@ class BrandingAssetTests(unittest.TestCase):
             self.assertEqual(image.getpixel((0, 0))[3], 0)
         for ico in (
             ROOT / "apps" / "emblemweave" / "assets" / "icon.ico",
-            ROOT / "engine" / "fefw-recomp" / "game-build" / "fefw" / "res" / "fefw.ico",
+            ROOT / "engine" / "weavecore" / "game-build" / "weavecore" / "res" / "weavecore.ico",
         ):
             self.assertEqual(ico_sizes(ico), ICO_SIZES, str(ico))
         linux = ROOT / "packaging" / "linux" / "icons" / "hicolor"
@@ -150,7 +150,7 @@ class BrandingAssetTests(unittest.TestCase):
         header_path = (
             ROOT
             / "engine"
-            / "fefw-recomp"
+            / "weavecore"
             / "runtime"
             / "games"
             / "fefw"

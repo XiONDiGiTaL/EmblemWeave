@@ -168,7 +168,7 @@ class Run:
         self.id = case["id"]
         self.install = install
         self.play = install / "data" / "play"
-        self.exe = install / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw.exe"
+        self.exe = install / "engine" / "weavecore" / "game-build" / "weavecore" / "build" / "release" / "weavecore.exe"
         self.ini = self.play / "fefw.ini"
         self.log = self.play / "fefw.log"
         self.out = out

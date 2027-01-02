@@ -13,7 +13,7 @@
 //! Both return the same JSON, so the page cannot show a second opinion.
 //!
 //! One rule is the launcher's own, because it is a fact about this build and
-//! not about the host platform: a code-mod DLL that imports `fefw_rt.dll`
+//! not about the host platform: a code-mod DLL that imports `weavecore.dll`
 //! cannot load, because this single-executable build ships no such DLL. Both
 //! answer paths go through [`parse_report`], which adds that finding.
 //!
@@ -26,10 +26,20 @@ use std::path::{Path, PathBuf};
 pub const TOOL: &str = "trinity-compat";
 
 /// The shared runtime DLL that upstream fefw-recomp release packages ship
-/// beside `fefw.exe`. This build links the runtime into `fefw.exe`
-/// (`FEFW_RT_DLL=OFF`) and ships no such DLL, so a code-mod DLL that imports
+/// beside `weavecore.exe`. This build links the runtime into `weavecore.exe`
+/// (`WEAVECORE_RT_DLL=OFF`) and ships no such DLL, so a code-mod DLL that imports
 /// it fails to load with Windows error 126 (`ERROR_MOD_NOT_FOUND`).
-pub const UNSHIPPED_RUNTIME_DLL: &str = "fefw_rt.dll";
+pub const UNSHIPPED_RUNTIME_DLL: &str = "weavecore.dll";
+
+/// The runtime DLL name older EmblemWeave developer/player builds exported.
+/// A player build stages a copy under this name too, so code mods compiled
+/// against the legacy runtime continue to load without a rebuild.
+pub const LEGACY_RUNTIME_DLL: &str = "fefw_rt.dll";
+
+fn is_runtime_dll(name: &str) -> bool {
+    name.eq_ignore_ascii_case(UNSHIPPED_RUNTIME_DLL)
+        || name.eq_ignore_ascii_case(LEGACY_RUNTIME_DLL)
+}
 
 /// The build for this platform, embedded the way Trinity Core and
 /// trinity-modweave are, so a clean install analyses a package without anyone
@@ -176,11 +186,8 @@ impl Binary {
     /// list. Names compare without case, as Windows resolves them.
     pub fn imports_unshipped_runtime(&self) -> bool {
         let names = |s: &str| {
-            s.split('!')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case(UNSHIPPED_RUNTIME_DLL)
+            let name = s.split('!').next().unwrap_or("").trim();
+            is_runtime_dll(name)
         };
         self.imports.iter().any(|i| names(i)) || self.dependencies.iter().any(|d| names(d))
     }
@@ -285,7 +292,7 @@ fn check_pe_imports(path: &Path) -> Option<bool> {
             if size > 0 {
                 if let Some(raw) = read(name_offset, size) {
                     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-                    if raw[..end].eq_ignore_ascii_case(UNSHIPPED_RUNTIME_DLL.as_bytes()) {
+                    if is_runtime_dll(&String::from_utf8_lossy(&raw[..end])) {
                         return Some(true);
                     }
                 }
@@ -377,8 +384,8 @@ pub struct Report {
     pub capabilities: Vec<String>,
     pub components: Vec<Component>,
     pub binaries: Vec<Binary>,
-    /// Whether this build ships `fefw_rt.dll` beside `fefw.exe` (a player build). Then a code-mod DLL that imports
-    /// that DLL can load, unlike on a single-executable developer build that links the runtime inside `fefw.exe`.
+    /// Whether this build ships `weavecore.dll` beside `weavecore.exe` (a player build). Then a code-mod DLL that imports
+    /// that DLL can load, unlike on a single-executable developer build that links the runtime inside `weavecore.exe`.
     pub runtime_dll_shipped: bool,
     /// Who answered. [`analyze`] sets it; the JSON document itself does not
     /// carry it.
@@ -437,7 +444,7 @@ impl Report {
     }
 
     /// Add what only this launcher knows: this build links the runtime into
-    /// `fefw.exe` and ships no `fefw_rt.dll`, so a code-mod DLL that imports
+    /// `weavecore.exe` and ships no `weavecore.dll`, so a code-mod DLL that imports
     /// it cannot be used on the Windows host.
     fn add_unshipped_runtime_dlls(&mut self) {
         let files: Vec<String> = self
@@ -458,14 +465,14 @@ impl Report {
                 self.unsupported.insert(
                     0,
                     format!(
-                        "{prefix}imports {UNSHIPPED_RUNTIME_DLL}, which this single-executable build does not ship (the runtime is inside fefw.exe); the DLL cannot load (Windows error 126)"
+                        "{prefix}imports {UNSHIPPED_RUNTIME_DLL}, which this single-executable build does not ship (the runtime is inside weavecore.exe); the DLL cannot load (Windows error 126)"
                     ),
                 );
             }
         }
     }
 
-    /// A player build copies `fefw_rt.dll` beside `fefw.exe`, so a code mod that imports it is compatible: undo the
+    /// A player build copies `weavecore.dll` beside `weavecore.exe`, so a code mod that imports it is compatible: undo the
     /// single-executable finding and remember that the DLL ships.
     pub fn mark_runtime_shipped(&mut self) {
         self.runtime_dll_shipped = true;
@@ -1028,7 +1035,7 @@ mod tests {
         assert!(text.contains("dependencies: KERNEL32.dll"), "{text}");
     }
 
-    /// Firebird's Weave (issue #151): G0.dll imports fefw_rt.dll, which this
+    /// Firebird's Weave (issue #151): G0.dll imports weavecore.dll, which this
     /// single-executable build does not ship. Trinity's generic answer still
     /// says the package can be installed and needs a build; the launcher must
     /// show the code as unsupported instead.
@@ -1053,8 +1060,8 @@ mod tests {
   "binaries": [
     {"file": "exefs/G0.dll", "format": "pe32+", "arch": "x64", "portability": "blocked-windows-specific",
      "portability_reason": "imports Windows desktop/COM/graphics DLLs that the POSIX shim does not provide: SHELL32.dll, USER32.dll",
-     "compiler": "", "dependencies": ["fefw_rt.dll", "SHELL32.dll", "bcrypt.dll", "USER32.dll", "KERNEL32.dll"],
-     "exports": ["nxmod_early", "nxmod_init"], "imports": ["fefw_rt.dll!call_indirect", "SHELL32.dll!CommandLineToArgvW"],
+     "compiler": "", "dependencies": ["weavecore.dll", "SHELL32.dll", "bcrypt.dll", "USER32.dll", "KERNEL32.dll"],
+     "exports": ["nxmod_early", "nxmod_init"], "imports": ["weavecore.dll!call_indirect", "SHELL32.dll!CommandLineToArgvW"],
      "unsupported": ["imports Windows desktop/COM/graphics DLLs that the POSIX shim does not provide: SHELL32.dll, USER32.dll"], "actions": []}
   ]
 }"#;
@@ -1071,7 +1078,7 @@ mod tests {
         let lines: Vec<&String> = report
             .unsupported
             .iter()
-            .filter(|u| u.contains("fefw_rt.dll"))
+            .filter(|u| u.contains("weavecore.dll"))
             .collect();
         assert_eq!(
             lines.len(),
@@ -1081,7 +1088,7 @@ mod tests {
         );
         let line = lines[0];
         assert!(
-            report.unsupported[0].contains("fefw_rt.dll"),
+            report.unsupported[0].contains("weavecore.dll"),
             "the launcher's line comes first: {:?}",
             report.unsupported
         );
@@ -1097,7 +1104,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("fefw_rt.dll, which this single-executable build does not ship"),
+            text.contains("weavecore.dll, which this single-executable build does not ship"),
             "{text}"
         );
     }
@@ -1127,7 +1134,7 @@ mod tests {
     {"file": "exefs/Dual.so", "format": "elf64", "arch": "x64", "portability": "native-linux", "portability_reason": "ELF64 x64 shared object with nxmod_init",
      "compiler": "clang", "dependencies": ["libc.so.6"], "exports": ["nxmod_init"], "imports": [], "unsupported": [], "actions": []},
     {"file": "exefs/Dual.dll", "format": "pe32+", "arch": "x64", "portability": "native-port-required", "portability_reason": "Windows DLL kept for other platforms",
-     "compiler": "msvc", "dependencies": ["fefw_rt.dll", "KERNEL32.dll"], "exports": ["nxmod_init"], "imports": ["fefw_rt.dll!call_indirect"], "unsupported": [], "actions": []}
+     "compiler": "msvc", "dependencies": ["weavecore.dll", "KERNEL32.dll"], "exports": ["nxmod_init"], "imports": ["weavecore.dll!call_indirect"], "unsupported": [], "actions": []}
   ]
 }"#;
         let report = parse_report(text).expect("the dual report parses");
@@ -1144,7 +1151,7 @@ mod tests {
         report.mark_runtime_shipped();
         assert!(report.unshipped_runtime_dlls().is_empty());
         assert!(!report.needs_unshipped_runtime_dll());
-        assert!(!report.unsupported.iter().any(|u| u.contains("fefw_rt.dll")));
+        assert!(!report.unsupported.iter().any(|u| u.contains("weavecore.dll")));
         // Other findings about the same DLL stay: only the runtime-DLL line is withdrawn.
         assert!(report.unsupported.iter().any(|u| u.contains("SHELL32.dll")));
     }
@@ -1161,15 +1168,15 @@ mod tests {
             host_platform: "windows".into(),
             binaries: vec![
                 binary("exefs/Upper.dll", &["FEFW_RT.DLL!call_indirect"], &[]),
-                binary("lib/Other.dll", &["fefw_rt.dll!call_indirect"], &[]),
-                binary("exefs/sub/Nested.dll", &["fefw_rt.dll!call_indirect"], &[]),
-                binary("exefs/Dep.dll", &[], &["fefw_rt.dll"]),
+                binary("lib/Other.dll", &["weavecore.dll!call_indirect"], &[]),
+                binary("exefs/sub/Nested.dll", &["weavecore.dll!call_indirect"], &[]),
+                binary("exefs/Dep.dll", &[], &["weavecore.dll"]),
                 binary(
                     "exefs/Clean.dll",
                     &["KERNEL32.dll!CloseHandle"],
                     &["KERNEL32.dll"],
                 ),
-                binary("exefs/Linux.so", &["fefw_rt.dll!call_indirect"], &[]),
+                binary("exefs/Linux.so", &["weavecore.dll!call_indirect"], &[]),
             ],
             ..Report::default()
         };
@@ -1181,7 +1188,7 @@ mod tests {
         let mut bare = report.clone();
         bare.components.clear();
         bare.selected_artifact.clear();
-        bare.binaries = vec![binary("exefs/Mod.dll", &["fefw_rt.dll!call_indirect"], &[])];
+        bare.binaries = vec![binary("exefs/Mod.dll", &["weavecore.dll!call_indirect"], &[])];
         assert!(bare.needs_unshipped_runtime_dll());
         bare.host_platform = "linux".into();
         assert!(!bare.needs_unshipped_runtime_dll());
@@ -1199,7 +1206,7 @@ mod tests {
         };
         assert!(pe_imports_unshipped_runtime(&write(
             "needs.dll",
-            &test_pe(&["fefw_rt.dll"])
+            &test_pe(&["weavecore.dll"])
         )));
         assert!(pe_imports_unshipped_runtime(&write(
             "upper.dll",

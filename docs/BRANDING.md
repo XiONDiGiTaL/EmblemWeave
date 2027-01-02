@@ -57,10 +57,10 @@ Every hex value is an existing `Palette` token in
 | `assets/branding/icon-source.png` | `apps/emblemweave/src/logo.rs` (`ICON`), the brand mark in the top strip, the compact navigation rail, Overview, and the fallback mark for a missing theme texture; `tools/make_icon_from_png.py`, `tools/make_menu_logo.py`, `tools/make_linux_icons.py` |
 | `assets/branding/logo-xion.png` | README header; XiØN and Light (white) theme wordmarks in `logo.rs` / `theme.rs`; Overview, About, Appearance preview and the expanded rail |
 | `assets/branding/logo-{fe,ember,verdant,frost,arcade}.png` | Matching `Scheme` palettes; Overview, About, Appearance theme cards and the rail wordmark after switching theme |
-| `apps/emblemweave/assets/icon.ico` | Launcher executable resources (`build.rs`), runtime window icon, `exe_icon.rs` (writes EmblemWeave's icon into the built `fefw.exe`), and the in-game F10 menu icon |
+| `apps/emblemweave/assets/icon.ico` | Launcher executable resources (`build.rs`), runtime window icon, `exe_icon.rs` (writes EmblemWeave's icon into the built `weavecore.exe`), and the in-game F10 menu icon |
 | `apps/emblemweave/assets/icon.png` | Launcher window icon at startup (`main.rs`) |
-| `engine/fefw-recomp/game-build/fefw/res/fefw.ico` | Initial `fefw.exe` resource compiled through `res/fefw.rc` (the launcher also applies `assets/icon.ico` after each build) |
-| `engine/fefw-recomp/runtime/games/fefw/fefw_logo_rgba.h` | F1 menu title block: 96×96 straight-alpha RGBA embedded in `fefw.exe`; uploaded once via `ui_image_rgba_cached` |
+| `engine/weavecore/game-build/weavecore/res/weavecore.ico` | Initial `weavecore.exe` resource compiled through `res/weavecore.rc` (the launcher also applies `assets/icon.ico` after each build) |
+| `engine/weavecore/runtime/games/fefw/fefw_logo_rgba.h` | F1 menu title block: 96×96 straight-alpha RGBA embedded in `weavecore.exe`; uploaded once via `ui_image_rgba_cached` |
 | `packaging/linux/icons/hicolor/*/apps/emblemweave.png` | Linux order 16–512 px icons, compiled into `desktop_entry.rs`, installed by `tools/install_linux_desktop.py`, and included in packages by `tools/package_linux.py` |
 | `docs/branding/logo.png` | Website hero mark, Open Graph image and favicon on `docs/index.html`; favicon on `privacy.html` and `terms.html` |
 | `docs/branding/logo-arcade.png` | Arcade wordmark copy for website/design use |
@@ -102,7 +102,7 @@ root after changing a master image or a theme colour:
 ```powershell
 python tools/recolor_logo.py
 python tools/make_icon_from_png.py
-python tools/make_icon_from_png.py --ico engine/fefw-recomp/game-build/fefw/res/fefw.ico --png apps/emblemweave/assets/icon.png
+python tools/make_icon_from_png.py --ico engine/weavecore/game-build/weavecore/res/weavecore.ico --png apps/emblemweave/assets/icon.png
 python tools/make_menu_logo.py
 python tools/make_linux_icons.py
 python tools/make_fallback_emblem.py
@@ -111,7 +111,7 @@ python tools/make_fallback_emblem.py
 Then copy `assets/branding/icon-source.png` to `docs/branding/logo.png` and
 copy `assets/branding/logo-arcade.png` to `docs/branding/logo-arcade.png` if the
 emblem or arcade wordmark changed. Rebuild the launcher and the engine so the new `icon.ico`,
-`fefw.ico`, `fefw_logo_rgba.h` and Linux icons are compiled in, then recapture
+`weavecore.ico`, `fefw_logo_rgba.h` and Linux icons are compiled in, then recapture
 the documentation screenshots with `EmblemWeave.exe --page <name> --screenshot
 <file.png>` (one page per run). The tests in
 `tools/tests/test_branding_assets.py` verify the checked-in derivatives match

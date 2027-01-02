@@ -7,9 +7,9 @@ Release packages include the launcher and the platform-specific runtime assets. 
 1. Download `EmblemWeave-<version>-windows-x64.zip` from the [releases page](https://github.com/XiONDiGiTaL/EmblemWeave/releases) and unzip it anywhere.
 2. Run `EmblemWeave.exe`. A fresh release is **portable by default**: settings, saves, mods and logs stay in `data` beside the executable, so the whole folder can be moved as one piece.
 3. On **Game Setup**, choose your own dump: a `.nup`, `.nx`, plaintext `.nsp`, plaintext `.xci`, or an extracted folder.
-4. Press **Build the game** once on **Overview**, then **Play**.
+4. Press **Play**. The first launch builds the game from your dump automatically and starts it; later launches reuse the build and only redo what changed.
 
-On Windows, release packages carry the prebuilt game runtime (`fefw_rt.dll`, compiled when the release was made) and the launcher downloads, verifies and manages the pinned Zig compiler and Python itself. A player does not need Visual Studio, the Windows SDK, LLVM, CMake, Ninja or NASM: the player build compiles only the lifted game code with Zig and links it against the bundled runtime. Visual Studio 2022 Build Tools with the C++ workload and the Windows SDK are only needed by a developer build from a source checkout (an engine tree without `tools/build`); the launcher then checks them and names any missing component. The shader translator ships in the zip with its own runtime, so the .NET SDK is not needed.
+On Windows, release packages carry the prebuilt game runtime (`weavecore.dll`, compiled when the release was made) and the launcher downloads, verifies and manages the pinned Zig compiler and Python itself. A player does not need Visual Studio, the Windows SDK, LLVM, CMake, Ninja or NASM: the player build compiles only the lifted game code with Zig and links it against the bundled runtime. Visual Studio 2022 Build Tools with the C++ workload and the Windows SDK are only needed by a developer build from a source checkout (an engine tree without `tools/build`); the launcher then checks them and names any missing component. The shader translator ships in the zip with its own runtime, so the .NET SDK is not needed.
 
 ## Setup types at a glance
 
@@ -43,7 +43,8 @@ is still the older `.tar.gz` archive. Release verification for 0.1.48 is not com
 run it directly, or use `--appimage-extract-and-run` when FUSE is unavailable; see
 [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) and [LINUX.md](LINUX.md). A new install opens in **Standard** mode, which keeps the everyday pages in
 front; **Appearance → Interface** switches to Advanced without moving files. Choose your game on **Game Setup**, then press
-**Build the game** on the Overview page (once; it lists any build tools you still need) and **Play**. To build the launcher
+**Play** on the Overview page: the first launch builds the game from your dump automatically and starts it, and later
+launches only redo what changed. **Build the game** stays available for manual rebuilds. To build the launcher
 yourself, see [docs/BUILDING.md](BUILDING.md).
 
 A release zip contains `portable.txt`, so its settings, decoded modules, mods, logs and saves start in `data` beside
@@ -107,7 +108,7 @@ engine limits apply: Windows code mods (DLLs) cannot load; RomFS mods and `.ips`
 
 **Use the launcher's updater.** When a newer release is published, Overview shows **Update available**; **About > Updates** offers **Download and install**. The launcher downloads the release, writes the new launcher, docs and engine
 sources over this install, and restarts once. `data\` (saves, settings, decoded modules and logs), the built game in
-`engine\fefw-recomp\game-build`, the fetched build tools and the third-party sources are kept. The updater records the
+`engine\weavecore\game-build`, the fetched build tools and the third-party sources are kept. The updater records the
 existing build as carried forward, so after an in-place update the restarted launcher opens ready to play: a launcher
 version change alone does not make Overview ask for Repair or Rebuild. It never adds or removes
 `portable.txt`, so a portable install stays portable and a profile install stays a profile install. An update started by a
@@ -134,11 +135,11 @@ and [UPGRADE_AND_RECOVERY.md](UPGRADE_AND_RECOVERY.md).
   the built game alone: your saves, settings, decoded modules, build output and the game itself keep working.
 - **If you would rather unpack into a fresh folder**, keep these two from the old one and move them across:
   - `data\`: in a portable install this is where your saves (`data\save`), settings, mods and decoded modules live;
-  - `engine\`: the engine checkout and the built `fefw.exe`, plus the tools fetched into `engine\fefw-recomp\tools`.
+  - `engine\`: the engine checkout and the built `weavecore.exe`, plus the tools fetched into `engine\weavecore\tools`.
 
   Copy them in before the first launch and the new copy is the old one with a newer launcher.
 - **Or keep the engine anywhere at all.** A fresh copy that cannot find an engine asks for one on **Game Setup > Engine
-  folder**: press **Use another engine folder…** and choose the old copy's `engine\fefw-recomp` (or the old copy itself). The
+  folder**: press **Use another engine folder…** and choose the old copy's `engine\weavecore` (or the old copy itself). The
   launcher remembers it and plays the existing build. This is the one to use when the old build lives on another drive, or when
   the old folder is kept as a backup.
 - **On first run it looks for you.** A copy with no build of its own checks `engine.txt` in its settings, in the profile
@@ -153,11 +154,11 @@ this copy uses.
 ## The build tools, and making them the release's job
 
 The launcher manages the build toolchain itself. In a release package the player build runs the engine's own release
-path (`game-build/release/fefw_build.py --emblemweave`): the release carries the runtime compiled from the runtime sources
-at release time (`tools/build/fefw_rt.dll`, `tools/build/sdk/fefw_rt.lib` and the stub sources), and the launcher
+path (`game-build/release/weavecore_build.py --emblemweave`): the release carries the runtime compiled from the runtime sources
+at release time (`tools/build/weavecore.dll`, `tools/build/sdk/weavecore.lib` and the stub sources), and the launcher
 downloads and verifies the pinned Zig compiler (`portable::PIECES`, key `zig`) and Python automatically. It lifts the
-prepared ExeFS, compiles the lifted game code with `zig c++ -target x86_64-windows-gnu` and links `fefw.exe` against the
-prebuilt runtime library, then copies `fefw_rt.dll` and the fonts beside the executable. The launcher's managed Python
+prepared ExeFS, compiles the lifted game code with `zig c++ -target x86_64-windows-gnu` and links `weavecore.exe` against the
+prebuilt runtime library, then copies `weavecore.dll` and the fonts beside the executable. The launcher's managed Python
 environment (`{data}/tools/pyenv`) supplies capstone, lz4, zbic and zstandard; no Visual Studio, Windows SDK, LLVM,
 CMake, Ninja or NASM is installed or used.
 
@@ -186,7 +187,7 @@ player to install what the zip can carry:
 | Visual Studio C++ tools and the Windows SDK | 2 to 6 GB | the headers and import libraries are Microsoft's, and redistributing them is not ours to do | not needed for a player build: the release carries the prebuilt runtime and Zig compiles the lifted code; only a source checkout needs them, where the launcher's one-button `winget` line still runs |
 
 The launcher now does that itself (`apps/emblemweave/src/portable.rs`). `toolchain::tool_path` puts
-`engine/fefw-recomp/tools\bin` first on the PATH every probe and every build step uses, so a piece that lands there is
+`engine/weavecore/tools\bin` first on the PATH every probe and every build step uses, so a piece that lands there is
 found before anything installed on the PC, and the Requirements page reports it as **Carried** rather than installed.
 For a developer/source build, the toolchain fetch gets **only the pieces the PC does not already have**: LLVM 23, CMake 3.25+, Ninja, NASM 2.14+ and a Python that can create a virtual environment are checked first, so a machine that already has usable copies downloads nothing. The release player build does not fetch LLVM, CMake, Ninja or NASM; it fetches only the pinned Zig compiler and its managed Python. A Python is only accepted when it can actually import `venv`, `ensurepip` and `ssl`; a 3.12 whose version looks
 right but cannot build the environment is reported as **Incomplete** instead of **Ready**. `EmblemWeave.exe --fetch-tools`

@@ -4,8 +4,8 @@
 
 A fully portable MinGW-w64 build is **not a drop-in replacement** for the current Windows toolchain. The developer build
 from a source checkout stays on LLVM `clang-cl` + `lld-link` with Visual Studio C++ headers/libraries and the Windows SDK.
-Player builds no longer compile the engine at all: release packages carry the runtime (`fefw_rt.dll`) compiled at release
-time, and `game-build/release/fefw_build.py --emblemweave` compiles only the lifted game code with the managed Zig
+Player builds no longer compile the engine at all: release packages carry the runtime (`weavecore.dll`) compiled at release
+time, and `game-build/release/weavecore_build.py --emblemweave` compiles only the lifted game code with the managed Zig
 compiler (`zig c++ -target x86_64-windows-gnu`) against the prebuilt runtime import library. The launcher carries LLVM,
 CMake, Ninja, NASM and Python for source builds; Visual Studio C++ Build Tools and the Windows SDK remain external only
 there.
@@ -16,9 +16,9 @@ result to claim.
 
 ## Compatibility review
 
-- `engine/fefw-recomp/recomp/cmake/clang-cl.cmake` and `NxRecomp.cmake`.
-- `engine/fefw-recomp/runtime/CMakeLists.txt` and `runtime/cmake/*.cmake`.
-- `engine/fefw-recomp/game-build/fefw/CMakeLists.txt`.
+- `engine/weavecore/recomp/cmake/clang-cl.cmake` and `NxRecomp.cmake`.
+- `engine/weavecore/runtime/CMakeLists.txt` and `runtime/cmake/*.cmake`.
+- `engine/weavecore/game-build/weavecore/CMakeLists.txt`.
 - Windows-only runtime sources (`src/diag`, `src/services`, `src/gfx`) and `#pragma comment(lib, ...)` uses.
 - `apps/emblemweave/src/toolchain.rs`, `deps.rs`, `portable.rs` and `toolchain_manager.rs`.
 - `docs/LINUX_BUILD_PIPELINE.md` and `docs/LINUX.md` for the existing POSIX port.
@@ -35,7 +35,7 @@ result to claim.
 - `runtime/CMakeLists.txt` uses `CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"` for warning and exception flags
   (`/EHsc`, `/W3`, `/wd4100`). A MinGW/clang `--target=x86_64-w64-windows-gnu` build enters the `GNU|Clang` branch and
   receives Linux-only flags and `_GNU_SOURCE`.
-- `game-build/fefw/CMakeLists.txt` uses `if(MSVC)` for link options (`/MAP`, `/STACK`, `/HIGHENTROPYVA`, `/OPT:REF`,
+- `game-build/weavecore/CMakeLists.txt` uses `if(MSVC)` for link options (`/MAP`, `/STACK`, `/HIGHENTROPYVA`, `/OPT:REF`,
   `/OPT:ICF`) and the `.rc` resource compiler. A MinGW build needs `windres`/`llvm-rc` handling and equivalent linker
   flags (`-Wl,--stack,...`, map/ICF options, manifest resource).
 
@@ -75,14 +75,14 @@ The runtime uses Microsoft C++ and Win32 toolchain assumptions directly:
 - `apps/emblemweave/src/portable.rs` downloads LLVM's `x86_64-pc-windows-msvc` archive and `clang-cl.cmake` is wired to
   `NX_LLVM`/`clang-cl.exe`. A MinGW path would need a second pinned toolchain family, a different CMake toolchain file,
   and a separate detection and repair path.
-- The resource compiler in `game-build/fefw/CMakeLists.txt` deliberately prefers LLVM's `llvm-rc.exe` because the
+- The resource compiler in `game-build/weavecore/CMakeLists.txt` deliberately prefers LLVM's `llvm-rc.exe` because the
   Windows SDK `rc.exe` hung on the preprocessed resource. A MinGW build must confirm `windres` or `llvm-rc` behavior with
   the same `.rc` file and manifest.
 
 ## Isolated experimental configuration
 
 The experiment is kept out of production configuration in
-`engine/fefw-recomp/tools/experiments/mingw/windows-gnu.experimental.cmake`. It requires an explicitly installed
+`engine/weavecore/tools/experiments/mingw/windows-gnu.experimental.cmake`. It requires an explicitly installed
 MinGW-w64 or llvm-mingw compiler and does not change the launcher or the default build.
 
 Example on a machine where the experiment is being developed:
@@ -91,8 +91,8 @@ Example on a machine where the experiment is being developed:
 $env:MINGW_CC  = 'C:\llvm-mingw\bin\clang.exe'
 $env:MINGW_CXX = 'C:\llvm-mingw\bin\clang++.exe'
 $env:MINGW_RC  = 'C:\llvm-mingw\bin\llvm-rc.exe'
-cmake -S engine/fefw-recomp/game-build/fefw -B build/mingw-experiment -G Ninja `
-  -DCMAKE_TOOLCHAIN_FILE=engine/fefw-recomp/tools/experiments/mingw/windows-gnu.experimental.cmake `
+cmake -S engine/weavecore/game-build/weavecore -B build/mingw-experiment -G Ninja `
+  -DCMAKE_TOOLCHAIN_FILE=engine/weavecore/tools/experiments/mingw/windows-gnu.experimental.cmake `
   -DCMAKE_BUILD_TYPE=Release
 ```
 

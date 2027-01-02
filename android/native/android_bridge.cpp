@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Android bridge for the EmblemWeave launcher shell.
 //
-// One C entry point, fefw_android_platform_report(), exercises the runtime's
+// One C entry point, weavecore_android_platform_report(), exercises the runtime's
 // nxrt::platform contract (memory, clocks, threads, synchronisation, core
 // count) and checks the device Vulkan loader. The Rust launcher dlopens
-// libfefw_rt.so and shows the answer under Diagnostics; a failure in any check
+// libweavecore.so and shows the answer under Diagnostics; a failure in any check
 // is named in the report rather than hidden.
 
 #include <android/api-level.h>
@@ -54,7 +54,7 @@ const char* vulkan_loader_line(std::string& out) {
 
 }  // namespace
 
-extern "C" int fefw_android_platform_report(char* out, std::size_t cap) {
+extern "C" int weavecore_android_platform_report(char* out, std::size_t cap) {
     using namespace nxrt::platform;
     if (!out || cap == 0) return -1;
 

@@ -75,7 +75,7 @@ to it.
   for this software-rendering run: `[nvn] gpl_threads = 2` (default 4 on 16 CPUs), `compile_priority = idle`,
   `compile_eco = 1`; `[diag] watchdog_seconds = 30`; `[fefw] fps60 = 1`; `[upscale] quality = native`;
   `[dlss] upscaler = auto`. No `[gfx] gpu` override: the engine selects `llvmpipe` automatically. The other keys
-  match the documented defaults ([CONFIG.md](../../../engine/fefw-recomp/runtime/docs/CONFIG.md)).
+  match the documented defaults ([CONFIG.md](../../../engine/weavecore/runtime/docs/CONFIG.md)).
 * `controls.ini` (beside `fefw.ini`; copied from the beta.2 desktop file, changed keys): `window_mode = windowed`,
   `width = 1280`, `height = 720`, `vsync = 1`, `fps_limit = 60`, `render_scale = 50`, `astc_quality = fast`,
   `astc_bc = bc1`, `shader_prewarm = 0`.

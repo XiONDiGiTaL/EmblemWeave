@@ -68,12 +68,12 @@
   <section id="features" class="section">
     <h2><span>01</span> What the launcher does</h2>
     <div class="cards">
-      <article data-sfx-hover="hover"><h3>Build once, then play</h3><p>Validates your dump, unpacks the console's compressed main, lifts six modules and links <code>fefw.exe</code>. Later builds only redo what changed.</p></article>
+      <article data-sfx-hover="hover"><h3>Build once, then play</h3><p>Validates your dump, unpacks the console's compressed main, lifts six modules and links <code>weavecore.exe</code>. Later builds only redo what changed.</p></article>
       <article data-sfx-hover="hover"><h3>Mods, both kinds</h3><p>RomFS mods with on/off switches, profiles and conflict listing. Code mods load as DLLs with the hook sites they bring, through the engine's versioned interface. Trinity Core opens in a native settings dialog, and package compatibility is analyzed by the bundled tool with no separate download.</p></article>
       <article data-sfx-hover="hover"><h3>Saves and cheats</h3><p>Save profiles, a slot editor, imports from yuzu, suyu, sudachi, citron, Eden, Fritchii and torzu. Atmosphere codes and Cheat Engine tables, live.</p></article>
       <article data-sfx-hover="hover"><h3>Graphics choices</h3><p>TAAU, FSR 1, NVIDIA Image Scaling, FSR 4.1.2 / 3.1, DLSS / DLAA and XeSS, each with a real availability check. FSR 3.1 plus FSR 3 frame generation is validated at 60 rendered → 120 presented fps on an RX 7900 XT; FSR 4.1.2 upscaling is verified on the same GPU.</p></article>
       <article data-sfx-hover="hover"><h3>Frame generation that works</h3><p>One press sets FSR 4.1.2 when AMD's SDK 2.4 loader pair is installed (FSR 3.1 otherwise), FSR 3 frame generation, the FSR 3 DLSS replacement and Vsync off. The engine also logs the presented rate so the title bar shows the generated frames, not just the rendered ones.</p></article>
-      <article data-sfx-hover="hover"><h3>ReShade, on your terms</h3><p>The Graphics page detects ReShade's Vulkan layer, checks this build in <code>ReShadeApps.ini</code>, opens the official setup for <code>fefw.exe</code>, and switches the layer off for this game only. No ReShade binaries are bundled.</p></article>
+      <article data-sfx-hover="hover"><h3>ReShade, on your terms</h3><p>The Graphics page detects ReShade's Vulkan layer, checks this build in <code>ReShadeApps.ini</code>, opens the official setup for <code>weavecore.exe</code>, and switches the layer off for this game only. No ReShade binaries are bundled.</p></article>
       <article data-sfx-hover="hover"><h3>Two in-game menus</h3><p><kbd>F10</kbd> pauses the game, takes a screenshot, restarts or stops it, and reaches quick cheats, display settings and controls. <kbd>F1</kbd> opens the engine's own overlay for graphics, performance, upscaling, pacing, audio and controls.</p></article>
       <article data-sfx-hover="hover"><h3>Diagnostics that explain</h3><p>Every stage reports, engine logs are read back, crashes are decoded, and the CPU, GPU and toolchain are recorded for bug reports.</p></article>
     </div>
@@ -84,7 +84,7 @@
     <h2><span>02</span> The engine under the launcher</h2>
     <div class="split">
       <div>
-        <p><strong>fefw-recomp</strong> is the permanent primary engine, integrated at <code>engine/fefw-recomp</code> and built from source here. Its lifter decodes AArch64, emits C++, and its runtime serves the console SDK's services, NVN on Vulkan and XAudio2/SDL3 audio. EmblemWeave is the application around it: validation, toolchain, build orchestration, configuration, diagnostics.</p>
+        <p><strong>WeaveCore</strong> is the permanent primary engine, integrated at <code>engine/weavecore</code> and built from source here. Its lifter decodes AArch64, emits C++, and its runtime serves the console SDK's services, NVN on Vulkan and XAudio2/SDL3 audio. EmblemWeave is the application around it: validation, toolchain, build orchestration, configuration, diagnostics.</p>
         <p>The lifted code is built for the processor it will run on. <code>fma</code> uses FMA3 and AVX where the CPU has them; <code>compat</code> needs only SSE4.2, POPCNT and CMPXCHG16B, which brings Sandy Bridge, Ivy Bridge and Xeon E5 v1/v2 in. The launcher probes the CPU, picks the target and records it in Diagnostics; anything older is refused with the missing instruction set named.</p>
         <p class="note">Windows release downloads need no preinstalled compiler; building the engine from source needs Visual Studio 2022 C++ tools, the Windows SDK, LLVM, CMake, Ninja, NASM and Python. Release packages carry the shader translator, so no .NET SDK is needed. The Linux release is a native x86-64 build.</p>
       </div>

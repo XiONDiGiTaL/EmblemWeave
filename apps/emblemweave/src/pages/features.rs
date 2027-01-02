@@ -582,7 +582,7 @@ fn card(
                 if cfg!(windows) && a.status == Status::Compatible {
                     if widgets::primary_button(ui, p, "Download & install ReShade", true)
                         .on_hover_text(crate::i18n::tr(
-                            "Downloads the latest full add-on support setup from reshade.me and runs it for this build's fefw.exe with Vulkan preselected. Windows asks for administrator approval.",
+                            "Downloads the latest full add-on support setup from reshade.me and runs it for this build's weavecore.exe with Vulkan preselected. Windows asks for administrator approval.",
                         ))
                         .clicked()
                     {

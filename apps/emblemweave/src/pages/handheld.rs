@@ -1300,7 +1300,7 @@ fn steam_section(app: &mut App, ui: &mut egui::Ui, pal: &theme::Palette, device:
                 && game_start.is_some();
             if widgets::button(ui, pal, "Add game to Steam", can_game)
                 .on_hover_text(crate::i18n::tr(
-                    "Adds the built game as a separate non-Steam shortcut to every signed-in account. Steam restarts while shortcuts.vdf is written. The native Linux engine starts directly; fefw.exe uses Proton.",
+                    "Adds the built game as a separate non-Steam shortcut to every signed-in account. Steam restarts while shortcuts.vdf is written. The native Linux engine starts directly; weavecore.exe uses Proton.",
                 ))
                 .on_disabled_hover_text(crate::i18n::tr(if !device.steam_installed {
                     "No Steam installation was found. Install and sign in to Steam first."

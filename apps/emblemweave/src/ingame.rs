@@ -727,7 +727,7 @@ pub fn screenshot_dir() -> PathBuf {
 }
 
 fn game_pid() -> Option<u32> {
-    crate::cheats::process::find(crate::cheats::GAME_EXE)
+    crate::cheats::find_game()
 }
 
 #[cfg(windows)]
@@ -840,7 +840,7 @@ mod tests {
     fn live_brand() {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW;
         let pid =
-            crate::cheats::process::find(crate::cheats::GAME_EXE).expect("start the game first");
+            crate::cheats::find_game().expect("start the game first");
         assert!(super::session::brand(
             pid,
             "EmblemWeave — Fire Emblem: Fortune's Weave"

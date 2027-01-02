@@ -1,28 +1,28 @@
 name: Engine Windows (ASTC2BC7)
 
-# This job builds the complete runtime and fefw.exe with the ASTC transcoder enabled. It is deliberately separate from the
+# This job builds the complete runtime and weavecore.exe with the ASTC transcoder enabled. It is deliberately separate from the
 # launcher tests: launcher-tests.yml configures NXRT_ASTC2BC7=OFF and builds mpr_launcher_tests, so it cannot catch a broken
-# ASTC configure, a runtime object that no longer compiles, or a fefw.exe link regression such as PR #146.
+# ASTC configure, a runtime object that no longer compiles, or a weavecore.exe link regression such as PR #146.
 #
 # The real fefw_*.lib lifted modules come from a game dump and are not in the repository. The build job links an executable
-# against CI-only placeholder libraries instead, which compiles every runtime object and proves the fefw.exe link; the uploaded
+# against CI-only placeholder libraries instead, which compiles every runtime object and proves the weavecore.exe link; the uploaded
 # exe is a link-check artifact, not a playable game build. The units job builds nxrt_tests with the same pinned clang-cl and runs
 # only the units group, covering the Windows LockFileEx/MoveFileExW branch that the Linux build cannot compile or run.
 on:
   push:
     branches: [main]
     paths:
-      - 'engine/fefw-recomp/game-build/**'
-      - 'engine/fefw-recomp/runtime/**'
-      - 'engine/fefw-recomp/recomp/**'
-      - 'engine/fefw-recomp/tools/textures/**'
+      - 'engine/weavecore/game-build/**'
+      - 'engine/weavecore/runtime/**'
+      - 'engine/weavecore/recomp/**'
+      - 'engine/weavecore/tools/textures/**'
       - '.github/workflows/engine-windows.yml'
   pull_request:
     paths:
-      - 'engine/fefw-recomp/game-build/**'
-      - 'engine/fefw-recomp/runtime/**'
-      - 'engine/fefw-recomp/recomp/**'
-      - 'engine/fefw-recomp/tools/textures/**'
+      - 'engine/weavecore/game-build/**'
+      - 'engine/weavecore/runtime/**'
+      - 'engine/weavecore/recomp/**'
+      - 'engine/weavecore/tools/textures/**'
       - '.github/workflows/engine-windows.yml'
   workflow_call:
   workflow_dispatch:
@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build fefw.exe with ASTC2BC7
+    name: Build weavecore.exe with ASTC2BC7
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -93,60 +93,60 @@ jobs:
       - name: Fetch pinned ASTC and BC7 sources
         shell: pwsh
         run: |
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/fefw-recomp/tools/textures/scripts/fetch_third_party.ps1
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/weavecore/tools/textures/scripts/fetch_third_party.ps1
           if ($LASTEXITCODE -ne 0) { throw "fetching third-party texture sources failed ($LASTEXITCODE)" }
 
       - name: Create CI link-check stub libraries
         shell: pwsh
         run: |
-          cmd /c 'call engine\fefw-recomp\runtime\scripts\env.cmd && pwsh -NoProfile -ExecutionPolicy Bypass -File engine\fefw-recomp\game-build\scripts\create_ci_stub_libs.ps1 -OutDir %RUNNER_TEMP%\fefw-ci-stub'
+          cmd /c 'call engine\weavecore\runtime\scripts\env.cmd && pwsh -NoProfile -ExecutionPolicy Bypass -File engine\weavecore\game-build\scripts\create_ci_stub_libs.ps1 -OutDir %RUNNER_TEMP%\weavecore-ci-stub'
           if ($LASTEXITCODE -ne 0) { throw "creating the CI link fixtures failed ($LASTEXITCODE)" }
 
-      - name: Configure and build fefw.exe with NXRT_ASTC2BC7=ON
+      - name: Configure and build weavecore.exe with NXRT_ASTC2BC7=ON
         shell: pwsh
         run: |
-          $log = Join-Path $env:RUNNER_TEMP 'fefw-build.log'
-          $stub = Join-Path $env:RUNNER_TEMP 'fefw-ci-stub'
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/fefw-recomp/game-build/scripts/build_fefw.ps1 `
+          $log = Join-Path $env:RUNNER_TEMP 'weavecore-build.log'
+          $stub = Join-Path $env:RUNNER_TEMP 'weavecore-ci-stub'
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File engine/weavecore/game-build/scripts/build_weavecore.ps1 `
             -Config Release -BuildDir build/engine-ci -LibDir $stub -Jobs 4 -CMakeArgs '-DNXRT_ASTC2BC7=ON' *> $log
           $code = $LASTEXITCODE
           Get-Content -LiteralPath $log -Tail 120
-          if ($code -ne 0) { throw "building fefw.exe with ASTC enabled failed ($code)" }
+          if ($code -ne 0) { throw "building weavecore.exe with ASTC enabled failed ($code)" }
 
       - name: Verify ASTC configuration and the linked artifact
         shell: pwsh
         run: |
-          $out = 'engine/fefw-recomp/game-build/fefw/build/engine-ci'
+          $out = 'engine/weavecore/game-build/weavecore/build/engine-ci'
           $cache = Join-Path $out 'CMakeCache.txt'
-          $exe = Join-Path $out 'fefw.exe'
+          $exe = Join-Path $out 'weavecore.exe'
           if (-not (Select-String -LiteralPath $cache -Pattern '^NXRT_ASTC2BC7:BOOL=ON$' -Quiet)) {
             throw "CMakeCache.txt does not record NXRT_ASTC2BC7=ON"
           }
           if (-not (Get-ChildItem -LiteralPath (Join-Path $out 'runtime') -Recurse -Filter 'nxrt_astc2bc7.lib' -ErrorAction SilentlyContinue)) {
             throw "nxrt_astc2bc7.lib was not produced"
           }
-          if (-not (Test-Path -LiteralPath $exe)) { throw "fefw.exe was not linked" }
+          if (-not (Test-Path -LiteralPath $exe)) { throw "weavecore.exe was not linked" }
           $file = Get-Item -LiteralPath $exe
-          if ($file.Length -lt 1MB) { throw "fefw.exe is unexpectedly small ($($file.Length) bytes)" }
+          if ($file.Length -lt 1MB) { throw "weavecore.exe is unexpectedly small ($($file.Length) bytes)" }
 
           $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
           @'
-          This fefw.exe was produced by the Windows engine CI job with NXRT_ASTC2BC7=ON.
+          This weavecore.exe was produced by the Windows engine CI job with NXRT_ASTC2BC7=ON.
 
           It is a LINK-CHECK ARTIFACT, not a playable build. The six lifted module libraries
           (fefw_main, fefw_sdk, fefw_subsdk0, fefw_subsdk1, fefw_subsdk2, fefw_rtld) are
           CI-only placeholders because the game-derived libraries are not in the repository.
-          The real runtime objects and fefw.exe were compiled and linked, but the executable
+          The real runtime objects and weavecore.exe were compiled and linked, but the executable
           cannot run the game without the real lifted modules.
           '@ | Set-Content -LiteralPath (Join-Path $out 'README-link-check.txt') -Encoding ascii
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'fefw-build.log') -Destination (Join-Path $out 'build.log')
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'weavecore-build.log') -Destination (Join-Path $out 'build.log')
 
           @"
           ### Windows engine link check
           - Configuration: Release with `NXRT_ASTC2BC7=ON`
-          - Full runtime compiled and `fefw.exe` linked
+          - Full runtime compiled and `weavecore.exe` linked
           - Artifact: `windows-engine-astc2bc7-linkcheck`
-          - `fefw.exe`: $([Math]::Round($file.Length / 1MB, 1)) MB
+          - `weavecore.exe`: $([Math]::Round($file.Length / 1MB, 1)) MB
           - SHA-256: `$sha`
           - The six lifted modules are CI placeholders: this is a link check, not a playable build.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -158,11 +158,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            engine/fefw-recomp/game-build/fefw/build/engine-ci/fefw.exe
-            engine/fefw-recomp/game-build/fefw/build/engine-ci/fefw.map
-            engine/fefw-recomp/game-build/fefw/build/engine-ci/CMakeCache.txt
-            engine/fefw-recomp/game-build/fefw/build/engine-ci/build.log
-            engine/fefw-recomp/game-build/fefw/build/engine-ci/README-link-check.txt
+            engine/weavecore/game-build/weavecore/build/engine-ci/weavecore.exe
+            engine/weavecore/game-build/weavecore/build/engine-ci/weavecore.map
+            engine/weavecore/game-build/weavecore/build/engine-ci/CMakeCache.txt
+            engine/weavecore/game-build/weavecore/build/engine-ci/build.log
+            engine/weavecore/game-build/weavecore/build/engine-ci/README-link-check.txt
 
   units:
     name: Run Windows units tests
@@ -221,7 +221,7 @@ jobs:
       - name: Build nxrt_tests with clang-cl
         shell: pwsh
         run: |
-          cmd /c "call engine\fefw-recomp\runtime\scripts\env.cmd && cmake -S engine\fefw-recomp\runtime -B build\engine-units-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNXRT_BUILD_TESTS=ON -DNXRT_ASTC2BC7=OFF -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF -DNXRT_BUILD_LIFT_TESTS=OFF && cmake --build build\engine-units-ci --target nxrt_tests --parallel 4"
+          cmd /c "call engine\weavecore\runtime\scripts\env.cmd && cmake -S engine\weavecore\runtime -B build\engine-units-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNXRT_BUILD_TESTS=ON -DNXRT_ASTC2BC7=OFF -DNXRT_DAV1D=OFF -DNXRT_LIBVPX=OFF -DNXRT_BUILD_LIFT_TESTS=OFF && cmake --build build\engine-units-ci --target nxrt_tests --parallel 4"
           if ($LASTEXITCODE -ne 0) { throw "building nxrt_tests failed ($LASTEXITCODE)" }
 
       - name: Run the units group

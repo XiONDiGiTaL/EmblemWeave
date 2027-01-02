@@ -122,7 +122,7 @@ pub fn game_running() -> bool {
             return running;
         }
     }
-    let running = crate::cheats::process::find(crate::cheats::GAME_EXE).is_some();
+    let running = crate::cheats::find_game().is_some();
     *cache = Some((std::time::Instant::now(), running));
     running
 }
@@ -205,7 +205,7 @@ pub fn build_unsupported_reason() -> String {
     if cfg!(target_os = "linux") {
         format!(
             "A native Linux build needs clang, clang++, CMake, Ninja, Python 3 and bash on PATH.\n\n{}\n\n\
-             The Proton path still runs a prebuilt fefw.exe when one is installed.",
+             The Proton path still runs a prebuilt weavecore.exe when one is installed.",
             crate::deps::LINUX_TOOLS_HINT
         )
     } else {

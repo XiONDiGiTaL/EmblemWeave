@@ -473,7 +473,7 @@ pub fn migrate_cache_on_promote(
     };
 
     // Find existing pipeline cache in runtime directory
-    let runtime_cache = PathBuf::from("engine/fefw-recomp/runtime/pipeline_cache.bin");
+    let runtime_cache = PathBuf::from("engine/weavecore/runtime/pipeline_cache.bin");
     if runtime_cache.exists() {
         // Add to inventory if not present
         cache_manager.add_cache_from_file(&runtime_cache)?;

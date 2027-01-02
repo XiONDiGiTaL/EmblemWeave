@@ -1,7 +1,7 @@
 # Linux, SteamOS and the Steam Deck
 
 EmblemWeave has a native Linux x86-64 launcher and a native Linux build of the
-shipping `fefw-recomp` game runtime. The native path uses the POSIX platform
+shipping `WeaveCore` game runtime. The native path uses the POSIX platform
 backend, SDL3, Vulkan and ELF game binaries. It does not require Wine or Proton.
 
 **Release status:** The AppImage is the official Linux x86-64 distribution
@@ -17,7 +17,7 @@ GPU, long-session and handheld coverage remains under validation.
 
 | Path | What runs | When to use it |
 | --- | --- | --- |
-| Native Linux | Linux launcher and Linux `fefw` ELF runtime | Recommended path for Linux desktop testing and use |
+| Native Linux | Linux launcher and Linux `weavecore` ELF runtime | Recommended path for Linux desktop testing and use |
 | Proton compatibility | Windows launcher/engine under Proton, `umu-run` or Wine | Compatibility option for an existing Windows game build or workflow |
 
 These paths use separate runtime environments and data roots. Do not treat a
@@ -91,7 +91,7 @@ minimum versions, integrity checks and troubleshooting.
 
 - The launcher builds and runs as a native Linux executable.
 - The game build pipeline compiles the lifted modules for ELF and links the
-  native `fefw` runtime.
+  native `weavecore` runtime.
 - The native runtime uses Vulkan for graphics, SDL3 for windowing, input and
   audio output, and the system `libdav1d` path for supported movie decoding.
 - Native Linux code mods use ELF `.so` files. Windows-only `.dll` code mods

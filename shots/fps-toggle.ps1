@@ -15,7 +15,7 @@ public class Win2 {
 }
 "@
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $Exe) { $Exe = Join-Path $repo 'engine\fefw-recomp\game-build\fefw\build\release\fefw.exe' }
+if (-not $Exe) { $Exe = Join-Path $repo 'engine\weavecore\game-build\weavecore\build\release\weavecore.exe' }
 if (-not $PlayDir) { $PlayDir = Join-Path $env:APPDATA 'EmblemWeave\play' }
 $p = Start-Process -FilePath $Exe -WorkingDirectory $PlayDir -PassThru
 Start-Sleep -Seconds 22

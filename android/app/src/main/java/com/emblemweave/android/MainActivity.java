@@ -13,14 +13,14 @@ import com.google.androidgamesdk.GameActivity;
  * meta-data) and calls its {@code android_main} entry point on a native thread.
  *
  * The embSaf* methods are called from the Rust shell through JNI. They forward
- * to {@link SafBridge}, which owns the Storage Access Framework picker, saved
- * URI permissions, seekable .nup access and folder staging.
+ * to the shared {@link SafBridge}, which owns the Storage Access Framework
+ * picker, saved URI permissions, seekable .nup access and folder staging.
  */
 public class MainActivity extends GameActivity {
     static {
         // Load the NDK-built runtime platform layer into this process. The Rust
         // shell also dlopens it by soname from the same app namespace.
-        System.loadLibrary("fefw_rt");
+        System.loadLibrary("weavecore");
     }
 
     private SafBridge saf;

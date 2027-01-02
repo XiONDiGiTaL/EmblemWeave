@@ -35,21 +35,26 @@ pub const MAIN_RANGE: (u64, u64) = (0x71_0000_0000, 0x71_0200_0000);
 /// The game's executable: the Windows one the Proton package runs, or the
 /// native Linux engine the launcher spawns directly.
 #[cfg(windows)]
-pub const GAME_EXE: &str = "fefw.exe";
+pub const GAME_EXE: &str = "weavecore.exe";
 #[cfg(not(windows))]
-pub const GAME_EXE: &str = "fefw";
+pub const GAME_EXE: &str = "weavecore";
 
 /// Every name the game can run under. A Linux launcher runs the native engine, and
 /// its Proton mode runs the Windows one inside a Wine process, so both count.
 pub fn candidates() -> &'static [&'static str] {
     #[cfg(windows)]
     {
-        &["fefw.exe"]
+        &["weavecore.exe", "fefw.exe"]
     }
     #[cfg(not(windows))]
     {
-        &["fefw", "fefw.exe"]
+        &["weavecore", "fefw", "weavecore.exe", "fefw.exe"]
     }
+}
+
+/// PID of a running game under the current WeaveCore name or a legacy name.
+pub fn find_game() -> Option<u32> {
+    candidates().iter().find_map(|name| process::find(name))
 }
 
 // ------------------------------------------------------------------ process
@@ -322,7 +327,7 @@ pub mod process {
             }
             let cmdline = std::fs::read(dir.join("cmdline")).unwrap_or_default();
             // Naming the game is not enough: the process must also be a compatibility runner. Otherwise an
-            // unrelated script that happens to mention fefw.exe would count as a running game.
+            // unrelated script that happens to mention weavecore.exe would count as a running game.
             let text = String::from_utf8_lossy(&cmdline).to_ascii_lowercase();
             if !text.contains("proton") && !text.contains("wine") && !text.contains("umu-run") {
                 return false;
@@ -334,7 +339,7 @@ pub mod process {
     }
 
     /// Whether a process name or argument is the executable: the whole name, or its last path
-    /// component (`Z:\game\fefw.exe`, `/games/fefw.exe`). Windows names are case-insensitive, and
+    /// component (`Z:\game\weavecore.exe`, `/games/weavecore.exe`). Windows names are case-insensitive, and
     /// Proton preserves the spelling, so the comparison ignores ASCII case.
     fn names_exe(name: &str, exe: &str) -> bool {
         let name = name.trim();
@@ -507,7 +512,7 @@ pub mod process {
             let root = proc_root("renamed");
             pid(&root, 21, "main", &[]);
             symlink(
-                "/games/EmblemWeave/engine/game-build/fefw/build/release/fefw",
+                "/games/EmblemWeave/engine/game-build/weavecore/build/release/weavecore",
                 root.join("21").join("exe"),
             )
             .unwrap();
@@ -537,8 +542,8 @@ pub mod process {
         #[test]
         fn the_games_own_process_name_is_found() {
             let root = proc_root("comm");
-            pid(&root, 42, "fefw.exe", &["Z:\\game\\fefw.exe"]);
-            assert_eq!(find_in(&root, "fefw.exe"), Some(42));
+            pid(&root, 42, "weavecore.exe", &["Z:\\game\\weavecore.exe"]);
+            assert_eq!(find_in(&root, "weavecore.exe"), Some(42));
             let _ = std::fs::remove_dir_all(&root);
         }
 
@@ -553,10 +558,10 @@ pub mod process {
                     "python3",
                     "/home/x/.steam/proton",
                     "waitforexitandrun",
-                    "Z:\\game\\fefw.exe",
+                    "Z:\\game\\weavecore.exe",
                 ],
             );
-            assert_eq!(find_in(&root, "fefw.exe"), Some(7));
+            assert_eq!(find_in(&root, "weavecore.exe"), Some(7));
             let _ = std::fs::remove_dir_all(&root);
         }
 
@@ -564,24 +569,24 @@ pub mod process {
         fn the_launcher_and_unrelated_processes_are_not_the_game() {
             let root = proc_root("other");
             pid(&root, 3, "EmblemWeave", &["/opt/EmblemWeave"]);
-            pid(&root, 4, "bash", &["bash", "-lc", "echo fefw.exe"]);
+            pid(&root, 4, "bash", &["bash", "-lc", "echo weavecore.exe"]);
             // A script that mentions the game is not the game unless it is a compatibility runner.
             pid(
                 &root,
                 5,
                 "python3",
-                &["python3", "tools/check.py", "/games/fefw.exe"],
+                &["python3", "tools/check.py", "/games/weavecore.exe"],
             );
             std::fs::create_dir_all(root.join("not-a-pid")).unwrap();
-            assert_eq!(find_in(&root, "fefw.exe"), None);
+            assert_eq!(find_in(&root, "weavecore.exe"), None);
             let _ = std::fs::remove_dir_all(&root);
         }
 
         #[test]
         fn a_windows_path_is_compared_by_its_file_name() {
-            assert!(names_exe("Z:\\game\\fefw.exe", "fefw.exe"));
-            assert!(names_exe("/games/FEFW.EXE", "fefw.exe"));
-            assert!(!names_exe("fefw.exe.old", "fefw.exe"));
+            assert!(names_exe("Z:\\game\\weavecore.exe", "weavecore.exe"));
+            assert!(names_exe("/games/FEFW.EXE", "weavecore.exe"));
+            assert!(!names_exe("weavecore.exe.old", "weavecore.exe"));
         }
 
         #[test]
@@ -5499,7 +5504,7 @@ unregistersymbol(diet)
     #[test]
     #[ignore]
     fn live_game_memory() {
-        let pid = process::find(GAME_EXE).expect("start the game first");
+        let pid = find_game().expect("start the game first");
         let p = process::Process::open(pid).expect("open the game");
         let regions = p.regions(GUEST_RANGE.0, GUEST_RANGE.1);
         let total: u64 = regions.iter().map(|(a, b)| b - a).sum();
@@ -5559,7 +5564,7 @@ unregistersymbol(diet)
     #[test]
     #[ignore]
     fn live_units() {
-        let pid = process::find(GAME_EXE).expect("start the game first");
+        let pid = find_game().expect("start the game first");
         let p = process::Process::open(pid).unwrap();
         let t = std::time::Instant::now();
         let (units, prog) = scan_units(&p, ScanUnitsConfig::default(), None, None);
@@ -6847,7 +6852,7 @@ unregistersymbol(diet)
         );
     }
 }
-/// Live Find Units probe (#76): runs the real scan against a running `fefw.exe`, times every read and, when a read
+/// Live Find Units probe (#76): runs the real scan against a running `weavecore.exe`, times every read and, when a read
 /// stays inside `ReadProcessMemory`, suspends that worker and records its instruction pointer and module. It is a
 /// diagnostic, not a product path: `#[ignore]` keeps it out of the normal suite, and it needs a live game.
 #[cfg(all(test, windows, target_arch = "x86_64"))]
@@ -7063,9 +7068,9 @@ mod live_probe {
     }
 
     #[test]
-    #[ignore = "needs a running fefw.exe; drives the real Find Units scan against it"]
+    #[ignore = "needs a running weavecore.exe; drives the real Find Units scan against it"]
     fn live_find_units_probe() {
-        let Some(pid) = process::find(GAME_EXE) else {
+        let Some(pid) = find_game() else {
             eprintln!("no {GAME_EXE} is running; start a disposable session first");
             return;
         };

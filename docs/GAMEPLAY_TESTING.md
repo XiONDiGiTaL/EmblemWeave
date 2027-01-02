@@ -1,6 +1,6 @@
 # Gameplay verification
 
-This is the repeatable regression checklist for the integrated fefw-recomp engine. It is a test plan, not a compatibility
+This is the repeatable regression checklist for the integrated WeaveCore engine. It is a test plan, not a compatibility
 claim: a successful compile, a boot to the title screen, or a short menu session is not a stable game. Selected interactive
 gameplay has been verified on Windows (2026-12-09/10) and native Linux desktop (2026-12-12/14); this does not mean every
 scenario below has passed on both platforms. A 2026-12-26 WSL2 run of the 0.1.48 development tree on the software

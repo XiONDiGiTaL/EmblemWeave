@@ -237,7 +237,7 @@ is not needed for the native Linux archive and has no recorded Steam Deck run:
 
 1. Build on a Windows PC, then copy the launcher folder, the built `engine\` and the
    `%APPDATA%\EmblemWeave\play` and `save` folders into a folder on the Deck.
-2. Add `EmblemWeave.exe` (or `fefw.exe`) as a non-Steam game and force a Proton compatibility tool.
+2. Add `EmblemWeave.exe` (or `weavecore.exe`) as a non-Steam game and force a Proton compatibility tool.
 3. Keep the dump and the built tree in user-writable folders. `fefw.ini` uses `Z:` for the real
    filesystem root and `C:` for the Proton prefix; `NXRT_` environment variables override ini keys
    and can go in Steam launch options.

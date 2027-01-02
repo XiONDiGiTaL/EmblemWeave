@@ -1,6 +1,7 @@
-//! The game engine: fefw-recomp (Goldoire and its contributors, GPL-3.0),
-//! included in this repository at `engine/fefw-recomp` so a clone needs no
-//! submodule fetch. See docs/UPSTREAM.md.
+//! The game engine: WeaveCore (inherited from fefw-recomp; Goldoire and its
+//! contributors, GPL-3.0). A release stages it at `engine/weavecore`, which is
+//! the only engine the launcher selects. The retired `engine/fefw-recomp` path
+//! is recognized only by the startup migration. See docs/UPSTREAM.md.
 //!
 //! The launcher builds the game with the engine's own steps (its
 //! `docs/BUILDING.md`), from the user's dump, and runs it:
@@ -9,7 +10,7 @@
 //! 2. the dump's ExeFS prepared for the lifter (`main` written uncompressed);
 //! 3. the game code lifted and compiled (`recomp/scripts/build_game.cmd`);
 //! 4. the texture transcoder sources;
-//! 5. `fefw.exe`;
+//! 5. `weavecore.exe`;
 //! 6. the shader translator (MIT-licensed shader code, at the engine's
 //!    pinned revision);
 //! 7. the game's shaders translated to SPIR-V;
@@ -43,7 +44,7 @@ pub const STAGES: [&str; 8] = [
     "Prepare the ExeFS",
     "Recompile the game code",
     "Texture transcoders",
-    "Build fefw.exe",
+    "Build weavecore.exe",
     "Shader translator",
     "Translate the shaders",
     "Write fefw.ini",
@@ -56,10 +57,34 @@ fn remembered() -> Option<PathBuf> {
     Config::dir().map(|d| d.join("engine.txt"))
 }
 
+/// Whether a folder is a usable WeaveCore engine tree. Partial folders and the
+/// retired `engine/fefw-recomp` path are never selected, so a stale pointer or
+/// `EW_ENGINE` cannot start the legacy engine.
+fn engine_tree_usable(root: &Path) -> bool {
+    if root
+        .file_name()
+        .is_some_and(|name| name == weave_core::LEGACY_ENGINE_DIR)
+    {
+        return false;
+    }
+    root.join("game-build").is_dir()
+        && root.join("recomp/CMakeLists.txt").is_file()
+        && root.join("runtime/CMakeLists.txt").is_file()
+}
+
+/// Push the WeaveCore engine folder under `base`. The legacy location is kept
+/// only for recognition by the startup migration, not as a launch candidate.
+fn push_engine_roots(base: &Path, found: &mut Vec<PathBuf>) {
+    let candidate = base.join("engine").join(weave_core::ENGINE_DIR);
+    if !found.contains(&candidate) {
+        found.push(candidate);
+    }
+}
+
 /// The engine checkout. Candidates, in order: `EW_ENGINE`, the remembered
-/// folder, then `engine/fefw-recomp` above the launcher or the working
-/// folder. One whose game is already built wins; otherwise the first that
-/// exists. The choice is remembered for next time.
+/// folder, then `engine/weavecore` above the launcher or the working folder.
+/// One whose game is already built wins; otherwise the first usable tree.
+/// The choice is remembered for next time.
 pub fn root() -> Option<PathBuf> {
     // The answer is resolved once per process. Every page asks where the engine
     // is through `ready()` and `game_folder()`, several times a frame, and the
@@ -193,32 +218,38 @@ fn resolve_root() -> Option<PathBuf> {
     // Read the settings folder once. A portable-storage switch can move it while this runs, and the write-back
     // below must update the `engine.txt` this answer was read from, not a different one that appeared meanwhile.
     let remembered_file = remembered();
+    let explicit_engine = std::env::var_os("EW_ENGINE");
     let mut found: Vec<PathBuf> = Vec::new();
-    if let Some(e) = std::env::var_os("EW_ENGINE") {
+    if let Some(e) = &explicit_engine {
         found.push(PathBuf::from(e));
     }
-    if let Some(text) = remembered_file
+    let remembered_text = remembered_file
         .as_ref()
         .and_then(|f| std::fs::read_to_string(f).ok())
-    {
-        found.push(PathBuf::from(text.trim()));
+        .map(|text| text.trim().to_string());
+    if let Some(text) = remembered_text.as_deref() {
+        found.push(PathBuf::from(text));
     }
     for start in [std::env::current_exe().ok(), std::env::current_dir().ok()]
         .into_iter()
         .flatten()
     {
-        found.extend(
-            start
-                .ancestors()
-                .map(|a| a.join("engine").join("fefw-recomp")),
-        );
+        for ancestor in start.ancestors() {
+            push_engine_roots(ancestor, &mut found);
+        }
     }
-    found.retain(|e| e.join("game-build").is_dir());
-    let pick = found
-        .iter()
-        .find(|e| game_exe(e).is_file())
-        .or(found.first())
-        .cloned()?;
+    // Keep an active WeaveCore migration target selected even before its build
+    // exists. An explicit EW_ENGINE still wins, provided it is WeaveCore.
+    let preferred = explicit_engine.is_none().then(|| {
+        remembered_text
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == weave_core::ENGINE_DIR)
+            })
+    });
+    let pick = choose_engine_root(found, preferred.flatten().as_deref())?;
     if let Some(f) = remembered_file {
         if std::fs::read_to_string(&f)
             .ok()
@@ -230,6 +261,28 @@ fn resolve_root() -> Option<PathBuf> {
         }
     }
     Some(pick)
+}
+
+/// Choose from collected engine folders. A rolled-forward migration target
+/// stays active while it is a valid engine. Otherwise a built game wins over an
+/// unbuilt folder, in the order the candidates were found; folders without
+/// the engine build markers are not engines.
+fn choose_engine_root(found: Vec<PathBuf>, preferred: Option<&Path>) -> Option<PathBuf> {
+    if let Some(target) = preferred.filter(|target| {
+        engine_tree_usable(target) && found.iter().any(|candidate| candidate == target)
+    }) {
+        return Some(target.to_path_buf());
+    }
+    pick_engine_root(found)
+}
+
+fn pick_engine_root(mut found: Vec<PathBuf>) -> Option<PathBuf> {
+    found.retain(|e| engine_tree_usable(e));
+    found
+        .iter()
+        .find(|e| game_exe(e).is_file())
+        .or(found.first())
+        .cloned()
 }
 
 /// Delete the old standalone upstream launcher from an install made by an
@@ -255,7 +308,7 @@ fn remove_legacy_launcher_at(root: &Path) {
 }
 
 /// Remember `picked` as the engine checkout, so every later lookup uses it instead of looking beside the launcher. Accepts the
-/// checkout (`…\engine\fefw-recomp`) or a folder that holds it, such as an older EmblemWeave copy. Returns the checkout.
+/// WeaveCore checkout (`…\engine\weavecore`) or a folder that holds one, such as an older EmblemWeave copy. Returns the checkout.
 ///
 /// The build is the expensive part of an install and the one thing a new release zip cannot carry, so keeping one engine folder
 /// anywhere on disk and pointing a fresh launcher at it is what spares a full rebuild when updating (issue #56).
@@ -269,14 +322,14 @@ pub fn remember_root(picked: &Path) -> Result<PathBuf, String> {
 pub(crate) fn remember_in(file: &Path, picked: &Path) -> Result<PathBuf, String> {
     let candidates = [
         picked.to_path_buf(),
-        picked.join("engine").join("fefw-recomp"),
+        picked.join("engine").join(weave_core::ENGINE_DIR),
     ];
     let root = candidates
         .into_iter()
-        .find(|c| c.join("game-build").is_dir())
+        .find(|c| engine_tree_usable(c))
         .ok_or_else(|| {
             format!(
-                "{} does not hold an engine (expected engine\\fefw-recomp with game-build)",
+                "{} does not hold a WeaveCore engine (expected engine\\weavecore with recomp, runtime and game-build)",
                 picked.display()
             )
         })?;
@@ -293,7 +346,7 @@ pub(crate) fn remember_in(file: &Path, picked: &Path) -> Result<PathBuf, String>
 /// A built engine found elsewhere on this PC, offered when this copy has none of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Existing {
-    /// The checkout, `…/engine/fefw-recomp`.
+    /// The WeaveCore checkout, `…/engine/weavecore`.
     pub root: PathBuf,
     /// The EmblemWeave folder it belongs to, for the offer's text.
     pub install: PathBuf,
@@ -305,8 +358,8 @@ pub struct Existing {
 ///
 /// A new release is mostly a new launcher, so a copy that has no build of its own looks for one before asking for a rebuild:
 /// `engine.txt` in this copy's settings, in the profile settings folder, and in the `data` folder of every older copy beside
-/// it (a portable install writes it there), plus an `engine/fefw-recomp` under any sibling EmblemWeave folder. Nothing is
-/// changed until the player accepts the offer on the Overview page.
+/// it (a portable install writes it there), plus an `engine/weavecore` under any sibling EmblemWeave folder.
+/// Legacy engine paths are ignored. Nothing is changed until the player accepts the offer on the Overview page.
 pub fn existing_build() -> Option<Existing> {
     // A launcher-managed copy builds under {data}; a build in another install's
     // checkout cannot be used without copying it outside the launcher's folders.
@@ -358,7 +411,9 @@ pub(crate) fn find_existing(
             for e in entries.flatten() {
                 let p = e.path();
                 if p.is_dir() && p != here {
-                    roots.push(p.join("engine").join("fefw-recomp"));
+                    let mut siblings = Vec::new();
+                    push_engine_roots(&p, &mut siblings);
+                    roots.extend(siblings);
                 }
             }
         }
@@ -366,7 +421,7 @@ pub(crate) fn find_existing(
     let mut best: Option<Existing> = None;
     let mut seen: Vec<PathBuf> = Vec::new();
     for root in roots {
-        if current.is_some_and(|c| c == root) {
+        if current.is_some_and(|c| c == root) || !engine_tree_usable(&root) {
             continue;
         }
         // Scanned installs are independent copies with the historical layout, even
@@ -457,31 +512,47 @@ pub(crate) fn plain_path(root: &Path) -> PathBuf {
     build_paths(root).plain
 }
 
+/// The CMake project folder under `game-build`. New trees may rename it to
+/// `weavecore`; released and legacy trees keep `fefw`.
+fn game_build_name(root: &Path) -> &'static str {
+    let game_build = root.join("game-build");
+    if game_build.join(weave_core::ENGINE_DIR).is_dir()
+        || !game_build.join("fefw").is_dir()
+    {
+        weave_core::ENGINE_DIR
+    } else {
+        "fefw"
+    }
+}
+
 fn build_paths_with(root: &Path, launcher: bool, data: Option<&Path>) -> BuildPaths {
     if let (true, Some(data)) = (launcher, data) {
         let build = data.join("build");
         return BuildPaths {
-            recompile: build.join("recompile").join("fefw"),
-            fefw: build.join("fefw"),
-            sites: build.join("fefw-mod-sites").join("main.sites"),
-            plain: build.join("fefw-mod-sites").join("main.plain"),
+            recompile: build.join("recompile").join("weavecore"),
+            fefw: build.join("weavecore"),
+            sites: build.join("weavecore-mod-sites").join("main.sites"),
+            plain: build.join("weavecore-mod-sites").join("main.plain"),
             sccache: data.join("cache").join("sccache"),
             lock: build,
             launcher: true,
         };
     }
     BuildPaths {
-        recompile: root.join("work").join("build").join("fefw"),
-        fefw: root.join("game-build").join("fefw").join("build"),
+        recompile: root.join("work").join("build").join("weavecore"),
+        fefw: root
+            .join("game-build")
+            .join(game_build_name(root))
+            .join("build"),
         sites: root
             .join("work")
             .join("build")
-            .join("fefw-mod-sites")
+            .join("weavecore-mod-sites")
             .join("main.sites"),
         plain: root
             .join("work")
             .join("build")
-            .join("fefw-mod-sites")
+            .join("weavecore-mod-sites")
             .join("main.plain"),
         sccache: root.join("work").join("build").join("sccache"),
         lock: root.join("work").join("build"),
@@ -496,7 +567,7 @@ fn game_exe_at(paths: &BuildPaths) -> PathBuf {
     #[cfg(target_os = "linux")]
     {
         // The launcher's native build keeps CMake's output folder intact under
-        // `native-fefw`; a release layout may also carry `release/fefw`. The build is
+        // `native-weavecore`; a release layout may also carry `release/weavecore`. The build is
         // written under the launcher's own data folder, so a portable copy finds it the
         // same way a launcher-managed one does.
         if let Some(native) = crate::linux::native_exe() {
@@ -504,45 +575,65 @@ fn game_exe_at(paths: &BuildPaths) -> PathBuf {
                 return native;
             }
         }
-        let native = paths.fefw.join("release").join("fefw");
-        if native.is_file() {
-            return native;
+        for name in ["weavecore", "fefw"] {
+            let native = paths.fefw.join("release").join(name);
+            if native.is_file() {
+                return native;
+            }
         }
     }
-    paths.fefw.join("release").join("fefw.exe")
+    let release = paths.fefw.join("release");
+    for name in ["weavecore.exe", "fefw.exe"] {
+        let exe = release.join(name);
+        if exe.is_file() {
+            return exe;
+        }
+    }
+    release.join("weavecore.exe")
 }
 
 /// The compiled game in the install's historical checkout layout. Used to find
 /// builds made by independent copies while scanning other installs, and as the
-/// shipped engine a release carries in `game-build/fefw/build/release`.
+/// shipped engine a release carries in `game-build/weavecore/build/release`.
 fn install_game_exe(root: &Path) -> PathBuf {
     let release = root
         .join("game-build")
-        .join("fefw")
+        .join(game_build_name(root))
         .join("build")
         .join("release");
-    // A Linux archive ships the native build as `release/fefw`; a Windows one and a
-    // Proton fallback ship `release/fefw.exe`. Looking only for the `.exe` made the
+    // A Linux archive ships the native build as `release/weavecore`; a Windows one and a
+    // Proton fallback ship `release/weavecore.exe`. Looking only for the `.exe` made the
     // header show "Not built" and Play refuse a native archive whenever RecompLauncher
     // set `RECOMPLAUNCHER_DATA`, because the data build folder was empty and the
     // shipped file had the other name.
     #[cfg(target_os = "linux")]
     {
-        let native = release.join("fefw");
-        if native.is_file() {
-            return native;
+        for name in ["weavecore", "fefw"] {
+            let native = release.join(name);
+            if native.is_file() {
+                return native;
+            }
         }
     }
-    release.join("fefw.exe")
+    for name in ["weavecore.exe", "fefw.exe"] {
+        let exe = release.join(name);
+        if exe.is_file() {
+            return exe;
+        }
+    }
+    release.join("weavecore.exe")
 }
 
 fn game_exe_with(root: &Path, paths: &BuildPaths) -> PathBuf {
     let built = game_exe_at(paths);
+    if built.is_file() {
+        return built;
+    }
     // Linux releases ship a prebuilt Windows engine in the install. That is a
     // shipped program file, not a build this copy made, so keep reading it until
     // a launcher-managed build appears under {data}.
     #[cfg(target_os = "linux")]
-    if paths.launcher && !built.is_file() {
+    if paths.launcher {
         let shipped = install_game_exe(root);
         if shipped.is_file() {
             return shipped;
@@ -570,7 +661,7 @@ pub fn run_dir() -> Option<PathBuf> {
     Config::dir().map(|d| d.join("play"))
 }
 
-/// The folder that holds the built `fefw.exe`. ReShade installs its per-game
+/// The folder that holds the built `weavecore.exe`. ReShade installs its per-game
 /// Vulkan configuration beside the executable it is given.
 pub fn game_folder() -> Option<PathBuf> {
     let root = root()?;
@@ -579,7 +670,7 @@ pub fn game_folder() -> Option<PathBuf> {
 
 /// The chip under the title says what this install actually runs. The engine the
 /// launcher starts decides it: a native Linux build needs no compatibility runner,
-/// so it must not claim Proton, and a shipped `fefw.exe` runs through Proton,
+/// so it must not claim Proton, and a shipped `weavecore.exe` runs through Proton,
 /// umu-run or Wine.
 pub fn target_label() -> &'static str {
     #[cfg(windows)]
@@ -613,7 +704,7 @@ fn target_label_for(exe: &Path) -> &'static str {
 /// Whether this install's engine is the native Linux executable.
 ///
 /// A built engine decides by its file: an ELF `fefw` runs directly, while a
-/// shipped `fefw.exe` needs Proton, umu-run or Wine. With nothing built yet,
+/// shipped `weavecore.exe` needs Proton, umu-run or Wine. With nothing built yet,
 /// Linux builds the native engine when its C++ toolchain is present.
 #[cfg(target_os = "linux")]
 pub fn native_engine() -> bool {
@@ -633,7 +724,9 @@ fn native_engine_for(exe: &Path, toolchain: impl FnOnce() -> bool) -> bool {
         // An empty or truncated `fefw` is still the native target: keep its
         // messages native so the player is told to restore it, not to install
         // Proton or look for a Windows engine.
-        let named_native = exe.file_name().is_some_and(|n| n == "fefw");
+        let named_native = exe
+            .file_name()
+            .is_some_and(|n| n == "weavecore" || n == "fefw");
         named_native || crate::linux::is_native_exe(exe)
     } else {
         toolchain()
@@ -641,26 +734,26 @@ fn native_engine_for(exe: &Path, toolchain: impl FnOnce() -> bool) -> bool {
 }
 
 /// The engine file name for the engine this install uses, for page messages:
-/// `fefw` on native Linux, `fefw.exe` for the Windows engine.
+/// `fefw` on native Linux, `weavecore.exe` for the Windows engine.
 pub fn engine_exe_name() -> &'static str {
     engine_exe_name_for(native_engine())
 }
 
 fn engine_exe_name_for(native: bool) -> &'static str {
     if native {
-        "fefw"
+        "weavecore"
     } else {
-        "fefw.exe"
+        "weavecore.exe"
     }
 }
 
 /// The engine file a build on this host writes: `fefw` on Linux, where builds
-/// are native, and `fefw.exe` on Windows.
+/// are native, and `weavecore.exe` on Windows.
 pub fn build_exe_name() -> &'static str {
     if cfg!(target_os = "linux") {
-        "fefw"
+        "weavecore"
     } else {
-        "fefw.exe"
+        "weavecore.exe"
     }
 }
 
@@ -709,7 +802,7 @@ fn code_mod_library_for(native: bool) -> &'static str {
 /// disabled for ever with no reason given (issue #120).
 ///
 /// Windows builds a PE image. Linux builds a native ELF when the native toolchain is present, and falls back to a shipped
-/// `fefw.exe` for the Proton path. `exe_defect` accepts both headers under the platform's own `cfg`, so a truncated or
+/// `weavecore.exe` for the Proton path. `exe_defect` accepts both headers under the platform's own `cfg`, so a truncated or
 /// foreign file is still refused before Play.
 fn verify_game_exe(root: &Path) -> Result<(), String> {
     let exe = game_exe(root);
@@ -906,7 +999,7 @@ fn is_x64_pe_file(path: &Path) -> bool {
 }
 
 /// What keeps the host from starting `path`, phrased as the rest of a sentence; `None` when the file
-/// looks like a linked executable. Existence alone is not enough: a build script can create `fefw.exe`
+/// looks like a linked executable. Existence alone is not enough: a build script can create `weavecore.exe`
 /// and exit 0 before the linker writes anything (0 bytes), and a full disk or an interrupted antivirus
 /// scan leaves a header cut in half. Only the headers are read, never the image itself.
 fn exe_defect(path: &Path) -> Option<String> {
@@ -1054,7 +1147,7 @@ fn exe_defect(path: &Path) -> Option<String> {
             ));
         }
     }
-    // A player build imports fefw_rt.dll; it is startable only when a real x64 runtime sits beside it. A developer
+    // A player build imports weavecore.dll; it is startable only when a real x64 runtime sits beside it. A developer
     // build is one self-contained executable and names no such DLL, so this returns None for it.
     crate::player_build::runtime_defect(path)
 }
@@ -1253,7 +1346,7 @@ fn read_reshade_status() -> ReshadeStatus {
     }
 }
 
-/// One preset the release ships, in `engine/fefw-recomp/reshade/Presets`.
+/// One preset the release ships, in `engine/weavecore/reshade/Presets`.
 pub struct ShipPreset {
     pub name: String,
 }
@@ -1314,14 +1407,14 @@ pub fn current_reshade_preset() -> Option<String> {
     (!file.is_empty()).then_some(file)
 }
 
-/// Copy the shipped shaders and one preset beside `fefw.exe` and make ReShade load it: `PresetPath` points at the copy,
+/// Copy the shipped shaders and one preset beside `weavecore.exe` and make ReShade load it: `PresetPath` points at the copy,
 /// `EffectSearchPaths` at the shader folder, and F3/F4 step through every shipped preset in game (ReShade's own
 /// `PresetShortcutPaths`), so a player can compare looks without opening the overlay.
 pub fn apply_reshade_preset(name: &str) -> Result<String, String> {
-    let root = root().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let root = root().ok_or("the engine folder engine/weavecore was not found")?;
     let dir = game_folder().ok_or("the game is not built yet")?;
     if !dir.join("ReShade.ini").is_file() {
-        return Err("ReShade.ini is not beside fefw.exe yet: run Set up ReShade first, and start the game once".into());
+        return Err("ReShade.ini is not beside weavecore.exe yet: run Set up ReShade first, and start the game once".into());
     }
     let shipped = root.join("reshade");
     let preset = shipped.join("Presets").join(format!("{name}.ini"));
@@ -1729,8 +1822,8 @@ fn exe_is_startable(exe: &Path) -> bool {
         // within 15 s, and a tool can put the old mtime back. This cache is therefore a fast hint, not the safety check:
         // play() re-runs exe_defect directly before spawning, so a stale true here can never start a bad image.
         created: Option<SystemTime>,
-        // A player build needs fefw_rt.dll beside it; copying or removing that DLL changes playability without
-        // touching fefw.exe, so its size and modification time are part of the cache key.
+        // A player build needs weavecore.dll beside it; copying or removing that DLL changes playability without
+        // touching weavecore.exe, so its size and modification time are part of the cache key.
         runtime: Option<(u64, Option<SystemTime>)>,
         #[cfg(unix)]
         dev: u64,
@@ -1756,7 +1849,7 @@ fn exe_is_startable(exe: &Path) -> bool {
         created: meta.created().ok(),
         runtime: exe
             .parent()
-            .and_then(|dir| std::fs::metadata(dir.join("fefw_rt.dll")).ok())
+            .and_then(|dir| std::fs::metadata(dir.join("weavecore.dll")).ok())
             .map(|m| (m.len(), m.modified().ok())),
         #[cfg(unix)]
         dev,
@@ -1779,7 +1872,13 @@ fn exe_is_startable(exe: &Path) -> bool {
 /// Wine. `ready()` deliberately ignores the runner because the build pages
 /// still work without it; Play must not.
 pub fn can_play() -> bool {
-    if !ready() {
+    can_play_built(ready())
+}
+
+/// `can_play` for a caller that already evaluated `ready()` this frame, so it
+/// does not repeat the executable and `fefw.ini` checks.
+pub(crate) fn can_play_built(engine_ready: bool) -> bool {
+    if !engine_ready {
         return false;
     }
     #[cfg(target_os = "linux")]
@@ -2242,7 +2341,7 @@ fn run(ctx: &Ctx, cwd: &Path, program: &str, args: &[&str]) -> Result<(), String
     run_env(ctx, cwd, program, args, &[])
 }
 
-/// Progress of the recompile stage for one line of `fefw_build.py` output. Zig setup takes the first few percent,
+/// Progress of the recompile stage for one line of `weavecore_build.py` output. Zig setup takes the first few percent,
 /// then verify, lift, compile and link run in order to the end of the stage.
 fn player_stage_fraction(phase: &str, frac: f32) -> f32 {
     let frac = frac.clamp(0.0, 1.0);
@@ -2281,7 +2380,7 @@ fn consume_player_line(
     }
 }
 
-/// Run the player build script (`game-build/release/fefw_build.py --emblemweave`): lift the prepared ExeFS with the
+/// Run the player build script (`game-build/release/weavecore_build.py --emblemweave`): lift the prepared ExeFS with the
 /// managed Python and compile and link the lifted game code with the managed Zig. Nothing here invokes Visual Studio,
 /// the Windows SDK, CMake or Ninja. Cancelling stops the whole process tree, as `run_env` does for a developer build.
 fn run_player_build(
@@ -2395,7 +2494,7 @@ fn run_player_build(
     }
 }
 
-/// Arguments for both `fefw_build.py --emblemweave` runs of stage 3: the `--check` reuse test and the full
+/// Arguments for both `weavecore_build.py --emblemweave` runs of stage 3: the `--check` reuse test and the full
 /// lift, compile and link. Both name the prepared ExeFS under `game/dump/exefs` that stage 2 wrote and patched;
 /// the raw dump ExeFS never reaches the script.
 struct PlayerBuildPlan {
@@ -2444,12 +2543,12 @@ fn player_build_plan(
     }
 }
 
-/// Decide whether the second build can reuse the existing `fefw.exe`. `check` runs `fefw_build.py --emblemweave
+/// Decide whether the second build can reuse the existing `weavecore.exe`. `check` runs `weavecore_build.py --emblemweave
 /// --check` and returns its exit success and stdout; `build` runs the full lift, compile and link. Returns `Ok(true)`
 /// when the existing exe is current and the build was skipped.
 ///
 /// The check compares the build stamp in `done.json` (release tools, prepared ExeFS and hook sites) and ignores
-/// the exe hash: stage 5 brands `fefw.exe` after the script returns, so the bytes on disk differ from the ones the
+/// the exe hash: stage 5 brands `weavecore.exe` after the script returns, so the bytes on disk differ from the ones the
 /// script wrote. A missing executable or build record is never current.
 fn player_build_or_skip(
     out: &Path,
@@ -2468,8 +2567,8 @@ fn player_build_or_skip(
     Ok(false)
 }
 
-/// Stage 3 of the player build: make sure Zig is carried, then let `fefw_build.py --emblemweave` lift the prepared
-/// ExeFS, compile the lifted game code with Zig and link fefw.exe against the prebuilt runtime library.
+/// Stage 3 of the player build: make sure Zig is carried, then let `weavecore_build.py --emblemweave` lift the prepared
+/// ExeFS, compile the lifted game code with Zig and link weavecore.exe against the prebuilt runtime library.
 #[allow(clippy::too_many_arguments)]
 fn player_build_code(
     ctx: &Ctx,
@@ -2493,7 +2592,7 @@ fn player_build_code(
         &|| ctx.canceled(),
     )?;
     ctx.log(format!("player build: Zig compiler at {}", zig.display()));
-    let out = paths.fefw.join("release").join("fefw.exe");
+    let out = paths.fefw.join("release").join("weavecore.exe");
     let work = paths.fefw.join("player");
     let plain_list = plain_path(root);
     let plan = player_build_plan(
@@ -2534,7 +2633,7 @@ fn player_build_code(
         },
     )?;
     if skipped {
-        ctx.log("player build: fefw.exe already matches the prepared game files, hook sites and this release; skipping lift and compile");
+        ctx.log("player build: weavecore.exe already matches the prepared game files, hook sites and this release; skipping lift and compile");
         emitter
             .stage_progress("recompile", 1.0, "already up to date")
             .ok();
@@ -2861,7 +2960,7 @@ fn needs_cache_reset(error: &str) -> bool {
 const CMD_BREAKERS: [char; 8] = ['&', '|', '<', '>', '^', '(', ')', '%'];
 
 /// Windows' path limit and the part of a build path that sits below the checkout root. The longest generated path in
-/// the engine build is a dependency object under `game-build\fefw\build\release\_deps` (about 110 characters);
+/// the engine build is a dependency object under `game-build\weavecore\build\release\_deps` (about 110 characters);
 /// CMake itself warns once a generated object path passes 250. Leave a margin below both, because Ninja fails with
 /// its opaque `path too long` before the API limit is reached.
 const WINDOWS_BUILD_PATH_LIMIT: usize = 240;
@@ -3852,23 +3951,23 @@ impl BuildOptions {
     }
 }
 
-/// The arguments for one `build_fefw.ps1` attempt. The PCH-disabled retry gets
+/// The arguments for one `build_weavecore.ps1` attempt. The PCH-disabled retry gets
 /// its own `-BuildDir` and an explicit `NXRT_PCH=OFF`, so it cannot rewrite the
 /// normal build's cache; an external fallback gets a `-BuildDir` outside the
 /// checkout for the same reason. The normal independent attempt leaves the
 /// script's defaults alone.
-fn fefw_build_args(
+fn weavecore_build_args(
     options: &BuildOptions,
     fefw_root: &Path,
     external: Option<&Path>,
 ) -> Vec<String> {
-    fefw_build_args_with(options, fefw_root, external, None, None)
+    weavecore_build_args_with(options, fefw_root, external, None, None)
 }
 
-/// [`fefw_build_args`] with the launcher's build root and lifted-library folder
+/// [`weavecore_build_args`] with the launcher's build root and lifted-library folder
 /// passed in. `default_build` makes both the normal and PCH-disabled attempts
 /// write below that folder instead of below the engine checkout.
-fn fefw_build_args_with(
+fn weavecore_build_args_with(
     options: &BuildOptions,
     fefw_root: &Path,
     external: Option<&Path>,
@@ -3880,7 +3979,7 @@ fn fefw_build_args_with(
         "-ExecutionPolicy".into(),
         "Bypass".into(),
         "-File".into(),
-        "game-build\\scripts\\build_fefw.ps1".into(),
+        "game-build\\scripts\\build_weavecore.ps1".into(),
     ];
     let build_dir = external.map(Path::to_path_buf).or_else(|| {
         if let Some(parent) = default_build {
@@ -3896,7 +3995,7 @@ fn fefw_build_args_with(
             Some(
                 fefw_root
                     .join("game-build")
-                    .join("fefw")
+                    .join(game_build_name(fefw_root))
                     .join("build")
                     .join(PCH_FALLBACK_CONFIG),
             )
@@ -3945,7 +4044,7 @@ fn fefw_stage_attempt(
                     log(&format!("the short junction could not be made: {why}"));
                 }
                 log(&format!(
-                    "building fefw.exe in the short external folder {}; the normal release folder and its PCH cache are left untouched",
+                    "building weavecore.exe in the short external folder {}; the normal release folder and its PCH cache are left untouched",
                     dir.display()
                 ));
                 // Only this fallback's generated configuration is cleared.
@@ -3972,30 +4071,30 @@ fn fefw_stage_attempt(
         };
     run_build(fefw_root, external_dir.as_deref(), options)?;
     let copy_from = if let Some(dir) = &external_dir {
-        Some(dir.join("fefw.exe"))
+        Some(dir.join("weavecore.exe"))
     } else if !options.pch {
         // `builds` is the real build parent, which is the same files a junction
         // view names and is the launcher's {data} folder when it redirects it.
-        Some(builds.join(PCH_FALLBACK_CONFIG).join("fefw.exe"))
+        Some(builds.join(PCH_FALLBACK_CONFIG).join("weavecore.exe"))
     } else {
         None
     };
     if let Some(from) = copy_from {
         // The fallback's executable is copied beside the normal one: Play,
         // verify_game_exe and the icon step all read the normal path.
-        let to = builds.join("release").join("fefw.exe");
+        let to = builds.join("release").join("weavecore.exe");
         copy_built_exe(&from, &to)?;
         // The site list beside the exe is what the Mods and Overview pages read to say the built game lacks a code mod's
         // hook sites. It has to describe the exe that is now played, not the normal folder's previous one.
         copy_built_sites(&from, &to)?;
         if external_dir.is_some() {
             log(&format!(
-                "the short external build succeeded; fefw.exe is in the normal build folder ({})",
+                "the short external build succeeded; weavecore.exe is in the normal build folder ({})",
                 to.display()
             ));
         } else {
             log(&format!(
-                "the build without precompiled headers succeeded; fefw.exe is in the normal build folder ({})",
+                "the build without precompiled headers succeeded; weavecore.exe is in the normal build folder ({})",
                 to.display()
             ));
         }
@@ -4247,13 +4346,13 @@ fn copy_built_exe(from: &Path, to: &Path) -> Result<(), String> {
     })
 }
 
-/// Carry the site list a copied executable was lifted with (`fefw.sites` beside it, written by the game build's CMake) to
+/// Carry the site list a copied executable was lifted with (`weavecore.sites` beside it, written by the game build's CMake) to
 /// the folder of the copy. A fallback build has its own marker, so the normal folder's would otherwise keep describing the
 /// previous exe: a code mod installed since then is reported as needing a build however often the game is built. A fallback
 /// that wrote none means the copy's sites cannot be known, so the normal folder's marker is dropped (pages then say nothing
 /// rather than ask for a build they cannot justify).
 fn copy_built_sites(from_exe: &Path, to_exe: &Path) -> Result<(), String> {
-    let site = |p: &Path| p.with_file_name("fefw.sites");
+    let site = |p: &Path| p.with_file_name("weavecore.sites");
     let (from, to) = (site(from_exe), site(to_exe));
     match std::fs::read(&from) {
         Ok(bytes) => {
@@ -4277,7 +4376,7 @@ fn copy_built_sites(from_exe: &Path, to_exe: &Path) -> Result<(), String> {
 const RECOMPILE_MODULES: [&str; 6] = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "rtld"];
 
 /// Copy the six lifted libraries from an external recompile build folder back
-/// to `work/build/fefw`, which the fefw stage reads. The normal build folder's
+/// to `work/build/weavecore`, which the fefw stage reads. The normal build folder's
 /// cache and objects are not touched; only the `.lib` files are replaced.
 fn copy_recompile_libs(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("creating {}: {e}", to.display()))?;
@@ -4293,7 +4392,7 @@ fn copy_recompile_libs(from: &Path, to: &Path) -> Result<(), String> {
             )
         })?;
     }
-    // The list the six libraries were lifted with. The fefw stage copies it beside the exe as fefw.sites, which the Mods
+    // The list the six libraries were lifted with. The fefw stage copies it beside the exe as weavecore.sites, which the Mods
     // and Overview pages compare installed mods' hook sites against: the destination's own copy describes the libraries it
     // just replaced, so it must travel with them (or go when the external build kept none).
     match std::fs::read(from.join("main.sites")) {
@@ -5040,7 +5139,7 @@ pub struct RunConfig {
     pub dlc_exclude: Vec<String>,
     pub save_dir: PathBuf,
     /// The launcher's mods folder, written as an absolute path. The engine accepts a relative `mods`, but then it is
-    /// resolved against whatever working directory the game was started from; a shortcut or a direct `fefw.exe` start
+    /// resolved against whatever working directory the game was started from; a shortcut or a direct `weavecore.exe` start
     /// made the same mods invisible (#39). Play still starts in the run folder, so this only removes the ambiguity.
     pub mods: PathBuf,
 }
@@ -5067,7 +5166,7 @@ pub fn ini_text(root: &Path, run: &RunConfig) -> String {
     let fatal_report = String::new();
     let (shader_cache, bc7_cache) = (shader_paths(root).1, bc7_cache_dir(root));
     format!(
-        "; Written by EmblemWeave. Every key is described in engine/fefw-recomp/runtime/docs/CONFIG.md.\n\
+        "; Written by EmblemWeave. Every key is described in engine/weavecore/runtime/docs/CONFIG.md.\n\
          [log]\npath = fefw.log\n\
          [fs]\nexefs = {}\nromfs = {}\nsave_dir = {}\nmods = {}\n\
          [aoc]\ndir = {}\nexclude = {}\n\
@@ -5111,7 +5210,7 @@ pub fn built_by() -> Option<String> {
         .cloned()
 }
 
-/// Refresh the `[engine] built_by` stamp when the engine binary is newer than the ini that names it. A `fefw.exe` rebuilt
+/// Refresh the `[engine] built_by` stamp when the engine binary is newer than the ini that names it. A `weavecore.exe` rebuilt
 /// outside the launcher (CMake straight from the engine folder, or a script) left the old stamp behind, and the Overview then
 /// called a current folder stale and told the player to rebuild. That was the different-version notice that reappeared in the
 /// screenshots after every rebuild. Only that one line is rewritten when the stamp names another release; a binary newer than
@@ -5326,13 +5425,13 @@ fn carry_build_forward(dir: &Path, release: &str) -> Result<(), String> {
 }
 
 /// Throw away the game's compiled runtime before a repair. An incremental rebuild can leave the old
-/// `fefw.exe` in place when only the launcher was updated, so issue #34's mixed folder survived a
+/// `weavecore.exe` in place when only the launcher was updated, so issue #34's mixed folder survived a
 /// rebuild. The fetched dependencies are outside this folder and are kept; the lifted modules are
 /// fine to reuse, because the packed-package reader lives in the runtime.
 pub fn clean_runtime_build() -> Result<(), String> {
-    let root = root().ok_or("the engine folder engine/fefw-recomp was not found")?;
+    let root = root().ok_or("the engine folder engine/weavecore was not found")?;
     #[cfg(windows)]
-    if crate::cheats::process::find(crate::cheats::GAME_EXE).is_some() {
+    if crate::cheats::find_game().is_some() {
         return Err("Close the game before repairing the build".into());
     }
     let build = build_paths(&root).fefw;
@@ -5357,7 +5456,7 @@ fn build_is_older_than(dir: &Path, major: u32, minor: u32, patch: u32) -> bool {
 
 /// The refusal Play gives for `dir` when its package keeps files packed and its engine cannot read them (#34). The build
 /// writes `[engine] packed_nup = 1` from this release on; a folder without it was built by an engine that predates the
-/// reader, or one whose rebuild reused an old `fefw.exe`. `built_by` alone cannot tell those apart: it records the launcher
+/// reader, or one whose rebuild reused an old `weavecore.exe`. `built_by` alone cannot tell those apart: it records the launcher
 /// that wrote the ini, not which engine binary is beside it. None means this guard has nothing to say; Play's other checks run.
 fn play_blocker_in(dir: &Path) -> Option<String> {
     let ini = ini_map(&dir.join("fefw.ini"));
@@ -5390,7 +5489,7 @@ fn play_blocker_in(dir: &Path) -> Option<String> {
     } else {
         format!(
             "this game folder says it was built by EmblemWeave {by}, but its engine is older than the reader for packages that keep \
-             some files packed (the rebuild reused an old fefw.exe)."
+             some files packed (the rebuild reused an old weavecore.exe)."
         )
     };
     Some(format!(
@@ -5747,7 +5846,7 @@ pub const REPAIR_STAGES: &[&'static str] = &[
 ];
 
 pub fn repair(ctx: &Ctx, romfs: PathBuf) -> Result<JobResult, String> {
-    let root = root().ok_or("the engine folder engine/fefw-recomp is missing beside the launcher; unpack the repository whole, or set EW_ENGINE to its path")?;
+    let root = root().ok_or("the engine folder engine/weavecore is missing beside the launcher; unpack the repository whole, or set EW_ENGINE to its path")?;
     repair_in(ctx, &root, run_dir().as_deref(), romfs)
 }
 
@@ -6112,7 +6211,7 @@ fn build_steps(
     if !crate::platform::build_supported() {
         return Err(crate::platform::build_unsupported_reason());
     }
-    let root = root().ok_or("the engine folder engine/fefw-recomp is missing beside the launcher; unpack the repository whole, or set EW_ENGINE to its path")?;
+    let root = root().ok_or("the engine folder engine/weavecore is missing beside the launcher; unpack the repository whole, or set EW_ENGINE to its path")?;
     // The native path does not use the carried Windows toolchain or its build
     // folders. Keep it before the damage probe and the MSVC steps so a Linux
     // build cannot accidentally execute a Windows helper through Wine.
@@ -6203,7 +6302,7 @@ fn build_steps(
             .unwrap_or_else(|| "a file of the payload is missing".into());
         return Err(format!(
             "the bundled game runtime in this install is incomplete: {why}. Extract the release zip again so \
-             engine\\fefw-recomp\\tools\\build is restored, then press Build the game again."
+             engine\\weavecore\\tools\\build is restored, then press Build the game again."
         ));
     }
     if let Some(rt) = &player_rt {
@@ -6877,7 +6976,7 @@ fn build_steps(
                     }
                     let build = dir.join("recompile");
                     ctx.log(format!(
-                        "recompiling in the short external folder {}; the normal work/build/fefw folder and its cache are left untouched",
+                        "recompiling in the short external folder {}; the normal work/build/weavecore folder and its cache are left untouched",
                         build.display()
                     ));
                     clear_config_files(&build);
@@ -6914,7 +7013,7 @@ fn build_steps(
             // The lifters are much lighter than a clang-cl job, so the memory-gated compile count is a safe lift count and a
             // low-memory machine stops starting ten of them. Sharding is by address, so the count never changes the output.
             ("NX_LIFT_JOBS", jobs_text.as_str()),
-            ("FEFW_CPU_VARIANT", variant.key()),
+            ("WEAVECORE_CPU_VARIANT", variant.key()),
             ("NX_ENV_READY", "1"),
             ("FEFW_SITES", site_text.as_str()),
             ("SCCACHE_DIR", sccache_dir.as_str()),
@@ -7079,16 +7178,16 @@ fn build_steps(
         }
     }
 
-    // 5. fefw.exe.
+    // 5. weavecore.exe.
     event_emitter
-        .stage_started("fefw_exe", "Build fefw.exe", 5, 8)
+        .stage_started("fefw_exe", "Build weavecore.exe", 5, 8)
         .ok();
     ctx.start(4);
     if let Some(rt) = &player_rt {
-        // Player build: stage 3 already compiled the lifted game code and linked fefw.exe against the prebuilt runtime
+        // Player build: stage 3 already compiled the lifted game code and linked weavecore.exe against the prebuilt runtime
         // library. Put the runtime DLL, fonts and supporting DLLs beside the executable, brand it, and verify it.
         let release = paths.fefw.join("release");
-        let exe = release.join("fefw.exe");
+        let exe = release.join("weavecore.exe");
         crate::player_build::stage_runtime(&exe, rt)?;
         let renhdrum = root
             .join("runtime")
@@ -7098,7 +7197,7 @@ fn build_steps(
         if renhdrum.is_file() {
             if let Err(e) = std::fs::copy(&renhdrum, release.join("renhdrum.dll")) {
                 ctx.log(format!(
-                    "copying renhdrum.dll beside fefw.exe: {e} (standard rumble will be used)"
+                    "copying renhdrum.dll beside weavecore.exe: {e} (standard rumble will be used)"
                 ));
             }
         }
@@ -7110,7 +7209,7 @@ fn build_steps(
         let _ = brand_game();
         if let Err(e) = verify_game_exe(&root) {
             event_emitter
-                .stage_failed("fefw_exe", "fefw.exe is missing or damaged")
+                .stage_failed("fefw_exe", "weavecore.exe is missing or damaged")
                 .ok();
             return Err(e);
         }
@@ -7119,7 +7218,7 @@ fn build_steps(
                 "the built game's site list could not be written: {e}"
             ));
         }
-        let detail = "fefw.exe linked against the bundled runtime";
+        let detail = "weavecore.exe linked against the bundled runtime";
         event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
         event_emitter
             .stage_completed("fefw_exe", true, Some(detail.to_string()))
@@ -7128,7 +7227,7 @@ fn build_steps(
     } else {
         // 4b. Pinned CMake sources. The runtime configure fetches six archives into NXRT_DEPS_DIR; carry them first, so a
         // build after this one needs no network and a failed download fails here with the URL instead of inside CMake's
-        // output. `build_fefw.ps1` passes tools\cache\deps as NXRT_DEPS_DIR when it exists.
+        // output. `build_weavecore.ps1` passes tools\cache\deps as NXRT_DEPS_DIR when it exists.
         event_emitter
             .stage_progress("fefw_exe", 0.02, "checking pinned CMake sources")
             .ok();
@@ -7169,7 +7268,7 @@ fn build_steps(
                 |fefw_root, external_dir, options| {
                     // The launcher already ran vcvars64 through toolchain::init and
                     // passes its INCLUDE, LIB and PATH to this step. NX_ENV_READY stops
-                    // build_fefw.ps1's env.cmd from running vcvars64 again: on a long
+                    // build_weavecore.ps1's env.cmd from running vcvars64 again: on a long
                     // inherited environment that second run crosses cmd.exe's
                     // 8191-character line limit. NX_JOBS is explicit so a recovery
                     // retry really changes the number of workers.
@@ -7177,13 +7276,13 @@ fn build_steps(
                     let mut envs: Vec<(&str, &str)> = vec![
                         ("NX_ENV_READY", "1"),
                         ("NX_JOBS", &jobs),
-                        ("FEFW_CPU_VARIANT", variant.key()),
+                        ("WEAVECORE_CPU_VARIANT", variant.key()),
                         ("SCCACHE_DIR", sccache_dir.as_str()),
                     ];
                     if let Some(vc) = &vc_env {
                         envs.push(("NX_VCVARS", vc));
                     }
-                    let args = fefw_build_args_with(
+                    let args = weavecore_build_args_with(
                         options,
                         fefw_root,
                         external_dir,
@@ -7235,7 +7334,7 @@ fn build_steps(
                 "removed {swept} leftover linker temp file(s) from the build folder"
             ));
         }
-        // The haptics backend is a vendored DLL the runtime loads from beside `fefw.exe` (gfx/haptic.cpp looks
+        // The haptics backend is a vendored DLL the runtime loads from beside `weavecore.exe` (gfx/haptic.cpp looks
         // nowhere else), so it is copied in after the build rather than linked. Without it the game still vibrates,
         // on the standard two-motor rumble.
         let renhdrum = root
@@ -7247,17 +7346,17 @@ fn build_steps(
             let beside = builds.join("release").join("renhdrum.dll");
             if let Err(e) = std::fs::copy(&renhdrum, &beside) {
                 ctx.log(format!(
-                    "copying renhdrum.dll beside fefw.exe: {e} (standard rumble will be used)"
+                    "copying renhdrum.dll beside weavecore.exe: {e} (standard rumble will be used)"
                 ));
             }
         }
-        // The build writes the engine's own icon into fefw.exe; Windows draws the
+        // The build writes the engine's own icon into weavecore.exe; Windows draws the
         // taskbar button from that resource, so ours goes in before anything runs it.
         let _ = brand_game();
         // Only a file the launcher can actually start counts as a built game.
         if let Err(e) = verify_game_exe(&root) {
             event_emitter
-                .stage_failed("fefw_exe", "fefw.exe is missing or damaged")
+                .stage_failed("fefw_exe", "weavecore.exe is missing or damaged")
                 .ok();
             return Err(e);
         }
@@ -7270,7 +7369,7 @@ fn build_steps(
                 "the built game's site list could not be written: {e}"
             ));
         }
-        let detail = "fefw.exe built";
+        let detail = "weavecore.exe built";
         event_emitter.stage_progress("fefw_exe", 1.0, detail).ok();
         event_emitter
             .stage_completed("fefw_exe", true, Some(detail.to_string()))
@@ -8857,14 +8956,14 @@ pub fn live() -> Option<Live> {
 /// Give the built game EmblemWeave's taskbar icon.
 ///
 /// Windows draws a program's taskbar button from the icon stored in its .exe,
-/// and every build writes the engine's own into fefw.exe. This runs at start,
+/// and every build writes the engine's own into weavecore.exe. This runs at start,
 /// after a build and before every start, so the game is never seen with the
 /// engine's purple icon unless a copy is running and cannot be rewritten.
 #[cfg(windows)]
 pub fn brand_game() -> Result<bool, String> {
     let root = root().ok_or("the engine was not found")?;
     let exe = game_exe(&root);
-    if !exe.is_file() || crate::cheats::process::find(crate::cheats::GAME_EXE).is_some() {
+    if !exe.is_file() || crate::cheats::find_game().is_some() {
         return Ok(false);
     }
     crate::exe_icon::brand(&exe)
@@ -10315,7 +10414,7 @@ fn last_error_since(log: &Path, from: u64) -> Option<String> {
 
 /// The newest error ReShade wrote after this launch, if any. A shader preset
 /// that fails to compile is ReShade's failure, not the engine's: the layer logs
-/// it in `ReShade.log` beside `fefw.exe`, where fefw.log never sees it. The
+/// it in `ReShade.log` beside `weavecore.exe`, where fefw.log never sees it. The
 /// caller records the file's length before starting the game, so only text
 /// appended by this launch is read; a stale preset error from a previous session
 /// cannot be blamed for this one, even when timestamps are coarse or the clock
@@ -10391,17 +10490,17 @@ struct LaunchWatch {
     /// Windows event-log and dump collection. Off in the unit test so it does not
     /// depend on WER settings or on this PC's event log.
     native_evidence: bool,
-    /// Follow a `fefw.exe` that outlived the process the launcher started. Off in
+    /// Follow a `weavecore.exe` that outlived the process the launcher started. Off in
     /// the unit test so a game running beside the test cannot be adopted.
     follow_game: bool,
     /// How long the wrapper's exit waits for the game process it started. The
     /// unit tests shorten it; Play uses the production grace period.
     follow_grace: std::time::Duration,
     /// After the game process ends, run `fefw --restore-display` when a display snapshot is still beside fefw.ini (an
-    /// abnormal exit). Off in the unit test so the fake fefw.exe is not started.
+    /// abnormal exit). Off in the unit test so the fake weavecore.exe is not started.
     recover_display: bool,
     /// Test seam for the game process lookup. Production leaves this `None` and
-    /// the watcher finds `fefw.exe` itself; a test supplies a process it controls.
+    /// the watcher finds `weavecore.exe` itself; a test supplies a process it controls.
     find_game: Option<Box<dyn Fn() -> Option<u32> + Send>>,
 }
 
@@ -10412,13 +10511,13 @@ impl LaunchWatch {
         if let Some(find) = self.find_game.as_ref() {
             return find();
         }
-        crate::cheats::process::find(crate::cheats::GAME_EXE)
+        crate::cheats::find_game()
             .filter(|pid| crate::crash_report::process_started_after(*pid, self.launched))
     }
 }
 
 /// Whether a crash/fatal file was written at or after the launch. The engine
-/// writes beside `fefw.exe`; older layouts put copies in the run folder.
+/// writes beside `weavecore.exe`; older layouts put copies in the run folder.
 fn artifact_is_new(
     run: &Path,
     game_dir: &Path,
@@ -10443,7 +10542,7 @@ fn recover_display_after_exit(input: &LaunchWatch) {
     }
     #[cfg(target_os = "linux")]
     {
-        // A Windows fefw.exe under Proton/Wine cannot be started directly. Its snapshot stays for the next launch,
+        // A Windows weavecore.exe under Proton/Wine cannot be started directly. Its snapshot stays for the next launch,
         // which recovers an interrupted session before it captures a new one.
         let native = std::fs::read(&input.exe)
             .map(|b| b.starts_with(b"\x7fELF"))
@@ -10480,7 +10579,7 @@ fn recover_display_after_exit(input: &LaunchWatch) {
 
 /// Watch a launch until the game process ends. A first frame is good news, not
 /// the end of the watch: a crash during gameplay must still be seen. A wrapper
-/// that exits after starting `fefw.exe` is followed rather than mistaken for the
+/// that exits after starting `weavecore.exe` is followed rather than mistaken for the
 /// game. When the run ends unexpectedly, one diagnostic report is written and
 /// queued for the window.
 fn watch_launch(child: std::process::Child, input: LaunchWatch) {
@@ -10547,7 +10646,7 @@ fn watch_game(child: std::process::Child, input: LaunchWatch) -> crate::crash_re
                         exit_signal = status.signal();
                     }
                     // A launcher or compatibility wrapper can create the game and exit first.
-                    // Follow a fefw.exe that started after this launch, never an older instance.
+                    // Follow a weavecore.exe that started after this launch, never an older instance.
                     let adopted = if input.follow_game {
                         crate::crash_report::follow_after_exit(
                             child_pid,
@@ -10723,6 +10822,17 @@ fn launch_problem(exe: &Path) -> Option<String> {
         "the game cannot start: {} {defect}. Press Build the game on Game Setup to link it again; nothing was started.",
         exe.display()
     ))
+}
+
+/// [`launch_problem`] for this copy's resolved engine, with a missing engine named plainly.
+pub(crate) fn launch_problem_for() -> Option<String> {
+    let Some(root) = root() else {
+        return Some(
+            "the WeaveCore engine folder engine/weavecore is missing beside the launcher; unpack the archive whole, or set EW_ENGINE to its path"
+                .into(),
+        );
+    };
+    launch_problem(&game_exe(&root))
 }
 
 /// Warning for a selected GPU that is not in the enumerated Vulkan device list.
@@ -11192,7 +11302,7 @@ pub fn validate_graphics_config(graphics: &crate::config::Graphics) -> (Vec<Stri
             ));
         } else if !reshade_status.enabled {
             warnings.push(crate::i18n::tr(
-                "ReShade is enabled but this build's fefw.exe is not registered in ReShadeApps.ini; run ReShade setup for this executable",
+                "ReShade is enabled but this build's weavecore.exe is not registered in ReShadeApps.ini; run ReShade setup for this executable",
             ));
         }
     }
@@ -11245,7 +11355,7 @@ pub fn repair_summary(expected: usize, missing_before: usize, missing_after: usi
 pub fn repair_shaders(ctx: &Ctx, config: &crate::config::Config) -> Result<JobResult, String> {
     #[cfg(target_os = "linux")]
     {
-        let root = root().ok_or("the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole, or set EW_ENGINE to its path")?;
+        let root = root().ok_or("the engine folder engine/weavecore is missing beside the launcher; unpack the archive whole, or set EW_ENGINE to its path")?;
         let exefs = PathBuf::from(config.paths.exefs.trim());
         let romfs = PathBuf::from(config.paths.romfs.trim());
         if exefs.as_os_str().is_empty() || romfs.as_os_str().is_empty() {
@@ -11311,7 +11421,7 @@ pub fn play_needs_preparation(_config: &crate::config::Config) -> bool {
 pub fn prepare_play(ctx: &Ctx, config: &crate::config::Config) -> Result<JobResult, String> {
     #[cfg(target_os = "linux")]
     {
-        let root = root().ok_or("the engine folder engine/fefw-recomp is missing beside the launcher; unpack the archive whole, or set EW_ENGINE to its path")?;
+        let root = root().ok_or("the engine folder engine/weavecore is missing beside the launcher; unpack the archive whole, or set EW_ENGINE to its path")?;
         let exefs = PathBuf::from(config.paths.exefs.trim());
         let romfs = PathBuf::from(config.paths.romfs.trim());
         if exefs.as_os_str().is_empty() || romfs.as_os_str().is_empty() {
@@ -11417,7 +11527,7 @@ fn same_contents(x: &Path, y: &Path) -> bool {
 /// This is the first configuration step of normal Play.
 fn prepare_run_configuration(root: &Path, dir: &Path, exe: &Path, config: &Config) -> Result<(), String> {
     // Linux has two launch paths. A native `fefw` reads real Linux paths; a
-    // shipped or rebuilt `fefw.exe` runs under Proton and needs `Z:` paths. The
+    // shipped or rebuilt `weavecore.exe` runs under Proton and needs `Z:` paths. The
     // executable header decides which configuration and which launch command
     // this call uses.
     #[cfg(target_os = "linux")]
@@ -11598,7 +11708,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
     if crate::patches::needs_build(&patch_plan) {
         return Err("the active ExeFS patches have changed since the last build: press Build the game, then Play again".into());
     }
-    // The haptics backend is loaded from beside `fefw.exe` and is not part of a game folder that was built by an earlier
+    // The haptics backend is loaded from beside `weavecore.exe` and is not part of a game folder that was built by an earlier
     // release, so it is put there on the way in as well as after a build: updating the launcher should not quietly drop
     // rumble to the standard two motors (issue #10). A copy an older launcher left there is replaced too: a newer
     // engine asks the DLL for entry points an older file does not export and then falls back to the standard two
@@ -11650,7 +11760,7 @@ pub fn play(config: &crate::config::Config, allow_empty: bool) -> Result<(), Str
         .unwrap_or(0);
     #[cfg(not(target_os = "linux"))]
     let ini_path = dir.join("fefw.ini");
-    // A native Linux executable starts directly. A Windows `fefw.exe` keeps the
+    // A native Linux executable starts directly. A Windows `weavecore.exe` keeps the
     // existing Proton/umu/Wine path; the two commands are separate branches so a
     // native build never inherits Wine path translation or a prefix.
     #[cfg(target_os = "linux")]
@@ -11820,11 +11930,11 @@ mod tests {
     #[test]
     fn the_target_chip_follows_the_engine_that_runs() {
         assert_eq!(
-            target_label_for(Path::new("/a/game-build/fefw/build/release/fefw")),
+            target_label_for(Path::new("/a/game-build/weavecore/build/release/weavecore")),
             "Nintendo Switch 2 · native Linux engine"
         );
         assert_eq!(
-            target_label_for(Path::new("/a/game-build/fefw/build/release/fefw.exe")),
+            target_label_for(Path::new("/a/game-build/weavecore/build/release/weavecore.exe")),
             "Nintendo Switch 2 · Windows engine through Proton"
         );
         assert_eq!(
@@ -11835,11 +11945,11 @@ mod tests {
     }
 
     /// Page messages follow the engine in use: native Linux names `fefw` and
-    /// Linux `.so` code mods, while the Windows engine names `fefw.exe` and `.dll`.
+    /// Linux `.so` code mods, while the Windows engine names `weavecore.exe` and `.dll`.
     #[test]
     fn native_wording_helpers_follow_the_engine() {
-        assert_eq!(engine_exe_name_for(true), "fefw");
-        assert_eq!(engine_exe_name_for(false), "fefw.exe");
+        assert_eq!(engine_exe_name_for(true), "weavecore");
+        assert_eq!(engine_exe_name_for(false), "weavecore.exe");
         assert_eq!(code_mod_paths_for(true), "exefs/*.so or lib/*.so");
         assert_eq!(code_mod_paths_for(false), "exefs/*.dll");
         assert_eq!(code_mod_example_for(true), "a .so in exefs or lib");
@@ -11850,9 +11960,9 @@ mod tests {
         assert_eq!(
             build_exe_name(),
             if cfg!(target_os = "linux") {
-                "fefw"
+                "weavecore"
             } else {
-                "fefw.exe"
+                "weavecore.exe"
             }
         );
     }
@@ -11864,20 +11974,20 @@ mod tests {
     #[test]
     fn native_engine_follows_the_built_file() {
         let d = tempfile::tempdir().unwrap();
-        let elf = d.path().join("fefw");
+        let elf = d.path().join("weavecore");
         std::fs::write(&elf, b"\x7fELF").unwrap();
         assert!(native_engine_for(&elf, || panic!(
             "the toolchain is not checked when the engine exists"
         )));
-        let exe = d.path().join("fefw.exe");
+        let exe = d.path().join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         assert!(!native_engine_for(&exe, || true));
         let damaged = d.path().join("damaged");
         std::fs::create_dir_all(&damaged).unwrap();
-        let empty_native = damaged.join("fefw");
+        let empty_native = damaged.join("weavecore");
         std::fs::write(&empty_native, b"").unwrap();
         assert!(native_engine_for(&empty_native, || false));
-        let empty_exe = damaged.join("fefw.exe");
+        let empty_exe = damaged.join("weavecore.exe");
         std::fs::write(&empty_exe, b"").unwrap();
         assert!(!native_engine_for(&empty_exe, || true));
         let missing = d.path().join("missing");
@@ -11919,15 +12029,15 @@ mod tests {
         );
     }
 
-    /// A native archive keeps its engine at `game-build/fefw/build/release/fefw`. With the
+    /// A native archive keeps its engine at `game-build/weavecore/build/release/weavecore`. With the
     /// launcher data folder set, Play looks there for the shipped copy: it must find the
-    /// native file, not a `fefw.exe` the archive never had.
+    /// native file, not a `weavecore.exe` the archive never had.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_native_archive_ships_its_game_as_release_fefw() {
+    fn a_native_archive_ships_its_game_as_release_weavecore() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("engine").join("fefw-recomp");
-        let release = root.join("game-build/fefw/build/release");
+        let root = d.path().join("engine").join("weavecore");
+        let release = root.join("game-build/weavecore/build/release");
         std::fs::create_dir_all(&release).unwrap();
         // A 64-bit x86-64 ELF header: all the executable check reads.
         let mut elf = vec![0u8; 0x400];
@@ -11936,9 +12046,9 @@ mod tests {
         elf[5] = 1;
         elf[16..18].copy_from_slice(&2u16.to_le_bytes());
         elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
-        std::fs::write(release.join("fefw"), &elf).unwrap();
+        std::fs::write(release.join("weavecore"), &elf).unwrap();
 
-        assert_eq!(super::install_game_exe(&root), release.join("fefw"));
+        assert_eq!(super::install_game_exe(&root), release.join("weavecore"));
         assert!(
             super::exe_defect(&super::install_game_exe(&root)).is_none(),
             "the shipped native file passes the check Play makes before it starts"
@@ -11950,13 +12060,13 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         let paths = super::build_paths_with(&root, true, Some(&data));
         if crate::linux::native_exe().is_none_or(|p| !p.is_file()) {
-            assert_eq!(super::game_exe_with(&root, &paths), release.join("fefw"));
+            assert_eq!(super::game_exe_with(&root, &paths), release.join("weavecore"));
         }
 
-        // A Windows archive still answers with fefw.exe.
-        std::fs::remove_file(release.join("fefw")).unwrap();
-        std::fs::write(release.join("fefw.exe"), b"MZ").unwrap();
-        assert_eq!(super::install_game_exe(&root), release.join("fefw.exe"));
+        // A Windows archive still answers with weavecore.exe.
+        std::fs::remove_file(release.join("weavecore")).unwrap();
+        std::fs::write(release.join("weavecore.exe"), b"MZ").unwrap();
+        assert_eq!(super::install_game_exe(&root), release.join("weavecore.exe"));
     }
 
     /// A portable copy keeps its data in `<install>/data` and RecompLauncher does not start it, so
@@ -11977,13 +12087,13 @@ mod tests {
             elf
         };
         // The archive's shipped engine, the fallback: if the native build is not found, this is what Play starts.
-        let root = d.path().join("engine").join("fefw-recomp");
-        let shipped = root.join("game-build/fefw/build/release/fefw");
+        let root = d.path().join("engine").join("weavecore");
+        let shipped = root.join("game-build/weavecore/build/release/weavecore");
         std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
         std::fs::write(&shipped, elf(0x400)).unwrap();
         // The profile data folder stands in for a portable `<install>/data`: the same "no launcher variable" case.
         let data = d.path().join("EmblemWeave");
-        let native = data.join("build/native-fefw/game/fefw");
+        let native = data.join("build/native-weavecore/game/weavecore");
         std::fs::create_dir_all(native.parent().unwrap()).unwrap();
         std::fs::write(&native, elf(0x400)).unwrap();
 
@@ -12092,7 +12202,7 @@ mod tests {
     #[test]
     fn stage3_of_the_player_build_hands_the_prepared_exefs_to_the_script() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("engine").join("fefw-recomp");
+        let root = d.path().join("engine").join("weavecore");
         let dump_exefs = d
             .path()
             .join("dump")
@@ -12102,14 +12212,14 @@ mod tests {
         let script = root
             .join("game-build")
             .join("release")
-            .join("fefw_build.py");
+            .join("weavecore_build.py");
         let sites = root.join("work").join("main.sites");
         let out = root
             .join("build")
-            .join("fefw")
+            .join("weavecore")
             .join("release")
-            .join("fefw.exe");
-        let work = root.join("build").join("fefw").join("player");
+            .join("weavecore.exe");
+        let work = root.join("build").join("weavecore").join("player");
         let zig = root.join("tools").join("bin").join("zig.exe");
 
         let plain_file = plain_path(&root);
@@ -12136,7 +12246,7 @@ mod tests {
             let at = args
                 .iter()
                 .position(|a| a == "--exefs")
-                .expect("--exefs is passed to fefw_build.py");
+                .expect("--exefs is passed to weavecore_build.py");
             assert_eq!(PathBuf::from(&args[at + 1]), exefs);
             assert!(
                 !args.iter().any(|a| Path::new(a) == dump_exefs),
@@ -12154,11 +12264,11 @@ mod tests {
         let work = d.path().join("player");
         std::fs::create_dir_all(&release).unwrap();
         std::fs::create_dir_all(&work).unwrap();
-        let out = release.join("fefw.exe");
+        let out = release.join("weavecore.exe");
         let done = work.join("done.json");
         let run = |out_present: bool, done_present: bool, check: Option<(bool, &str)>| {
             if out_present {
-                std::fs::write(&out, b"MZ branded fefw.exe").unwrap();
+                std::fs::write(&out, b"MZ branded weavecore.exe").unwrap();
             } else {
                 let _ = std::fs::remove_file(&out);
             }
@@ -12189,7 +12299,7 @@ mod tests {
             (skipped, checked, built)
         };
 
-        // Stage 5 brands fefw.exe after the script writes done.json; the stamp still matches, so the script exits 0
+        // Stage 5 brands weavecore.exe after the script writes done.json; the stamp still matches, so the script exits 0
         // with "current": true and the second build reuses the branded executable without lift or compile.
         assert_eq!(
             run(
@@ -12197,7 +12307,7 @@ mod tests {
                 true,
                 Some((
                     true,
-                    "{\"current\": true, \"reason\": \"fefw.exe matches the prepared game files and this release\"}"
+                    "{\"current\": true, \"reason\": \"weavecore.exe matches the prepared game files and this release\"}"
                 ))
             ),
             (true, true, false)
@@ -12221,7 +12331,7 @@ mod tests {
         );
         // The check could not start: build.
         assert_eq!(run(true, true, None), (false, true, true));
-        // Without fefw.exe or done.json the check is not run and the build always runs.
+        // Without weavecore.exe or done.json the check is not run and the build always runs.
         assert_eq!(
             run(false, true, Some((true, "{\"current\": true}"))),
             (false, false, true)
@@ -12437,7 +12547,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = verify_game_exe(dir.path()).unwrap_err();
         assert!(
-            err.contains("fefw.exe") && err.contains("does not exist") && err.contains("Rebuild"),
+            err.contains("weavecore.exe") && err.contains("does not exist") && err.contains("Rebuild"),
             "{err}"
         );
         let exe = write_exe(dir.path(), &minimal_pe());
@@ -12573,7 +12683,7 @@ mod tests {
         std::fs::write(&exe, b"").unwrap();
         assert!(
             !exe_is_startable(&exe),
-            "an emptied fefw.exe must disable Play"
+            "an emptied weavecore.exe must disable Play"
         );
         std::fs::write(&exe, b"\x7fELF").unwrap();
         assert!(
@@ -12583,7 +12693,7 @@ mod tests {
         std::fs::write(&exe, minimal_pe()).unwrap();
         assert!(
             exe_is_startable(&exe),
-            "a rebuilt fefw.exe enables Play again"
+            "a rebuilt weavecore.exe enables Play again"
         );
     }
 
@@ -12662,7 +12772,7 @@ mod tests {
             Some(0.5)
         );
         assert_eq!(
-            bracket_progress("  [1/4] Linking CXX executable fefw.exe"),
+            bracket_progress("  [1/4] Linking CXX executable weavecore.exe"),
             Some(0.25)
         );
         assert_eq!(bracket_progress("[home] the path"), None);
@@ -12744,8 +12854,16 @@ mod tests {
     fn choosing_an_engine_folder_is_remembered_where_lookups_read_it() {
         let dir = std::env::temp_dir().join(format!("ew-engine-pick-{}", std::process::id()));
         let install = dir.join("EmblemWeave-old");
-        let checkout = install.join("engine").join("fefw-recomp");
-        std::fs::create_dir_all(checkout.join("game-build")).unwrap();
+        let checkout = install.join("engine").join("weavecore");
+        for marker in [
+            "recomp/CMakeLists.txt",
+            "runtime/CMakeLists.txt",
+            "game-build/weavecore/CMakeLists.txt",
+        ] {
+            let path = checkout.join(marker);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "marker\n").unwrap();
+        }
         let file = dir.join("data").join("engine.txt");
 
         // The whole older copy is accepted and the checkout inside it is what gets remembered. The session's cached
@@ -12768,6 +12886,126 @@ mod tests {
             checkout.display().to_string()
         );
 
+        // A legacy-only folder is refused: the retired engine is not selectable.
+        let legacy_install = dir.join("OldInstall");
+        let legacy = legacy_install.join("engine").join(weave_core::LEGACY_ENGINE_DIR);
+        for marker in [
+            "recomp/CMakeLists.txt",
+            "runtime/CMakeLists.txt",
+            "game-build/fefw/CMakeLists.txt",
+        ] {
+            let path = legacy.join(marker);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "marker\n").unwrap();
+        }
+        assert!(remember_in(&file, &legacy_install).is_err());
+        assert!(remember_in(&file, &legacy).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap().trim(),
+            checkout.display().to_string(),
+            "the refused legacy pick leaves the remembered WeaveCore engine"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrated_layout_uses_only_weavecore_and_never_the_retired_engine() {
+        let dir = std::env::temp_dir().join(format!("ew-engine-weavecore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let install = dir.join("EmblemWeave");
+        let data = dir.join("data");
+        let legacy = install.join("engine").join(weave_core::LEGACY_ENGINE_DIR);
+        let weave = install.join("engine").join(weave_core::ENGINE_DIR);
+        // Build both trees the way an older release update leaves them: the
+        // new tree beside the retired engine, each with a startable game.
+        for root in [&legacy, &weave] {
+            for marker in [
+                "recomp/CMakeLists.txt",
+                "runtime/CMakeLists.txt",
+                "game-build/weavecore/CMakeLists.txt",
+            ] {
+                let path = root.join(marker);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "marker\n").unwrap();
+            }
+            let exe = super::install_game_exe(root);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, "built").unwrap();
+        }
+        std::fs::create_dir_all(&data).unwrap();
+        let paths = weave_core::MigrationPaths::new(&data, &install);
+        std::fs::write(&paths.pointer_file, legacy.display().to_string()).unwrap();
+        let outcome = weave_core::apply_migration(&paths).unwrap();
+        assert!(matches!(outcome, weave_core::MigrationOutcome::Migrated(_)));
+        assert_eq!(
+            std::fs::read_to_string(&paths.pointer_file).unwrap().trim(),
+            weave.display().to_string(),
+            "the migration points at the WeaveCore tree"
+        );
+        assert!(
+            !super::install_game_exe(&legacy).exists(),
+            "obsolete legacy engine files are removed after migration"
+        );
+
+        let mut found = Vec::new();
+        for ancestor in install.ancestors() {
+            push_engine_roots(ancestor, &mut found);
+        }
+        let usable: Vec<_> = found
+            .iter()
+            .filter(|candidate| engine_tree_usable(candidate))
+            .cloned()
+            .collect();
+        assert_eq!(usable, vec![weave.clone()]);
+        let pick = pick_engine_root(found.clone()).expect("an engine is found");
+        assert_eq!(pick, weave, "engine/weavecore is the selected engine");
+        assert_eq!(
+            game_exe(&pick),
+            weave.join("game-build/weavecore/build/release/weavecore.exe")
+        );
+
+        // The migration target stays selected while it is a valid engine, even
+        // before it is built. There is no legacy build fallback.
+        std::fs::remove_file(super::install_game_exe(&weave)).unwrap();
+        assert_eq!(game_exe(&weave), super::install_game_exe(&weave));
+        assert!(!game_exe(&weave).exists());
+        assert_eq!(
+            choose_engine_root(found.clone(), Some(&weave)),
+            Some(weave.clone())
+        );
+        assert_eq!(pick_engine_root(found.clone()), Some(weave.clone()));
+
+        // A partial WeaveCore folder is not an engine, and the legacy path is
+        // never returned as an alternative.
+        std::fs::remove_file(weave.join("recomp/CMakeLists.txt")).unwrap();
+        assert_eq!(choose_engine_root(found.clone(), Some(&weave)), None);
+        assert_eq!(pick_engine_root(found.clone()), None);
+        std::fs::write(weave.join("recomp/CMakeLists.txt"), "marker\n").unwrap();
+
+        found.retain(|candidate| candidate != &weave);
+        assert_eq!(pick_engine_root(found), None);
+
+        // A whole install folder can be picked too.
+        let remembered = dir.join("remember.txt");
+        assert_eq!(remember_in(&remembered, &install).unwrap(), weave);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renamed_game_build_folder_is_found() {
+        let dir = std::env::temp_dir().join(format!("ew-engine-game-build-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("engine/weavecore");
+        let marker = root.join("game-build/weavecore/CMakeLists.txt");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "marker\n").unwrap();
+        let exe = root.join("game-build/weavecore/build/release/weavecore.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "built").unwrap();
+        assert_eq!(super::build_paths_with(&root, false, None).fefw, exe.parent().unwrap().parent().unwrap());
+        assert_eq!(super::game_exe(&root), exe);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -12795,23 +13033,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn write_usable_engine(root: &Path) {
+        for marker in [
+            "recomp/CMakeLists.txt",
+            "runtime/CMakeLists.txt",
+            "game-build/weavecore/CMakeLists.txt",
+        ] {
+            let path = root.join(marker);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "marker\n").unwrap();
+        }
+    }
+
     #[test]
-    fn an_older_copy_beside_this_one_is_offered_when_nothing_is_built_here() {
+    fn an_older_weavecore_copy_beside_this_one_is_offered_when_nothing_is_built_here() {
         let dir = std::env::temp_dir().join(format!("ew-reuse-{}", std::process::id()));
         let here = dir.join("EmblemWeave-v0.1.40");
         std::fs::create_dir_all(&here).unwrap();
         std::fs::create_dir_all(dir.join("unrelated")).unwrap();
         let old = dir.join("EmblemWeave-v0.1.39");
-        let exe = game_exe(&old.join("engine").join("fefw-recomp"));
+        let old_weave = old.join("engine").join(weave_core::ENGINE_DIR);
+        write_usable_engine(&old_weave);
+        let exe = game_exe(&old_weave);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, "built").unwrap();
 
         let found = find_existing(&here, &[], None).expect("the sibling build is offered");
-        assert_eq!(found.root, old.join("engine").join("fefw-recomp"));
+        assert_eq!(found.root, old_weave);
         assert_eq!(found.install, old);
 
+        // A legacy-only sibling is never offered.
+        let retired = dir.join("EmblemWeave-old");
+        let retired_root = retired.join("engine").join(weave_core::LEGACY_ENGINE_DIR);
+        write_usable_engine(&retired_root);
+        let retired_exe = game_exe(&retired_root);
+        std::fs::create_dir_all(retired_exe.parent().unwrap()).unwrap();
+        std::fs::write(&retired_exe, "old").unwrap();
+        assert!(find_existing(&here, &[], None).is_some_and(|found| found.root == old_weave));
+
         // A copy that already has its own build is not offered another one.
-        let mine = here.join("engine").join("fefw-recomp");
+        let mine = here.join("engine").join(weave_core::ENGINE_DIR);
+        write_usable_engine(&mine);
         let mine_exe = game_exe(&mine);
         std::fs::create_dir_all(mine_exe.parent().unwrap()).unwrap();
         std::fs::write(&mine_exe, "mine").unwrap();
@@ -12821,13 +13083,14 @@ mod tests {
     }
 
     #[test]
-    fn a_remembered_engine_in_another_settings_folder_is_offered() {
+    fn a_remembered_weavecore_engine_in_another_settings_folder_is_offered() {
         let dir = std::env::temp_dir().join(format!("ew-reuse-memo-{}", std::process::id()));
         let here = dir.join("fresh");
         std::fs::create_dir_all(&here).unwrap();
         // The old copy lives on another drive: only its engine.txt names the checkout.
         let elsewhere = dir.join("drive");
-        let root = elsewhere.join("engine").join("fefw-recomp");
+        let root = elsewhere.join("engine").join(weave_core::ENGINE_DIR);
+        write_usable_engine(&root);
         let exe = game_exe(&root);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, "built").unwrap();
@@ -12839,12 +13102,24 @@ mod tests {
             find_existing(&here, &[settings], None).expect("the remembered build is offered");
         assert_eq!(found.root, root);
 
+        // A remembered legacy checkout is ignored and never offered.
+        let legacy = elsewhere.join("engine").join(weave_core::LEGACY_ENGINE_DIR);
+        write_usable_engine(&legacy);
+        let legacy_exe = game_exe(&legacy);
+        std::fs::create_dir_all(legacy_exe.parent().unwrap()).unwrap();
+        std::fs::write(&legacy_exe, "built").unwrap();
+        let legacy_settings = dir.join("legacy-data");
+        std::fs::create_dir_all(&legacy_settings).unwrap();
+        std::fs::write(legacy_settings.join("engine.txt"), legacy.display().to_string()).unwrap();
+        assert!(find_existing(&here, &[legacy_settings], None)
+            .is_none_or(|found| found.root != legacy));
+
         // An engine.txt pointing at this copy's own unbuilt checkout is not an offer. A copy with no siblings is used here, so
         // the built engine above cannot be found instead.
         let lone = dir.join("lone").join("fresh");
         std::fs::create_dir_all(&lone).unwrap();
-        let own = lone.join("engine").join("fefw-recomp");
-        std::fs::create_dir_all(own.join("game-build")).unwrap();
+        let own = lone.join("engine").join(weave_core::ENGINE_DIR);
+        write_usable_engine(&own);
         let own_settings = dir.join("lone").join("data");
         std::fs::create_dir_all(&own_settings).unwrap();
         std::fs::write(own_settings.join("engine.txt"), own.display().to_string()).unwrap();
@@ -12889,13 +13164,13 @@ mod tests {
         let apps = dir.join("ReShadeApps.ini");
         std::fs::write(
             &apps,
-            "[Apps]\nApps=C:\\Games\\fefw.exe, D:/Other/game.exe\n",
+            "[Apps]\nApps=C:\\Games\\weavecore.exe, D:/Other/game.exe\n",
         )
         .unwrap();
 
         assert!(reshade_apps_contains(
             &apps,
-            Path::new(r"c:\games\FEFW.exe")
+            Path::new(r"c:\games\WEAVECORE.exe")
         ));
         assert!(reshade_apps_contains(
             &apps,
@@ -12907,10 +13182,10 @@ mod tests {
         ));
 
         // The setup tool writes a byte order mark before `Apps` and CRLF line ends.
-        std::fs::write(&apps, "\u{feff}Apps=C:\\Games\\fefw.exe\r\n\r\n").unwrap();
+        std::fs::write(&apps, "\u{feff}Apps=C:\\Games\\weavecore.exe\r\n\r\n").unwrap();
         assert!(reshade_apps_contains(
             &apps,
-            Path::new(r"c:\games\fefw.exe")
+            Path::new(r"c:\games\weavecore.exe")
         ));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -13217,7 +13492,7 @@ mod tests {
         let stale = play_blocker_in(&dir)
             .expect("an engine without the packed reader is refused even when built_by is newer");
         assert!(stale.contains("0.1.32"), "{stale}");
-        assert!(stale.contains("old fefw.exe"), "{stale}");
+        assert!(stale.contains("old weavecore.exe"), "{stale}");
         // Once Play has written the overlay (what 0.1.20 through 0.1.33 read), that same folder is allowed.
         let overlay = dir.join("romfs-overlay");
         std::fs::create_dir_all(&overlay).unwrap();
@@ -13241,9 +13516,9 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ew-quiver-carry-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let install = root.join("EmblemWeave");
-        let engine = install.join("engine/fefw-recomp");
+        let engine = install.join("engine/weavecore");
         let play = install.join("data/play");
-        let built = engine.join("game-build/fefw/build/release/fefw.exe");
+        let built = engine.join("game-build/weavecore/build/release/weavecore.exe");
         std::fs::create_dir_all(built.parent().unwrap()).unwrap();
         std::fs::create_dir_all(&play).unwrap();
         std::fs::write(&built, "compiled game").unwrap();
@@ -13308,7 +13583,7 @@ mod tests {
     fn a_branding_only_rewrite_does_not_restamp_a_current_build() {
         let dir = tempfile::tempdir().unwrap();
         let ini = dir.path().join("fefw.ini");
-        let exe = dir.path().join("fefw.exe");
+        let exe = dir.path().join("weavecore.exe");
         let old = "0.1.46";
         let now = "0.1.47";
         std::fs::write(
@@ -13971,7 +14246,7 @@ mod tests {
             "[1/3] Building CXX object runtime/CMakeFiles/runtime.dir/main.cpp.obj",
             "main.cpp(4): error: expected ';'",
             "[2/3] Building CXX object runtime/CMakeFiles/runtime.dir/other.cpp.obj",
-            "[3/3] Linking CXX executable fefw.exe",
+            "[3/3] Linking CXX executable weavecore.exe",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -13983,7 +14258,7 @@ mod tests {
         // The last line is a job that finished after the failure, not the one to blame.
         assert_eq!(
             super::last_build_target(&lines).as_deref(),
-            Some("[3/3] Linking CXX executable fefw.exe")
+            Some("[3/3] Linking CXX executable weavecore.exe")
         );
     }
 
@@ -14209,7 +14484,7 @@ add_dependencies(lift probe)
             safe_sites.display()
         );
 
-        let build = Path::new("work").join("build").join("fefw");
+        let build = Path::new("work").join("build").join("weavecore");
         let mut configure = Command::new("cmake");
         configure
             .current_dir(build_root)
@@ -14334,7 +14609,7 @@ add_dependencies(lift probe)
     fn a_missing_program_is_named_not_just_its_continuation() {
         // What a failed ninja step on Windows actually ends with.
         let lines: Vec<String> = [
-            "[9/90] Linking CXX executable fefw.exe",
+            "[9/90] Linking CXX executable weavecore.exe",
             "'ispc' is not recognized as an internal or external command,",
             "operable program or batch file.",
             "ninja: build stopped: subcommand failed.",
@@ -14408,7 +14683,7 @@ add_dependencies(lift probe)
     #[test]
     fn the_ini_points_at_the_dump_saves_and_shaders() {
         let ini = ini_text(
-            Path::new(r"C:\x\engine\fefw-recomp"),
+            Path::new(r"C:\x\engine\weavecore"),
             &RunConfig {
                 exefs: PathBuf::from(r"C:\e"),
                 romfs: PathBuf::from(r"E:\g.nup"),
@@ -14422,7 +14697,7 @@ add_dependencies(lift probe)
         assert!(ini.contains("packed_stream = 1"));
         assert!(!ini.contains("romfs_overlay"));
         assert!(ini.contains("save_dir = C:/s"));
-        assert!(ini.contains("shader_cache = C:/x/engine/fefw-recomp/work/shaders/spirv"));
+        assert!(ini.contains("shader_cache = C:/x/engine/weavecore/work/shaders/spirv"));
         assert!(ini.contains("mods = C:/play/mods"));
         // A cold start takes over 10 s to reach the first frame here, so the
         // watchdog's default would dump a freeze that never happened.
@@ -14442,7 +14717,7 @@ add_dependencies(lift probe)
     #[test]
     fn the_ini_points_at_dumped_add_on_content() {
         let ini = ini_text(
-            Path::new(r"C:\x\engine\fefw-recomp"),
+            Path::new(r"C:\x\engine\weavecore"),
             &RunConfig {
                 exefs: PathBuf::from(r"C:\e"),
                 romfs: PathBuf::from(r"E:\g.nup"),
@@ -14493,7 +14768,7 @@ add_dependencies(lift probe)
     #[test]
     fn the_upscaler_replaces_its_own_key_and_keeps_the_rest() {
         let ini = ini_text(
-            Path::new(r"C:\x\engine\fefw-recomp"),
+            Path::new(r"C:\x\engine\weavecore"),
             &RunConfig {
                 exefs: PathBuf::from(r"C:\e"),
                 romfs: PathBuf::from(r"E:\g.nup"),
@@ -14989,7 +15264,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
             |_, _| {
                 calls += 1;
                 if calls == 1 {
-                    Err("pwsh build_fefw.ps1 failed (exit code: 1): CMake Error at _deps/imgui-src/CMakeLists.txt:3".to_string())
+                    Err("pwsh build_weavecore.ps1 failed (exit code: 1): CMake Error at _deps/imgui-src/CMakeLists.txt:3".to_string())
                 } else {
                     Ok(())
                 }
@@ -15231,7 +15506,7 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
         let root = std::env::temp_dir().join(format!("ew-recompile-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let from = root.join("external").join("recompile");
-        let to = root.join("normal").join("fefw");
+        let to = root.join("normal").join("weavecore");
         std::fs::create_dir_all(&from).unwrap();
         for module in super::RECOMPILE_MODULES {
             std::fs::write(from.join(format!("fefw_{module}.lib")), module.as_bytes()).unwrap();
@@ -15266,8 +15541,8 @@ I fefw: gameplay at 60 fps ([fefw] fps60 = 1, fps120 = 0), game clock log every 
 
         let root = std::env::temp_dir().join(format!("ew-fake-build-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let normal = root.join("work").join("build").join("fefw");
-        let short = root.join("short").join("fefw");
+        let normal = root.join("work").join("build").join("weavecore");
+        let short = root.join("short").join("weavecore");
         let nopch = short.join("release-nopch");
         std::fs::create_dir_all(&normal).unwrap();
         std::fs::write(normal.join("keep.txt"), b"normal").unwrap();
@@ -15556,10 +15831,10 @@ exit /b 0
 
     #[test]
     fn the_pch_fallback_uses_a_separate_build_folder() {
-        use super::{fefw_build_args, BuildOptions};
+        use super::{weavecore_build_args, BuildOptions};
 
-        let root = std::path::Path::new(r"C:\EmblemWeave\engine\fefw-recomp");
-        let normal = fefw_build_args(&BuildOptions::new(8), root, None);
+        let root = std::path::Path::new(r"C:\EmblemWeave\engine\weavecore");
+        let normal = weavecore_build_args(&BuildOptions::new(8), root, None);
         assert!(
             !normal
                 .iter()
@@ -15569,7 +15844,7 @@ exit /b 0
 
         let mut off = BuildOptions::new(8);
         off.pch = false;
-        let args = fefw_build_args(&off, root, None);
+        let args = weavecore_build_args(&off, root, None);
         let build_dir = args
             .iter()
             .position(|a| a == "-BuildDir")
@@ -15728,14 +16003,14 @@ exit /b 0
 
     #[test]
     fn the_launcher_refuses_the_short_path_fallback() {
-        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\weavecore");
         let err = match super::short_root_for_with(root, true) {
             Ok(_) => panic!("the launcher must not shorten a build path"),
             Err(e) => e,
         };
         assert!(err.contains("RecompLauncher"), "{err}");
         assert!(
-            err.contains(r"C:\Example\EmblemWeave\engine\fefw-recomp"),
+            err.contains(r"C:\Example\EmblemWeave\engine\weavecore"),
             "{err}"
         );
         assert!(
@@ -15748,28 +16023,28 @@ exit /b 0
     fn launcher_build_output_lives_under_the_data_folder() {
         use super::{build_paths_with, game_exe_at};
 
-        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\weavecore");
         let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
         let paths = build_paths_with(root, true, Some(data));
 
         assert!(paths.launcher);
         assert_eq!(
             paths.recompile,
-            data.join("build").join("recompile").join("fefw")
+            data.join("build").join("recompile").join("weavecore")
         );
-        assert_eq!(paths.fefw, data.join("build").join("fefw"));
+        assert_eq!(paths.fefw, data.join("build").join("weavecore"));
         assert_eq!(
             paths.sites,
-            data.join("build").join("fefw-mod-sites").join("main.sites")
+            data.join("build").join("weavecore-mod-sites").join("main.sites")
         );
         assert_eq!(paths.sccache, data.join("cache").join("sccache"));
         assert_eq!(paths.lock, data.join("build"));
         assert_eq!(
             game_exe_at(&paths),
             data.join("build")
-                .join("fefw")
+                .join("weavecore")
                 .join("release")
-                .join("fefw.exe")
+                .join("weavecore.exe")
         );
     }
 
@@ -15777,24 +16052,24 @@ exit /b 0
     fn independent_build_output_stays_in_the_engine_checkout() {
         use super::{build_paths_with, game_exe_at};
 
-        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\weavecore");
         let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
         let paths = build_paths_with(root, false, Some(data));
 
         assert!(!paths.launcher);
         assert_eq!(
             paths.recompile,
-            root.join("work").join("build").join("fefw")
+            root.join("work").join("build").join("weavecore")
         );
         assert_eq!(
             paths.fefw,
-            root.join("game-build").join("fefw").join("build")
+            root.join("game-build").join("weavecore").join("build")
         );
         assert_eq!(
             paths.sites,
             root.join("work")
                 .join("build")
-                .join("fefw-mod-sites")
+                .join("weavecore-mod-sites")
                 .join("main.sites")
         );
         assert_eq!(
@@ -15805,21 +16080,21 @@ exit /b 0
         assert_eq!(
             game_exe_at(&paths),
             root.join("game-build")
-                .join("fefw")
+                .join("weavecore")
                 .join("build")
                 .join("release")
-                .join("fefw.exe")
+                .join("weavecore.exe")
         );
     }
 
     #[test]
     fn launcher_fefw_args_use_the_data_build_and_lib_dirs() {
-        use super::{build_paths_with, fefw_build_args_with, BuildOptions};
+        use super::{build_paths_with, weavecore_build_args_with, BuildOptions};
 
-        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\fefw-recomp");
+        let root = std::path::Path::new(r"C:\Example\EmblemWeave\engine\weavecore");
         let data = std::path::Path::new(r"C:\Example\EmblemWeave\recompdata");
         let paths = build_paths_with(root, true, Some(data));
-        let args = fefw_build_args_with(
+        let args = weavecore_build_args_with(
             &BuildOptions::new(8),
             root,
             None,
@@ -15841,20 +16116,20 @@ exit /b 0
             .expect("the launcher gets an explicit lifted-library folder");
         assert_eq!(args[libs + 1], paths.recompile.display().to_string());
         assert!(
-            !args.iter().any(|a| a.contains("game-build\\fefw\\build")),
+            !args.iter().any(|a| a.contains("game-build\\weavecore\\build")),
             "no launcher build may point into the engine checkout: {args:?}"
         );
     }
 
     #[test]
     fn the_external_fallback_gets_its_own_build_dir() {
-        use super::{fefw_build_args, BuildOptions};
+        use super::{weavecore_build_args, BuildOptions};
 
-        let root = std::path::Path::new(r"C:\EmblemWeave\engine\fefw-recomp");
+        let root = std::path::Path::new(r"C:\EmblemWeave\engine\weavecore");
         let external = std::path::Path::new(
             r"C:\Users\me\AppData\Local\EmblemWeaveBuild\external-0123456789abcdef\release",
         );
-        let args = fefw_build_args(&BuildOptions::new(8), root, Some(external));
+        let args = weavecore_build_args(&BuildOptions::new(8), root, Some(external));
         let at = args
             .iter()
             .position(|a| a == "-BuildDir")
@@ -15865,7 +16140,7 @@ exit /b 0
             "PCH stays on in the external normal build: {args:?}"
         );
         assert!(
-            !args.iter().any(|a| a.contains("game-build\\fefw\\build")),
+            !args.iter().any(|a| a.contains("game-build\\weavecore\\build")),
             "the normal release folder is not the build dir: {args:?}"
         );
 
@@ -15874,7 +16149,7 @@ exit /b 0
         let external_off = std::path::Path::new(
             r"C:\Users\me\AppData\Local\EmblemWeaveBuild\external-0123456789abcdef\release-nopch",
         );
-        let args = fefw_build_args(&off, root, Some(external_off));
+        let args = weavecore_build_args(&off, root, Some(external_off));
         let at = args
             .iter()
             .position(|a| a == "-BuildDir")
@@ -15893,12 +16168,12 @@ exit /b 0
 
         let root = std::env::temp_dir().join(format!("ew-ext-stage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let builds = root.join("game-build").join("fefw").join("build");
+        let builds = root.join("game-build").join("weavecore").join("build");
         let normal = builds.join("release");
         let external = root.join("external");
         let external_release = external.join("release");
         std::fs::create_dir_all(&normal).unwrap();
-        std::fs::write(normal.join("fefw.exe"), b"old normal exe").unwrap();
+        std::fs::write(normal.join("weavecore.exe"), b"old normal exe").unwrap();
         std::fs::write(normal.join("CMakeCache.txt"), b"normal cache").unwrap();
         std::fs::write(normal.join("cmake_pch.cxx.obj"), b"normal pch").unwrap();
 
@@ -15932,7 +16207,7 @@ exit /b 0
                 assert!(options.pch, "the normal PCH build was requested");
                 built_in = Some(dir.to_path_buf());
                 std::fs::create_dir_all(dir).unwrap();
-                std::fs::write(dir.join("fefw.exe"), b"external exe").unwrap();
+                std::fs::write(dir.join("weavecore.exe"), b"external exe").unwrap();
                 std::fs::write(dir.join("object.obj"), b"external object").unwrap();
                 std::fs::write(dir.join("CMakeCache.txt"), b"external cache").unwrap();
                 std::fs::write(dir.join("cmake_pch.cxx.obj"), b"external pch").unwrap();
@@ -15953,7 +16228,7 @@ exit /b 0
             .any(|m| m.contains("short external build succeeded")));
 
         assert_eq!(
-            std::fs::read(normal.join("fefw.exe")).unwrap(),
+            std::fs::read(normal.join("weavecore.exe")).unwrap(),
             b"external exe"
         );
         assert_eq!(
@@ -15974,7 +16249,7 @@ exit /b 0
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["CMakeCache.txt", "cmake_pch.cxx.obj", "fefw.exe"]);
+        assert_eq!(names, ["CMakeCache.txt", "cmake_pch.cxx.obj", "weavecore.exe"]);
         assert!(
             external_release.join("object.obj").exists(),
             "the external build is left in place"
@@ -16046,8 +16321,8 @@ exit /b 0
     fn a_fallback_executable_is_copied_to_the_normal_build_folder() {
         let root = std::env::temp_dir().join(format!("ew-ext-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let from = root.join("external").join("release").join("fefw.exe");
-        let to = root.join("normal").join("release").join("fefw.exe");
+        let from = root.join("external").join("release").join("weavecore.exe");
+        let to = root.join("normal").join("release").join("weavecore.exe");
         std::fs::create_dir_all(from.parent().unwrap()).unwrap();
         std::fs::write(&from, b"built").unwrap();
 
@@ -16057,28 +16332,28 @@ exit /b 0
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A fallback build's marker (`fefw.sites`) travels with its exe: the prompt compares the played exe's list against the
+    /// A fallback build's marker (`weavecore.sites`) travels with its exe: the prompt compares the played exe's list against the
     /// installed mods' sites, so a left-behind marker would ask for a rebuild after every successful build.
     #[test]
     fn a_fallback_executable_carries_its_site_list() {
         let root = std::env::temp_dir().join(format!("ew-ext-sites-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let from = root.join("external").join("release-nopch").join("fefw.exe");
-        let to = root.join("normal").join("release").join("fefw.exe");
+        let from = root.join("external").join("release-nopch").join("weavecore.exe");
+        let to = root.join("normal").join("release").join("weavecore.exe");
         std::fs::create_dir_all(from.parent().unwrap()).unwrap();
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::write(&from, b"built").unwrap();
         std::fs::write(
-            from.with_file_name("fefw.sites"),
+            from.with_file_name("weavecore.sites"),
             "inline 0x7100000200\n\nentryhook 0x71010a2280\n",
         )
         .unwrap();
-        std::fs::write(to.with_file_name("fefw.sites"), "inline 0x7100000200\n").unwrap();
+        std::fs::write(to.with_file_name("weavecore.sites"), "inline 0x7100000200\n").unwrap();
 
         super::copy_built_exe(&from, &to).expect("the executable is copied back");
         super::copy_built_sites(&from, &to).expect("its site list is copied with it");
         assert_eq!(
-            std::fs::read_to_string(to.with_file_name("fefw.sites")).unwrap(),
+            std::fs::read_to_string(to.with_file_name("weavecore.sites")).unwrap(),
             "inline 0x7100000200\n\nentryhook 0x71010a2280\n",
             "the marker now describes the exe that is played"
         );
@@ -16090,17 +16365,17 @@ exit /b 0
     fn a_fallback_without_a_site_list_drops_the_stale_one() {
         let root = std::env::temp_dir().join(format!("ew-ext-nosites-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let from = root.join("external").join("release").join("fefw.exe");
-        let to = root.join("normal").join("release").join("fefw.exe");
+        let from = root.join("external").join("release").join("weavecore.exe");
+        let to = root.join("normal").join("release").join("weavecore.exe");
         std::fs::create_dir_all(from.parent().unwrap()).unwrap();
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::write(&from, b"built").unwrap();
-        std::fs::write(to.with_file_name("fefw.sites"), "inline 0x7100000200\n").unwrap();
+        std::fs::write(to.with_file_name("weavecore.sites"), "inline 0x7100000200\n").unwrap();
 
         super::copy_built_exe(&from, &to).expect("the executable is copied back");
         super::copy_built_sites(&from, &to).expect("no marker to copy is not an error");
         assert!(
-            !to.with_file_name("fefw.sites").exists(),
+            !to.with_file_name("weavecore.sites").exists(),
             "the marker of the replaced exe is gone, so no build is asked for on its word"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -16189,7 +16464,7 @@ exit /b 0
         // A finished build mentions the PCH target but must not be reported as a
         // PCH failure just because the word appears in it.
         let finished = super::verify_log_text(
-            "[15/489] Building CXX object runtime\\CMakeFiles\\nxrt_gfx.dir\\cmake_pch.cxx.obj\n[489/489] Linking CXX executable fefw.exe\n",
+            "[15/489] Building CXX object runtime\\CMakeFiles\\nxrt_gfx.dir\\cmake_pch.cxx.obj\n[489/489] Linking CXX executable weavecore.exe\n",
         );
         assert!(finished.contains("no automatic repair"), "{finished}");
         assert!(
@@ -17616,7 +17891,7 @@ exit /b 0
     /// copy of its decision rules.
     #[cfg(windows)]
     fn watched_child(dir: &Path) -> LaunchWatch {
-        let exe = dir.join("fefw.exe");
+        let exe = dir.join("weavecore.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         let log = dir.join("fefw.log");
         std::fs::write(&log, "gfx: start\n").unwrap();
@@ -17740,7 +18015,7 @@ exit /b 0
             .spawn()
             .unwrap();
         // A real process for the watcher to follow once the lookup finds it. It is
-        // named cmd, not fefw.exe, because the lookup below is the test seam.
+        // named cmd, not weavecore.exe, because the lookup below is the test seam.
         let mut game = std::process::Command::new("cmd")
             .args(["/c", "ping", "-n", "3", "127.0.0.1"])
             .stdout(std::process::Stdio::null())
@@ -17944,9 +18219,9 @@ exit /b 0
             run.join("fefw.ini"),
             format!(
                 "[log]\npath = fefw.log\n[fs]\nexefs = {}\nromfs = {}\nromfs_overlay = {}\nsave_dir = {}\nmods = {}\n[nvn]\nshader_preload_threads = 2\nshader_cache = {}\nbc7_cache = {}\n[upscale]\nsharpness = 0.8\nfsr_dll = {}\nmode = fsr1\n[media]\nffmpeg_dir = {}\n[fefw]\noutput = 1080p\n[engine]\nbuilt_by = 0.1.42\ncarried_by = 0.1.47\n",
-                fwd(&stale.join("engine/fefw-recomp/game/dump/exefs")),
+                fwd(&stale.join("engine/weavecore/game/dump/exefs")),
                 fwd(&romfs),
-                fwd(&stale.join("engine/fefw-recomp/work/romfs-overlay")),
+                fwd(&stale.join("engine/weavecore/work/romfs-overlay")),
                 fwd(&saved),
                 fwd(&mods),
                 fwd(&stale.join("data/work/shaders/spirv")),
@@ -18103,7 +18378,7 @@ exit /b 0
     fn a_stale_upscaler_path_is_repointed_at_the_current_install() {
         let d = tempfile::tempdir().unwrap();
         let stale = d.path().join("old-install");
-        let root = d.path().join("engine/fefw-recomp");
+        let root = d.path().join("engine/weavecore");
         let run = d.path().join("data/play");
         let sdk = root.join("upscalers/fsr");
         std::fs::create_dir_all(&run).unwrap();
@@ -18142,10 +18417,10 @@ exit /b 0
     fn an_update_repairs_stale_install_paths_in_the_carried_build() {
         let d = tempfile::tempdir().unwrap();
         let stale = d.path().join("old-install");
-        let engine = d.path().join("EmblemWeave/engine/fefw-recomp");
+        let engine = d.path().join("EmblemWeave/engine/weavecore");
         let play = d.path().join("EmblemWeave/data/play");
         let exefs = engine.join("game/dump/exefs");
-        let built = engine.join("game-build/fefw/build/release/fefw.exe");
+        let built = engine.join("game-build/weavecore/build/release/weavecore.exe");
         std::fs::create_dir_all(&exefs).unwrap();
         std::fs::create_dir_all(built.parent().unwrap()).unwrap();
         std::fs::create_dir_all(&play).unwrap();
@@ -18156,7 +18431,7 @@ exit /b 0
             format!(
                 "[engine]\nbuilt_by = 0.1.42\npacked_nup = 1\n[fs]\nexefs = {}\nromfs = game.nup\n",
                 stale
-                    .join("engine/fefw-recomp/game/dump/exefs")
+                    .join("engine/weavecore/game/dump/exefs")
                     .display()
                     .to_string()
                     .replace('\\', "/")
@@ -18228,7 +18503,7 @@ exit /b 0
     #[test]
     fn fresh_linux_and_proton_configs_leave_an_old_engine_on_the_overlay_fallback() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("engine/fefw-recomp");
+        let root = d.path().join("engine/weavecore");
         let exefs = d.path().join("dump/exefs");
         let nup = d.path().join("game.nup");
         std::fs::create_dir_all(&exefs).unwrap();
@@ -18288,7 +18563,7 @@ exit /b 0
     #[test]
     fn repair_uses_the_overlay_fallback_for_an_old_engine_and_streams_for_a_new_one() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("engine/fefw-recomp");
+        let root = d.path().join("engine/weavecore");
         let run = d.path().join("play");
         let exefs = root.join("game/dump/exefs");
         let mods = d.path().join("mods");
@@ -18346,7 +18621,7 @@ exit /b 0
     #[test]
     fn a_streaming_build_drops_the_old_managed_overlay_and_keeps_a_custom_one() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("engine/fefw-recomp");
+        let root = d.path().join("engine/weavecore");
         let run = d.path().join("data/play");
         let exefs = root.join("game/dump/exefs");
         let overlay = root.join("work/romfs-overlay");

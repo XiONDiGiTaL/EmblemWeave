@@ -1063,6 +1063,13 @@ pub fn finish_interrupted_update(install: &Path, engine: &Path) -> Result<usize,
 /// The unpacked release for this launcher's own version, executable included or not. A matching folder in the update
 /// cache is how the first start after an update knows the build beside it was carried forward; whether it still needs
 /// its sources written is [`incomplete_release`]'s question.
+/// Whether a release folder carries engine sources in either supported layout.
+fn has_engine_sources(root: &Path) -> bool {
+    [weave_core::ENGINE_DIR, weave_core::LEGACY_ENGINE_DIR]
+        .into_iter()
+        .any(|name| root.join("engine").join(name).is_dir())
+}
+
 fn release_of_this_version(cache: &Path) -> Option<PathBuf> {
     for entry in std::fs::read_dir(cache).ok()?.flatten() {
         let root = entry.path();
@@ -1074,9 +1081,7 @@ fn release_of_this_version(cache: &Path) -> Option<PathBuf> {
         if parse_version(tag) != Some(version_now()) {
             continue;
         }
-        if root.join("docs").join("PACKAGE.md").is_file()
-            && root.join("engine").join("fefw-recomp").is_dir()
-        {
+        if root.join("docs").join("PACKAGE.md").is_file() && has_engine_sources(&root) {
             return Some(root);
         }
     }
@@ -1141,8 +1146,8 @@ fn check_launcher_stamp(exe: &Path, expect: Option<&str>) -> Result<String, Stri
     Ok(stamp)
 }
 
-/// The `EmblemWeave` launcher inside an unpacked Linux release. Its folder also holds `engine/fefw-recomp`, so a stray
-/// script in a sub-folder is not mistaken for it.
+/// The `EmblemWeave` launcher inside an unpacked Linux release. Its folder also holds `engine/weavecore`
+/// or legacy `engine/fefw-recomp`, so a stray script in a sub-folder is not mistaken for it.
 fn find_linux_launcher(dir: &Path, depth: usize) -> Option<PathBuf> {
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let p = e.path();
@@ -1153,8 +1158,7 @@ fn find_linux_launcher(dir: &Path, depth: usize) -> Option<PathBuf> {
                 }
             }
         } else if p.file_name().is_some_and(|n| n == "EmblemWeave")
-            && p.parent()
-                .is_some_and(|d| d.join("engine").join("fefw-recomp").is_dir())
+            && p.parent().is_some_and(has_engine_sources)
         {
             return Some(p);
         }
@@ -1272,9 +1276,15 @@ fn install_into(
     let release = new_exe
         .parent()
         .ok_or("the download has no release folder")?;
-    let engine = engine_root
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| install.join("engine").join("fefw-recomp"));
+    let engine = engine_root.map(Path::to_path_buf).unwrap_or_else(|| {
+        let parent = install.join("engine");
+        let weave = parent.join(weave_core::ENGINE_DIR);
+        if weave.is_dir() {
+            weave
+        } else {
+            parent.join(weave_core::ENGINE_DIR)
+        }
+    });
     // The executable is the one file that cannot be written while it runs. Stage it beside the old one and let the
     // script move it once this process has exited. Stage it before the sources: if the overlay then fails, there is no
     // half-written new launcher waiting to be started and the previous version's backup is still intact.
@@ -1369,7 +1379,8 @@ fn restore_staged(target: &Path, old_versions: &Path) -> Result<PathBuf, String>
 /// The release's files that are not generated on this PC. The build folder, the engine's work folder, the Python
 /// environment and the fetched third-party trees are outputs, not release files: a new zip never contains them, and an
 /// update that replaced them would throw away the expensive parts of the install.
-const KEEP_ENGINE: [&str; 7] = [
+const KEEP_ENGINE: [&str; 8] = [
+    "game-build/weavecore/build",
     "game-build/fefw/build",
     "work",
     "tools/.venv",
@@ -1412,14 +1423,19 @@ fn overlay_tree(from: &Path, to: &Path, rel: &Path, keep: &[&str]) -> Result<usi
 ///
 /// The release folder is the one `EmblemWeave.exe` sits in. `data` and `portable.txt` are deliberately not copied. The
 /// engine is handled separately so it can live outside this install: `engine_root` is where this copy reads it, which is
-/// the folder a reused build is in.
+/// the folder a reused build is in. Official releases must carry WeaveCore; a legacy-only archive is refused.
 fn overlay_release(release: &Path, install: &Path, engine: &Path) -> Result<usize, String> {
-    let from_engine = release.join("engine").join("fefw-recomp");
+    let from_engine = release.join("engine").join(weave_core::ENGINE_DIR);
     if !from_engine.is_dir() {
-        // A release without engine sources would leave a new launcher beside old sources: the exact mixed install this
-        // updater exists to prevent. Refuse before changing the install.
-        return Err("the release has no engine/fefw-recomp folder".into());
+        return Err("the release has no engine/weavecore folder".to_string());
     }
+    // A local install gets the new tree under engine/weavecore. A reused
+    // external checkout is updated where it already lives.
+    let target_engine = if engine.starts_with(install.join("engine")) || !engine.exists() {
+        install.join("engine").join(weave_core::ENGINE_DIR)
+    } else {
+        engine.to_path_buf()
+    };
     std::fs::create_dir_all(install).map_err(|e| format!("creating {}: {e}", install.display()))?;
     let mut copied = 0;
     for entry in std::fs::read_dir(release)
@@ -1449,7 +1465,7 @@ fn overlay_release(release: &Path, install: &Path, engine: &Path) -> Result<usiz
             copied += 1;
         }
     }
-    copied += overlay_tree(&from_engine, engine, Path::new(""), &KEEP_ENGINE)?;
+    copied += overlay_tree(&from_engine, &target_engine, Path::new(""), &KEEP_ENGINE)?;
     // The release just rewrote the install and the checkout beside it, and may have brought engine sources this
     // copy had none of, so a folder resolved earlier in the session no longer describes what is on disk.
     crate::platform::forget_resolved_folders();
@@ -2020,8 +2036,24 @@ mod tests {
         make_executable(&new_launcher);
         write(&release_dir.join("docs/PACKAGE.md"), "release manifest");
         write(
-            &release_dir.join("engine/fefw-recomp/README.md"),
+            &release_dir.join("engine/weavecore/README.md"),
             "new engine readme",
+        );
+        write(
+            &release_dir.join("engine/weavecore/recomp/CMakeLists.txt"),
+            "marker\n",
+        );
+        write(
+            &release_dir.join("engine/weavecore/runtime/CMakeLists.txt"),
+            "marker\n",
+        );
+        write(
+            &release_dir.join("engine/weavecore/game-build/weavecore/CMakeLists.txt"),
+            "marker\n",
+        );
+        write(
+            &release_dir.join("engine/fefw-recomp/README-LEGACY.txt"),
+            "transition notice",
         );
         write(&release_dir.join("data/save/Other"), "release save");
 
@@ -2098,19 +2130,26 @@ mod tests {
         make_executable(&install.join("EmblemWeave"));
         write(&install.join("README.md"), "old readme");
         write(&install.join("data/save/Keep"), "my save");
+        let legacy_engine = install.join("engine/fefw-recomp");
+        write(&legacy_engine.join("README.md"), "legacy engine readme");
         write(
-            &install.join("engine/fefw-recomp/game-build/fefw/build/release/fefw"),
+            &legacy_engine.join("game-build/fefw/build/release/fefw"),
             "my build",
+        );
+        let play = root.join("data/play");
+        write(
+            &play.join("fefw.ini"),
+            "[engine]\nbuilt_by = 0.9.8\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
         );
 
         install_to(
             &install.join("EmblemWeave"),
             &exe,
-            Some(&install.join("engine/fefw-recomp")),
+            None,
             true,
             "v0.9.9",
             None,
-            None,
+            Some(&play),
         )
         .expect("the update installs");
 
@@ -2126,11 +2165,50 @@ mod tests {
             "old launcher",
             "the previous launcher is kept under this system's name"
         );
+        let new_engine = install.join("engine/weavecore");
         assert_eq!(
-            read(&install.join("engine/fefw-recomp/game-build/fefw/build/release/fefw")),
-            "my build",
-            "the compiled game is kept"
+            read(&new_engine.join("README.md")),
+            "new engine readme",
+            "the new engine tree is installed"
         );
+        assert_eq!(
+            read(&legacy_engine.join("README.md")),
+            "legacy engine readme",
+            "the updater leaves the old tree for the verified startup migration"
+        );
+        assert!(
+            !legacy_engine.join("README-LEGACY.txt").exists(),
+            "the new updater does not copy the legacy transition marker"
+        );
+        let legacy_build = legacy_engine.join("game-build/fefw/build/release/fefw");
+        assert_eq!(
+            read(&legacy_build),
+            "my build",
+            "the old build is removed by startup migration, not by the overlay"
+        );
+        let expected_weave_build = new_engine.join(if cfg!(windows) {
+            "game-build/weavecore/build/release/weavecore.exe"
+        } else {
+            "game-build/weavecore/build/release/weavecore"
+        });
+        assert_eq!(
+            crate::engine::game_exe(&new_engine),
+            expected_weave_build,
+            "the new tree never falls back to the retired legacy build"
+        );
+        assert_ne!(crate::engine::game_exe(&new_engine), legacy_build);
+        // No legacy build is carried forward; Play builds WeaveCore from the kept source tree.
+        let next_play = root.join("data/play-next");
+        write(
+            &next_play.join("fefw.ini"),
+            "[engine]\nbuilt_by = 0.9.8\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
+        );
+        crate::engine::mark_build_carried_in(&new_engine, &next_play, "0.9.9");
+        let next_ini = read(&next_play.join("fefw.ini"));
+        assert!(!next_ini.contains("carried_by"), "{next_ini}");
+        let ini = read(&play.join("fefw.ini"));
+        assert!(!ini.contains("carried_by"), "{ini}");
+        assert!(ini.contains("built_by = 0.9.8"), "{ini}");
         // The new launcher started and wrote its marker beside itself.
         let started = install.join("started.txt");
         for _ in 0..100 {
@@ -2167,6 +2245,296 @@ mod tests {
         let wrong_release = release_from_json(json.as_bytes()).unwrap();
         let err = download(&wrong_release, &root.join("cache-wrong")).unwrap_err();
         assert!(err.contains("but the release names"), "{err}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Build an archive with the real `tools/package_linux.py`, serve it as a release, and install it over an
+    /// install that still has the legacy `engine/fefw-recomp` build. The archive carries WeaveCore only; startup
+    /// migration cleans the old tree and the retired build is never a fallback. A packager change to the engine
+    /// folder, transition marker, archive name or manifest would fail this test.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_packaged_linux_archive_installs_weavecore_without_legacy_fallback() {
+        fn write_bytes(path: &Path, bytes: &[u8]) {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+
+        // Minimal little-endian x86-64 ELF with DT_NEEDED libdav1d.so.7, as the native packager requires.
+        fn fake_native_engine() -> Vec<u8> {
+            fn push_u64(out: &mut Vec<u8>, value: u64) {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            let mut strings = vec![0u8];
+            let needed_offset = strings.len() as u64;
+            strings.extend_from_slice(b"libdav1d.so.7");
+            strings.push(0);
+            let ehsize = 64u64;
+            let phentsize = 56u64;
+            let phnum = 2u64;
+            let dyn_off = ehsize + phentsize * phnum;
+            let strtab_vaddr = dyn_off + 16 * 4;
+            let mut dyn_section = Vec::new();
+            push_u64(&mut dyn_section, 1); // DT_NEEDED
+            push_u64(&mut dyn_section, needed_offset);
+            push_u64(&mut dyn_section, 5); // DT_STRTAB
+            push_u64(&mut dyn_section, strtab_vaddr);
+            push_u64(&mut dyn_section, 10); // DT_STRSZ
+            push_u64(&mut dyn_section, strings.len() as u64);
+            push_u64(&mut dyn_section, 0); // DT_NULL
+            push_u64(&mut dyn_section, 0);
+            let total = strtab_vaddr + strings.len() as u64;
+            let mut header = vec![0u8; 64];
+            header[..4].copy_from_slice(b"\x7fELF");
+            header[4] = 2; // ELFCLASS64
+            header[5] = 1; // little-endian
+            header[6] = 1;
+            header[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+            header[18..20].copy_from_slice(&62u16.to_le_bytes()); // x86-64
+            header[20..24].copy_from_slice(&1u32.to_le_bytes());
+            header[0x20..0x28].copy_from_slice(&ehsize.to_le_bytes());
+            header[0x34..0x36].copy_from_slice(&(ehsize as u16).to_le_bytes());
+            header[0x36..0x38].copy_from_slice(&(phentsize as u16).to_le_bytes());
+            header[0x38..0x3a].copy_from_slice(&(phnum as u16).to_le_bytes());
+            let mut load = vec![0u8; 56];
+            load[0..4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+            load[32..40].copy_from_slice(&total.to_le_bytes());
+            load[40..48].copy_from_slice(&total.to_le_bytes());
+            load[48..56].copy_from_slice(&0x1000u64.to_le_bytes());
+            let mut dynamic = vec![0u8; 56];
+            dynamic[0..4].copy_from_slice(&2u32.to_le_bytes()); // PT_DYNAMIC
+            dynamic[8..16].copy_from_slice(&dyn_off.to_le_bytes());
+            dynamic[16..24].copy_from_slice(&dyn_off.to_le_bytes());
+            dynamic[32..40].copy_from_slice(&(dyn_section.len() as u64).to_le_bytes());
+            dynamic[40..48].copy_from_slice(&(dyn_section.len() as u64).to_le_bytes());
+            dynamic[48..56].copy_from_slice(&8u64.to_le_bytes());
+            [header, load, dynamic, dyn_section, strings].concat()
+        }
+
+        let root = std::env::temp_dir().join(format!("ew-package-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // A clean tiny git tree, so the launcher stamp check has a commit of its own.
+        let source = root.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let git = |args: &[&str]| -> String {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&source)
+                .output()
+                .expect("git runs");
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        write_bytes(&source.join("apps/emblemweave/src/lib.rs"), b"one");
+        git(&["add", "-A"]);
+        git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "one"]);
+        let stamp = git(&["rev-parse", "HEAD"]);
+        assert_eq!(stamp.len(), 40, "git returned a commit: {stamp}");
+
+        // The launcher the packager puts in the archive; it is never started here.
+        let launcher = root.join("launcher/EmblemWeave");
+        let mut launcher_bytes = vec![0u8; 64];
+        launcher_bytes[..4].copy_from_slice(b"\x7fELF");
+        launcher_bytes.extend_from_slice(format!("ew-build-commit:{stamp}").as_bytes());
+        write_bytes(&launcher, &launcher_bytes);
+
+        // The engine checkout the packager turns into the archive's WeaveCore tree.
+        let engine = root.join("engine-src");
+        write_bytes(
+            &engine.join("game-build/weavecore/build/release/weavecore"),
+            &fake_native_engine(),
+        );
+        write_bytes(
+            &engine.join("tools/shaders/prebuilt/linux-x64/spirv_harness"),
+            b"fake shader translator",
+        );
+        write_bytes(
+            &engine.join("tools/shaders/scripts/setup_ryujinx.sh"),
+            b"#!/bin/sh\n",
+        );
+        write_bytes(
+            &engine.join("recomp/games/fefw/main.sites"),
+            b"site 0x1000 0x0\n",
+        );
+        write_bytes(&engine.join("runtime/README.md"), b"runtime marker\n");
+        write_bytes(&engine.join("recomp/CMakeLists.txt"), b"recomp marker\n");
+        write_bytes(
+            &engine.join("game-build/weavecore/CMakeLists.txt"),
+            b"game-build marker\n",
+        );
+
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("the repository root");
+        let out = root.join("out");
+        let packaged = Command::new("python3")
+            .arg(workspace.join("tools/package_linux.py"))
+            .args(["--version", "9.9.9", "--native"])
+            .arg("--launcher")
+            .arg(&launcher)
+            .arg("--engine")
+            .arg(&engine)
+            .arg("--out-dir")
+            .arg(&out)
+            .arg("--source-tree")
+            .arg(&source)
+            .current_dir(&workspace)
+            .output()
+            .expect("python3 runs tools/package_linux.py");
+        assert!(
+            packaged.status.success(),
+            "package_linux.py failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&packaged.stdout),
+            String::from_utf8_lossy(&packaged.stderr)
+        );
+
+        let archive = out.join("EmblemWeave-v9.9.9-linux-x64.tar.gz");
+        let manifest_path = out.join("release-manifest-linux.json");
+        assert!(archive.is_file(), "the packager wrote {}", archive.display());
+        assert!(
+            manifest_path.is_file(),
+            "the packager wrote {}",
+            manifest_path.display()
+        );
+        let bytes = std::fs::read(&archive).unwrap();
+        let manifest_bytes = std::fs::read(&manifest_path).unwrap();
+        let sha = sha256_file(&archive).unwrap();
+        let name = "EmblemWeave-v9.9.9-linux-x64.tar.gz";
+        // The packager's manifest must name this archive, hash, size and the launcher commit.
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+        assert_eq!(manifest["archive"]["name"].as_str(), Some(name));
+        assert_eq!(manifest["archive"]["sha256"].as_str(), Some(sha.as_str()));
+        assert_eq!(manifest["archive"]["size"].as_u64(), Some(bytes.len() as u64));
+        assert_eq!(manifest["build"]["launcher"]["commit"].as_str(), Some(stamp.as_str()));
+        assert_eq!(manifest["source"]["commit"].as_str(), Some(stamp.as_str()));
+        let port = serve_files(vec![bytes.clone(), manifest_bytes]);
+        // The release itself publishes no independent hash or size: download must consume the
+        // manifest the packager wrote for the archive to pass verification.
+        let json = format!(
+            r#"{{
+                "tag_name": "v9.9.9",
+                "html_url": "https://example.invalid/v9.9.9",
+                "body": "packaged test release",
+                "assets": [
+                    {{"name": "{name}",
+                      "browser_download_url": "http://127.0.0.1:{port}/{name}"}},
+                    {{"name": "release-manifest-linux.json",
+                      "browser_download_url": "http://127.0.0.1:{port}/release-manifest-linux.json"}}
+                ]
+            }}"#
+        );
+        let release = release_from_json(json.as_bytes()).unwrap();
+        let cache = root.join("cache");
+        let exe = download(&release, &cache)
+            .expect("the archive package_linux.py produced passes the updater checks");
+        assert!(
+            exe.ends_with("EmblemWeave-v9.9.9-linux-x64/EmblemWeave"),
+            "the packaged launcher is found in its release folder: {}",
+            exe.display()
+        );
+
+        // The install has only the legacy tree, as an install from before the WeaveCore migration does.
+        let install = root.join("install");
+        let legacy_engine = install.join("engine/fefw-recomp");
+        let legacy_build = legacy_engine.join("game-build/fefw/build/release/fefw");
+        write_bytes(&install.join("EmblemWeave"), b"old launcher");
+        write_bytes(&install.join("README.md"), b"old readme");
+        write_bytes(&legacy_engine.join("README.md"), b"legacy engine readme");
+        write_bytes(&legacy_build, b"my build");
+        let play = root.join("data/play");
+        write_bytes(
+            &play.join("fefw.ini"),
+            b"[engine]\nbuilt_by = 0.9.8\npacked_nup = 1\n[fs]\nromfs = game.nup\n",
+        );
+        let old_versions = root.join("Old versions");
+        let staged = install_into(
+            &exe,
+            &install.join("EmblemWeave"),
+            &old_versions,
+            Some(&play),
+            None,
+            true,
+            "v9.9.9",
+        )
+        .expect("the packaged archive installs over the legacy tree");
+
+        assert_eq!(
+            std::fs::read(&staged).unwrap(),
+            launcher_bytes,
+            "the packaged launcher is staged for the swap"
+        );
+        assert_eq!(read(&old_versions.join(kept_first())), "old launcher");
+        assert!(
+            install.join("README-LINUX.txt").is_file(),
+            "the packaged root files are installed"
+        );
+        let new_engine = install.join("engine/weavecore");
+        assert_eq!(
+            read(&new_engine.join("runtime/README.md")),
+            "runtime marker\n",
+            "the packaged WeaveCore runtime tree is installed"
+        );
+        assert_eq!(
+            read(&new_engine.join("recomp/CMakeLists.txt")),
+            "recomp marker\n",
+            "the packaged WeaveCore recomp tree is installed"
+        );
+        assert_eq!(
+            read(&new_engine.join("game-build/weavecore/CMakeLists.txt")),
+            "game-build marker\n",
+            "the packaged WeaveCore game-build tree is installed"
+        );
+        assert_eq!(
+            read(&new_engine.join("recomp/games/fefw/main.sites")),
+            "site 0x1000 0x0\n",
+            "the packaged hook-site list is installed"
+        );
+        assert_eq!(
+            read(&new_engine.join("tools/shaders/prebuilt/linux-x64/spirv_harness")),
+            "fake shader translator",
+            "the packaged shader translator is installed"
+        );
+        assert_eq!(
+            read(&new_engine.join("tools/shaders/scripts/setup_ryujinx.sh")),
+            "#!/bin/sh\n",
+            "the packaged shader setup script is installed"
+        );
+        assert!(
+            !new_engine.join("game-build/weavecore/build").exists(),
+            "the archive does not carry the packager's build folder"
+        );
+        assert_eq!(
+            read(&legacy_engine.join("README.md")),
+            "legacy engine readme",
+            "startup migration, not the updater overlay, owns legacy cleanup"
+        );
+        assert!(
+            !legacy_engine.join("README-LEGACY.txt").exists(),
+            "the updater writes only WeaveCore"
+        );
+        assert_eq!(
+            read(&legacy_build),
+            "my build",
+            "the old build is left for the verified startup migration"
+        );
+        let expected_weave_build = new_engine.join("game-build/weavecore/build/release/weavecore");
+        assert_eq!(
+            crate::engine::game_exe(&new_engine),
+            expected_weave_build,
+            "the new tree never falls back to the retired legacy build"
+        );
+        let ini = read(&play.join("fefw.ini"));
+        assert!(!ini.contains("carried_by"), "{ini}");
+        assert!(ini.contains("built_by = 0.9.8"), "{ini}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -2223,7 +2591,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let release = root.join("EmblemWeave-v0.9.0");
         let install = root.join("EmblemWeave-v0.1.39");
-        let engine = install.join("engine/fefw-recomp");
+        let engine = install.join("engine/weavecore");
 
         write(&release.join("EmblemWeave.exe"), "new launcher");
         write(&release.join("portable.txt"), "release marker");
@@ -2231,43 +2599,43 @@ mod tests {
         write(&release.join("README.md"), "new readme");
         write(&release.join("docs/USAGE.md"), "new docs");
         write(
-            &release.join("engine/fefw-recomp/README.md"),
+            &release.join("engine/weavecore/README.md"),
             "new engine readme",
         );
         write(
-            &release.join("engine/fefw-recomp/recomp/new.txt"),
+            &release.join("engine/weavecore/recomp/new.txt"),
             "new engine source",
         );
         // Generated folders must never be taken from the release, even if a malformed zip carries them.
         write(
-            &release.join("engine/fefw-recomp/game-build/fefw/build/release/fefw.exe"),
+            &release.join("engine/weavecore/game-build/weavecore/build/release/weavecore.exe"),
             "release build",
         );
         write(
-            &release.join("engine/fefw-recomp/tools/.venv/pyvenv.cfg"),
+            &release.join("engine/weavecore/tools/.venv/pyvenv.cfg"),
             "release venv",
         );
         write(
-            &release.join("engine/fefw-recomp/work/cache"),
+            &release.join("engine/weavecore/work/cache"),
             "release work",
         );
         write(
-            &release.join("engine/fefw-recomp/tools/textures/third_party/lib.txt"),
+            &release.join("engine/weavecore/tools/textures/third_party/lib.txt"),
             "release fetched",
         );
 
         write(&install.join("EmblemWeave.exe"), "old launcher");
         write(&install.join("data/save/Auto"), "save");
         write(
-            &install.join("engine/fefw-recomp/game-build/fefw/build/release/fefw.exe"),
+            &install.join("engine/weavecore/game-build/weavecore/build/release/weavecore.exe"),
             "built game",
         );
         write(
-            &install.join("engine/fefw-recomp/tools/.venv/pyvenv.cfg"),
+            &install.join("engine/weavecore/tools/.venv/pyvenv.cfg"),
             "keep venv",
         );
         write(
-            &install.join("engine/fefw-recomp/tools/textures/third_party/lib.txt"),
+            &install.join("engine/weavecore/tools/textures/third_party/lib.txt"),
             "keep fetched",
         );
 
@@ -2277,11 +2645,11 @@ mod tests {
         assert_eq!(read(&install.join("README.md")), "new readme");
         assert_eq!(read(&install.join("docs/USAGE.md")), "new docs");
         assert_eq!(
-            read(&install.join("engine/fefw-recomp/README.md")),
+            read(&install.join("engine/weavecore/README.md")),
             "new engine readme"
         );
         assert_eq!(
-            read(&install.join("engine/fefw-recomp/recomp/new.txt")),
+            read(&install.join("engine/weavecore/recomp/new.txt")),
             "new engine source"
         );
 
@@ -2294,18 +2662,18 @@ mod tests {
         assert_eq!(read(&install.join("data/save/Auto")), "save");
         assert!(!install.join("data/save/Other").exists());
         assert_eq!(
-            read(&install.join("engine/fefw-recomp/game-build/fefw/build/release/fefw.exe")),
+            read(&install.join("engine/weavecore/game-build/weavecore/build/release/weavecore.exe")),
             "built game"
         );
         assert_eq!(
-            read(&install.join("engine/fefw-recomp/tools/.venv/pyvenv.cfg")),
+            read(&install.join("engine/weavecore/tools/.venv/pyvenv.cfg")),
             "keep venv"
         );
         assert_eq!(
-            read(&install.join("engine/fefw-recomp/tools/textures/third_party/lib.txt")),
+            read(&install.join("engine/weavecore/tools/textures/third_party/lib.txt")),
             "keep fetched"
         );
-        assert!(!install.join("engine/fefw-recomp/work/cache").exists());
+        assert!(!install.join("engine/weavecore/work/cache").exists());
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -2318,20 +2686,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let release = root.join("EmblemWeave-v0.1.40");
         let install = root.join("EmblemWeave");
-        let engine = install.join("engine/fefw-recomp");
+        let engine = install.join("engine/weavecore");
         let play = root.join("data/play");
 
         write(&release.join("EmblemWeave.exe"), "new launcher");
         write(&release.join("docs/PACKAGE.md"), "release manifest");
         // A malformed zip's generated folder must never replace the player's build.
         write(
-            &release.join("engine/fefw-recomp/game-build/fefw/build/release/fefw.exe"),
+            &release.join("engine/weavecore/game-build/weavecore/build/release/weavecore.exe"),
             "release build",
         );
 
         write(&install.join("EmblemWeave.exe"), "old launcher");
         write(&install.join("data/config.json"), "player settings");
-        let built = engine.join("game-build/fefw/build/release/fefw.exe");
+        let built = engine.join("game-build/weavecore/build/release/weavecore.exe");
         write(&built, "compiled game");
         write(
             &play.join("fefw.ini"),
@@ -2468,12 +2836,12 @@ mod tests {
         write(&release.join("EmblemWeave.exe"), "new");
         write(&release.join("portable.txt"), "release marker");
         write(
-            &release.join("engine/fefw-recomp/README.md"),
+            &release.join("engine/weavecore/README.md"),
             "new engine readme",
         );
         write(&install.join("portable.txt"), "this install is portable");
 
-        overlay_release(&release, &install, &install.join("engine/fefw-recomp")).unwrap();
+        overlay_release(&release, &install, &install.join("engine/weavecore")).unwrap();
         assert_eq!(
             read(&install.join("portable.txt")),
             "this install is portable"
@@ -2488,18 +2856,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let release = root.join("EmblemWeave-v0.9.0");
         let install = root.join("EmblemWeave");
-        let shared = root.join("old-install/engine/fefw-recomp");
+        let shared = root.join("old-install/engine/weavecore");
         write(&release.join("EmblemWeave.exe"), "new");
         write(
-            &release.join("engine/fefw-recomp/README.md"),
+            &release.join("engine/weavecore/README.md"),
             "new engine readme",
         );
         write(
-            &release.join("engine/fefw-recomp/recomp/new.txt"),
+            &release.join("engine/weavecore/recomp/new.txt"),
             "new source",
         );
         write(
-            &shared.join("game-build/fefw/build/release/fefw.exe"),
+            &shared.join("game-build/weavecore/build/release/weavecore.exe"),
             "existing build",
         );
         write(&shared.join("recomp/old.txt"), "old source");
@@ -2508,10 +2876,101 @@ mod tests {
         assert_eq!(read(&shared.join("README.md")), "new engine readme");
         assert_eq!(read(&shared.join("recomp/new.txt")), "new source");
         assert_eq!(
-            read(&shared.join("game-build/fefw/build/release/fefw.exe")),
+            read(&shared.join("game-build/weavecore/build/release/weavecore.exe")),
             "existing build"
         );
-        assert!(!install.join("engine/fefw-recomp/README.md").exists());
+        assert!(!install.join("engine/weavecore/README.md").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cached_release_and_linux_launcher_accept_both_engine_layouts() {
+        let root = std::env::temp_dir().join(format!("ew-update-layouts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (major, minor, patch) = version_now();
+        for layout in [weave_core::ENGINE_DIR, weave_core::LEGACY_ENGINE_DIR] {
+            let cache = root.join(layout);
+            let release = cache.join(format!("EmblemWeave-v{major}.{minor}.{patch}"));
+            write(&release.join("docs/PACKAGE.md"), "release manifest");
+            write(&release.join(format!("engine/{layout}/README.md")), "engine");
+            assert_eq!(
+                release_of_this_version(&cache).as_deref(),
+                Some(release.as_path()),
+                "the {layout} release is recognized after an interrupted update"
+            );
+            let launcher = release.join("EmblemWeave");
+            write(&launcher, "launcher");
+            assert_eq!(
+                find_linux_launcher(&cache, 3).as_deref(),
+                Some(launcher.as_path()),
+                "the Linux updater accepts a {layout} release"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_weavecore_release_installs_the_new_tree_and_ignores_legacy_marker() {
+        let root = std::env::temp_dir().join(format!("ew-update-weavecore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let release = root.join("EmblemWeave-v1.0.0");
+        let install = root.join("EmblemWeave");
+        let legacy = install.join("engine/fefw-recomp");
+        write(&release.join("EmblemWeave.exe"), "new");
+        write(
+            &release.join("engine/weavecore/README.md"),
+            "weavecore sources",
+        );
+        write(
+            &release.join("engine/fefw-recomp/README-LEGACY.txt"),
+            "transition notice",
+        );
+        write(&legacy.join("README.md"), "legacy sources");
+        let legacy_build = legacy.join(if cfg!(windows) {
+            "game-build/fefw/build/release/fefw.exe"
+        } else {
+            "game-build/fefw/build/release/fefw"
+        });
+        write(&legacy_build, "existing build");
+
+        overlay_release(&release, &install, &legacy).unwrap();
+        assert_eq!(
+            read(&install.join("engine/weavecore/README.md")),
+            "weavecore sources"
+        );
+        // The update writes only WeaveCore. The old folder is cleaned by the
+        // verified startup migration, not by the updater overlay.
+        assert_eq!(read(&legacy.join("README.md")), "legacy sources");
+        assert_eq!(read(&legacy_build), "existing build");
+        assert!(!legacy.join("README-LEGACY.txt").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_legacy_only_release_layout_is_refused() {
+        let root = std::env::temp_dir().join(format!("ew-update-legacy-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let release = root.join("EmblemWeave-v1.0.0");
+        let install = root.join("EmblemWeave");
+        let legacy = install.join("engine/fefw-recomp");
+        write(&release.join("EmblemWeave.exe"), "new");
+        write(
+            &release.join("engine/fefw-recomp/README.md"),
+            "legacy release sources",
+        );
+        let legacy_build = legacy.join(if cfg!(windows) {
+            "game-build/fefw/build/release/fefw.exe"
+        } else {
+            "game-build/fefw/build/release/fefw"
+        });
+        write(&legacy.join("README.md"), "old legacy readme");
+        write(&legacy_build, "existing legacy build");
+
+        let err = overlay_release(&release, &install, &legacy).unwrap_err();
+        assert!(err.contains("no engine/weavecore"), "{err}");
+        assert_eq!(read(&legacy.join("README.md")), "old legacy readme");
+        assert_eq!(read(&legacy_build), "existing legacy build");
+        assert!(!install.join("engine/weavecore").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -2524,7 +2983,7 @@ mod tests {
         write(&release.join("README.md"), "new readme");
         write(&install.join("README.md"), "old readme");
 
-        assert!(overlay_release(&release, &install, &install.join("engine/fefw-recomp")).is_err());
+        assert!(overlay_release(&release, &install, &install.join("engine/weavecore")).is_err());
         assert_eq!(read(&install.join("README.md")), "old readme");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -2537,7 +2996,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cache);
         let root = cache.join(format!("EmblemWeave-v{}", env!("CARGO_PKG_VERSION")));
         write(&root.join("docs/PACKAGE.md"), "release manifest");
-        write(&root.join("engine/fefw-recomp/README.md"), "engine");
+        write(&root.join("engine/weavecore/README.md"), "engine");
         assert_eq!(incomplete_release(&cache), Some(root.clone()));
 
         write(&root.join("EmblemWeave.exe"), "new launcher");
@@ -2548,7 +3007,7 @@ mod tests {
         // A newer release left in the cache is not this build's unfinished update.
         let other = cache.join("EmblemWeave-v9.9.9");
         write(&other.join("docs/PACKAGE.md"), "release manifest");
-        write(&other.join("engine/fefw-recomp/README.md"), "engine");
+        write(&other.join("engine/weavecore/README.md"), "engine");
         assert_eq!(incomplete_release(&cache), None);
         let _ = std::fs::remove_dir_all(cache);
     }

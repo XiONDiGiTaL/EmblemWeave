@@ -1440,12 +1440,18 @@ impl Manager {
 
     fn carried_python_cmd(&self) -> Option<PythonCmd> {
         let root = self.engine_root.as_ref()?;
-        let path = root.join("tools").join("bin").join("python.exe");
-        path.is_file().then(|| PythonCmd {
-            program: path,
-            leading: Vec::new(),
-            origin: "carried Python 3.12.8".into(),
-        })
+        let candidates = [
+            crate::portable::bin_dir_for(root).join("python.exe"),
+            root.join("tools").join("bin").join("python.exe"),
+        ];
+        candidates
+            .into_iter()
+            .find(|path| path.is_file())
+            .map(|path| PythonCmd {
+                program: path,
+                leading: Vec::new(),
+                origin: "carried Python 3.12.8".into(),
+            })
     }
 
     fn find_base(

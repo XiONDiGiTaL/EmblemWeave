@@ -78,6 +78,7 @@ mod portable;
 mod portraits;
 mod process;
 mod provision;
+mod recomplaunch;
 mod report;
 mod retranslation;
 mod reweaver;
@@ -89,6 +90,7 @@ mod scan_helper;
 mod shell;
 mod sites;
 mod snapshots;
+mod startup;
 mod startup_overlay;
 mod storage_manager;
 mod storage_manager_cli;
@@ -268,6 +270,9 @@ pub struct App {
     pub last_job_log_path: Option<PathBuf>,
     pub activity: Vec<Activity>,
     pub toasts: Vec<Toast>,
+    /// One-time WeaveCore migration notice shown near Play. ActionRequired
+    /// blocks Play until migration succeeds.
+    pub engine_notice: Option<weave_core::LauncherNotice>,
     /// Automatic crash reports waiting to be shown. A written report stays until
     /// the player dismisses it or opens the Troubleshooter.
     pub crash_notices: Vec<crate::crash_report::Notice>,
@@ -286,6 +291,8 @@ pub struct App {
     build_on_start: bool,
     /// Set when Play had to write a packed package's files first: the game starts when that finishes.
     play_after_repair: bool,
+    /// Set when Play started a first build: the game starts when the build finishes.
+    play_after_build: bool,
     /// Keep the selection until poll_jobs consumes the result, even if the worker has finished.
     #[cfg(target_os = "linux")]
     detecting_paths: Option<config::Paths>,
@@ -405,6 +412,48 @@ pub struct App {
     last_frame: Instant,
 }
 
+/// Apply the startup selection to an in-memory config: a failed direct start keeps a
+/// validated game selection for the Game Setup fallback, while a plain `--game` sets the
+/// dump path for the normal launcher. Shared by `App::new` and the headless test seam.
+fn apply_startup_selection(
+    config: &mut Config,
+    args: &[String],
+    direct_failure: Option<&recomplaunch::DirectFailure>,
+) {
+    match direct_failure {
+        Some(failure) => recomplaunch::apply_fallback_selection(config, args, failure),
+        None => {
+            if let Some(game) = startup::game_arg(args) {
+                config.paths.game_root = game;
+            }
+        }
+    }
+}
+
+/// Consume the direct-start failure and apply the matching startup selection. Shared by
+/// `App::new` and the headless fallback test seam so both see the same state.
+fn take_startup_fallback(
+    config: &mut Config,
+    args: &[String],
+) -> Option<recomplaunch::DirectFailure> {
+    let direct_failure = crate::recomplaunch::take_gui_error();
+    apply_startup_selection(config, args, direct_failure.as_ref());
+    direct_failure
+}
+
+/// The page a failed direct start opens on. Shared by `App::new` and the fallback test seam.
+fn startup_error_page(direct_failure: Option<&recomplaunch::DirectFailure>) -> Option<Page> {
+    direct_failure.map(|_| Page::Setup)
+}
+
+/// The warning `App::new` shows after a failed direct start. Shared with the fallback test seam.
+fn startup_fallback_notice(failure: &recomplaunch::DirectFailure) -> String {
+    format!(
+        "EmblemWeave could not start directly, so the launcher opened: {}",
+        failure.message
+    )
+}
+
 fn clock() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -416,6 +465,9 @@ fn clock() -> String {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
+        // main() runs startup_migration before the launcher starts. Take its
+        // one-shot UI notice here; a successful notice is acknowledged at once.
+        let engine_notice = weave_core::take_launcher_notice();
         let (mut config, mut warning) = Config::load();
         // Finish or roll back an import killed in an earlier process before any
         // page reads the save folder. Leaving it until Play would show an empty
@@ -431,11 +483,11 @@ impl App {
                 });
             }
         }
-        // `--game <path>`: the dump to use, as if it had been chosen on Game Setup (a launcher, script or shortcut
-        // passes it). Without it the saved choice stands.
-        if let Some(game) = game_arg(&std::env::args().collect::<Vec<_>>()) {
-            config.paths.game_root = game;
-        }
+        // A failed direct start falls back to the launcher. Remember why, so the window opens on
+        // Game Setup with the reason. A rejected input keeps the saved selection; a runtime
+        // failure keeps a validated selection in memory for retry without writing config.json.
+        let startup_args: Vec<String> = std::env::args().collect();
+        let direct_failure = take_startup_fallback(&mut config, &startup_args);
         config.lab.normalize();
         i18n::set_language(config.ui_language);
         config.fonts.normalize();
@@ -473,8 +525,9 @@ impl App {
         } else {
             crate::updater::current_exe().and_then(|exe| {
                 let install = exe.parent()?.to_path_buf();
-                let engine = crate::engine::root()
-                    .unwrap_or_else(|| install.join("engine").join("fefw-recomp"));
+                let engine = crate::engine::root().unwrap_or_else(|| {
+                    install.join("engine").join(weave_core::ENGINE_DIR)
+                });
                 Some(crate::updater::finish_interrupted_update(&install, &engine))
             })
         };
@@ -487,7 +540,7 @@ impl App {
         // write the carry marker this launcher's updater writes. Recognize its install record before the stale check
         // below (a hand overlay has no such record and keeps the warning).
         crate::engine::adopt_quiver_carried_build();
-        // The game's taskbar icon comes from fefw.exe, which a build or the
+        // The game's taskbar icon comes from weavecore.exe, which a build or the
         // engine can replace: make it ours again at every start, off the render
         // thread because the executable is rewritten on disk. Refresh the build
         // stamp in the same thread afterwards: branding moves the executable's
@@ -560,6 +613,7 @@ impl App {
             last_job_log_path: None,
             activity: Vec::new(),
             toasts: Vec::new(),
+            engine_notice,
             crash_notices: Vec::new(),
             confirm: None,
             decode_replace: false,
@@ -571,6 +625,7 @@ impl App {
             boot_on_start: false,
             build_on_start: false,
             play_after_repair: false,
+            play_after_build: false,
             #[cfg(target_os = "linux")]
             detecting_paths: None,
             #[cfg(target_os = "linux")]
@@ -661,6 +716,11 @@ impl App {
                 Tone::Warn,
             ),
             _ => {}
+        }
+        // A direct start that could not launch opens the normal launcher on Game Setup, with the
+        // saved game selection preserved, so the player can fix the input.
+        if let Some(page) = startup_error_page(direct_failure.as_ref()) {
+            app.open(page);
         }
         // Command line: `--page <name>` opens a page, `--boot-test` runs the
         // boot test as soon as the game data is detected.
@@ -883,6 +943,9 @@ impl App {
             app.notify(e, Tone::Bad);
         }
         app.note("Launcher started", Tone::Neutral);
+        if let Some(failure) = direct_failure {
+            app.notify(startup_fallback_notice(&failure), Tone::Warn);
+        }
         // Say this at startup, while the player is still on Overview. An older build still plays; the compare popup is
         // how a player decides whether a rebuild is worth it.
         if let Some(freshness) = crate::engine::build_freshness().filter(|f| f.needs_rebuild()) {
@@ -1007,6 +1070,41 @@ impl App {
         }
     }
 
+    /// Whether the selected game has the inputs a build needs. Kept in one place so Play, the
+    /// guide and the manual Build action all agree on when a build can start.
+    pub fn build_inputs_ready(&self) -> bool {
+        self.game.exefs.is_some() && (self.game.nup.is_some() || self.game.romfs.is_some())
+    }
+
+    /// Whether a build can be requested right now (the updater is not rewriting the tree).
+    pub fn can_start_build(&self) -> bool {
+        self.update.state != UpdateState::Downloading && self.build_inputs_ready()
+    }
+
+    /// Start a build and answer whether one is now running. Used by Play, the first-run guide
+    /// and Overview, so an automatic attempt is only recorded when the job was accepted.
+    pub fn start_build(&mut self) -> bool {
+        if self.running(JobKind::Engine).is_some() {
+            return true;
+        }
+        if self.update.state == UpdateState::Downloading {
+            self.notify(
+                "The launcher is installing an update; it restarts when that finishes",
+                Tone::Warn,
+            );
+            return false;
+        }
+        if !self.build_inputs_ready() {
+            self.notify(
+                "Choose the game data on Game Setup before building",
+                Tone::Warn,
+            );
+            return false;
+        }
+        self.start(JobKind::Engine);
+        self.running(JobKind::Engine).is_some()
+    }
+
     /// Start a job of `kind` unless one is already running.
     pub fn start(&mut self, kind: JobKind) {
         let replace_decoded = std::mem::take(&mut self.decode_replace);
@@ -1093,9 +1191,36 @@ impl App {
         self.jobs.push(job);
     }
 
+    /// Whether the migration left an action that must finish before Play.
+    pub fn engine_migration_blocked(&self) -> bool {
+        matches!(
+            self.engine_notice,
+            Some(weave_core::LauncherNotice::ActionRequired { .. })
+        )
+    }
+
+    /// Retry the startup migration from the notice near Play and refresh the
+    /// engine lookup so a corrected install is found in this session.
+    pub fn retry_engine_migration(&mut self) {
+        let _ = weave_core::retry_launcher_migration();
+        self.engine_notice = weave_core::take_launcher_notice();
+        crate::platform::forget_resolved_folders();
+        crate::engine::forget_root();
+        if matches!(self.engine_notice, Some(weave_core::LauncherNotice::Migrated)) {
+            self.note("The installation now uses WeaveCore", Tone::Accent);
+        }
+    }
+
     /// Play, after preparing the game folder when it needs it: engines that stream packed files start directly, while an older game
     /// folder that still needs an extracted overlay runs the same check Game Setup offers and starts on its own when it finishes (issue #24).
     pub fn play(&mut self) {
+        if self.engine_migration_blocked() {
+            self.notify(
+                "Finish the WeaveCore engine update before starting the game. Choose Retry migration near Play, or open Engine setup.",
+                Tone::Warn,
+            );
+            return;
+        }
         #[cfg(target_os = "linux")]
         if self.detecting_paths.is_some() {
             self.play_after_detection = true;
@@ -1107,6 +1232,16 @@ impl App {
             self.notify(
                 "The game is already running. Close it before you start another copy: two copies share the game folder and the graphics card, which shows as lag spikes.",
                 Tone::Warn,
+            );
+            return;
+        }
+        // A build already on its way from Play (or started from Overview) is the same work:
+        // wait for it and continue into the game instead of starting a second build.
+        if self.running(JobKind::Engine).is_some() {
+            self.play_after_build = true;
+            self.notify(
+                "Building the game from your copy; it starts when the build finishes",
+                Tone::Accent,
             );
             return;
         }
@@ -1127,6 +1262,27 @@ impl App {
                 "Writing the files this package keeps packed: the game starts when that finishes",
                 Tone::Accent,
             );
+            return;
+        }
+        // The first Play on a host that builds the game does the first build itself. Players do
+        // not have to find the separate Build button: the build runs with progress here, and
+        // Play resumes on its own when the executable is ready.
+        if !engine::ready() {
+            if !crate::platform::build_supported() {
+                self.notify(
+                    "The game engine is not built yet. Restore the engine from the release archive, or set its folder on Game Setup.",
+                    Tone::Warn,
+                );
+                return;
+            }
+            self.play_after_build = true;
+            self.notify(
+                "Preparing the game for its first start: building it from your copy, then it starts",
+                Tone::Accent,
+            );
+            if !self.start_build() {
+                self.play_after_build = false;
+            }
             return;
         }
         // A freshly extracted install has no uncompressed `main` and no shader cache yet. Both are
@@ -1220,6 +1376,9 @@ impl App {
                 } else {
                     self.notify(text, Tone::Bad);
                 }
+                if kind == JobKind::Engine {
+                    self.play_after_build = false;
+                }
                 // A Play waiting on the check has to be dropped, or it would start the game after a failure.
                 #[cfg(target_os = "linux")]
                 if kind == JobKind::Detect {
@@ -1278,6 +1437,7 @@ impl App {
                     drop(p);
                     self.stale_build_cache = None;
                     self.stale_build_cached_at = None;
+                    let continue_play = std::mem::take(&mut self.play_after_build);
                     // A native Linux build changes which Trinity payload the game
                     // loads. Refresh the authoritative copy before the next Play.
                     let (message, tone) = match trinity_bundle::ensure_installed() {
@@ -1298,6 +1458,9 @@ impl App {
                         ),
                     };
                     self.notify(message, tone);
+                    if continue_play {
+                        self.play();
+                    }
                 }
                 Some(JobResult::Toolchain) => {
                     drop(p);
@@ -2128,12 +2291,27 @@ fn preview_text(p: &mods::Prepared) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        audio_boost_master, capture_unit, game_arg, parse_capture_devices, ready_update_toast, App,
+        audio_boost_master, capture_unit, parse_capture_devices, ready_update_toast, App,
         ReadyUpdateToast, ToastAction,
     };
     use crate::pages::{Page, PageLink, PageSection};
     use crate::updater::{Asset, Release};
     use crate::widgets::Tone;
+
+    #[test]
+    fn engine_migration_notice_blocks_play_only_for_action_required() {
+        let mut app = App::minimal();
+        assert!(!app.engine_migration_blocked(), "a clean install is not blocked");
+        app.engine_notice = Some(weave_core::LauncherNotice::Migrated);
+        assert!(!app.engine_migration_blocked());
+        app.engine_notice = Some(weave_core::LauncherNotice::ActionRequired {
+            message: "retry the update".into(),
+            can_retry: true,
+        });
+        assert!(app.engine_migration_blocked());
+        app.engine_notice = None;
+        assert!(!app.engine_migration_blocked());
+    }
 
     #[test]
     fn version_line_names_the_platform_it_was_built_for() {
@@ -2236,6 +2414,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn play_waits_for_a_running_build_and_starts_when_it_finishes() {
+        use super::JobKind;
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        use std::sync::{Arc, Mutex};
+        let mut app = App::minimal();
+        app.jobs.push(crate::jobs::Job {
+            kind: JobKind::Engine,
+            started: std::time::Instant::now(),
+            progress: Arc::new(Mutex::new(crate::jobs::Progress::default())),
+            cancel: Arc::new(AtomicBool::new(false)),
+            steps: Arc::new(AtomicU64::new(0)),
+            handle: None,
+        });
+        app.play();
+        assert!(app.play_after_build, "Play should wait for the build already running");
+        assert!(app.toasts.last().is_some_and(|t| t.text.contains("starts when the build finishes")));
+    }
+
+    #[test]
+    fn a_build_request_without_game_inputs_is_refused() {
+        use super::JobKind;
+        let mut app = App::minimal();
+        assert!(!app.build_inputs_ready());
+        assert!(!app.start_build());
+        assert!(app.running(JobKind::Engine).is_none());
+        assert!(app.toasts.last().is_some_and(|t| t.text.contains("Choose the game data")));
+    }
+
+    #[test]
+    fn a_failed_build_drops_the_waiting_play() {
+        use super::JobKind;
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        use std::sync::{Arc, Mutex};
+        let mut app = App::minimal();
+        app.play_after_build = true;
+        app.jobs.push(crate::jobs::Job {
+            kind: JobKind::Engine,
+            started: std::time::Instant::now(),
+            progress: Arc::new(Mutex::new(crate::jobs::Progress {
+                finished: true,
+                failed: Some("the test build stopped".into()),
+                ..Default::default()
+            })),
+            cancel: Arc::new(AtomicBool::new(false)),
+            steps: Arc::new(AtomicU64::new(0)),
+            handle: None,
+        });
+        app.poll_jobs();
+        assert!(
+            !app.play_after_build,
+            "a failed first build must not start the game when the error is shown"
+        );
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn play_waits_for_the_latest_detection_even_after_the_worker_finishes() {
@@ -2289,21 +2522,6 @@ mod tests {
     }
 
     #[test]
-    fn game_takes_the_path_after_it_and_nothing_else() {
-        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            game_arg(&args(&["EmblemWeave.exe", "--game", r"C:\Games\FEFW.nup"])),
-            Some(r"C:\Games\FEFW.nup".to_string())
-        );
-        assert_eq!(game_arg(&args(&["EmblemWeave.exe"])), None);
-        assert_eq!(game_arg(&args(&["EmblemWeave.exe", "--game"])), None);
-        assert_eq!(
-            game_arg(&args(&["EmblemWeave.exe", "--game", "--page", "Overview"])),
-            None
-        );
-    }
-
-    #[test]
     fn cancelling_the_above_100_warning_restores_the_previous_master_volume() {
         let previous = 0.73;
         let kept = audio_boost_master(175, previous, false);
@@ -2339,7 +2557,7 @@ mod tests {
                 dep: dep("runtime"),
                 status: Status::Ready {
                     version: "prebuilt for this release (5 MB)".into(),
-                    path: Some(std::path::PathBuf::from("engine/tools/build/fefw_rt.dll")),
+                    path: Some(std::path::PathBuf::from("engine/tools/build/weavecore.dll")),
                 },
                 required: true,
             },
@@ -2401,7 +2619,7 @@ mod tests {
         broken[0].status = crate::deps::Status::Incomplete {
             found: "the bundled runtime".into(),
             path: None,
-            why: "fefw_rt.lib is missing".into(),
+            why: "weavecore.lib is missing".into(),
         };
         let mut probed = false;
         let (text, code) = super::toolchain_report(true, &broken, || {
@@ -2777,6 +2995,7 @@ impl App {
             last_job_log_path: None,
             activity: Vec::new(),
             toasts: Vec::new(),
+            engine_notice: None,
             crash_notices: Vec::new(),
             confirm: None,
             decode_replace: false,
@@ -2788,6 +3007,7 @@ impl App {
             boot_on_start: false,
             build_on_start: false,
             play_after_repair: false,
+            play_after_build: false,
             #[cfg(target_os = "linux")]
             detecting_paths: None,
             #[cfg(target_os = "linux")]
@@ -3489,8 +3709,8 @@ fn build_shaders_cli(args: &[String]) -> i32 {
     #[cfg(target_os = "linux")]
     {
         let (mut config, _warning) = Config::load();
-        if let Some(game) = game_arg(args) {
-            if let Err(e) = crate::playtest::apply_game_arg(&mut config, &game) {
+        if let Some(game) = startup::game_arg(args) {
+            if let Err(e) = crate::startup::apply_game_arg(&mut config, &game) {
                 eprintln!("--build-shaders: {e}");
                 return 1;
             }
@@ -3498,7 +3718,7 @@ fn build_shaders_cli(args: &[String]) -> i32 {
         crate::linux::resolve_saved_game(&mut config);
         let Some(root) = engine::root() else {
             eprintln!(
-                "--build-shaders: the engine folder engine/fefw-recomp is missing beside the launcher"
+                "--build-shaders: the engine folder engine/weavecore (or legacy engine/fefw-recomp) is missing beside the launcher"
             );
             return 1;
         };
@@ -3678,16 +3898,6 @@ fn capture_scale(args: &[String]) -> Option<f32> {
         .filter(|s| (0.5..=4.0).contains(s))
 }
 
-/// `--game PATH`: the dump this run uses, a package file or an extracted folder. A missing path, or another
-/// option in its place, is no choice.
-fn game_arg(args: &[String]) -> Option<String> {
-    args.iter()
-        .position(|a| a == "--game")
-        .and_then(|i| args.get(i + 1))
-        .filter(|p| !p.trim().is_empty() && !p.starts_with("--"))
-        .cloned()
-}
-
 /// `--scroll POINTS` for a screenshot run: the page offset to capture, so a
 /// row below the first screenful can be checked without a window taller than
 /// the display.
@@ -3804,6 +4014,7 @@ fn print_storage_paths() -> ! {
         for (name, path) in [
             ("engine", root.clone()),
             ("engine_output", engine::output_root(&root)),
+            ("carried_tools", portable::dir_for(&root)),
             ("shader_corpus", corpus),
             ("shader_cache", spirv),
             ("bc7_cache", engine::bc7_cache_dir(&root)),
@@ -3814,13 +4025,78 @@ fn print_storage_paths() -> ! {
     std::process::exit(0)
 }
 
+/// Print how this process's arguments select the startup mode and resolve the game input, without
+/// opening a window or writing settings. Used by the integration tests that start the real
+/// executable with RecompLauncher's environment and arguments.
+fn print_startup_intent() -> ! {
+    let args: Vec<String> = std::env::args().collect();
+    match crate::recomplaunch::startup_intent_now(&args) {
+        crate::recomplaunch::StartupIntent::Launcher => {
+            println!("intent=launcher");
+            if let Some(game) = crate::startup::game_arg(&args) {
+                println!("game={game}");
+            }
+            std::process::exit(0);
+        }
+        crate::recomplaunch::StartupIntent::Direct { .. } => {
+            let (mut config, _) = Config::load();
+            if let Err(error) = crate::recomplaunch::resolve_direct_config(&mut config, &args) {
+                eprintln!("startup-intent: {error}");
+                std::process::exit(1);
+            }
+            println!("intent=direct");
+            println!("game_root={}", config.paths.game_root);
+            println!("exefs={}", config.paths.exefs);
+            println!("romfs={}", config.paths.romfs);
+            println!("dlc={}", config.paths.dlc);
+            std::process::exit(0);
+        }
+    }
+}
+
+/// Test seam: report the state the launcher window would open with after a failed direct
+/// start, without creating the window. Used by the RecompLauncher direct-start end-to-end
+/// test (`EW_TEST_DIRECT_FALLBACK`).
+fn print_direct_fallback_probe(args: &[String]) -> ! {
+    let (mut config, _) = Config::load();
+    let direct_failure = take_startup_fallback(&mut config, args);
+    config.lab.normalize();
+    let page = startup_error_page(direct_failure.as_ref()).unwrap_or(Page::Overview);
+    let reason = direct_failure
+        .as_ref()
+        .map(|failure| failure.message.replace(['\r', '\n'], " "))
+        .unwrap_or_default();
+    let notice = direct_failure
+        .as_ref()
+        .map(startup_fallback_notice)
+        .unwrap_or_default()
+        .replace(['\r', '\n'], " ");
+    println!("outcome=fallback");
+    println!("page={}", page.label());
+    println!(
+        "game_valid={}",
+        direct_failure.as_ref().is_some_and(|failure| failure.game_valid)
+    );
+    println!("reason={reason}");
+    println!("notice={notice}");
+    println!("game_root={}", config.paths.game_root);
+    println!("exefs={}", config.paths.exefs);
+    println!("romfs={}", config.paths.romfs);
+    println!(
+        "config_saved={}",
+        Config::path().is_some_and(|path| path.exists())
+    );
+    std::process::exit(0);
+}
+
 /// Write the run configuration for a packed package, mods and add-on content
 /// through the normal Play configuration path, print the result and exit.
 /// Used by the launcher-to-runtime integration test; it does not start a game.
 fn write_play_config_probe() -> ! {
     let probe = (|| -> Result<(), String> {
         let (config, _) = Config::load();
-        let root = engine::root().ok_or("the engine folder engine/fefw-recomp is missing")?;
+        let root = engine::root()
+            .ok_or("the engine folder engine/weavecore (or legacy engine/fefw-recomp) is missing")?;
         let dir = engine::run_dir().ok_or(crate::platform::NO_DATA_DIR)?;
         let exe = engine::game_exe(&root);
         let romfs = PathBuf::from(config.paths.romfs.trim());
@@ -3940,6 +4216,9 @@ pub fn desktop_main() -> eframe::Result<()> {
     }
     if args.iter().any(|a| a == "--print-storage-paths") {
         print_storage_paths();
+    }
+    if args.iter().any(|a| a == "--print-startup-intent") {
+        print_startup_intent();
     }
     if args.iter().any(|a| a == "--write-storage-probe") {
         write_storage_probe();
@@ -4084,7 +4363,7 @@ pub fn desktop_main() -> eframe::Result<()> {
             }
         }
     }
-    // The Graphics page's preset picker, runnable from a console: copies the shipped shaders and preset beside fefw.exe
+    // The Graphics page's preset picker, runnable from a console: copies the shipped shaders and preset beside weavecore.exe
     // and points ReShade.ini at them.
     if let Some(i) = args.iter().position(|a| a == "--apply-preset") {
         let name = args.get(i + 1).cloned().unwrap_or_default();
@@ -4328,6 +4607,28 @@ pub fn desktop_main() -> eframe::Result<()> {
     // is what the kernel's ptrace scope requires.
     if args.iter().any(|a| a == playtest::ARG) {
         std::process::exit(playtest::run(&args));
+    }
+    // RecompLauncher setup step: build from the player's copy without a window, in the format
+    // its setup screen reads.
+    if args.iter().any(|a| a == recomplaunch::PREPARE_ARG) {
+        std::process::exit(recomplaunch::run_prepare(&args));
+    }
+    // RecompLauncher Play: skip the launcher window and start the game. A failure opens the
+    // normal launcher with the reason instead of exiting silently.
+    if recomplaunch::startup_intent_now(&args).is_direct() {
+        match recomplaunch::run_direct(&args) {
+            Ok(code) => std::process::exit(code),
+            Err(failure) => {
+                eprintln!(
+                    "EmblemWeave could not start directly: {}",
+                    failure.message
+                );
+                recomplaunch::set_gui_error(failure);
+                if std::env::var_os(recomplaunch::TEST_DIRECT_FALLBACK_ENV).is_some() {
+                    print_direct_fallback_probe(&args);
+                }
+            }
+        }
     }
     // Screenshot and layout checks need a repeatable window size; it changes
     // this run only and never touches the saved preferences. `--scale 2`

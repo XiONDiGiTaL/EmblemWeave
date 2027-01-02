@@ -4,7 +4,7 @@
 
 The game plays ``Movie/Product/MV00_00.webm`` automatically at start-up.  For
 each cutscene this harness writes a disposable RomFS mod that puts the target
-at that path, launches one ``fefw.exe`` with a fresh save and a dedicated ini,
+at that path, launches one ``weavecore.exe`` with a fresh save and a dedicated ini,
 and stops it once the player acquires the end-of-stream frame.  Nothing in the
 runtime or the game data is modified.
 
@@ -25,7 +25,7 @@ Examples::
         --movies-dir "<extracted-romfs>/Movie/Product"
 
     python tools/cutscene_matrix.py \
-        --engine engine/fefw-recomp/game-build/fefw/build/release/fefw.exe \
+        --engine engine/weavecore/game-build/weavecore/build/release/weavecore.exe \
         --base-ini _recovery/boot-check/fefw.ini \
         --movies-dir "<extracted-romfs>/Movie/Product" \
         --gpu "<adapter name or index>" --headless
@@ -231,7 +231,7 @@ def gpu_matches(requested: str, actual: str, index: int | None) -> bool:
 
 
 def parse_gpu_list(text: str) -> list[tuple[int, str]]:
-    """Parse ``fefw.exe --list-gpus`` lines: ``GPU 0<TAB>name<TAB>kind<TAB>bytes``."""
+    """Parse ``weavecore.exe --list-gpus`` lines: ``GPU 0<TAB>name<TAB>kind<TAB>bytes``."""
     gpus: list[tuple[int, str]] = []
     for line in text.splitlines():
         parts = line.strip().split("\t")
@@ -693,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma-separated cutscene stems or file names")
     parser.add_argument("--limit", type=int, help="run only the first N selected cutscenes")
     parser.add_argument("--expect-count", type=int, default=EXPECTED_CUTSCENES, help="required .webm count (0 disables)")
-    parser.add_argument("--engine", help="fefw.exe to launch")
+    parser.add_argument("--engine", help="weavecore.exe to launch")
     parser.add_argument("--base-ini", help="existing fefw.ini with [fs] paths and shader caches")
     parser.add_argument("--exefs", help="override [fs] exefs")
     parser.add_argument("--romfs", help="override [fs] romfs (folder or .nup)")

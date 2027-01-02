@@ -2587,7 +2587,7 @@ fn detect_shader_translator() -> Status {
             version: None,
             meets_min: Some(false),
             update: "Bundled".into(),
-            detail: "The engine folder engine/fefw-recomp is missing beside the launcher.".into(),
+            detail: "The engine folder engine/weavecore is missing beside the launcher.".into(),
             why: "Reinstall or unpack the complete EmblemWeave package; the translator ships inside it.".into(),
             path: None,
         };
@@ -3446,6 +3446,34 @@ pub fn start_install(spec: &str) -> Result<String, String> {
 /// The validator status for the Requirements registry (`deps.rs`) on Linux.
 pub fn spirv_status() -> Status {
     detect_spirv(false)
+}
+
+/// Prepare the shader validator during first-run preparation instead of sending the player to
+/// the Requirements page. A working user-local or system validator is reused untouched; only a
+/// missing, outdated or broken one is installed, with the same signature/size checks, staging and
+/// rollback as the Requirements button. Progress and every step go to the running Play job.
+pub fn ensure_play_validator(
+    progress: &mut dyn FnMut(&str, Option<f32>),
+    log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let status = detect_spirv(false);
+    if status.state == State::Ready && status.meets_min != Some(false) {
+        return Ok(());
+    }
+    log(&format!(
+        "spirv-val is not ready ({}); preparing it automatically for shader validation",
+        status.detail
+    ));
+    let _lock = InstallLock::acquire()?;
+    install_dep("spirv-tools", progress, log)?;
+    let after = detect_spirv(false);
+    if after.state != State::Ready || after.meets_min == Some(false) {
+        return Err(format!(
+            "the shader validator was installed, but it still does not pass its check: {}",
+            after.detail
+        ));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

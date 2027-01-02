@@ -29,19 +29,21 @@ GENERATED = {
     "TrinityCore/exefs/Trinity.dll",
     "TrinityCore/plugin.json",
     "TrinityCore/emblemweave.json",
-    "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/spirv_harness.exe",
-    "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt",
-    "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt",
-    "engine/fefw-recomp/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt",
-    # Staged by tools/package_release.ps1 from the fefw_rt build and game-build/fefw sources.
-    "engine/fefw-recomp/tools/build/fefw_rt.dll",
-    "engine/fefw-recomp/tools/build/sdk/fefw_rt.lib",
-    "engine/fefw-recomp/tools/build/sdk/fefw_rt_api.h",
-    "engine/fefw-recomp/tools/build/sdk/fefw_stub.cpp",
-    "engine/fefw-recomp/tools/build/sdk/fefw_fma.c",
-    "engine/fefw-recomp/tools/build/sdk/fefw.rc",
-    "engine/fefw-recomp/tools/build/sdk/fefw.manifest",
-    "engine/fefw-recomp/tools/build/sdk/fefw.ico",
+    "engine/weavecore/tools/shaders/prebuilt/win-x64/spirv_harness.exe",
+    "engine/weavecore/tools/shaders/prebuilt/win-x64/LICENSE.Ryujinx.MIT.txt",
+    "engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-LICENSE.txt",
+    "engine/weavecore/tools/shaders/prebuilt/win-x64/DOTNET-THIRD-PARTY-NOTICES.txt",
+    # Staged by tools/package_release.ps1 from the weavecore_rt build and game-build/weavecore sources.
+    "engine/weavecore/tools/build/weavecore.dll",
+    "engine/weavecore/tools/build/sdk/weavecore.lib",
+    "engine/weavecore/tools/build/sdk/weavecore_rt_api.h",
+    "engine/weavecore/tools/build/sdk/weavecore_stub.cpp",
+    "engine/weavecore/tools/build/sdk/weavecore_fma.c",
+    "engine/weavecore/tools/build/sdk/weavecore.rc",
+    "engine/weavecore/tools/build/sdk/weavecore.manifest",
+    "engine/weavecore/tools/build/sdk/weavecore.ico",
+    # Legacy transition marker written by tools/package_release.ps1.
+    "engine/fefw-recomp/README-LEGACY.txt",
 }
 
 
@@ -57,12 +59,22 @@ def workflow_required_paths() -> list[str]:
     return re.findall(r'--require "EmblemWeave-v\$\{VERSION\}/([^"]+)"', text)
 
 
+def source_exists(path: str) -> bool:
+    """Release paths use engine/weavecore; the source checkout may still be legacy."""
+    if (ROOT / path).exists():
+        return True
+    staged = "engine/weavecore/"
+    if path.startswith(staged):
+        return (ROOT / "engine/weavecore" / path[len(staged):]).exists()
+    return False
+
+
 class RequiredFileTests(unittest.TestCase):
     def test_package_required_files_exist(self) -> None:
         missing = [
             path
             for path in package_required_paths()
-            if path not in GENERATED and not (ROOT / path).exists()
+            if path not in GENERATED and not source_exists(path)
         ]
         self.assertEqual(
             missing,
@@ -74,7 +86,7 @@ class RequiredFileTests(unittest.TestCase):
         missing = [
             path
             for path in workflow_required_paths()
-            if path not in GENERATED and not (ROOT / path).exists()
+            if path not in GENERATED and not source_exists(path)
         ]
         self.assertEqual(
             missing,

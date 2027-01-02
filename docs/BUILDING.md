@@ -19,18 +19,18 @@ cargo build --release -p emblemweave
 The Windows launcher is `target\release\EmblemWeave.exe`. The command-line tools are
 built alongside it:
 
-For a native Linux launcher build, use the target and system dependencies in [Linux build](LINUX_BUILD.md). That guide also covers the native ELF game engine and its separate `build_game.sh` workflow. The PowerShell commands below are Windows-only. The manual `build_fefw.ps1` flow below is the developer/source build; the release player build compiles lifted code with its managed Zig compiler against the prebuilt runtime and does not need Visual Studio, the Windows SDK, LLVM, CMake or Ninja.
+For a native Linux launcher build, use the target and system dependencies in [Linux build](LINUX_BUILD.md). That guide also covers the native ELF game engine and its separate `build_game.sh` workflow. The PowerShell commands below are Windows-only. The manual `build_weavecore.ps1` flow below is the developer/source build; the release player build compiles lifted code with its managed Zig compiler against the prebuilt runtime and does not need Visual Studio, the Windows SDK, LLVM, CMake or Ninja.
 
 ### The engine build without the extra flags
 
 A normal checkout keeps the lifted libraries in
-`engine/fefw-recomp/work/build/fefw`, which is already the engine's default.
+`engine/weavecore/work/build/weavecore`, which is already the engine's default.
 Fetch the pinned texture decoder sources before building the game manually.
 The launcher fetches them during setup.
 
 ```powershell
-pwsh -NoProfile -File engine/fefw-recomp/tools/textures/scripts/fetch_third_party.ps1
-pwsh -NoProfile -File engine/fefw-recomp/game-build/scripts/build_fefw.ps1
+pwsh -NoProfile -File engine/weavecore/tools/textures/scripts/fetch_third_party.ps1
+pwsh -NoProfile -File engine/weavecore/game-build/scripts/build_weavecore.ps1
 ```
 
 The Windows launcher chooses the engine's compiler concurrency from the machine it is on: it leaves two logical CPUs and
@@ -69,19 +69,19 @@ For example, to run the game from the command line:
 target\release\ew-run --module work\decoded\main --romfs <game-dump>\romfs --nacp <game-dump>\data\control\control.nacp
 ```
 
-The baseline engine in `engine/` is a separate checkout with its own build notes (`engine/fefw-recomp/docs/BUILDING.md`).
-It builds `fefw.exe` with CMake, Ninja and `clang-cl`; when a vcpkg `libvpx:x64-windows-static` install is present
+The baseline engine in `engine/` is a separate checkout with its own build notes (`engine/weavecore/docs/BUILDING.md`).
+It builds `weavecore.exe` with CMake, Ninja and `clang-cl`; when a vcpkg `libvpx:x64-windows-static` install is present
 (under `NXRT_LIBVPX_ROOT`, or in a vcpkg installation), the runtime also decodes the title's VP9/VP8 movies on the host.
 
 The engine's source and build path handling is covered without building the whole game:
 
 ```powershell
-pwsh -NoProfile -File engine/fefw-recomp/recomp/tests/build_paths.ps1
+pwsh -NoProfile -File engine/weavecore/recomp/tests/build_paths.ps1
 ```
 
 It configures and runs a small CMake/Ninja project from folders containing spaces, `&`, parentheses, non-ASCII
 text and long names (and combinations of them), using the same `CMAKE_NINJA_FORCE_RESPONSE_FILE=ON` setting as
-`build_game.cmd` and `build_fefw.ps1`. It needs `cmake`, `ninja` and LLVM's `clang-cl`; pass `-ClangCl <path>`
+`build_game.cmd` and `build_weavecore.ps1`. It needs `cmake`, `ninja` and LLVM's `clang-cl`; pass `-ClangCl <path>`
 when LLVM is not on `PATH`. This is a path-handling check, not a build of the game.
 
 ## Testing and verification
@@ -169,6 +169,6 @@ crates/ew-boot/      experimental runtime work: image, startup, scheduler, host 
 crates/ew-gfx/       experimental host Vulkan device and presenter
 crates/ew-runtime/   experimental guest memory and service registry
 docs/                status, architecture, graphics, legal, upstream, changelog
-engine/fefw-recomp/  the integrated primary engine (GPL-3.0, its own license and notices)
+engine/weavecore/  the integrated primary engine (GPL-3.0, its own license and notices)
 tools/               decoding helper, release and verification scripts
 ```

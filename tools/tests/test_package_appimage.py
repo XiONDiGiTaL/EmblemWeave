@@ -32,8 +32,12 @@ def fake_library(soname: str) -> bytes:
 
 def fake_stage(root: Path, version: str = "0.1.48-beta.1") -> Path:
     stage = root / f"EmblemWeave-v{version}-linux-x64"
-    (stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release").mkdir(parents=True)
-    (stage / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw").write_bytes(fake_native_engine())
+    engine = stage / "engine" / "weavecore"
+    for marker in ("recomp/CMakeLists.txt", "runtime/CMakeLists.txt", "game-build/weavecore/CMakeLists.txt"):
+        (engine / marker).parent.mkdir(parents=True, exist_ok=True)
+        (engine / marker).write_text("marker\n", encoding="utf-8")
+    (engine / "game-build" / "weavecore" / "build" / "release").mkdir(parents=True)
+    (engine / "game-build" / "weavecore" / "build" / "release" / "weavecore").write_bytes(fake_native_engine())
     (stage / "EmblemWeave").write_bytes(b"\x7fELF" + b"\0" * 64)
     (stage / "EmblemWeave").chmod(0o755)
     (stage / "recomplauncher.json").write_text(
@@ -89,7 +93,9 @@ class AppDirTests(unittest.TestCase):
         self.assertNotIn('$APPDIR/usr/lib${LD_LIBRARY_PATH', text)
         self.assertNotIn("x86_64-linux-gnu", text)
         self.assertTrue((self.appdir / "recomplauncher.json").is_file())
-        self.assertTrue((self.appdir / "engine" / "fefw-recomp" / "game-build" / "fefw" / "build" / "release" / "fefw").is_file())
+        self.assertTrue((self.appdir / "engine" / "weavecore" / "game-build" / "weavecore" / "build" / "release" / "weavecore").is_file())
+        self.assertIn('EW_ENGINE="$APPDIR/engine/weavecore"', text)
+        self.assertNotIn("engine/fefw-recomp", text, "AppRun selects only WeaveCore")
         for name, target in (("emblemweave.png", "usr/share/icons/hicolor/256x256/apps/emblemweave.png"), (".DirIcon", "emblemweave.png")):
             link = self.appdir / name
             self.assertTrue(link.is_symlink(), name)
@@ -97,6 +103,15 @@ class AppDirTests(unittest.TestCase):
             self.assertFalse(os.path.isabs(os.readlink(link)))
         self.assertEqual(info["launcher"], "usr/bin/emblemweave")
         self.assertEqual(info["apprun"], "AppRun")
+
+    def test_legacy_engine_layout_is_refused(self):
+        engine = self.stage / "engine"
+        (engine / "weavecore").rename(engine / "fefw-recomp")
+        with self.assertRaises(SystemExit) as caught:
+            with redirect_stderr(io.StringIO()) as err:
+                pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn("no native WeaveCore engine", err.getvalue())
 
     def test_apprun_marks_a_mounted_launch_and_hides_appimage_from_the_app(self):
         pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
@@ -236,7 +251,7 @@ class AppDirTests(unittest.TestCase):
         engine.unlink()
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             pai.build_appdir(self.stage, self.appdir, "0.1.48-beta.1")
-        self.assertIn("no native engine", err.getvalue())
+        self.assertIn("no native WeaveCore engine", err.getvalue())
 
     def test_runtime_libraries_are_bundled_when_given(self):
         libs = self.root / "runtime-libs"

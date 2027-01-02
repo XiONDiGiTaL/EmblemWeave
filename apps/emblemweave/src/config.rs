@@ -1378,7 +1378,7 @@ pub struct Config {
     /// rename, disable or reorder mod folders.
     #[serde(default)]
     pub mod_safe_mode: bool,
-    /// Show the runtime's debug console window (fefw.exe). Off by default to
+    /// Show the runtime's debug console window (weavecore.exe). Off by default to
     /// avoid an unwanted console window; on displays the console for troubleshooting.
     /// Logging to fefw.log continues regardless of this setting.
     pub show_debug_console: bool,

@@ -39,24 +39,34 @@ import release_manifest  # noqa: E402
 CHUNK = 1 << 20
 
 # Extras in these trees are the player's data, not a release mismatch. Keep this
-# list narrow: a stale file under docs/ or engine/fefw-recomp/recomp/ is exactly
+# list narrow: a stale file under docs/ or engine/weavecore/recomp/ is exactly
 # what a mixed install leaves behind and should be reported.
 USER_TREES = (
     "data/",
     "backups/",
     "logs/",
     "upscalers/",
-    "engine/fefw-recomp/game/",
-    "engine/fefw-recomp/work/",
-    "engine/fefw-recomp/build/",
-    "engine/fefw-recomp/runtime/build/",
-    "engine/fefw-recomp/game-build/fefw/build/",
-    "engine/fefw-recomp/tools/download/",
-    "engine/fefw-recomp/tools/textures/third_party/",
-    "engine/fefw-recomp/tools/shaders/third_party/",
-    "engine/fefw-recomp/tools/shaders/prebuilt/linux-x64/",
+    # Both engine directory names can hold generated files: releases stage
+    # engine/weavecore, while older installs keep engine/fefw-recomp.
+    *(
+        f"engine/{engine}/{generated}"
+        for engine in ("weavecore", "fefw-recomp")
+        for generated in (
+            "game/",
+            "work/",
+            "build/",
+            "runtime/build/",
+            "game-build/weavecore/build/",
+            "game-build/fefw/build/",
+            "tools/download/",
+            "tools/textures/third_party/",
+            "tools/shaders/third_party/",
+            "tools/shaders/prebuilt/linux-x64/",
+        )
+    ),
 )
 USER_FILES = {
+    "engine/weavecore/engine.txt",
     "engine/fefw-recomp/engine.txt",
     "engine.txt",
     # A player may keep the published verification sidecars beside the launcher; they are not release files.

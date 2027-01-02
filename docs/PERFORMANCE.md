@@ -3,11 +3,18 @@
 What the build does to make the game cheap to run, what was measured rather than assumed, and what was read from
 other recompilation projects and deliberately not copied.
 
+## Baseline (2027-01-01, pre-change)
+
+[PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) records the repeatable Windows and Linux performance and
+profiling baseline measured on the working tree before engine changes: exact hardware, binaries, scenarios,
+templates, commands, results and limitations. Machine-readable reports are in
+[docs/evidence/performance/baseline-2027-01-01/](evidence/performance/baseline-2027-01-01/summary.json).
+
 ## Measured
 
 | Change | Before | After | How it was measured |
 | --- | ---: | ---: | --- |
-| `/OPT:REF /OPT:ICF` on the `fefw.exe` link (`game-build/fefw/CMakeLists.txt`) | 173,405,696 bytes | 168,420,352 bytes | Relink only (`cmake --build . --target fefw`, 22 s), then a 50 s play run that presented frames and logged 55 fps lines. |
+| `/OPT:REF /OPT:ICF` on the `weavecore.exe` link (`game-build/weavecore/CMakeLists.txt`) | 173,405,696 bytes | 168,420,352 bytes | Relink only (`cmake --build . --target fefw`, 22 s), then a 50 s play run that presented frames and logged 55 fps lines. |
 | SSE4.2 CRC-32C in the `.nx` readers (instead of the scalar table) | 0.48 GB/s | 9.91 GB/s | CRC microbenchmark, 64 MiB buffer, 32 passes per path on a test PC; both paths produced the same checksum. Single-threaded integrity-check rate, not a whole-game frame rate. |
 
 `/DEBUG` leaves `/OPT:REF` and `/OPT:ICF` off unless they are named, and the recompiled code repeats the same small
@@ -116,8 +123,8 @@ present here; the demo is one draw per frame and cannot show a replay-submission
 | --- | --- | --- | --- |
 | Maximized launcher caption drag (`apps/emblemweave/src/platform.rs`) | 0 px of window movement through a 1.9 s drag on the caption: winit starts a move only for a restored borderless window, so a maximized launcher sat still until it was restored by hand | restores under the pointer 40 ms after the press, then tracks the cursor with 0 px lag | A scripted Win32 probe (`SetCursorPos` + `mouse_event`, `GetWindowRect` at every step) against the installed launcher; the same probe on the restored path measures 0 px lag and a first move after 36 ms |
 | `Frames::stats()` (`apps/emblemweave/src/perf.rs`) | three copies of the last 900 frame times, each sorted, on every call the Diagnostics page and overview graph made | one copy, one sort, every number read from that order | `perf::tests`; the sort count is structural, not an FPS claim |
-| `FpsStats::snapshot()` (`engine/fefw-recomp/runtime/src/gfx/fps_stats.cpp`) | a fresh `std::vector` for up to 5 s of frames, allocated and filled every 250 ms while the counter is shown | the same buffer, kept per thread and refilled | `gfx_fps_stats` tests cover every number it reports; the allocation removal is not a gameplay FPS claim |
-| F1 counter (`engine/fefw-recomp/runtime/src/gfx/overlay.cpp`) | the most detailed view filled five lines into a four-float array | the array is sized for all five lines | code inspection; the fifth line only appears with frame generation on |
+| `FpsStats::snapshot()` (`engine/weavecore/runtime/src/gfx/fps_stats.cpp`) | a fresh `std::vector` for up to 5 s of frames, allocated and filled every 250 ms while the counter is shown | the same buffer, kept per thread and refilled | `gfx_fps_stats` tests cover every number it reports; the allocation removal is not a gameplay FPS claim |
+| F1 counter (`engine/weavecore/runtime/src/gfx/overlay.cpp`) | the most detailed view filled five lines into a four-float array | the array is sized for all five lines | code inspection; the fifth line only appears with frame generation on |
 
 No gameplay FPS number is claimed: none of these changes was measured on the game with a capture.
 
@@ -333,7 +340,7 @@ resolution remains a start-up render-scale choice, distinct from the upscaler.
 
 ## What the engine already does
 
-These are in `engine/fefw-recomp/runtime` and are on by default; `runtime/docs/CONFIG.md` has every key.
+These are in `engine/weavecore/runtime` and are on by default; `runtime/docs/CONFIG.md` has every key.
 
 - **Pipeline prewarm.** Pipelines met at a draw are recorded in `pipeline_keys.bin`; the next start builds them on
   worker threads before the draw asks (`prewarm_threads`).
@@ -366,7 +373,7 @@ whether the idea is worth pursuing here independently.
 | Pipeline cache that survives a translator change | carries translations from the previous translator | shader cache is keyed per translator identity | Worth checking: a translator update currently costs a fresh compile of everything. This is the most useful idea on the list. |
 | A new VMA block allocated ahead of time on a background thread (`VRAM_HEADROOM`) | yes | no | Candidate, but it must be measured: an extra block is memory held away from the game. The engine's own `tools/perf` scripts can compare a run with it on and off. |
 | `SignedZeroInfNanPreserve` on every stage | yes | no | Candidate, and a correctness question before a speed one: if the translated SPIR-V assumes IEEE denormals, preserving them can be *slower* and more correct. Test against the shader corpus, not by feel. |
-| GPU breadcrumbs (`VK_AMD_buffer_marker`) | yes, on by default | no | Diagnostics, not speed. Useful for the "device lost" reports; cheap to add behind an option. |
+| GPU breadcrumbs (`VK_AMD_buffer_marker`) | yes, on by default | yes, on by default (`[gfx] breadcrumbs`, when the device offers the extension; CPU stage breadcrumbs otherwise) | Diagnostics, not speed: present command-buffer markers 1/2/3 go into the device-lost report with scene label and recent submissions. See `runtime/docs/HARDENING.md`. Hardware device-loss runs were not done. |
 | Mesh shaders, per-draw fragment shading rate | yes | no | Not applicable: those are properties of NX2navi's own renderer, not of the NVN draws this engine replays. |
 | 1 ms timer kept while the window is not in front | yes | high-resolution waitable timer, no `timeBeginPeriod` | Equivalent result, better mechanism. Nothing to do. |
 
@@ -500,7 +507,7 @@ tested from what was not measured.
 | Controller hysteresis | `perf.adjust_interval_ms` (500 ms, 100..5000) and `perf.release_hold_ms` (2000 ms, 0..10000) use wall time. Raise steps need the interval under pressure; release steps wait for the hold and then need the interval between steps. Existing defaults are clamped and logged. | `gfx_perf` 12/12 passed; new `adjust_interval_and_release_hold_use_wall_time` covers pressure shorter than the interval, the hold and a release. The existing release test now feeds a longer cool window (the 5 s classification ring decays, then the hold, then release steps). |
 | Frame-generation and VRAM telemetry | One throttled `video_memory_snapshot()` (usage bytes, budget bytes, raw percent, live percent; at most one VMA query per 250 ms) now feeds the overlay, controller, residency code and diagnostics instead of per-frame queries; `vram_percent` and the byte figures come from the same sample. `perf_status.json` gains `vram_used_mb`, `vram_budget_mb`, `frame_gen_ratio`, `displayed_fps`, `adjust_interval_ms`, `release_hold_ms`. `avg_fps` stays rendered FPS; generated FPS is displayed minus rendered. The launcher shows VRAM use/budget, the game/present GPU split, and Rendered/Generated/Displayed pills only when frame generation is active (`ratio > 1.05`). | `gfx_perf` checks the JSON keys and single `avg_fps`; launcher tests cover the ratio math and old snapshots without the fields (serde defaults). Launcher UI was compiled by the test build but not viewed interactively. |
 | Performance advisor | Launcher Performance page: recommendations derived only from the live snapshot and current policy (GPU/VRAM pressure -> adaptive texture detail; VRAM pressure + residency on -> lower threshold by 10 points, floor 50%; CPU-bound -> lean draws / background texture prep; Streaming -> texture prep or +2 ms upload budget capped at 12 ms; shader backlog -> prewarm, then GPL; spikes -> stability optimizer). Each shows its live numbers, the exact change and a "Measured" or "Likely" confidence. Manual mode is named in the adaptive-detail change text and Apply switches it to Automatic, because Manual never actuates; a zero mip ceiling suppresses that suggestion. Nothing applies without pressing Apply; one backup of the previous Performance settings enables Restore. | Launcher `performance::tests`: 9 passed, including evidence text, confidence, apply effects, floors/caps and healthy-snapshot emptiness. UI clicks were not exercised. |
-| Regression comparison | `scene_bench.py compare --baseline A --candidate B [--tolerances file] [--json-out] [--md-out] [--no-fail]`: compares 13 metrics; non-finite values (NaN, infinity) count as missing, never as an improvement (mean FPS, 1% and 0.1% lows, P50/P99 frame time, render-thread P99, renderer CPU and replay per frame, `nvn.rstats` replay, GPU ms, VRAM total and GPU peak, pipeline cache hit rate). Default tolerance is percent of baseline plus an absolute floor; overridable per metric or by `default`; missing metrics do not fail; exits 1 on a regression and 2 on bad input. | `python -m unittest discover engine/fefw-recomp/tools/perf -p 'test_scene_bench.py'`: 7 tests passed (noise, regression, improvement, tolerance override, missing data, JSON/Markdown output, exit codes). No real capture pair was available to compare. |
+| Regression comparison | `scene_bench.py compare --baseline A --candidate B [--tolerances file] [--json-out] [--md-out] [--no-fail]`: compares 13 metrics; non-finite values (NaN, infinity) count as missing, never as an improvement (mean FPS, 1% and 0.1% lows, P50/P99 frame time, render-thread P99, renderer CPU and replay per frame, `nvn.rstats` replay, GPU ms, VRAM total and GPU peak, pipeline cache hit rate). Default tolerance is percent of baseline plus an absolute floor; overridable per metric or by `default`; missing metrics do not fail; exits 1 on a regression and 2 on bad input. | `python -m unittest discover engine/weavecore/tools/perf -p 'test_scene_bench.py'`: 7 tests passed (noise, regression, improvement, tolerance override, missing data, JSON/Markdown output, exit codes). No real capture pair was available to compare. |
 
 ### Not done, and why
 
@@ -540,7 +547,7 @@ inspection justified. All runs are from one Windows machine; no Linux run exists
 
 - Windows PC, AMD Radeon RX 7900 XT (driver 32.0.32031.5009, `amdvlk64.dll`), 16 logical processors, 180 Hz
   display, shared background load (machine busy 31-47% of 16 processors during runs).
-- `fefw.exe` built from this tree in Release (`D:/EmblemWeave-dev/tmp/ew-perf-build/fefw.exe`).
+- `weavecore.exe` built from this tree in Release (`D:/EmblemWeave-dev/tmp/ew-perf-build/weavecore.exe`).
 - Route `hub.nxs`: `@sleep 32000`, `@log BENCH start`, `@sleep 60000`, `@log BENCH end`, `@pass`. Window
   1920x1080, `[fefw] fps60=1 fps120=1` (cap 120), `[perf] target_fps=179`, present mode immediate, 4 images,
   frozen save (27 files), `[nvn] prewarm=1 gpl=1 compile_priority=below compile_eco=1 lean_draws=1`, sampler at
@@ -687,8 +694,8 @@ warm cache and shader pack, then use `scene_bench.py compare` to measure the run
   all six runs loaded that pack in 0.0-0.1 s with no rebuild.
 - Runs: six fresh copies of the same warm template (`work/bench/opt-r2` save, cache, keys, usage database,
   `hub.nxs`, `controls.ini` with 1920x1080, cap off, vsync off; `fefw.ini` with `prewarm=1 gpl=1`, only
-  `save_dir` changed). Command: `python -I engine/fefw-recomp/tools/perf/scene_bench.py capture --run-dir
-  work/bench/noise-floor/<run> --exe <old|new>/fefw.exe --script <run>/hub.nxs --max-seconds 112
+  `save_dir` changed). Command: `python -I engine/weavecore/tools/perf/scene_bench.py capture --run-dir
+  work/bench/noise-floor/<run> --exe <old|new>/weavecore.exe --script <run>/hub.nxs --max-seconds 112
   --timeout-pad 30 --link rtld --replay-stats 30 --gpu-stats 30 --tag <run>`. Order: old-1, new-1, old-2,
   new-2, old-3, new-3; all exited 0. Route: 32 s pre-roll, 60 s `BENCH start`..`BENCH end` window. Each run
   logged 1,763 keys loaded from file, 1,763 built ahead, 0 failed, 0 new keys and 0 draws waited. Draws/frame
@@ -900,7 +907,7 @@ Why not the others first:
 also accepts a plain function name: an entry `o` matches symbols equal to `o`, or containing `"::" + o + "("`
 or `" " + o + "("` (the same rule as `ObeliskChamber-src/runtime/src/diag/sampler.cpp`);
 `runtime/docs/CONFIG.md` documents it. The incremental build compiled only `sampler.cpp` and relinked
-`fefw.exe` (SHA-256 `4278b99b...`); that sampler-fix build did not change replay code. All five target names (`build_set_impl`,
+`weavecore.exe` (SHA-256 `4278b99b...`); that sampler-fix build did not change replay code. All five target names (`build_set_impl`,
 `mirror_begin_submit`, `resolve_read`, `note_gpu_write`, `w_vkUpdateDescriptorSets`) got `+0x` frames.
 
 Capture: `work/bench/profile-r3` (current binary SHA-256 `4d4a1519...`; fresh warm `spin-stats` template
@@ -1017,13 +1024,13 @@ binary SHA-256 `6ea912d5...`.
 
 Measurement: `work/bench/buildset-ab`, three fresh warm copies of the `spin-stats` template per binary,
 alternating baseline (`4d4a1519...`, saved before the change) and optimized, same `profile.nxs` 32 s pre-roll +
-30 s BENCH route. Both binaries ran from identical clean folders containing only `fefw.exe`, the same
-`fefw.sites` (SHA-256 `42d57e96...`) and the same `fonts/` files (the first attempt ran the baseline from a
-folder without `fefw.sites` or `fonts/`, which changed the hook/site checks; those captures were discarded).
+30 s BENCH route. Both binaries ran from identical clean folders containing only `weavecore.exe`, the same
+`weavecore.sites` (SHA-256 `42d57e96...`) and the same `fonts/` files (the first attempt ran the baseline from a
+folder without `weavecore.sites` or `fonts/`, which changed the hook/site checks; those captures were discarded).
 `scene_bench.py capture --max-seconds 100 --timeout-pad 20 --link rtld --replay-stats 30 --gpu-stats 30`;
 order base-1, opt-1, base-2, opt-2, base-3, opt-3; all six exited 0 (67.0-69.0 s). Both sides loaded the same
 124 hook sites and 62 hooks (63 sites checked); all six logs contain the same three pre-existing `E` lines (the
-shared `fefw.sites` lacks the unit record copy and one midhook site, also seen in the `profile-r3` and `opt-r2`
+shared `weavecore.sites` lacks the unit record copy and one midhook site, also seen in the `profile-r3` and `opt-r2`
 logs) and no unit hook. Values are means over 120 `nvn.rstats` main lines per run in the BENCH window ± SD of
 the three run means:
 
@@ -1071,7 +1078,7 @@ optimized binary SHA-256 `79734201...`.
 
 Measurement: `work/bench/gpuinv-ab`, three fresh warm `spin-stats` copies per binary, alternating baseline
 (`6ea912d5...`, previous `build_set_impl` reduction) and optimized; same `profile.nxs` 32 s pre-roll + 30 s BENCH
-route. Both ran from identical clean folders with `fefw.exe`, the same `fefw.sites` and fonts; both loaded 124
+route. Both ran from identical clean folders with `weavecore.exe`, the same `weavecore.sites` and fonts; both loaded 124
 hook sites and 62 hooks (63 sites checked), all six logs have the same three pre-existing `E` lines and no unit
 hook. `scene_bench.py capture --max-seconds 100 --timeout-pad 20 --link rtld --replay-stats 30 --gpu-stats 30`;
 order base-1, opt-1, base-2, opt-2, base-3, opt-3; all six exited 0 (67.1-68.7 s). Values are means over

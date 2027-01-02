@@ -28,7 +28,7 @@ These are the task-first guides. The [Using EmblemWeave](USAGE.md) page remains 
 
 EmblemWeave has two overlays, and they do different jobs:
 
-- **F1** opens the **engine's settings overlay**. It is the fefw-recomp runtime's own menu: Overview, Graphics, Performance, Upscaling, Pacing, Audio, Mods, Cheats, Advanced (Controls and Game), Diagnostics and System. Settings can apply live or at the next start, depending on the setting.
+- **F1** opens the **engine's settings overlay**. It is the WeaveCore runtime's own menu: Overview, Graphics, Performance, Upscaling, Pacing, Audio, Mods, Cheats, Advanced (Controls and Game), Diagnostics and System. Settings can apply live or at the next start, depending on the setting.
 - **F6** opens the Save State Manager; **F10**, or **Back + RB** on a controller, opens **EmblemWeave's in-game menu**. It pauses the game and offers a screenshot, restart at the title screen, stop and return to the launcher, quick cheats, cheat codes and tables, display settings, the controls in use and the Save states tab.
 
 The launcher and the F1 menu share the same `fefw.ini` and `controls.ini` keys. Change a setting in either place and the other reads it back where the engine supports it; see the [F1 menu guide](F1_MENU_GUIDE.md#how-f1-and-the-launcher-share-settings).

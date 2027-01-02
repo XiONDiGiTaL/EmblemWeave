@@ -23,7 +23,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUT = "engine/fefw-recomp/runtime/games/fefw/fefw_logo_rgba.h"
+DEFAULT_OUT = "engine/weavecore/runtime/games/fefw/fefw_logo_rgba.h"
 
 
 def square_artwork(image: Image.Image) -> Image.Image:

@@ -12,7 +12,7 @@ entries that one filesystem merges and another keeps), and it can extract the
 archive itself and check that every file arrived with its size.
 
   python tools/verify_archive.py target/pkg/EmblemWeave-v0.1.17-windows-x64.zip \
-      --require EmblemWeave.exe --require engine/fefw-recomp/runtime/CMakeLists.txt
+      --require EmblemWeave.exe --require engine/weavecore/runtime/CMakeLists.txt
   python tools/verify_archive.py <archive> --extract target/verify/unpacked
 
 Zip and tar (.tar, .tar.gz, .tgz) are read; a zip is checked for its entries and

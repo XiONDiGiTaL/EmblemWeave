@@ -106,7 +106,7 @@ Installing a mod never rebuilds the game by itself, and only a change that affec
 | ExeFS patches, or a `.sites` file with hook sites | *It adds hook sites to the game's code: press Build the game…* |
 | Code mod whose sites the built game lacks | *code mod: needs Build the game* on its row |
 
-That note is computed by comparing `fefw.sites` beside the built executable with the merged list of `main.sites` plus
+That note is computed by comparing `weavecore.sites` beside the built executable with the merged list of `main.sites` plus
 every installed mod's sites, so it clears as soon as a build has lifted those sites in, and stays clear across launcher
 restarts while the installed mods do not change. Switching a mod off needs no rebuild: a site with no hook attached
 only passes through. Removing or adding sites does.
@@ -114,7 +114,7 @@ only passes through. Removing or adding sites does.
 ## Checking whether a code mod ran
 
 After a launch, the runtime writes `fefw.mods.json` beside `fefw.log` in the run folder (a game started by hand from its
-build folder writes it beside `fefw.exe`). It describes what the launch found and what each code-mod library did, not what
+build folder writes it beside `weavecore.exe`). It describes what the launch found and what each code-mod library did, not what
 the mod is meant to do:
 
 - `phase` is `loaded` until `nxmod_init` has run, then `started`; `sites` and `sites_known` say how many hook sites the

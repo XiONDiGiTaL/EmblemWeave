@@ -3,7 +3,7 @@
     Copy the repository's runtime sources over an installed engine tree, keeping the
     installed runtime\build junction intact.
 .DESCRIPTION
-    The installed engine tree is a copy of engine\fefw-recomp; its runtime\build is a
+    The installed engine tree is a copy of engine\weavecore; its runtime\build is a
     junction to the runtime test build, which holds nxrt_tests.exe and is deliberately
     outside the checkout. A plain recursive copy follows that junction: it copies the
     other drive's contents into the checkout's place and leaves the link pointing at
@@ -14,10 +14,10 @@
     the destination runtime\build is a real folder, because that means the artifacts
     already moved and copying over it would hide the fact.
 .PARAMETER Source
-    The repository's runtime folder. Defaults to ..\engine\fefw-recomp\runtime beside
+    The repository's runtime folder. Defaults to ..\engine\weavecore\runtime beside
     this script.
 .PARAMETER Destination
-    The installed runtime folder, for example <install-folder>\engine\fefw-recomp\runtime.
+    The installed runtime folder, for example <install-folder>\engine\weavecore\runtime.
 .PARAMETER DryRun
     List what would be copied without writing anything.
 #>
@@ -32,7 +32,7 @@ $ErrorActionPreference = 'Stop'
 # $PSScriptRoot is not filled in a param default, so the default source is worked out here.
 if (-not $Source) {
     $repo = Split-Path -Parent $PSScriptRoot   # this script lives in the repository's tools folder
-    $Source = Join-Path $repo 'engine\fefw-recomp\runtime'
+    $Source = Join-Path $repo 'engine\weavecore\runtime'
 }
 
 if (-not (Test-Path -LiteralPath $Source)) { throw "source runtime folder not found: $Source" }

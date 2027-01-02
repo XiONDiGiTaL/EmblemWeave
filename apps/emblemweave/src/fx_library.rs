@@ -1403,7 +1403,7 @@ mod tests {
 
     fn shipped(name: &str) -> FxEffect {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../engine/fefw-recomp/reshade/Shaders")
+            .join("../../engine/weavecore/reshade/Shaders")
             .join(name);
         parse_file(&path)
     }

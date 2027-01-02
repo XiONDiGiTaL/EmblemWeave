@@ -2,7 +2,7 @@
 .SYNOPSIS
     EmblemWeave Performance Benchmark Suite
 .DESCRIPTION
-    Runs fefw.exe through standardized gameplay scenarios and collects
+    Runs weavecore.exe through standardized gameplay scenarios and collects
     performance metrics from engine logs and perf_status.json.
     Results are saved as JSON for analysis.
 .NOTES
@@ -31,9 +31,9 @@ if (-not $InstallDir) {
 }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $PlayDir) { $PlayDir = Join-Path $InstallDir 'data\play' }
-if (-not $FefwPath) { $FefwPath = Join-Path $PlayDir 'fefw.exe' }
+if (-not $FefwPath) { $FefwPath = Join-Path $PlayDir 'weavecore.exe' }
 if (-not $OutputDir) { $OutputDir = Join-Path $InstallDir 'benchmarks' }
-if (-not $EngineDir) { $EngineDir = Join-Path $repo 'engine\fefw-recomp' }
+if (-not $EngineDir) { $EngineDir = Join-Path $repo 'engine\weavecore' }
 
 # Scenario definitions with durations (seconds)
 $Scenarios = @{
@@ -97,9 +97,9 @@ function Check-Prerequisites {
     Write-Log "Checking prerequisites..."
 
     if (-not (Test-Path $FefwPath)) {
-        throw "fefw.exe not found at $FefwPath"
+        throw "weavecore.exe not found at $FefwPath"
     }
-    Write-Log "Found fefw.exe: $FefwPath"
+    Write-Log "Found weavecore.exe: $FefwPath"
 
     if (-not (Test-Path (Join-Path $PlayDir "fefw.ini"))) {
         throw "fefw.ini not found in $PlayDir"
@@ -156,7 +156,7 @@ function Run-Scenario {
     $env:NXRT_GFX_LOG_HITCHES = "1"
 
     # Start the game
-    Write-Log "Launching fefw.exe..."
+    Write-Log "Launching weavecore.exe..."
     $process = Start-Process -FilePath $FefwPath -WorkingDirectory $PlayDir -PassThru -WindowStyle Hidden
 
     # Wait for game to initialize (give it time to reach menu/gameplay)
@@ -279,7 +279,7 @@ function Generate-Report {
     $md += "# EmblemWeave Performance Benchmark Report"
     $md += ""
     $md += "**Date:** $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-    $md += "**fefw.exe:** $FefwPath"
+    $md += "**weavecore.exe:** $FefwPath"
     $md += "**Engine:** $(Get-Content (Join-Path $PlayDir 'fefw.ini') | Select-String '\[engine\]' -Context 0,5 | ForEach-Object { $_.Context.PostContext })"
     $md += ""
     $md += "## Summary"

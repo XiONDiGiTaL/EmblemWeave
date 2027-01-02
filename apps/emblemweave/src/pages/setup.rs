@@ -1022,7 +1022,7 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut typed)
-                        .hint_text(crate::i18n::tr("…/engine/fefw-recomp"))
+                        .hint_text(crate::i18n::tr("…/engine/weavecore"))
                         .desired_width(340.0),
                 );
                 if widgets::button(ui, p, "Use this path", true).clicked() {
@@ -1044,7 +1044,7 @@ fn advanced(app: &mut App, ui: &mut egui::Ui, p: &theme::Palette) {
             ui.horizontal(|ui| {
                 if widgets::button(ui, p, "Use another engine folder…", true).clicked() {
                     if let Some(dir) = crate::pickers::FileDialog::new()
-                        .set_title("Choose an engine folder (engine\\fefw-recomp)")
+                        .set_title("Choose an engine folder (engine\\weavecore)")
                         .pick_folder()
                     {
                         match crate::engine::remember_root(&dir) {
