@@ -73,6 +73,8 @@ class AudioProcessor {
     int64_t _playbackEnds = 0;
     AudioQueuePacing _pacing;
     std::atomic<int64_t> _queueTargetNs{AudioQueuePacing::kBaseTargetNs};
+    // Reusable PCM16 packing buffer for DeviceSinkCommand on the DSP worker. The worker processes one frame at a time.
+    std::vector<int16_t> _sinkOutputScratch;
 
     // C# PerformanceCounter.ElapsedNanoseconds.
     static int64_t ElapsedNanoseconds() {
@@ -91,6 +93,15 @@ class AudioProcessor {
 
     void StartThread() {
         _workerThread = std::thread([this] { Work(); });
+    }
+
+    // These three helpers expect the caller to hold _slotMutex.
+    static void release_sessions(std::vector<std::unique_ptr<RendererSession>>& sessions) {
+        for (auto& session : sessions) session.reset();
+    }
+
+    static void release_session(std::vector<std::unique_ptr<RendererSession>>& sessions, size_t index) {
+        if (index < sessions.size()) sessions[index].reset();
     }
 
     void Work() {
@@ -125,7 +136,7 @@ class AudioProcessor {
                     if (_sessionCommandList[i] != nullptr) {
                         // C# CommandList.Dispose(): the caller releases it in Wait() so the DSP thread does not destroy the command
                         // objects inside its processing window. The slot itself is empty before RenderEnd is sent.
-                        _sessionCommandList[i]->CommandList->Process(OutputDevices[i].get());
+                        _sessionCommandList[i]->CommandList->Process(OutputDevices[i].get(), &_sinkOutputScratch);
                         _finishedCommandList[i] = std::move(_sessionCommandList[i]);
                     }
                 }
@@ -214,8 +225,8 @@ class AudioProcessor {
 
         {
             std::lock_guard<std::mutex> guard(_slotMutex);
-            for (auto& session : _sessionCommandList) session.reset();
-            for (auto& session : _finishedCommandList) session.reset();
+            release_sessions(_sessionCommandList);
+            release_sessions(_finishedCommandList);
         }
 
         for (auto& device : OutputDevices) {
@@ -238,9 +249,7 @@ class AudioProcessor {
 
         std::lock_guard<std::mutex> guard(_slotMutex);
 
-        if (static_cast<size_t>(sessionId) < _finishedCommandList.size()) {
-            _finishedCommandList[static_cast<size_t>(sessionId)].reset();
-        }
+        release_session(_finishedCommandList, static_cast<size_t>(sessionId));
         _sessionCommandList[static_cast<size_t>(sessionId)] = std::move(session);
     }
 
@@ -257,12 +266,8 @@ class AudioProcessor {
         std::lock_guard<std::mutex> guard(_slotMutex);
 
         // The slots exist only after Start: a renderer that never registered (its Initialize failed) has nothing queued.
-        if (static_cast<size_t>(sessionId) < _sessionCommandList.size()) {
-            _sessionCommandList[static_cast<size_t>(sessionId)].reset();
-        }
-        if (static_cast<size_t>(sessionId) < _finishedCommandList.size()) {
-            _finishedCommandList[static_cast<size_t>(sessionId)].reset();
-        }
+        release_session(_sessionCommandList, static_cast<size_t>(sessionId));
+        release_session(_finishedCommandList, static_cast<size_t>(sessionId));
     }
 
     // Ask the worker to process the queued CommandLists (C# Signal). Pair every Signal with a Wait.
@@ -307,7 +312,7 @@ class AudioProcessor {
         // session into _finishedCommandList, so no DSP processing is in flight while these destructors run.
         {
             std::lock_guard<std::mutex> guard(_slotMutex);
-            for (auto& session : _finishedCommandList) session.reset();
+            release_sessions(_finishedCommandList);
         }
 
         int64_t increment = Constants::AudioProcessorMaxUpdateTimeTarget;

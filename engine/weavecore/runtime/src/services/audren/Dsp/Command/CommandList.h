@@ -23,6 +23,8 @@ class CommandList {
     uint32_t BufferCount = 0;
     std::vector<std::unique_ptr<ICommand>> Commands;
     IHardwareDevice* OutputDevice = nullptr;
+    // Optional PCM16 packing buffer owned by the caller and reused across frames and sink commands.
+    std::vector<int16_t>* SinkScratch = nullptr;
 
     CommandList(Span<float> mixBuffer, uint32_t sampleCount, uint32_t sampleRate, uint32_t mixBufferCount, uint32_t voiceChannelCountMax)
         : SampleCount(sampleCount), SampleRate(sampleRate), Buffers(mixBuffer), BufferCount(mixBufferCount + voiceChannelCountMax) {
@@ -55,8 +57,9 @@ class CommandList {
 
     uint64_t GetTimeElapsedSinceDspStartedProcessing() const { return NowNs() - StartTime; }
 
-    void Process(IHardwareDevice* outputDevice) {
+    void Process(IHardwareDevice* outputDevice, std::vector<int16_t>* sinkScratch = nullptr) {
         OutputDevice = outputDevice;
+        SinkScratch = sinkScratch;
         StartTime = NowNs();
         for (auto& command : Commands) {
             if (command->Enabled) command->Process(*this);

@@ -74,11 +74,15 @@ class DeviceSinkCommand : public ICommand {
             }
 
             const size_t outputSize = static_cast<size_t>(inputCount) * SampleCount;
-            // Commands are created again for every frame, so an object member would allocate again every 5 ms. The DSP worker is one
-            // thread and processes one frame at a time, so its reusable scratch buffer removes the per-frame heap allocation. assign()
-            // keeps the capacity and clears every sample, including the silent channels of an upmixed output.
-            std::vector<int16_t>& outputBuffer = output_scratch();
-            outputBuffer.assign(outputSize, int16_t{0});
+            // The AudioProcessor supplies a scratch buffer that lives across frames and sink commands, so the DSP worker does not
+            // allocate every 5 ms. Direct callers without a scratch use a local buffer. resize() keeps the capacity; when every
+            // channel is written the loop below overwrites all samples, and only an upmix needs a zero fill for its silent channels.
+            std::vector<int16_t> localScratch;
+            std::vector<int16_t>& outputBuffer = context.SinkScratch != nullptr ? *context.SinkScratch : localScratch;
+            outputBuffer.resize(outputSize);
+            if (bufferCount != inputCount) {
+                std::fill(outputBuffer.begin(), outputBuffer.end(), int16_t{0});
+            }
             for (uint32_t i = 0; i < bufferCount; i++) {
                 Span<float> inputBuffer = GetBuffer(static_cast<int32_t>(InputBufferIndices[i]), SampleCount);
                 for (int32_t j = 0; j < SampleCount; j++) {
@@ -98,12 +102,6 @@ class DeviceSinkCommand : public ICommand {
     }
 
   private:
-    // Interleaved PCM16 scratch for the calling DSP thread, reused across frames and sink commands.
-    static std::vector<int16_t>& output_scratch() {
-        thread_local std::vector<int16_t> buffer;
-        return buffer;
-    }
-
     Span<float> GetBuffer(int32_t index, int32_t sampleCount) const {
         return Buffers.Slice(static_cast<size_t>(index) * static_cast<size_t>(sampleCount), static_cast<size_t>(sampleCount));
     }

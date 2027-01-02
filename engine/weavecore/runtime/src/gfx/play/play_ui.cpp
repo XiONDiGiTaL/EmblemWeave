@@ -1016,7 +1016,10 @@ void picture_group(Page& p) {
     bool dynamic_resolution_unavailable = d.dynamic_resolution;
     ImGui::Checkbox("Dynamic resolution (unavailable)", &dynamic_resolution_unavailable);
     ImGui::EndDisabled();
-    tip("WeaveCore does not implement live dynamic resolution: render targets and the upscaler size are fixed at start-up. Use render scale (Display page) or a fixed render size instead.");
+    // Inline explanation instead of a tooltip: a disabled item is not hovered by default, and the limit must stay visible.
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("WeaveCore does not implement live dynamic resolution: render targets and the upscaler size are fixed at start-up. Use render scale (Display page) or a fixed render size instead.");
+    ImGui::PopTextWrapPos();
 
     const bool quality = (opts & kDisplayOptQuality) != 0;
     if (quality) quality_preset_combo(p, gp);

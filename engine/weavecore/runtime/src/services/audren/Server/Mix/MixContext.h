@@ -75,7 +75,7 @@ class MixContext {
             return;
         }
 
-        // Scratch owned by the context so a renderer update does not allocate every frame.
+        // Scratch owned by the context so a dirty mix update does not allocate the sort buffer again.
         _sortedMixesTemp.resize(count);
         std::memcpy(_sortedMixesTemp.data(), _sortedMixes.Data, static_cast<size_t>(count) * sizeof(int32_t));
 

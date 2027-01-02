@@ -368,8 +368,9 @@ NXTEST_CHILD(play_ui_fsr4_unavailable) {
     open_tab(pages_bar_id(), "Graphics");
     frame(false);
     frame(true);
-    if (log.find("Dynamic resolution (unavailable)") == std::string::npos) {
-        std::printf("    missing \"Dynamic resolution (unavailable)\" on Graphics; log was:\n%s\n", log.c_str());
+    if (log.find("Dynamic resolution (unavailable)") == std::string::npos ||
+        log.find("WeaveCore does not implement live dynamic resolution") == std::string::npos) {
+        std::printf("    missing the unavailable dynamic-resolution label or explanation on Graphics; log was:\n%s\n", log.c_str());
         ok = false;
     }
     if (host.applies != 0) {

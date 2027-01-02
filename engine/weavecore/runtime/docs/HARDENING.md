@@ -244,32 +244,38 @@ bounded-cache reason.
 ## Follow-up: audio renderer real-time allocations and sink layout
 
 **Exposure verdict:** exposed by inspection of the audren path. `DeviceSinkCommand::Process` allocated a `std::vector<int16_t>` for
-every 5 ms DSP frame, `MixContext::Sort` allocated a scratch vector on every renderer update, and `AudioProcessor::Work` destroyed the
-processed `CommandList` (and every command object in it) on the DSP thread straight after the timed `Process` call. The sink packing
-also used the device channel count as the interleave stride; a mono sink on a stereo device produced a 240-sample output but wrote at
-stride 2, out of bounds in a release build (asserted in debug).
+every 5 ms DSP frame, `MixContext::Sort` allocated a scratch vector whenever mix configuration was dirty (not on every renderer
+update), and `AudioProcessor::Work` destroyed the processed `CommandList` (and every command object in it) on the DSP thread
+straight after the timed `Process` call. The sink packing also used the device channel count as the interleave stride; a mono sink
+on a stereo device produced a 240-sample output but wrote at stride 2, out of bounds in a release build (asserted in debug).
 
 **Change:**
-- `DeviceSinkCommand` packs into a reusable DSP-thread scratch buffer and calls `assign(outputSize, 0)` each frame (capacity
-  retained, silent channels cleared). Commands are created again every frame, so the scratch is thread-local rather than a command
-  member; the sink packing uses the output channel count as the interleave stride and returns without writing when the sink has zero
-  inputs.
-- `MixContext` owns its sort scratch vector and reuses its capacity across frames.
+- `DeviceSinkCommand` packs into a PCM16 scratch buffer owned by `AudioProcessor` and supplied through `CommandList::Process`;
+  `resize()` keeps the capacity, the full-output path overwrites every sample without a zero fill, and an upmix zero-fills its silent
+  channels. Commands are created again every frame, so the scratch lives with the DSP worker rather than a command member. The sink
+  packing uses the output channel count as the interleave stride and returns without writing when the sink has zero inputs. Direct
+  callers without a supplied scratch get a local buffer.
+- `MixContext` owns its sort scratch vector and reuses its capacity across dirty mix updates.
 - `AudioProcessor` moves a processed session into a finished slot; `Wait()` releases it on the command-generating caller thread, so
-  the DSP thread only runs the timed processing. `Stop()` and `DiscardSession()` release finished slots too.
-- The base Graphics page shows the legacy `[display] dynamic_resolution` setting as an unavailable, disabled control instead of a
-  writable checkbox; the key is still parsed and saved for configuration compatibility (see `CONFIG.md`).
+  destructor work leaves the timed DSP window. Total audio-path work is not reduced, only moved to the command-generating audio
+  worker. `Send()`, `Wait()`, `Stop()` and `DiscardSession()` share one locked cleanup helper.
+- The base Graphics page shows the legacy `[display] dynamic_resolution` setting as an unavailable, disabled control with an inline
+  explanation instead of a writable checkbox; the key is still parsed and saved for configuration compatibility (see `CONFIG.md`).
 
-**Test result:** `svc_audren_cmdlist` adds `device_sink_handles_mono_and_5_1_output_layouts` (mono sink into a stereo device writes
-240 mono frames without the old stride overrun, repeated silence clears stale samples, and a stereo sink into a 5.1 device fills
-channels 0-1 with silence in channels 2-5) and `audio_processor_releases_commands_on_the_calling_thread`. Fresh Windows clang-cl
-builds passed; rerun groups: `svc_audren_cmdlist` 4/4, `svc_audren_sys` 7/7, `svc_audren_mix` 14/14, `svc_audren_gen` 7/7,
-`audio_pacing` 5/5, `svc_audio_paced` 5/5, `audren_host_device` 3/3, `play_config` 106/106 and `play_ui` 11/11. The settings-page
-child test checks that `Dynamic resolution (unavailable)` draws on the Graphics page; the control itself was not clicked or viewed on a
-screen.
+**Test result:** `svc_audren_cmdlist` adds `device_sink_handles_mono_and_5_1_output_layouts` (fresh command per frame, supplied
+scratch is used, mono sink into a stereo device writes 240 mono frames without the old stride overrun, repeated silence clears stale
+samples, a stereo sink into a 5.1 device fills channels 0-1 with silence in channels 2-5, and zero inputs do not write),
+`audio_processor_releases_commands_on_the_calling_thread`, and `audio_processor_discard_and_stop_release_commands_on_the_calling_thread`.
+Fresh Windows clang-cl builds passed; rerun groups: `svc_audren_cmdlist` 5/5, `svc_audren_sys` 7/7, `svc_audren_mix` 14/14,
+`svc_audren_gen` 7/7, `audio_pacing` 5/5, `svc_audio_paced` 5/5, `audren_host_device` 3/3, `play_config` 106/106 and
+`play_ui` 11/11. The settings-page child test checks that the unavailable dynamic-resolution label and inline explanation draw on the
+Graphics page; the control itself was not clicked or viewed on a screen.
 
-**Limits:** no real audio device or game was run. Allocation count is not instrumented; the change removes known per-frame
-allocations by construction. Queue pacing, XAudio2/SDL behavior and focus handling are unchanged.
+**Limits:** no real audio device or game was run. A temporary synthetic benchmark (fresh `DeviceSinkCommand` per frame, 2,000,000
+frames, clang-cl `/O2`, Windows) measured 2.000 -> 1.000 heap allocations per frame (4,000,000 -> 2,000,000 total) for stereo
+packing; per-frame time overlapped (old runs 508-565 ns, new runs 539-570 ns), so no timing improvement is claimed from it. The bulk
+allocation of command objects in `CommandBuffer` remains (the C# object pools are still not ported). Queue pacing, XAudio2/SDL
+behavior and focus handling are unchanged.
 
 ## Local test record
 

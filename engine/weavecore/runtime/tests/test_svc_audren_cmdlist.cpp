@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CommandList / ICommand / IHardwareDevice: buffer addressing and in-order command execution.
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -52,17 +53,9 @@ struct CaptureDevice : IHardwareDevice {
     }
 };
 
-struct NullOutputDevice : IHardwareDevice {
-    void SetVolume(float) override {}
-    float GetVolume() override { return 1.0f; }
-    uint32_t GetSampleRate() override { return 48000; }
-    uint32_t GetChannelCount() override { return 2; }
-    void AppendBuffer(Span<const int16_t>, uint32_t) override {}
-};
-
 struct NullOutputDriver : IHardwareDeviceDriver {
     std::unique_ptr<IHardwareDevice> OpenHardwareDevice(uint32_t, uint32_t) override {
-        return std::make_unique<NullOutputDevice>();
+        return std::make_unique<Dev>();
     }
 };
 
@@ -143,25 +136,35 @@ NXTEST(device_sink_handles_mono_and_5_1_output_layouts) {
     CommandList list(Span<float>(mix), kSamples, 48000, 5, 0);
     CaptureDevice dev;
     list.OutputDevice = &dev;
+    std::vector<int16_t> sinkScratch;
+    list.SinkScratch = &sinkScratch;
 
     DeviceSink sink;
     sink.Parameter.input_count = 1;
     sink.Parameter.input[0] = 2;   // buffer offset 1 + 2 = buffer 3
-    DeviceSinkCommand cmd;
-    cmd.Initialize(1, sink, 0, Span<float>(mix), 7);
 
     for (int32_t j = 0; j < kSamples; ++j) {
         mix[static_cast<size_t>(3) * kSamples + static_cast<size_t>(j)] = static_cast<float>(1000 + j);
     }
-    cmd.Process(list);
+    {
+        // A new command per frame, as CommandBuffer generates in production.
+        DeviceSinkCommand mono;
+        mono.Initialize(1, sink, 0, Span<float>(mix), 7);
+        mono.Process(list);
+    }
     REQUIRE(dev.captured.size() == static_cast<size_t>(kSamples));
     CHECK_EQ(dev.capturedChannels, 1u);
+    CHECK_EQ(sinkScratch.size(), static_cast<size_t>(kSamples));   // the supplied scratch was used
     CHECK_EQ(dev.captured[0], int16_t{1000});
     CHECK_EQ(dev.captured[static_cast<size_t>(kSamples - 1)], static_cast<int16_t>(1000 + kSamples - 1));
 
-    // A second frame of silence must clear the reused buffer, not leave the previous frame behind.
+    // A second frame of silence with a fresh command must clear the shared scratch, not leave the previous frame behind.
     std::fill(mix.begin(), mix.end(), 0.0f);
-    cmd.Process(list);
+    {
+        DeviceSinkCommand mono;
+        mono.Initialize(1, sink, 0, Span<float>(mix), 7);
+        mono.Process(list);
+    }
     REQUIRE(dev.captured.size() == static_cast<size_t>(kSamples));
     for (int16_t sample : dev.captured) CHECK_EQ(sample, int16_t{0});
 
@@ -170,20 +173,34 @@ NXTEST(device_sink_handles_mono_and_5_1_output_layouts) {
     sink.Parameter.input_count = 2;
     sink.Parameter.input[0] = 2;   // buffer 3
     sink.Parameter.input[1] = 3;   // buffer 4
-    cmd.Initialize(1, sink, 0, Span<float>(mix), 7);
     for (int32_t j = 0; j < kSamples; ++j) {
         mix[static_cast<size_t>(3) * kSamples + static_cast<size_t>(j)] = static_cast<float>(100 + j);
         mix[static_cast<size_t>(4) * kSamples + static_cast<size_t>(j)] = static_cast<float>(-(100 + j));
     }
-    cmd.Process(list);
+    {
+        DeviceSinkCommand surround;
+        surround.Initialize(1, sink, 0, Span<float>(mix), 7);
+        surround.Process(list);
+    }
     REQUIRE(dev.captured.size() == static_cast<size_t>(6 * kSamples));
     CHECK_EQ(dev.capturedChannels, 6u);
+    CHECK_EQ(sinkScratch.size(), static_cast<size_t>(6 * kSamples));
     for (int32_t j = 0; j < kSamples; j += 79) {
         const size_t base = static_cast<size_t>(j) * 6;
         CHECK_EQ(dev.captured[base + 0], static_cast<int16_t>(100 + j));
         CHECK_EQ(dev.captured[base + 1], static_cast<int16_t>(-(100 + j)));
         for (int c = 2; c < 6; ++c) CHECK_EQ(dev.captured[base + static_cast<size_t>(c)], int16_t{0});
     }
+
+    // Zero sink inputs on a stereo device must return without calling AppendBuffer with zero channels.
+    dev.channels = 2;
+    sink.Parameter.input_count = 0;
+    dev.captured.assign(1, int16_t{123});
+    DeviceSinkCommand empty;
+    empty.Initialize(1, sink, 0, Span<float>(mix), 7);
+    empty.Process(list);
+    REQUIRE(dev.captured.size() == 1u);
+    CHECK_EQ(dev.captured[0], int16_t{123});
 }
 
 NXTEST(audio_processor_releases_commands_on_the_calling_thread) {
@@ -206,4 +223,42 @@ NXTEST(audio_processor_releases_commands_on_the_calling_thread) {
         CHECK(probe->thread == std::this_thread::get_id());
     }
     processor.Stop();
+}
+
+NXTEST(audio_processor_discard_and_stop_release_commands_on_the_calling_thread) {
+    NullOutputDriver driver;
+    AudioProcessor processor;
+    processor.Start(&driver);
+    processor.Wait();
+
+    auto probe = std::make_shared<ReleaseProbe>();
+    std::vector<float> mix(2 * Constants::TargetSampleCount, 0.0f);
+    auto commands = std::make_unique<CommandList>(Span<float>(mix), Constants::TargetSampleCount, 48000, 1, 1);
+    commands->AddCommand(std::make_unique<ProbeCommand>(probe));
+    processor.Send(0, std::move(commands), 0, 0);
+    processor.Signal();
+    for (int i = 0; i < 2000 && processor.HasRemainingCommands(0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(!processor.HasRemainingCommands(0));
+    {
+        std::lock_guard<std::mutex> lock(probe->mutex);
+        CHECK(!probe->released);   // the finished slot still owns it until Wait or discard
+    }
+    processor.DiscardSession(0);
+    {
+        std::lock_guard<std::mutex> lock(probe->mutex);
+        CHECK(probe->released);
+        CHECK(probe->thread == std::this_thread::get_id());
+    }
+    processor.Wait();   // consume RenderEnd from the discarded frame
+
+    auto pending = std::make_shared<ReleaseProbe>();
+    auto pendingCommands = std::make_unique<CommandList>(Span<float>(mix), Constants::TargetSampleCount, 48000, 1, 1);
+    pendingCommands->AddCommand(std::make_unique<ProbeCommand>(pending));
+    processor.Send(0, std::move(pendingCommands), 0, 0);
+    processor.Stop();   // no Signal: Stop releases the pending list on this thread
+    {
+        std::lock_guard<std::mutex> lock(pending->mutex);
+        CHECK(pending->released);
+        CHECK(pending->thread == std::this_thread::get_id());
+    }
 }
