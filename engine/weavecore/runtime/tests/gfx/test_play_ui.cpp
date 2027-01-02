@@ -363,6 +363,15 @@ NXTEST_CHILD(play_ui_fsr4_unavailable) {
     want("FSR 4.1.2 is unavailable:");
     want(unavailable.reason);
     want("Your FSR 4 selection is kept, but FSR 4 does not run. The FidelityFX path falls back to FSR 3.1.6.");
+
+    // The picture controls live on Graphics; the unavailable dynamic-resolution control must still draw there.
+    open_tab(pages_bar_id(), "Graphics");
+    frame(false);
+    frame(true);
+    if (log.find("Dynamic resolution (unavailable)") == std::string::npos) {
+        std::printf("    missing \"Dynamic resolution (unavailable)\" on Graphics; log was:\n%s\n", log.c_str());
+        ok = false;
+    }
     if (host.applies != 0) {
         std::printf("    the page applied settings by itself (%d)\n", host.applies);
         ok = false;

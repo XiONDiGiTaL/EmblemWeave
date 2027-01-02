@@ -59,6 +59,9 @@ class AudioProcessor {
     // DiscardSession takes the same lock, so a renderer can be closed while its CommandList is queued without a race.
     mutable std::mutex _slotMutex;
     std::vector<std::unique_ptr<RendererSession>> _sessionCommandList;
+    // Processed command lists wait here for the caller of Wait() to destroy them. The DSP thread must do only the timed processing,
+    // not the destruction of hundreds of command objects.
+    std::vector<std::unique_ptr<RendererSession>> _finishedCommandList;
     std::thread _workerThread;
 
   public:
@@ -120,9 +123,10 @@ class AudioProcessor {
 
                 for (size_t i = 0; i < _sessionCommandList.size(); i++) {
                     if (_sessionCommandList[i] != nullptr) {
-                        // C# CommandList.Dispose() and the slot reset: the session's CommandList is destroyed with its slot.
+                        // C# CommandList.Dispose(): the caller releases it in Wait() so the DSP thread does not destroy the command
+                        // objects inside its processing window. The slot itself is empty before RenderEnd is sent.
                         _sessionCommandList[i]->CommandList->Process(OutputDevices[i].get());
-                        _sessionCommandList[i].reset();
+                        _finishedCommandList[i] = std::move(_sessionCommandList[i]);
                     }
                 }
 
@@ -180,6 +184,8 @@ class AudioProcessor {
 
         _sessionCommandList.clear();
         _sessionCommandList.resize(static_cast<size_t>(Constants::AudioRendererSessionCountMax));
+        _finishedCommandList.clear();
+        _finishedCommandList.resize(static_cast<size_t>(Constants::AudioRendererSessionCountMax));
         _lastTime = ElapsedNanoseconds();
         audio::reset_dsp_frames();
         _pacing.reset(_lastTime, DeviceUnderrunCount());
@@ -206,6 +212,12 @@ class AudioProcessor {
             _workerThread.join();
         }
 
+        {
+            std::lock_guard<std::mutex> guard(_slotMutex);
+            for (auto& session : _sessionCommandList) session.reset();
+            for (auto& session : _finishedCommandList) session.reset();
+        }
+
         for (auto& device : OutputDevices) {
             device.reset();
         }
@@ -226,6 +238,9 @@ class AudioProcessor {
 
         std::lock_guard<std::mutex> guard(_slotMutex);
 
+        if (static_cast<size_t>(sessionId) < _finishedCommandList.size()) {
+            _finishedCommandList[static_cast<size_t>(sessionId)].reset();
+        }
         _sessionCommandList[static_cast<size_t>(sessionId)] = std::move(session);
     }
 
@@ -244,6 +259,9 @@ class AudioProcessor {
         // The slots exist only after Start: a renderer that never registered (its Initialize failed) has nothing queued.
         if (static_cast<size_t>(sessionId) < _sessionCommandList.size()) {
             _sessionCommandList[static_cast<size_t>(sessionId)].reset();
+        }
+        if (static_cast<size_t>(sessionId) < _finishedCommandList.size()) {
+            _finishedCommandList[static_cast<size_t>(sessionId)].reset();
         }
     }
 
@@ -283,6 +301,13 @@ class AudioProcessor {
     void Wait() {
         if (_mailbox.ReceiveResponse() != MailboxMessage::RenderEnd) {
             NXAUDREN_FATAL("Audio Processor Wait response was invalid!");
+        }
+
+        // Release the processed command lists on this (command-generating) thread. The worker sent RenderEnd after moving each
+        // session into _finishedCommandList, so no DSP processing is in flight while these destructors run.
+        {
+            std::lock_guard<std::mutex> guard(_slotMutex);
+            for (auto& session : _finishedCommandList) session.reset();
         }
 
         int64_t increment = Constants::AudioProcessorMaxUpdateTimeTarget;

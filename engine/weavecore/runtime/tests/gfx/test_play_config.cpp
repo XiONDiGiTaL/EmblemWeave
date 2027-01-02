@@ -1003,11 +1003,12 @@ NXTEST(default_settings_text_has_display_keys) {
                            "dynamic_resolution = 0", "anisotropy = 0", "lod_bias = 0",    "bloom = 1",       "chromatic_aberration = 1",
                            "fast_gpu_memory = 1",    "fewer_gpu_waits = 1"};
     for (const char* l : lines) CHECK_MSG(text.find(std::string("\n") + l + "\n") != std::string::npos, l);
-    // The four that only apply at the next start say so next to their key.
+    // The three that only apply at the next start say so next to their key; dynamic resolution is marked unavailable.
     size_t restart_notes = 0;
     for (size_t p = text.find("applies at the next start"); p != std::string::npos; p = text.find("applies at the next start", p + 1))
         ++restart_notes;
-    CHECK(restart_notes >= 4u);
+    CHECK(restart_notes >= 3u);
+    CHECK(text.find("# dynamic_resolution: unavailable") != std::string::npos);
 }
 
 NXTEST(display_render_keys_parse) {

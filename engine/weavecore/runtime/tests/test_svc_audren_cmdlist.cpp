@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CommandList / ICommand / IHardwareDevice: buffer addressing and in-order command execution.
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "../src/services/audren/Dsp/AudioProcessor.h"
 #include "../src/services/audren/Dsp/Command/CommandList.h"
+#include "../src/services/audren/Dsp/Command/DeviceSinkCommand.h"
+#include "../src/services/audren/Server/Sink/DeviceSink.h"
 #include "test_framework.h"
 
 NXTEST_GROUP(svc_audren_cmdlist)
@@ -28,6 +36,57 @@ struct Dev : IHardwareDevice {
     uint32_t GetSampleRate() override { return 48000; }
     uint32_t GetChannelCount() override { return channels; }
     void AppendBuffer(Span<const int16_t>, uint32_t) override {}
+};
+
+struct CaptureDevice : IHardwareDevice {
+    uint32_t channels = 2;
+    std::vector<int16_t> captured;
+    uint32_t capturedChannels = 0;
+    void SetVolume(float) override {}
+    float GetVolume() override { return 1.0f; }
+    uint32_t GetSampleRate() override { return 48000; }
+    uint32_t GetChannelCount() override { return channels; }
+    void AppendBuffer(Span<const int16_t> data, uint32_t channelCount) override {
+        captured.assign(data.Data, data.Data + data.Length);
+        capturedChannels = channelCount;
+    }
+};
+
+struct NullOutputDevice : IHardwareDevice {
+    void SetVolume(float) override {}
+    float GetVolume() override { return 1.0f; }
+    uint32_t GetSampleRate() override { return 48000; }
+    uint32_t GetChannelCount() override { return 2; }
+    void AppendBuffer(Span<const int16_t>, uint32_t) override {}
+};
+
+struct NullOutputDriver : IHardwareDeviceDriver {
+    std::unique_ptr<IHardwareDevice> OpenHardwareDevice(uint32_t, uint32_t) override {
+        return std::make_unique<NullOutputDevice>();
+    }
+};
+
+struct ReleaseProbe {
+    std::mutex mutex;
+    bool released = false;
+    std::thread::id thread;
+};
+
+class ProbeCommand : public ICommand {
+  public:
+    explicit ProbeCommand(std::shared_ptr<ReleaseProbe> probe) : _probe(std::move(probe)) { Enabled = true; }
+    ~ProbeCommand() override {
+        std::lock_guard<std::mutex> lock(_probe->mutex);
+        _probe->released = true;
+        _probe->thread = std::this_thread::get_id();
+    }
+    int32_t GetNodeId() const override { return 0; }
+    CommandType GetCommandType() const override { return CommandType::Volume; }
+    uint32_t GetEstimatedProcessingTime() const override { return 0; }
+    void Process(CommandList&) override {}
+
+  private:
+    std::shared_ptr<ReleaseProbe> _probe;
 };
 }  // namespace
 
@@ -76,4 +135,75 @@ NXTEST(command_list_buffer_helpers) {
     CHECK(!d.NeedDownmixing());
     d.channels = 2;
     CHECK(d.NeedDownmixing());
+}
+
+NXTEST(device_sink_handles_mono_and_5_1_output_layouts) {
+    constexpr int32_t kSamples = Constants::TargetSampleCount;
+    std::vector<float> mix(5 * kSamples, 0.0f);
+    CommandList list(Span<float>(mix), kSamples, 48000, 5, 0);
+    CaptureDevice dev;
+    list.OutputDevice = &dev;
+
+    DeviceSink sink;
+    sink.Parameter.input_count = 1;
+    sink.Parameter.input[0] = 2;   // buffer offset 1 + 2 = buffer 3
+    DeviceSinkCommand cmd;
+    cmd.Initialize(1, sink, 0, Span<float>(mix), 7);
+
+    for (int32_t j = 0; j < kSamples; ++j) {
+        mix[static_cast<size_t>(3) * kSamples + static_cast<size_t>(j)] = static_cast<float>(1000 + j);
+    }
+    cmd.Process(list);
+    REQUIRE(dev.captured.size() == static_cast<size_t>(kSamples));
+    CHECK_EQ(dev.capturedChannels, 1u);
+    CHECK_EQ(dev.captured[0], int16_t{1000});
+    CHECK_EQ(dev.captured[static_cast<size_t>(kSamples - 1)], static_cast<int16_t>(1000 + kSamples - 1));
+
+    // A second frame of silence must clear the reused buffer, not leave the previous frame behind.
+    std::fill(mix.begin(), mix.end(), 0.0f);
+    cmd.Process(list);
+    REQUIRE(dev.captured.size() == static_cast<size_t>(kSamples));
+    for (int16_t sample : dev.captured) CHECK_EQ(sample, int16_t{0});
+
+    // A stereo sink on a 5.1 device upmixes to six channels; channels 2-5 are silence.
+    dev.channels = 6;
+    sink.Parameter.input_count = 2;
+    sink.Parameter.input[0] = 2;   // buffer 3
+    sink.Parameter.input[1] = 3;   // buffer 4
+    cmd.Initialize(1, sink, 0, Span<float>(mix), 7);
+    for (int32_t j = 0; j < kSamples; ++j) {
+        mix[static_cast<size_t>(3) * kSamples + static_cast<size_t>(j)] = static_cast<float>(100 + j);
+        mix[static_cast<size_t>(4) * kSamples + static_cast<size_t>(j)] = static_cast<float>(-(100 + j));
+    }
+    cmd.Process(list);
+    REQUIRE(dev.captured.size() == static_cast<size_t>(6 * kSamples));
+    CHECK_EQ(dev.capturedChannels, 6u);
+    for (int32_t j = 0; j < kSamples; j += 79) {
+        const size_t base = static_cast<size_t>(j) * 6;
+        CHECK_EQ(dev.captured[base + 0], static_cast<int16_t>(100 + j));
+        CHECK_EQ(dev.captured[base + 1], static_cast<int16_t>(-(100 + j)));
+        for (int c = 2; c < 6; ++c) CHECK_EQ(dev.captured[base + static_cast<size_t>(c)], int16_t{0});
+    }
+}
+
+NXTEST(audio_processor_releases_commands_on_the_calling_thread) {
+    NullOutputDriver driver;
+    AudioProcessor processor;
+    processor.Start(&driver);
+    processor.Wait();   // consume the initial RenderEnd that AudioRendererManager::SendCommandsWorker also waits for
+
+    auto probe = std::make_shared<ReleaseProbe>();
+    std::vector<float> mix(2 * Constants::TargetSampleCount, 0.0f);
+    auto commands = std::make_unique<CommandList>(Span<float>(mix), Constants::TargetSampleCount, 48000, 1, 1);
+    commands->AddCommand(std::make_unique<ProbeCommand>(probe));
+    processor.Send(0, std::move(commands), 0, 0);
+    processor.Signal();
+    processor.Wait();
+
+    {
+        std::lock_guard<std::mutex> lock(probe->mutex);
+        CHECK(probe->released);
+        CHECK(probe->thread == std::this_thread::get_id());
+    }
+    processor.Stop();
 }

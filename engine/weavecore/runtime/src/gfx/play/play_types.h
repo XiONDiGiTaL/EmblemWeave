@@ -194,7 +194,7 @@ struct DisplaySettings {
     double aspect = 0;             // 0 = the ratio of the internal resolution; otherwise the forced ratio of the 3D view and the HUD (1.0 .. 5.0)
     // live:
     double fov_offset = 0;         // degrees added to the vertical field of view of every game camera (-30 .. 40), 0 = the game's own
-    bool dynamic_resolution = false;   // the game's own dynamic resolution (it lowers the render size when the GPU is late)
+    bool dynamic_resolution = false;   // legacy compatibility key; WeaveCore does not implement live dynamic resolution
     int anisotropy = 0;            // 0 = what the game's samplers ask for; 2, 4, 8 or 16 = at least that on every filtering sampler
     double lod_bias = 0;           // texture LOD bias added to every sampler (-2.0 .. 2.0; negative is sharper)
     bool bloom = true;

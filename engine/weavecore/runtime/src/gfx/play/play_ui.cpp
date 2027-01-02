@@ -1011,8 +1011,12 @@ void picture_group(Page& p) {
         if (slider("Field of view offset (degrees)", &d.fov_offset, -30.0, 40.0, "%.1f")) mark(p);
         tip("Degrees added to the vertical field of view of every game camera. 0 is the game's own.");
     }
-    if (ImGui::Checkbox("Dynamic resolution", &d.dynamic_resolution)) mark(p);
-    tip("The game's own dynamic resolution: it lowers the render size when the GPU is late. Off keeps the full size.");
+    // Legacy key kept for configuration compatibility; WeaveCore's fixed-size render targets and upscaler cannot change it live.
+    ImGui::BeginDisabled();
+    bool dynamic_resolution_unavailable = d.dynamic_resolution;
+    ImGui::Checkbox("Dynamic resolution (unavailable)", &dynamic_resolution_unavailable);
+    ImGui::EndDisabled();
+    tip("WeaveCore does not implement live dynamic resolution: render targets and the upscaler size are fixed at start-up. Use render scale (Display page) or a fixed render size instead.");
 
     const bool quality = (opts & kDisplayOptQuality) != 0;
     if (quality) quality_preset_combo(p, gp);

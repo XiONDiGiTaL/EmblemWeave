@@ -105,7 +105,7 @@ inline const char* test_settings_text() {
            "render_height = 0\n"
            "aspect = 0\n"
            "fov_offset = 0\n"
-           "# dynamic_resolution: applies at the next start\n"
+           "# dynamic_resolution: unavailable (accepted for compatibility; fixed-size render targets)\n"
            "dynamic_resolution = 0\n"
            "# anisotropy: applies at the next start\n"
            "anisotropy = 0\n"

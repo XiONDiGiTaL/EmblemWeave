@@ -9,6 +9,7 @@
 //     is the same as in C#.
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "../../Common/EdgeMatrix.h"
@@ -69,16 +70,23 @@ class MixContext {
         UpdateDistancesFromFinalMix();
 
         uint32_t count = GetCount();
-        std::vector<int32_t> sortedMixesTemp(_sortedMixes.Data, _sortedMixes.Data + count);
+        if (count == 0) {
+            UpdateMixBufferOffset();
+            return;
+        }
 
-        ArraySortHelper::IntrospectiveSort(Span<int32_t>(sortedMixesTemp), [this](int32_t a, int32_t b) {
+        // Scratch owned by the context so a renderer update does not allocate every frame.
+        _sortedMixesTemp.resize(count);
+        std::memcpy(_sortedMixesTemp.data(), _sortedMixes.Data, static_cast<size_t>(count) * sizeof(int32_t));
+
+        ArraySortHelper::IntrospectiveSort(Span<int32_t>(_sortedMixesTemp), [this](int32_t a, int32_t b) {
             MixInfo& infoA = GetState(a);
             MixInfo& infoB = GetState(b);
 
             return CompareUInt32(infoB.DistanceFromFinalMix, infoA.DistanceFromFinalMix);
         });
 
-        Span<int32_t>(sortedMixesTemp).CopyTo(_sortedMixes);
+        Span<int32_t>(_sortedMixesTemp).CopyTo(_sortedMixes);
 
         UpdateMixBufferOffset();
     }
@@ -174,6 +182,9 @@ class MixContext {
             offset += mix.BufferCount;
         }
     }
+
+    // Scratch storage for Sort(), kept between updates.
+    std::vector<int32_t> _sortedMixesTemp;
 
     // The total mix count.
     uint32_t _mixesCount = 0;
