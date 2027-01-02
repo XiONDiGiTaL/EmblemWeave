@@ -19,7 +19,7 @@ stored, and what remains unverified. It does not advertise cheats that the code 
 
 ## Files in the cheats folder
 
-The folder is `cheats` beside the game's `fefw.ini` (normally the game run folder). All are plain text files.
+The folder is `cheats` beside the game's `emblemweave.ini` (normally the game run folder). All are plain text files.
 
 | File | Owner | Format and purpose |
 | --- | --- | --- |

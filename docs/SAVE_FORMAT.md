@@ -26,7 +26,7 @@ and a round-trip with a real save copy) are not in-game validation.
    215724 bytes), `Chapter_Seo_1_3.orig`, `Chapter_Seo_1_4`, `Chapter_Ism_0_3`
    (route 9, part 0, chapter 3) and the rest of the profile.
 2. EmblemWeave's existing parser and its writer tests.
-3. The fefw decompilation, <https://github.com/vexcited/fefw> (read
+3. The external fefw decompilation, <https://github.com/vexcited/fefw> (read
    2026-12-27): `include/game/game_save_const.hpp`, `game_mode_data.hpp`,
    `unit.hpp`, `unit_item.hpp`, `game_side_story_data.hpp`, `game_hub_data.hpp`
    and the README. fefw states that its code is behavior-verified, not

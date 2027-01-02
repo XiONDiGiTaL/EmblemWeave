@@ -8,7 +8,7 @@ FE, Ember, Verdant, Frost, RecompLauncher and Light. The Graphics capture shows
 the rendering, FSR 3 frame generation, DLSS replacement and post-processing
 controls. The Controls capture shows the connected controller and the pad map.
 The captures use a clean capture profile with no user folder or personal path;
-the Game Setup path is a local game dump at `H:/FEFW`.
+the Game Setup path is a local game dump at `H:/FortunesWeave`.
 
 A layout check can pin the conditions a row has to survive: `--size 1280x720
 --scale 2` renders at 200 % scaling, `--scroll 900` opens the page further down,

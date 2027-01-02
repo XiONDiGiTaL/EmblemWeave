@@ -12,9 +12,9 @@ copy and the in-game save → relaunch → reload check were not run (see "Not d
 
 | File | What it does |
 | --- | --- |
-| `tools/qa/gameplay_suite.py` | Reads a case file (JSON), copies the case's save to the test install's `Auto` slot, launches `weavecore.exe --ini <install>/data/play/fefw.ini`, sends real clicks and key events to the game window, waits for log lines, takes screenshots, samples the process every second, and closes the game with `WM_CLOSE`. It keeps the `Auto` that was there before the suite and puts it back at the end. |
+| `tools/qa/gameplay_suite.py` | Reads a case file (JSON), copies the case's save to the test install's `Auto` slot, launches `weavecore.exe --ini <install>/data/play/emblemweave.ini`, sends real clicks and key events to the game window, waits for log lines, takes screenshots, samples the process every second, and closes the game with `WM_CLOSE`. It keeps the `Auto` that was there before the suite and puts it back at the end. |
 | `tools/qa/gpu_sampler.ps1` | Samples `\GPU Engine(*)\Utilization Percentage` (sum of the 3D engines) once a second into a CSV while the game runs. |
-| `tools/qa/analyze_gameplay_log.py` | Turns a run's `fefw.log` plus its CSVs into one block of numbers: load time and load hitches, fps and 10-second windows, 1% low, worst frame, frame spikes with their cause, footprint, RAM, video memory, working set, handles, threads, guest pool census per map load, audio queue/underruns/dropped, CPU per core, GPU present time and utilization, error lines, shutdown lines. `--json` writes the same as JSON. |
+| `tools/qa/analyze_gameplay_log.py` | Turns a run's `weavecore.log` plus its CSVs into one block of numbers: load time and load hitches, fps and 10-second windows, 1% low, worst frame, frame spikes with their cause, footprint, RAM, video memory, working set, handles, threads, guest pool census per map load, audio queue/underruns/dropped, CPU per core, GPU present time and utilization, error lines, shutdown lines. `--json` writes the same as JSON. |
 
 Case steps: `wait` (seconds after launch), `rel` (sleep), `click`, `key`, `hold`, `taps`, `wheel`, `until` (wait for a
 log line after the last input), `mark` (record the time and name the phase), `shot`, `close`. The driver has no positive
@@ -23,7 +23,7 @@ loaded screenshot as the check. The case files are in `tools/qa/cases/` (`hub_ro
 `probe_library.json`, `soak_15cycles.json`); they name the save folders of the library below.
 
 Slow-frame profile: add `[prof] sample_hz = 500` and `hitch_ms = 20` (and `sample_out = <folded file>`) to the install's
-`fefw.ini`, run one case, then `python engine/weavecore/tools/perf/prof_hitch.py <folded> --log <run log> --map
+`emblemweave.ini`, run one case, then `python engine/weavecore/tools/perf/prof_hitch.py <folded> --log <run log> --map
 <weavecore_rt.map> --min-ms 50`. The map comes from a runtime build linked with `/MAP` (`build_weavecore.ps1 ... -Target weavecore_rt
 -CMakeArgs '-DCMAKE_SHARED_LINKER_FLAGS=/MAP'`). Samples are 2 ms each at 500 Hz; frames under `hitch_ms` are not
 sampled.
@@ -146,7 +146,7 @@ installed files.
 
 ### `DLG_advance` spikes (profile)
 
-`DLG_advance` (case `S05`) ran again with the sampling profiler on in the install's `fefw.ini` (`[prof] sample_hz =
+`DLG_advance` (case `S05`) ran again with the sampling profiler on in the install's `emblemweave.ini` (`[prof] sample_hz =
 500`, `hitch_ms = 20`, `sample_out` in the run folder), analysed with `prof_hitch.py <folded> --log <log> --map
 weavecore_rt.map --min-ms 50`. One sample is 2 ms, so a 60–70 ms frame has about 20–26 main-thread samples. The run passed
 (`ok=True`, 51/51 steps), 49 fps lines in the play window (lowest 55.3), 1% low median 51.7, 0 error lines, 0 audio

@@ -113,7 +113,7 @@ only passes through. Removing or adding sites does.
 
 ## Checking whether a code mod ran
 
-After a launch, the runtime writes `fefw.mods.json` beside `fefw.log` in the run folder (a game started by hand from its
+After a launch, the runtime writes `weavecore.mods.json` beside `weavecore.log` in the run folder (a game started by hand from its
 build folder writes it beside `weavecore.exe`). It describes what the launch found and what each code-mod library did, not what
 the mod is meant to do:
 

@@ -17,7 +17,7 @@ F1 does not replace F10, and F10 does not replace F1. Use F1 to tune the runtime
 3. Use the mouse, or the controller prompts shown by the panel, to move and change a value. The exact face-button glyphs follow the connected controller.
 4. Close the overlay with the on-screen close/back action when you are finished. If the overlay does not open, click the game window once to make sure it has focus, then press F1 again.
 
-The overlay is not a second launcher. It reads and writes the same `fefw.ini` and `controls.ini` values the launcher uses.
+The overlay is not a second launcher. It reads and writes the same `emblemweave.ini` and `controls.ini` values the launcher uses.
 
 ## The eleven tabs
 
@@ -28,7 +28,7 @@ The overlay is not a second launcher. It reads and writes the same `fefw.ini` an
 | **Performance** | The adaptive performance controller: operating mode, frame-time percentiles (average, 1% and 0.1% lows, P50/P95/P99), pressure classification and the event list. |
 | **Upscaling** | The selected spatial or temporal upscaler, sharpening and the `Files found` report for FSR, DLSS/DLAA and XeSS. |
 | **Pacing** | Presentation timing: frame-rate cap, VSync and the frame-generation/pacing controls that are available. |
-| **Audio** | Master volume (0–200%), the ten-band equalizer, presets and **Audio Enhancements**. The launcher's Audio page reads the same master value back and sets the output buffer latency in `fefw.ini`. |
+| **Audio** | Master volume (0–200%), the ten-band equalizer, presets and **Audio Enhancements**. The launcher's Audio page reads the same master value back and sets the output buffer latency in `emblemweave.ini`. |
 | **Mods** | Installed mod switches and their pages. |
 | **Cheats** | Cheat codes and unit cheats; the unit list is shared with the launcher's Cheats page. |
 | **Advanced** | **Controls** and **Game** tabs: controller/keyboard bindings, and all Fortune's Weave game configuration grouped by topic. |
@@ -57,11 +57,11 @@ The Game tab holds every Fortune's Weave setting, grouped in this order. Restart
 - **Current Windows HDR state** shows whether HDR is on or off on the game's monitor, whether EmblemWeave changed it, the original state it will restore, and a notice when the user or Windows changed it during play (such changes are never put back).
 - **Restoration capability** reports whether the monitor supports HDR and the OS result. Windows 11 24H2 and later supports switching through the public setter; older Windows reports that it cannot switch HDR. EmblemWeave never uses registry edits, undocumented APIs or display-mode changes as a substitute.
 - **Enable Windows HDR now** / **Restore Windows HDR now** / **Refresh HDR state** act on the current session. Enabling an unsupported monitor or an older Windows fails and shows the OS reason; success is shown only when the state reads back.
-- On exit, only a change EmblemWeave made is restored; HDR that was already on is never disabled. After a crash or forced kill, the snapshot beside fefw.ini is kept and restored on the next launch or by the launcher's `--restore-display` run.
+- On exit, only a change EmblemWeave made is restored; HDR that was already on is never disabled. After a crash or forced kill, the snapshot beside emblemweave.ini is kept and restored on the next launch or by the launcher's `--restore-display` run.
 
 ### Profiles and resets
 
-- Profiles are stored in `<run folder>\fefw.ini.profiles` and hold only the Game page's verified settings. They never touch saves, mods, game dumps or other launcher pages.
+- Profiles are stored in `<run folder>\emblemweave.ini.profiles` and hold only the Game page's verified settings. They never touch saves, mods, game dumps or other launcher pages.
 - **Save current as profile**, **Load profile**, **Duplicate profile**, **Delete profile** work on the selected profile. **Export selected profile** writes one profile to the chosen file; **Import profile from file** rejects a file with more than one profile and sanitizes its values.
 - Imports drop unknown keys, clamp ranges and enforce platform limits: on Linux FFmpeg decoding falls back to dav1d, hardware video decode is off, and Windows HDR management becomes Preserve. Environment-variable-locked keys are skipped with a message.
 - **Reset** buttons restore one row (a small Reset button appears whenever a value differs from its default), a group, or all Game settings. Restart-only rows apply on the next start and stay listed under **Waiting for a restart** until then.
@@ -106,7 +106,7 @@ The Game tab holds every Fortune's Weave setting, grouped in this order. Restart
 
 ## How F1 and the launcher share settings
 
-- The launcher writes its display, graphics and audio keys to the run folder's `fefw.ini` and `controls.ini` before each start. It writes only values that changed since the last start, so a setting changed in F1 is not overwritten on the next Play.
+- The launcher writes its display, graphics and audio keys to the run folder's `emblemweave.ini` and `controls.ini` before each start. It writes only values that changed since the last start, so a setting changed in F1 is not overwritten on the next Play.
 - The launcher adopts `[perf]`, `[nvn]` and `[gfx]` values changed in F1 back into its pages. The Audio page reads the master value back; a 185% write and a 200% value adopted from the engine have a regression test.
 - Some settings apply live (for example master gain or sharpening); others are read at the next start (resolution, display mode and some upscaler choices). **What the game will start with** on the Graphics/Audio pages is the authoritative "next start" view.
 - The engine's full key reference is [runtime/docs/CONFIG.md](../engine/weavecore/runtime/docs/CONFIG.md).
@@ -115,7 +115,7 @@ The Game tab holds every Fortune's Weave setting, grouped in this order. Restart
 
 In a portable install the run folder is `data\play`. A Windows profile install uses `%APPDATA%\EmblemWeave\play`, a RecompLauncher install uses `{data}\play`, and a Linux install uses `$XDG_CONFIG_HOME/EmblemWeave/play` (default `~/.config/EmblemWeave/play`). **About > Storage** shows the active location. The files are:
 
-- `fefw.ini`: engine/graphics/performance/mod keys.
+- `emblemweave.ini`: engine/graphics/performance/mod keys.
 - `controls.ini`: display, audio and controller bindings.
 
 Close the game before editing either file by hand. Copy the file to a backup first, change one key at a time, and start the game to test it. The launcher reads the files back on its pages, so a manual change that disagrees with a page is visible rather than silently overwritten.

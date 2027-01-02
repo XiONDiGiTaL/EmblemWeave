@@ -1,6 +1,6 @@
 # Lift Caching
 
-The lift (`recomp/scripts/build_game.cmd fefw` → `python -m nxrecomp lift`) is the first stage of a game build and the
+The lift (`recomp/scripts/build_game.cmd fortunesweave` → `python -m nxrecomp lift`) is the first stage of a game build and the
 expensive one: it reads the module, finds every function, translates it to C++ and writes the shards that CMake then compiles.
 The lifter now keeps its results in a content-addressed cache, so an unchanged half of a lift is restored instead of recomputed.
 This document records the cache design and invalidation rules. The measurements below are a historical Windows 11 reference snapshot, not a current performance baseline; see [Performance](PERFORMANCE.md) for maintained cross-platform measurements.
@@ -46,11 +46,11 @@ Two functions with the same witness lift to the same text under the same module 
 changes one shard key; the other 152 shards are restored from the cache. Shard assignment (address order, balanced by instruction
 count) is unchanged by a site, so boundaries do not shift.
 
-The process count (`--jobs`, `FEFW_LIFT_JOBS`, `NX_LIFT_JOBS`) is not part of any key: the output does not depend on it.
+The process count (`--jobs`, `WEAVECORE_LIFT_JOBS`, `NX_LIFT_JOBS`) is not part of any key: the output does not depend on it.
 
 ### Storage and safety
 
-* Entries live in `<outdir>/.liftcache/` (`work/lift/fefw/<module>/.liftcache`), beside the sources they produce, so they are
+* Entries live in `<outdir>/.liftcache/` (`work/lift/fortunesweave/<module>/.liftcache`), beside the sources they produce, so they are
   removed with the build tree. `--lift-cache DIR` moves them; `--no-lift-cache` (or `NXRECOMP_LIFT_CACHE=0`) disables reuse and
   keeps the full rebuild path.
 * Every entry carries a magic line, its body length and its SHA-256. A truncated, edited or unreadable entry is **deleted and
@@ -85,7 +85,7 @@ the cache-specific invalidation matrix, while [Performance](PERFORMANCE.md) carr
 
 Machine: 16 logical cores, Windows 11, `NX_JOBS=12`, lift `--jobs 10`. Wall clock, `main` (6.7 M instruction words, 153 shards,
 90 556 functions) unless stated. Raw logs were kept from the runs that produced these figures; the CMake figures are whole
-`build_game.cmd fefw` invocations (configure + lift + compile + archive).
+`build_game.cmd fortunesweave` invocations (configure + lift + compile + archive).
 
 | Scenario | Before | After | Notes |
 |----------|--------|-------|-------|

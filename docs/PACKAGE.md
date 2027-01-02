@@ -136,7 +136,7 @@ Ubuntu runner by `.github/workflows/release.yml`, so the executable bit is recor
 
 There are three Linux artifacts:
 
-- **Native game package:** `EmblemWeave-vX.Y.Z-linux-x64.tar.gz` includes the native Linux launcher and the built `fefw` ELF engine, shader tools and runtime assets. This is the playable Linux tarball package. Stable 0.1.47 was published in this form; the tarball remains the backup and non-AppImage install.
+- **Native game package:** `EmblemWeave-vX.Y.Z-linux-x64.tar.gz` includes the native Linux launcher and the built `weavecore` ELF engine, shader tools and runtime assets. This is the playable Linux tarball package. Stable 0.1.47 was published in this form; the tarball remains the backup and non-AppImage install.
 - **Linux AppImage:** `EmblemWeave-vX.Y.Z-x86_64.AppImage` with a `.zsync` sidecar is the official Linux x86-64 distribution target for EmblemWeave 0.1.48 and was introduced by the historical 0.1.48-beta.1 prerelease. It bundles the launcher and native engine and is built by `tools/package_appimage.py`. It does not self-update in place: replace it, use an AppImageUpdate-compatible tool with the sidecar, or let RecompLauncher manage a copy.
 - **Launcher-only CI artifact:** `EmblemWeave-vX.Y.Z-linux-x64-launcher.tar.gz` contains the launcher, docs and
   presets, but no game engine. It is a CI/package-verification artifact, not the published Linux game download. It

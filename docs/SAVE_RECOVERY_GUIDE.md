@@ -111,7 +111,7 @@ from `backups\`.
 
 ## If the save still does not appear
 
-Open **Saves → Save data** and compare **Save folder** with the **Effective (fefw.ini)** line when the page shows one.
+Open **Saves → Save data** and compare **Save folder** with the **Effective (emblemweave.ini)** line when the page shows one.
 That is the path the game actually opens, and **Open folder** beside Current save opens it in the system file manager.
 
 For a file-by-file inventory, open **Troubleshooter → Report An Issue**, put a line in the title

@@ -93,7 +93,7 @@ Emitted when a build stage begins.
 | `stage_index` | integer | 1-based stage number |
 | `total_stages` | integer | Total stages in build |
 
-**Stage IDs**: `python_env`, `exefs`, `recompile`, `textures`, `fefw_exe`, `shader_translator`, `shaders`, `fefw_ini`, `configure`, `build`, `test`
+**Stage IDs**: `python_env`, `exefs`, `recompile`, `textures`, `fortunesweave_exe`, `shader_translator`, `shaders`, `emblemweave_ini`, `configure`, `build`, `test`
 
 #### 3. stage_progress
 
@@ -260,10 +260,10 @@ Emitted when build is explicitly canceled.
 | `exefs` | 2 | Prepare the ExeFS | Apply patches, prepare main NSO |
 | `recompile` | 3 | Recompile the game code | Build lifted C modules via build_game.cmd |
 | `textures` | 4 | Texture transcoders | Fetch/build astcenc and bc7enc_rdo (ISPC only for the developer `-Ispc` build) |
-| `fefw_exe` | 5 | Build weavecore.exe | Runtime executable |
+| `fortunesweave_exe` | 5 | Build weavecore.exe | Runtime executable |
 | `shader_translator` | 6 | Shader translator | Build SpirvHarness (.NET) |
 | `shaders` | 7 | Translate the shaders | Run translator on shader corpus |
-| `fefw_ini` | 8 | Write fefw.ini | Generate runtime config |
+| `emblemweave_ini` | 8 | Write emblemweave.ini | Generate runtime config |
 
 ### C++ Runtime Build (build.ps1)
 

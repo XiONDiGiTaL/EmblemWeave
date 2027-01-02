@@ -14,7 +14,7 @@ templates, commands, results and limitations. Machine-readable reports are in
 
 | Change | Before | After | How it was measured |
 | --- | ---: | ---: | --- |
-| `/OPT:REF /OPT:ICF` on the `weavecore.exe` link (`game-build/weavecore/CMakeLists.txt`) | 173,405,696 bytes | 168,420,352 bytes | Relink only (`cmake --build . --target fefw`, 22 s), then a 50 s play run that presented frames and logged 55 fps lines. |
+| `/OPT:REF /OPT:ICF` on the `weavecore.exe` link (`game-build/weavecore/CMakeLists.txt`) | 173,405,696 bytes | 168,420,352 bytes | Relink only (`cmake --build . --target weavecore`, 22 s), then a 50 s play run that presented frames and logged 55 fps lines. |
 | SSE4.2 CRC-32C in the `.nx` readers (instead of the scalar table) | 0.48 GB/s | 9.91 GB/s | CRC microbenchmark, 64 MiB buffer, 32 passes per path on a test PC; both paths produced the same checksum. Single-threaded integrity-check rate, not a whole-game frame rate. |
 
 `/DEBUG` leaves `/OPT:REF` and `/OPT:ICF` off unless they are named, and the recompiled code repeats the same small
@@ -68,7 +68,7 @@ the same waiting and recording path and adds the timestamp capability guard and 
 
 | Measurement | Before | After | How it was measured |
 | --- | ---: | ---: | --- |
-| `nvn.cmdq` steady wait for the worker | 122.50–129.87 ms/s (about 2.0–2.16 ms/frame) | 10.59–11.37 ms/s (about 0.18–0.19 ms/frame) | six steady 10 s `nvn.cmdq: deferred recording` windows in `fefw.log` per side (the startup window excluded); about 4,200 waits per 10 s in both |
+| `nvn.cmdq` steady wait for the worker | 122.50–129.87 ms/s (about 2.0–2.16 ms/frame) | 10.59–11.37 ms/s (about 0.18–0.19 ms/frame) | six steady 10 s `nvn.cmdq: deferred recording` windows in `weavecore.log` per side (the startup window excluded); about 4,200 waits per 10 s in both |
 | `nvn.cmdq` worker busy | 36.3–37.4 ms/s | 35.0–37.6 ms/s | same lines; the worker's own busy time is unchanged, the render thread's wait moved off its critical path |
 | Replay time per frame | 8.1286 ms | 5.8746 ms | `replay_ms` in `perf_status.json` (render thread recording/submission phase); −2.25 ms (−27.7%); one warm run per side |
 | Active CPU per frame | not split before (wall 16.6666 ms) | 6.9127 ms | wall minus limiter wait; `pacing_wait_ms` 9.7540 ms, and 6.9127 + 9.7540 = 16.6667 ms wall |
@@ -323,7 +323,7 @@ upload budget), `residency`/`residency_percent` (VRAM demotion), `lean_draws`, `
 | --- | --- | --- |
 | Controller measurement | 300-frame ring; P50/P95/P99, 1 % and 0.1 % lows, CPU/GPU/upload/replay split, bottleneck and scene classification | `gfx_perf` tests: percentiles, every bottleneck class, scene override, mip-offset rise/release, manual and menu hold |
 | Mip-bias action | applied only under GPU/VRAM pressure, stepped, capped, released when pressure ends | `gfx_perf` tests read both the controller status and `gfx::tuning().lod_bias_auto` |
-| Launcher/F1 mapping | one key map (`src/performance.rs`), adopted back from `fefw.ini` | launcher tests cover keys, labels and clamping; engine tests cover the write/adopt path |
+| Launcher/F1 mapping | one key map (`src/performance.rs`), adopted back from `emblemweave.ini` | launcher tests cover keys, labels and clamping; engine tests cover the write/adopt path |
 | ReShade overlay | supported `[STYLE]` custom style only (`StyleIndex=4`, `Col*` keys), with a `.xion-backup` | inspected ReShade's `runtime_gui.cpp` style switch; no binary modification |
 | XiØN UI | shared `nxrt/ui_theme.h`; Sora ships as the Latin face; F1 has 9 tabs and all native overlays use the same tokens | runtime targets compile; visual inspection through the game was **not** performed |
 
@@ -381,7 +381,7 @@ whether the idea is worth pursuing here independently.
 
 1. Build the game, then run it for a fixed time and capture the engine log (`NXRT_GFX_LOG_FPS=1` gives one line per
    second with the presented rate).
-2. For a link-only comparison, change the link flags and rebuild the `fefw` target; only the link reruns.
+2. For a link-only comparison, change the link flags and rebuild the `weavecore` target; only the link reruns.
 3. `runtime/scripts/prof/prof_run.py` runs the executable with a frame cap, a duration and a tag, and writes what the
    run reported. `tools/perf` holds the report scripts.
 
@@ -408,7 +408,7 @@ The game uses `audren` voices. The renderer's DSP worker thread mixes one comman
 PCM16 frame and `HostAudioDevice` passes it to the active host sink: XAudio2 on Windows, SDL3 on Linux (PipeWire,
 PulseAudio or ALSA). Both sinks expose a device clock, so `AudioProcessor::Wait` keeps a safety queue on the device
 instead of pacing by the host clock. `audout` streams, used by simple applications or mods, write to the same host
-sink; FEFW's retail logs open only `audren` (`sinks 1`), so the shared sink does not affect the reported dialogue path.
+sink; the game's retail logs open only `audren` (`sinks 1`), so the shared sink does not affect the reported dialogue path.
 The shared sink remains a known limitation for software that opens both services at once.
 
 Before these changes the renderer's manager worker thread kept a fixed 40 ms queue and polled it with `sleep_for(1 ms)` until
@@ -458,7 +458,7 @@ missed between polls. No audio telemetry reached `perf_status.json` or the launc
 | Frame limiter 60/120/240 fps | passed | passed | same group, 13/13 passed; 60 fps P99 deviation 0.015 ms in the after run |
 
 These numbers are synthetic pacing checks. No game dump, Windows machine, NVIDIA or Intel GPU, or real audio device was
-available here, so no in-game dialogue crackle reproduction, no Windows driver measurement and no FEFW-Recomp frame-rate
+available here, so no in-game dialogue crackle reproduction, no Windows driver measurement and no earlier-engine frame-rate
 comparison could be run. The existing `tools/perf/scene_bench.py` route remains the tool for a real comparison on a
 machine with the game dump and save; it must be run on both engines with the same scene, resolution, settings and cap.
 The Windows audio thread boost (MMCSS Pro Audio) and XAudio2 underrun callback were not changed or measured on Windows.
@@ -471,7 +471,7 @@ tested from what was not measured.
 ### What the audit had to work with
 
 - The only real-game performance snapshot available in this workspace was `perf_status.json` from a 2026-12-23
-  run of an older build (`H:/FEFW` dump, Radeon RX 7900 XT): 60.0001 average fps, total GPU 2.805 ms (game
+  run of an older build (`H:/game-dump`, Radeon RX 7900 XT): 60.0001 average fps, total GPU 2.805 ms (game
   2.771 + present 0.034), active CPU 3.138 ms, pacing wait 13.53 ms, VRAM 20% of budget, TAAU 960x540 to
   1920x1080, class "No dominant bottleneck". It was not produced by the changes below and was not re-run.
 - No new in-game run was made for this round on Windows or Linux. The evidence for the changes below is focused
@@ -549,7 +549,7 @@ inspection justified. All runs are from one Windows machine; no Linux run exists
   display, shared background load (machine busy 31-47% of 16 processors during runs).
 - `weavecore.exe` built from this tree in Release (`D:/EmblemWeave-dev/tmp/ew-perf-build/weavecore.exe`).
 - Route `hub.nxs`: `@sleep 32000`, `@log BENCH start`, `@sleep 60000`, `@log BENCH end`, `@pass`. Window
-  1920x1080, `[fefw] fps60=1 fps120=1` (cap 120), `[perf] target_fps=179`, present mode immediate, 4 images,
+  1920x1080, `[fortunesweave] fps60=1 fps120=1` (cap 120), `[perf] target_fps=179`, present mode immediate, 4 images,
   frozen save (27 files), `[nvn] prewarm=1 gpl=1 compile_priority=below compile_eco=1 lean_draws=1`, sampler at
   200 Hz (`NXRT_PROF_SAMPLE_HZ=200`). Warm pipeline cache and keys were copied from `work/bench/base-current`
   (cache 39,341,248 bytes, 1763 keys).
@@ -693,7 +693,7 @@ warm cache and shader pack, then use `scene_bench.py compare` to measure the run
   `pipeline_keys.usage.bin` `141a31e4...`. A warm-up launch renamed `.preload.pack.new` to `.preload.pack`;
   all six runs loaded that pack in 0.0-0.1 s with no rebuild.
 - Runs: six fresh copies of the same warm template (`work/bench/opt-r2` save, cache, keys, usage database,
-  `hub.nxs`, `controls.ini` with 1920x1080, cap off, vsync off; `fefw.ini` with `prewarm=1 gpl=1`, only
+  `hub.nxs`, `controls.ini` with 1920x1080, cap off, vsync off; `emblemweave.ini` with `prewarm=1 gpl=1`, only
   `save_dir` changed). Command: `python -I engine/weavecore/tools/perf/scene_bench.py capture --run-dir
   work/bench/noise-floor/<run> --exe <old|new>/weavecore.exe --script <run>/hub.nxs --max-seconds 112
   --timeout-pad 30 --link rtld --replay-stats 30 --gpu-stats 30 --tag <run>`. Order: old-1, new-1, old-2,
@@ -774,7 +774,7 @@ pipeline-time drop for new, but no new old-vs-new regression or improvement.
 To check the real activation path, the 176 MiB `spirv.preload.pack` was moved back to `spirv.preload.pack.new`
 with the `.skip` marker kept, and one launch was made with the new binary (`bc037ade...`) from a fresh copy of
 the warm `opt-r2` template in `work/bench/boot-pack` (save, cache, keys, usage database, `hub.nxs`,
-`controls.ini`, `shader_order.txt`, `fefw.ini` with only `save_dir` changed; route `sleep 10000`, 1 s bench
+`controls.ini`, `shader_order.txt`, `emblemweave.ini` with only `save_dir` changed; route `sleep 10000`, 1 s bench
 markers, pass). Exit code 0.
 
 - Rename and load: after the launch `.preload.pack.new` was gone; `.preload.pack` existed with 185,319,515

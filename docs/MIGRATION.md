@@ -14,7 +14,7 @@ committed.
 
 | Category | Locations | Handling |
 | --- | --- | --- |
-| 1. USER DATA | Launcher `data/` (portable) or profile folder (`config.json`, saves, `account/`, `backups/`, `mods/`, `play/`, controller profiles, custom bindings, `game_paths.txt`, game folder selection, logs, custom content); `data/play/fefw.ini` and `controls.ini`; a game dump or custom files under a legacy `game/` folder; unknown files left in the legacy folder. | Preserved in place. Never rewritten, moved or deleted by migration. |
+| 1. USER DATA | Launcher `data/` (portable) or profile folder (`config.json`, saves, `account/`, `backups/`, `mods/`, `play/`, controller profiles, custom bindings, `game_paths.txt`, game folder selection, logs, custom content); `data/play/fefw.ini` (migrated to `emblemweave.ini` by the run-config migration below, original kept) and `controls.ini`; a game dump or custom files under a legacy `game/` folder; unknown files left in the legacy folder. | Preserved in place. Never rewritten, moved or deleted by migration. |
 | 2. MIGRATABLE DATA | Active engine pointer `engine.txt` in the launcher data folder. | Backed up under `migrations/backups/engine-layout/<fingerprint>/engine.txt`, then rewritten atomically to `engine/weavecore`. |
 | 3. REUSABLE DATA | Saves, mods, controller settings, graphics/audio settings, game paths, legal notices (`LICENSE`, `LEGAL.md`) and compatible caches under the user data folder (`data/cache/shaders`, `data/cache/bc7`). | Retained. Same launcher data layout is used by WeaveCore. |
 | 4. REGENERATABLE DATA | Legacy `work/build`, `work/shaders`, `work/shader_cache`, `work/bc7_cache`, `work/logs`; WeaveCore rebuilds its own caches under the launcher data folder or its active engine tree. | Removed from the retired engine folder when migration succeeds; rebuilt by WeaveCore. Unknown `work/` entries such as `work/play` are preserved. |
@@ -47,6 +47,28 @@ committed.
    `notice_pending`. The success text is: "EmblemWeave now uses its own
    WeaveCore engine. Your installation has been updated and obsolete engine
    files have been cleaned up."
+
+## Run-configuration migration
+
+Legacy run folders keep their settings in `fefw.ini` with a `[fefw]` section.
+At launcher startup, `crates/weave-core/src/run_config.rs` migrates this file to
+`emblemweave.ini` with `[fortunesweave]` headers:
+
+- The legacy file is validated as UTF-8 and INI-like key/value syntax; a
+  malformed file is left untouched and an error is logged.
+- Section headers are rewritten without changing comments, line endings,
+  whitespace or values. The migrated text is checked for semantic equality
+  before it is published.
+- The new file is written to a temporary file, flushed, read back, and
+  published without replacing an existing destination (hard link, or a checked
+  rename where hard links are unavailable). A stale temporary file from an
+  interrupted run is replaced safely.
+- An existing `emblemweave.ini` is never overwritten, and a repeated run is a
+  no-op. The original `fefw.ini` is preserved.
+- The launcher logs `[EmblemWeave::Launcher] run config: ...` on migration,
+  failure or validation. The runtime itself also reads `[fefw]` and
+  `NXRT_FEFW_*` as fallbacks when no `[fortunesweave]` / `NXRT_FORTUNESWEAVE_*`
+  value is present.
 
 ## Failure and recovery
 

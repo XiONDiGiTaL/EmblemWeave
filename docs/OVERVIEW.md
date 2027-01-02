@@ -36,10 +36,4 @@ feature as working before it is.
 
 ## The engine underneath
 
-The engine underneath is **WeaveCore**, based on
-[fefw-recomp](https://github.com/Goldoire/fefw-recomp) by Goldoire and its contributors. Its
-author stepped away and the repository was removed;
-[Obersteinn](https://github.com/Obersteinn) preserved the final 0.2.0 release with its build tools, so the
-reference build and its tested-dump manifest are still available. EmblemWeave
-carries that engine forward as the launcher around it, and
-[UPSTREAM.md](UPSTREAM.md) records exactly what was kept.
+The engine underneath is **WeaveCore**, maintained by the EmblemWeave project. Its code lineage began in [fefw-recomp](https://github.com/Goldoire/fefw-recomp) by Goldoire and its contributors; after that repository was removed, [Obersteinn](https://github.com/Obersteinn) preserved the final 0.2.0 release with its build tools and tested-dump manifest. WeaveCore is maintained here as EmblemWeave's own engine, and [UPSTREAM.md](UPSTREAM.md) records the historical attribution and what was kept.

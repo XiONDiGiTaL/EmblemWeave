@@ -49,7 +49,7 @@ UTF-16LE (`44 00 4c 00`), instead of writing the wrong encoding.
 
 ### Runtime opt-in
 
-`[fefw] gamebanana_menu = 0` in `fefw.ini`, default off. The launcher writes it
+`[WeaveCore] gamebanana_menu = 0` in `emblemweave.ini`, default off. The launcher writes it
 from **Graphics → GameBanana menu** with the text saying it is a host feature,
 not a mod. There is no URL field: the target is the constant
 `https://gamebanana.com/games/26274`.
@@ -108,7 +108,7 @@ was not changed.
 | Local generation on installed data | 12 language files generated from the player's own Msg files and the log reported 12 generated menu language(s); no source file changed. |
 | Title menu with the setting on | The fourth entry reads **Mods**; hovering it shows the GameBanana help text. |
 | Confirm dialog | Reads **Do you want to open GameBanana?** with No selected by default. |
-| No | The dialog closed, the title menu returned, and `fefw.log` has no browser action. |
+| No | The dialog closed, the title menu returned, and `weavecore.log` has no browser action. |
 | Yes | `am: library applet 0x1000014 started ... canceled`, then `gamebanana: opened https://gamebanana.com/games/26274 in the default browser; the shop applet still ends canceled`; the restart notice shows the new text; Next returns to the title menu; no crash or stuck applet. |
 | Setting off | No `gamebanana` log line and no generated overlay: the normal DLC path is untouched. |
 

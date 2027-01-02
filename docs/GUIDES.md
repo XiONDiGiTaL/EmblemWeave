@@ -29,6 +29,7 @@ New players and first setup.
 | Document | Use it for |
 | --- | --- |
 | [Overview](OVERVIEW.md) | What EmblemWeave does, the engine underneath, and the feature list. |
+| [Naming standard](NAMING.md) | EmblemWeave and WeaveCore identity, compatibility exceptions and the naming check. |
 | [Guides hub](GUIDES.md) | Task-first guide hub for players. |
 | [Documentation index](INDEX.md) | Every document in this folder, alphabetical, with a one-line description. |
 | [Install](INSTALL.md) | Download, portable storage, game-data formats and the build tools. |
@@ -165,7 +166,7 @@ Licensing, privacy, security, upstream history, and project assets.
 | **F6** | The Save State Manager. |
 | **F10** or **Back + RB** | EmblemWeave's in-game menu: screenshot, restart, stop, quick cheats, display settings, controls, and Save states. |
 
-The launcher and F1 share the same `fefw.ini` and `controls.ini` keys where the engine supports them. See [How F1 and the launcher share settings](F1_MENU_GUIDE.md#how-f1-and-the-launcher-share-settings).
+The launcher and F1 share the same `emblemweave.ini` and `controls.ini` keys where the engine supports them. See [How F1 and the launcher share settings](F1_MENU_GUIDE.md#how-f1-and-the-launcher-share-settings).
 
 ## 🗂️ Subfolders
 

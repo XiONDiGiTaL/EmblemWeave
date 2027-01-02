@@ -195,7 +195,7 @@ redesigned and tested".
 1. Set the mode in **Graphics > Upscaling**, start the game, and read `%APPDATA%\EmblemWeave\logs\engine-*.log` for the
    line naming the upscaler that ran, or the reason it was not used.
 2. The engine's F1 page reports the same, plus `Files found` for the vendor DLLs.
-3. `[upscale] mode` and its neighbors in `fefw.ini` are documented in `engine/weavecore/runtime/docs/CONFIG.md`; the
+3. `[upscale] mode` and its neighbors in `emblemweave.ini` are documented in `engine/weavecore/runtime/docs/CONFIG.md`; the
    launcher writes the same keys, so a mode chosen in the launcher and in F1 cannot disagree.
 
 ## Known gaps
@@ -206,7 +206,7 @@ redesigned and tested".
 - ReShade's layer, allowlist, overlay and disable switch are verified (6.8.0 Add-on, Vulkan, this build). Individual shader packs and depth-based effects are not: they are the user's to choose, and depth-based ones may not see the buffers they expect.
 - FSR 4.1.2 upscaling is integrated through the native Vulkan FidelityFX path. The DX12 FSR 4 shader-override builds, INT8 model swaps and OptiScaler remain unusable here because they hook DirectX or replace a DX12 DLL; DLSS 4 and XeSS 3 features are not integrated.
 - vkBasalt is not integrated.
-- Controlled RX 7900 XT capture (FEFW hub scene, 15 s, 1920x1080 window, the game's NVN DLSS network 2 at 960x540 input;
+- Controlled RX 7900 XT capture (Fortune's Weave hub scene, 15 s, 1920x1080 window, the game's NVN DLSS network 2 at 960x540 input;
   120 fps gameplay target so FPS is cap-bound):
 
   | Mode | Mean FPS | GPU ms avg | GPU p99 ms |
@@ -238,11 +238,11 @@ Game HDR output (`[hdr] mode`, HDR10/scRGB swapchain, HDR scene grading) and Win
 
 Earlier builds captured a display snapshot and restored it at exit, but the restore path was not ownership-based: it could disable HDR on a monitor the user had enabled, did not track per-monitor ownership or verify the value it had applied, and a snapshot left by a crash could be lost or retried without limit. The lifecycle now works like this:
 
-1. **Capture before change.** `play::load()` begins the display session before the renderer exists, so the `Auto` game HDR choice sees the Windows HDR state. The per-monitor snapshot (`<fefw.ini>.display-state`, header `nxdisplay 2`, still reading `nxdisplay 1`) records the target monitor's device path, original mode and HDR state, support flag and current ownership. A stale snapshot from an interrupted session is restored first.
+1. **Capture before change.** `play::load()` begins the display session before the renderer exists, so the `Auto` game HDR choice sees the Windows HDR state. The per-monitor snapshot (`<emblemweave.ini>.display-state`, header `nxdisplay 2`, still reading `nxdisplay 1`) records the target monitor's device path, original mode and HDR state, support flag and current ownership. A stale snapshot from an interrupted session is restored first.
 2. **Ownership.** Windows HDR is enabled only when the user chose `[display] windows_hdr` = `auto` (and game HDR is Auto/On/Native) or `on`, or pressed **Enable Windows HDR now** in F1 > Advanced > Game. `preserve` is the default and never touches Windows HDR. HDR that is already on is left alone and never adopted or disabled. Exclusive fullscreen owns a mode only when the mode actually changed after the switch.
 3. **Protect user changes.** Before restoring, the runtime reads the monitor's current state and compares it with the last value it applied. A value changed by the user, Windows or another process releases ownership and is not put back. Unplugged, disconnected or reassigned monitors fail their device-path identity check and are skipped.
 4. **Normal exit.** Every normal path (F10 Quit game, window close, Alt+F4, launcher stop, graphics teardown) leaves fullscreen first so exclusive ownership cannot block the change, then restores only owned values and removes the snapshot. A failed write keeps the remaining work and retries up to three attempts; after that the snapshot is dropped.
-5. **Abnormal exit.** The snapshot stays on disk when the process is killed or crashes. The launcher's process watcher runs `weavecore.exe --restore-display --ini <run dir>\fefw.ini` after the game exits if the snapshot is still there, and the next launch also recovers a stale snapshot before capturing a new one. If both the launcher and game are force-killed, the snapshot survives for the next start.
+5. **Abnormal exit.** The snapshot stays on disk when the process is killed or crashes. The launcher's process watcher runs `weavecore.exe --restore-display --ini <run dir>\emblemweave.ini` after the game exits if the snapshot is still there, and the next launch also recovers a stale snapshot before capturing a new one. If both the launcher and game are force-killed, the snapshot survives for the next start.
 6. **Compatibility.** Windows 11 24H2 and later uses the public `SET_HDR_STATE` request and verifies the result by reading the state back. Older Windows can read HDR state but rejects the setter; the log and F1 report that reason and never claim success. No registry manipulation, undocumented API or display-mode change is used as an HDR setter.
 
 The launcher's Graphics page exposes the same setting as **Windows HDR** (`[display] windows_hdr` in controls.ini) on Windows, maps Preserve/Auto/On to `preserve`/`auto`/`on`, adopts F1 changes back, and on Linux always writes `preserve` and never adopts an active value. F1 **Advanced > Game** shows the current state, ownership, capability and last result, with Enable/Restore/Refresh buttons. Mocked-backend tests cover ten ownership, external-change, multi-monitor, missing-monitor, crash-recovery and failed-restore cases. A real Windows HDR hardware end-to-end test is not recorded in this tree. Issue #78 was closed on 2026-11-23.

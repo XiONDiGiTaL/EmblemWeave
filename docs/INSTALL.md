@@ -252,7 +252,7 @@ tree and the isolated experimental toolchain file are in [MINGW_FEASIBILITY.md](
 ## Portable mode
 
 Every current release is portable by default: `portable.txt` ships beside `EmblemWeave.exe`, so the launcher keeps
-`play` (the run folder and its `fefw.ini`), `work` (decoded modules), `save` and `logs` in `data`
+`play` (the run folder and its `emblemweave.ini`), `work` (decoded modules), `save` and `logs` in `data`
 beside the executable. Unzip it anywhere, carry it on a stick, and the whole thing moves as one piece with its saves and
 build cache. A copy that already has a `%APPDATA%\EmblemWeave` profile and no marker keeps using that profile until you
 switch it.

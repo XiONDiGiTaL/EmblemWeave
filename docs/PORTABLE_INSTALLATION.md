@@ -62,7 +62,7 @@ folder with the game.
 
 Under RecompLauncher, **About > Storage** shows the actual `{data}` folder and marks it **RecompLauncher-managed**. The
 portable switch is not offered, and `--portable` refuses with a nonzero exit status, because neither can change the
-folder the launcher uses. In 0.1.47 and later, output goes to `{data}\build` (lifted libraries, the fefw
+folder the launcher uses. In 0.1.47 and later, output goes to `{data}\build` (lifted libraries, the weavecore
 build folders and the merged site list when mods add sites) and sccache to `{data}\cache\sccache`; the engine checkout is
 only read. An independent install keeps the compiled game in the engine checkout; under RecompLauncher it lives in
 `{data}\build`. On Windows a build path that is too long fails instead

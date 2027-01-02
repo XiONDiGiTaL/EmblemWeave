@@ -67,6 +67,7 @@ Every top-level document in this folder, alphabetical. For task-first navigation
 | [MOD_FORMATS.md](MOD_FORMATS.md) | 🧩 Mods, patches, and cheats | How EmblemWeave recognises a mod from its contents. |
 | [MOD_INFO_CARDS.md](MOD_INFO_CARDS.md) | 🧩 Mods, patches, and cheats | GameBanana hover cards and the local metadata cache. |
 | [MOD_INSTALL.md](MOD_INSTALL.md) | 🧩 Mods, patches, and cheats | Installing mods from archives, folders, and GameBanana. |
+| [NAMING.md](NAMING.md) | ⚖️ Project, legal, and security | EmblemWeave and WeaveCore naming standard, compatibility exceptions and naming check. |
 | [NATIVE_PLUGIN_ABI.md](NATIVE_PLUGIN_ABI.md) | 🐧 Linux development | The code-mod C ABI shared by Windows and Linux. |
 | [OVERVIEW.md](OVERVIEW.md) | 🚀 Start here | What EmblemWeave does, the engine underneath, and the feature list. |
 | [PACKAGE.md](PACKAGE.md) | 🛠️ Build and development | What the release zip contains and how it is built. |

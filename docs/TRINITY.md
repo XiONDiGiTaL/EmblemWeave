@@ -84,7 +84,7 @@ and callback before forwarding. The plugin exposes a `Test notice` button
 on its panel when the host serves `nxp.notice`; on an older host without it,
 the capability stays absent and notices fall back to the host log. `plugin.json`
 lists `nxp.notice` in its declared capabilities. The runtime report
-(`fefw.mods.json`) records the NxModApi version, host platform and notice
+(`weavecore.mods.json`) records the NxModApi version, host platform and notice
 availability; the Mods page shows them in the Runtime section and warns when a
 report came from another platform.
 
@@ -345,7 +345,7 @@ warning and offers Reinstall; it is not silently called valid. The status
 section also distinguishes **missing**, **invalid**, **incompatible**,
 **outdated** and **current**.
 
-Runtime evidence is read from the game's `fefw.log` and refreshed about every
+Runtime evidence is read from the game's `weavecore.log` and refreshed about every
 five seconds while the section is open. If the log predates the installed
 binary, the page says so instead of presenting an old result as current. A
 loaded library is distinct from an initialized plugin; an initialized plugin is
@@ -534,6 +534,6 @@ reported as `native-port-required` or `unsupported`.
   Windows builds do not embed the Linux shared object. The package checks
   validate both binaries statically, but a Windows runtime/gameplay run with
   Trinity loaded was not available in this environment.
-- Mixed-mode Linux verification (native `fefw` and Proton `weavecore.exe` on the same
+- Mixed-mode Linux verification (native `weavecore` and Proton `weavecore.exe` on the same
   profile, switching back and forth with a real Trinity release) has unit and
   payload-selection coverage but needs a real Linux desktop run.

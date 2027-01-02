@@ -38,7 +38,7 @@ shell in `android/`; only the Gradle wrapper files are copies. `scripts/android/
 touching the launcher scripts.
 
 * **Native library and Java import screen:** `libmain.so` statically links SDL3 3.4.20, the full `nxrt` runtime,
-  `nxrt_gfx` + `nxrt_imgui`, `nxrt_game_fefw`, `SDL_main`, the game APK's `GameDataNative` import helper
+  `nxrt_gfx` + `nxrt_imgui`, `nxrt_game_fortunesweave`, `SDL_main`, the game APK's `GameDataNative` import helper
   (`android-game/native/src/import_android.cpp`), the Android-only `TouchPadNative` virtual-gamepad JNI functions
   (`android-game/native/src/touch_android.cpp`) and the Android-only GPU / Vulkan capability probe
   (`android-game/native/src/gpu_android.cpp`, JNI `GpuCapabilityNative`). `EmblemWeaveImportActivity` (a plain
@@ -51,14 +51,14 @@ touching the launcher scripts.
   `SDLActivity.canStartNativeThread()` hook to return false so SDL never starts a native thread (normal Activity
   lifecycle callbacks still run). Otherwise it adds `TouchControlsView` above `SDLSurface` and hides it while a
   physical controller is connected.
-* **PC-assisted lifted game:** when `engine/weavecore/work/lift/fefw` (or the directory passed with `--lifted DIR`)
+* **PC-assisted lifted game:** when `engine/weavecore/work/lift/fortunesweave` (or the directory passed with `--lifted DIR`)
   holds the six generated module folders from the PC lifter, CMake cross-compiles all 226 generated shards and six
   module descriptor files for arm64-v8a with NDK clang and links them with `game-build/weavecore/src/weavecore_main.cpp`,
-  `import_android.cpp` and `nxrt_game_fefw` into `libmain.so`. `main_android.cpp` then enters `fefw_android_main()` instead of the test scene. The generated sources
+  `import_android.cpp` and `nxrt_game_fortunesweave` into `libmain.so`. `main_android.cpp` then enters `weavecore_android_main()` instead of the test scene. The generated sources
   and archives are never committed. Without lifted sources the same APK builds the graphics-shell test scene
   (`nxrt::gfx::run_scene`); `--scene` forces that fallback, and `--lifted DIR` requires the lifted sources.
 * **Data layout and in-app import:** `main_android.cpp` passes `--exefs`, `--romfs`, `--ini` and `--log` to
-  `fefw_run`. It searches the app-private internal files folder and the app-specific external files folder for
+  `weavecore_run`. It searches the app-private internal files folder and the app-specific external files folder for
   `EmblemWeave/source/game`, `EmblemWeave/game`, `EmblemWeave`, then the folder itself. The game folder must contain
   `exefs/` and one of `romfs/` (directory), `romfs` (file) or `romfs.nup` (file); the runtime reads a `.nup` package
   directly as the RomFS image. If no data is found, the host logs every checked path to logcat and writes
@@ -126,7 +126,7 @@ touching the launcher scripts.
   resize/pixel-size events recreate the swapchain; a lost surface is released and recreated on the next frame.
 * **Outputs (2026-12-31 PC-assisted build with the import screen, GPU capability check and touch controls):**
   `engine/weavecore/android-game/app/src/main/jniLibs/arm64-v8a/libmain.so` is 172,851,664 bytes (ELF64 AArch64,
-  16 KB `LOAD` alignment, exports `SDL_main`, `fefw_android_main`, `JNI_OnLoad`, the four
+  16 KB `LOAD` alignment, exports `SDL_main`, `weavecore_android_main`, `JNI_OnLoad`, the four
   `Java_com_emblemweave_game_GameDataNative_*` JNI functions (`inspectNup`, `extractNupExefs`, `validateGameData`,
   `closeFd`), the five `Java_com_emblemweave_game_TouchPadNative_*` functions (`nativeIsReady`, `nativeSetActive`,
   `nativeSetButton`, `nativeSetStick`, `nativeReset`), `Java_com_emblemweave_game_GpuCapabilityNative_nativeProbe`,
@@ -144,7 +144,7 @@ touching the launcher scripts.
 
 ```bash
 export ANDROID_SDK_ROOT="$PWD/tmp/android-sdk"
-scripts/android/build-game.sh                    # native + debug APK (lifted when work/lift/fefw exists)
+scripts/android/build-game.sh                    # native + debug APK (lifted when work/lift/fortunesweave exists)
 scripts/android/build-game.sh --native-only      # libmain.so only
 scripts/android/build-game.sh --scene            # force the graphics-shell test scene
 scripts/android/build-game.sh --lifted DIR       # require generated sources in DIR
@@ -168,12 +168,12 @@ ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
 # with Choose extracted dump folder.
 pip install zbic lz4
 python -I engine/weavecore/tools/nso/prepare_exefs.py \
-    --exefs "X:/FEFW/FEFW ROM/131072/exefs" --out tmp/fefw-exefs --game fefw
+    --exefs "X:/Dump/FortunesWeave/131072/exefs" --out tmp/fortunesweave-exefs --game fortunesweave
 
 # Legacy manual ADB staging (kept for debugging; not needed with the in-app import screen):
 "$ADB" shell mkdir -p /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game
-"$ADB" push tmp/fefw-exefs /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game/exefs
-"$ADB" push "X:/FEFW/Fire Emblem꞉ Fortune's Weave + Update 1.1.1.nup" \
+"$ADB" push tmp/fortunesweave-exefs /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game/exefs
+"$ADB" push "X:/Dump/Fire Emblem Fortune's Weave + Update 1.1.1.nup" \
     /sdcard/Android/data/com.emblemweave.game/files/EmblemWeave/source/game/romfs.nup
 ```
 
@@ -225,7 +225,7 @@ the full list of unverified behaviour.
    SDL joystick init delayed or unavailable.
 
 PC ExeFS staging was verified on 2026-12-31 with Python 3.14, `zbic 1.0.1.post1` and `lz4 4.4.5`: the command above
-reported build `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` (version 131072) and wrote `tmp/fefw-exefs/main` as an
+reported build `DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` (version 131072) and wrote `tmp/fortunesweave-exefs/main` as an
 uncompressed 35,345,176-byte NSO (`NSO0` header) from the dump's 12,025,628-byte `main`. Pushing data to the device,
 using the import screen and launching the APK were not run because ADB listed no device.
 
@@ -465,7 +465,7 @@ duplicates the dump (about 27 GiB for the reference dump); a virtual document-tr
    staging, saved-folder marker reuse after killing the app, validation passing for an uncompressed `main`, and Start
    game opening `EmblemWeaveGameActivity`. Also check a raw dump folder is blocked by the same ZBIC error, a revoked
    grant shows the re-pick message, and a saved `.nup` reopens after process death. Check **Choose prepared ExeFS
-   folder** with the reference `.nup` and the PC `tmp/fefw-exefs` folder: only `source/game/exefs` should change, the
+   folder** with the reference `.nup` and the PC `tmp/fortunesweave-exefs` folder: only `source/game/exefs` should change, the
    RomFS link should remain, validation should pass, Start game should open the host, and the pair should survive a
    fresh process. Check the same pairing on a staged raw dump folder. Check the title and Start button clear the
    status and navigation bars in portrait and landscape (edge-to-edge insets), and check a missing or mismatched
@@ -475,7 +475,7 @@ duplicates the dump (about 27 GiB for the reference dump); a virtual document-tr
    diagnostic is the expected gate (Start stays disabled and a direct host launch shows the dialog and returns exit
    code 3); the renderer still requires Vulkan 1.3 and the 1.2 fallback is not implemented. A test-scene build logs
    `SDL_main starting` and presents the graphics-shell scene; a lifted game build logs
-   `PC-assisted lifted game starting: exefs=... romfs=...` and then the `boot` lines from `fefw_run`. If data is
+   `PC-assisted lifted game starting: exefs=... romfs=...` and then the `boot` lines from `weavecore_run`. If data is
    missing, fix the paths named in `nxrt_android_error.txt`. Press Home, open from recents, lock/unlock, rotate, and
    change split-screen/multi-window state; check the log for swapchain creates/out-of-date counts and that rendering
    resumes at the new size. Kill the process and pull `files/EmblemWeave/nxrt_android.log` with `run-as` or
@@ -511,7 +511,7 @@ it with `dlopen("libweavecore.so")` in the app's linker namespace.
   and its RomFS is served in place through `source/game/romfs.nup` and `live/<name>.nup`. The game APK's validator
   does not stage add-on packs. zstd-packed RomFS entries are reported as a build-time note and are not unpacked
   during validation; the on-device build is not implemented yet.
-* The game host can build as a PC-assisted lifted game (`scripts/android/build-game.sh` with `work/lift/fefw`), but
+* The game host can build as a PC-assisted lifted game (`scripts/android/build-game.sh` with `work/lift/fortunesweave`), but
   that build has only been compile/link checked on the PC. Gameplay, input, audio, saves, lifecycle, performance and
   thermal behaviour on the S20 FE 5G are **not verified**. The reference `.nup` and a raw dump have a ZBIC-compressed
   `exefs/main`; the host cannot decode ZBIC on the device, so the game APK's validator blocks that source and asks for

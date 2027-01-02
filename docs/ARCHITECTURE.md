@@ -221,19 +221,19 @@ docs/               feasibility, architecture, status, legal
 
 ## How the recompilation works
 
-The pipeline below is WeaveCore's (adapted from fefw-recomp), and the launcher orchestrates it:
+The pipeline below is WeaveCore's, and the launcher orchestrates it. [UPSTREAM.md](UPSTREAM.md) records the historical lineage and attribution.
 
 ```
   your game data (folder, .nsp, .nx, .nup, .xci)
         │  validate the modules and the build ID
         ▼
-  ExeFS ──► unpack main (ZBIC) ──► fefw-recomp lifter (recomp/)
+  ExeFS ──► unpack main (ZBIC) ──► WeaveCore lifter (recomp/)
         │                              decode AArch64, recover functions, emit C++
         ▼
-  generated C++ per module ──► compiler + linker ──► weavecore.exe or fefw (six modules, runtime, hook sites)
+  generated C++ per module ──► compiler + linker ──► weavecore.exe or weavecore (six modules, runtime, hook sites)
         │
         ▼
-  weavecore.exe / fefw: module mapping, console SDK start-up, kernel and service HLE,
+  weavecore.exe / weavecore: module mapping, console SDK start-up, kernel and service HLE,
             NVN on Vulkan, XAudio2/SDL3 audio, RomFS and save data ──► the game runs
 ```
 

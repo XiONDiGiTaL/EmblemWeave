@@ -341,10 +341,10 @@ Stages with structured events:
 2. `exefs` - ExeFS preparation
 3. `recompile` - Game code recompilation
 4. `textures` - Texture transcoders
-5. `fefw_exe` - weavecore.exe build
+5. `fortunesweave_exe` - weavecore.exe build
 6. `shader_translator` - SpirvHarness build
 7. `shaders` - Shader translation
-8. `fefw_ini` - Configuration file
+8. `emblemweave_ini` - Configuration file
 
 ### nx_env.cmd / build_game.cmd
 

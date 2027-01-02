@@ -71,7 +71,7 @@ it.
   launcher version, engine commit and `main` module hash.
 - Record the GPU, driver version, Windows build, installed RAM, pagefile size
   and whether the GPU shares system memory.
-- Start from a fresh `fefw.log`; keep `fefw_freeze.txt` and the launcher's
+- Start from a fresh `weavecore.log`; keep `weavecore_freeze.txt` and the launcher's
   exported diagnostics beside each result.
 - Note the shader cache state (cold, warm) and the Graphics profile (default or
   Low Memory). Do not change either during a scenario.
@@ -123,7 +123,7 @@ separately.
 | Measurement | Where it comes from | Why |
 | --- | --- | --- |
 | Frame time p50 / p95 / p99 and longest hitch | engine hitch lines and GPU timestamps | Averages hide the stutters players feel |
-| Working set, peak, private commit, pagefile | `memory` lines and `fefw_freeze.txt` | Distinguishes a leak from a temporary spike |
+| Working set, peak, private commit, pagefile | `memory` lines and `weavecore_freeze.txt` | Distinguishes a leak from a temporary spike |
 | Guest heap and Vulkan budget/usage | `memory` and `nvn.census` lines | Shows whether the failure is guest, system or video memory |
 | Audio voices, buffers, decoder activity | audio and movie lines | Separates a mixer defect from resource exhaustion |
 | Pipeline queue depth and shader compiles | hitch lines and `nvn` lines | Identifies a compile storm |

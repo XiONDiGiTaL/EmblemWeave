@@ -101,7 +101,7 @@ The result is the minimum of the two terms (`max` returns all logical CPUs). For
 gives 6 jobs in conservative mode, 8 in aggressive mode and 8 in max mode.
 
 `recomp/scripts/build_game.cmd` and `build_game.sh` default `NX_JOBS` to the logical CPU count minus two (command
-script) or the online CPU count (shell script), capped at 16. The shell script also accepts `FEFW_LIFT_JOBS` for lift
+script) or the online CPU count (shell script), capped at 16. The shell script also accepts `WEAVECORE_LIFT_JOBS` for lift
 parallelism. When the launcher runs the build, its `engine.rs` value replaces these script defaults.
 
 ## Overriding
@@ -114,7 +114,7 @@ $env:NX_JOBS = 4
 
 ```bash
 # Native developer script.
-NX_JOBS=4 ./engine/weavecore/recomp/scripts/build_game.sh fefw
+NX_JOBS=4 ./engine/weavecore/recomp/scripts/build_game.sh fortunesweave
 ```
 
 `NX_JOBS` must be between 1 and 64 for the launcher's game build; the launcher logs and ignores other values. The

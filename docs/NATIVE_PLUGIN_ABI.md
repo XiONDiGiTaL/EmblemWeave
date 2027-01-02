@@ -104,8 +104,8 @@ reported in the log and on screen, and its hook never runs.
 - A code mod runs with the same rights as the game. Install only mods you trust.
 - `[fs] dll_mods = false` disables code-mod loading. Mod safe mode sets `NXRT_FS_DLL_MODS=0` for one launch.
 - A loaded library stays loaded for the process lifetime; the runtime calls the optional `nxmod_shutdown` at play mode stop and removes the mod's hooks, callbacks and panels, but does not unload the library.
-- The runtime does not load a `.so` that has no `nxmod_init` export; it unloads it and records a failure in `fefw.mods.json`.
+- The runtime does not load a `.so` that has no `nxmod_init` export; it unloads it and records a failure in `weavecore.mods.json`.
 - A Windows `.dll` is reported as unsupported on Linux and skipped; the other mods still load.
-- A library whose ELF dependencies or architecture do not match the host fails `dlopen`; the reason is logged and recorded in `fefw.mods.json`, and the remaining mods still load.
+- A library whose ELF dependencies or architecture do not match the host fails `dlopen`; the reason is logged and recorded in `weavecore.mods.json`, and the remaining mods still load.
 - Hook sites and the game build still decide whether a mod's hooks can run. A native `.so` does not remove the need to
   rebuild the game after installing a mod with `.sites`.

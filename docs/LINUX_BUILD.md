@@ -140,9 +140,9 @@ remain separate validation tasks.
 ### 3.2 Native lifted modules and link check
 
 The recompiler is the same Python lifter the Windows build uses. On Linux,
-`recomp/scripts/build_game.sh fefw` configures CMake/Ninja with native clang,
-lifts the user's own NSOs into `work/lift/fefw`, compiles the generated C++ into
-ELF static archives, then builds and links the native `fefw` executable. It is
+`recomp/scripts/build_game.sh fortunesweave` configures CMake/Ninja with native clang,
+lifts the user's own NSOs into `work/lift/fortunesweave`, compiles the generated C++ into
+ELF static archives, then builds and links the native `weavecore` executable. It is
 the POSIX counterpart of `build_game.cmd`; it does not call `vcvars64.bat`,
 PowerShell, clang-cl, Wine or Proton.
 
@@ -161,15 +161,15 @@ export NX_PYTHON="$PWD/engine/weavecore/tools/.venv/bin/python"
 With the user's dump at `engine/weavecore/game/dump/exefs/{main,sdk,subsdk0,subsdk1,subsdk2,rtld}`:
 
 ```bash
-engine/weavecore/recomp/scripts/build_game.sh fefw
+engine/weavecore/recomp/scripts/build_game.sh fortunesweave
 ```
 
 The script defaults to `work/build/weavecore-linux`, builds all six module libraries,
-runs `fefw_link_check`, and then builds the native executable at
+runs `fortunesweave_link_check`, and then builds the native executable at
 `work/build/weavecore-linux/game/weavecore`. The link check prints each `NxModule`
 descriptor; it does **not** run game code. Use `--no-link-check` for only the
 libraries, `--no-game` for the libraries and link check, or set `NX_PYTHON`,
-`NX_BUILD`, `NX_GAME_BUILD`, `NX_JOBS`, `FEFW_GEN` or `FEFW_LIFT_JOBS` to
+`NX_BUILD`, `NX_GAME_BUILD`, `NX_JOBS`, `WEAVECORE_GEN` or `WEAVECORE_LIFT_JOBS` to
 override the defaults.
 
 The launcher uses this same script. On Linux, **Build the game** detects clang,
@@ -345,7 +345,7 @@ python3 tools/package_linux.py \
 user dump, lifted modules or translated shader cache to package. A machine with those inputs can create the playable
 native package by passing both `--native` and `--engine`. The packager refuses a native engine whose ELF does not link
 `libdav1d.so`, because Fortune's Weave's Obelisk Chamber crashes when its AV1 movie cannot open (#177); rebuild the
-engine with `recomp/scripts/build_game.sh fefw` after installing the dav1d development package. The archive always
+engine with `recomp/scripts/build_game.sh fortunesweave` after installing the dav1d development package. The archive always
 carries the native launcher, `LICENSE`, `README-LINUX.txt`, the docs and the upscaler presets; an engine-backed archive
 also carries the Proton Play test at
 `tools/proton_validation.sh` (mode `0755`, and `verify_archive.py` requires it).
@@ -404,8 +404,8 @@ Notes:
 * Wine's XAudio2 and Media Foundation are what make audio and cinematics work in this mode. DXVK/VKD3D are not used by
   EmblemWeave's Vulkan renderer.
 * This path has **not** been verified in this workstream: no run through a real Steam installation exists yet.
-  `tools/proton_validation.sh` is the test that closes it: one desktop session that records `fefw.ini`, the
-  first-frame line from `fefw.log` and a save round-trip. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the
+  `tools/proton_validation.sh` is the test that closes it: one desktop session that records `emblemweave.ini`, the
+  first-frame line from `weavecore.log` and a save round-trip. [PROTON_VALIDATION.md](PROTON_VALIDATION.md) is the
   checklist a tester follows.
 
 ## 7. Troubleshooting

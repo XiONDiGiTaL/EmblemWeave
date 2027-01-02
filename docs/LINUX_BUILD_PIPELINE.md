@@ -3,7 +3,7 @@
 > **Read this if** you need the map of the native Linux build pipeline. For build commands, see [LINUX_BUILD.md](LINUX_BUILD.md); for the runtime architecture, see [LINUX_ARCHITECTURE.md](LINUX_ARCHITECTURE.md).
 
 **Last reviewed:** 2026-12-21. The native Linux launcher and game build are implemented. The recompiler emits ELF
-modules, the native `fefw` executable links and runs with the graphics shell, and desktop gameplay has been exercised
+modules, the native `weavecore` executable links and runs with the graphics shell, and desktop gameplay has been exercised
 on Arch Linux using user-supplied game data. The session reached the opening cutscenes, character creator and tutorial
 battle, with audio and save round-trip evidence. This page maps the native build stages and records their evidence;
 older test counts and tool versions are historical snapshots, not current CI totals. The maintained support summary is in
@@ -28,7 +28,7 @@ nxrecomp lift     (AArch64 NSO -> generated C++ + NxModule tables)
 guest C++ compile (clang-cl/COFF on Windows, clang/ELF on Linux target)
         |
         v
-fefw_{main,sdk,subsdk0,subsdk1,subsdk2,rtld}  (six static libraries)
+fortunesweave_{main,sdk,subsdk0,subsdk1,subsdk2,rtld}  (six static libraries)
         |
         +---------------------------+
         |                           |
@@ -36,13 +36,13 @@ fefw_{main,sdk,subsdk0,subsdk1,subsdk2,rtld}  (six static libraries)
 nxrt + nxrt_gfx + game module   shader translation (SPIR-V)
         |                           |
         v                           v
-fefw executable  <------------------+
+weavecore executable  <-------------+
         |
         v
 launcher (Rust/egui) builds, configures and launches it
 ```
 
-The native Linux path reaches native lifting, ELF compilation, the graphics shell, a native `fefw` executable and a
+The native Linux path reaches native lifting, ELF compilation, the graphics shell, a native `weavecore` executable and a
 validated shader cache. Arch Linux desktop gameplay has been exercised with user-supplied RomFS data, including
 opening cutscenes, character creator and tutorial battle. SDL3 audio playback was verified at 48 kHz with zero
 dropped voices in the recorded session. The no-server fallback remains covered separately by automated tests.
@@ -53,15 +53,15 @@ dropped voices in the recorded session. The no-server fallback remains covered s
 |---:|---|---|---|---|---|
 | 0 | Host toolchain | Visual Studio 2022 C++ tools, Windows 10/11 SDK, LLVM 23 `clang-cl`/`lld-link`/`llvm-rc`, CMake, Ninja, PowerShell, Python 3.13 venv, .NET 10 | clang/clang++, `ld.lld`, CMake, Ninja, POSIX shell, Python 3 with a venv; Rust for the launcher; Vulkan loader/driver for the shell | Runtime path verified with clang 21.1.8, CMake 4.2.3, Ninja 1.13.2. GCC path not verified (no `g++` in the test WSL image). | `docs/LINUX_BUILD.md`, `engine/weavecore/runtime/scripts/build_linux.sh` |
 | 1 | Dump preparation | `tools/nso/prepare_exefs.py`, `tools/nso/nso_unpack.py`; reads ExeFS, writes an uncompressed `main`, verifies NSO headers | Same Python tools; no Windows APIs or drive-letter assumptions found in the NSO path | Not rerun end-to-end during native validation; the existing uncompressed dump was used for the native lifts, with the lifter dependencies in an isolated cache. | `engine/weavecore/tools/nso/`, `tools/nso/` |
-| 2 | Guest lift | `nxrecomp lift` through `NxRecomp.cmake`; Python from `tools/.venv/Scripts/python.exe`; one process per module; generated C++, `funcs.h`, `NxModule` tables | Same Python lifter; a POSIX venv at `tools/.venv/bin/python`; `build_game.sh` is the POSIX wrapper; no change to the generated AArch64 behavior | **Native lift verified.** All six modules lifted with 0 untranslated: `main` 90,556 functions / 6,712,465 instructions; `sdk` 45,806 / 2,120,873; `subsdk0` 1,894 / 228,919; `subsdk1` 9,796 / 601,981; `subsdk2` 1,545 / 131,391; `rtld` 44 / 2,404. | `engine/weavecore/recomp/nxrecomp/`, `recomp/cmake/NxRecomp.cmake`, `recomp/scripts/build_game.sh`, `recomp/games/fefw/CMakeLists.txt` |
-| 3 | Guest C++ compile | `clang-cl` with MSVC headers and `/O2`, `/w`, `/EHs-c-`, `/GR-`, `/GS-`, `-mcx16`; output COFF `.lib` | clang++/GCC with `-O2 -w -fno-exceptions -fno-rtti -ffp-contract=off -mcx16`; output ELF `.a` | **Native compile and link verified.** `NxRecomp.cmake` selects a POSIX Python and syntax-correct optimization default; `fefw_link_check` no longer passes MSVC-only flags on non-MSVC hosts. Six ELF archives built (main 153.9 MB, sdk 53.5 MB); `fefw_link_check` reports all six descriptors `ok` at ABI 3. | `recomp/cmake/NxRecomp.cmake`, `recomp/games/fefw/`, `recomp/tests/native_guest_abi.cpp` |
-| 4 | Runtime base | `nxrt` + `nxrt_gfx` + `nxrt_game_fefw*` compiled with clang-cl; Windows-only diagnostics and XAudio2 included | `nxrt` and `nxrt_game_fefw*` with the POSIX platform layer; Windows-only sources excluded; SDL3 audio sink; `nxrt_linux_link_check` executable | **Verified.** Configure with clang 21.1.8, 6.3 MB `libnxrt.a`, link/start `nxrt_linux_link_check` (ABI 3), and pass 61/61 CTest groups (including the SDL fallback group). | `runtime/CMakeLists.txt`, `runtime/src/platform/posix/`, `runtime/src/services/audio_sdl.cpp`, `runtime/scripts/build_linux.sh` |
+| 2 | Guest lift | `nxrecomp lift` through `NxRecomp.cmake`; Python from `tools/.venv/Scripts/python.exe`; one process per module; generated C++, `funcs.h`, `NxModule` tables | Same Python lifter; a POSIX venv at `tools/.venv/bin/python`; `build_game.sh` is the POSIX wrapper; no change to the generated AArch64 behavior | **Native lift verified.** All six modules lifted with 0 untranslated: `main` 90,556 functions / 6,712,465 instructions; `sdk` 45,806 / 2,120,873; `subsdk0` 1,894 / 228,919; `subsdk1` 9,796 / 601,981; `subsdk2` 1,545 / 131,391; `rtld` 44 / 2,404. | `engine/weavecore/recomp/nxrecomp/`, `recomp/cmake/NxRecomp.cmake`, `recomp/scripts/build_game.sh`, `recomp/games/fortunesweave/CMakeLists.txt` |
+| 3 | Guest C++ compile | `clang-cl` with MSVC headers and `/O2`, `/w`, `/EHs-c-`, `/GR-`, `/GS-`, `-mcx16`; output COFF `.lib` | clang++/GCC with `-O2 -w -fno-exceptions -fno-rtti -ffp-contract=off -mcx16`; output ELF `.a` | **Native compile and link verified.** `NxRecomp.cmake` selects a POSIX Python and syntax-correct optimization default; `fortunesweave_link_check` no longer passes MSVC-only flags on non-MSVC hosts. Six ELF archives built (main 153.9 MB, sdk 53.5 MB); `fortunesweave_link_check` reports all six descriptors `ok` at ABI 3. | `recomp/cmake/NxRecomp.cmake`, `recomp/games/fortunesweave/`, `recomp/tests/native_guest_abi.cpp` |
+| 4 | Runtime base | `nxrt` + `nxrt_gfx` + `nxrt_game_fortunesweave*` compiled with clang-cl; Windows-only diagnostics and XAudio2 included | `nxrt` and `nxrt_game_fortunesweave*` with the POSIX platform layer; Windows-only sources excluded; SDL3 audio sink; `nxrt_linux_link_check` executable | **Verified.** Configure with clang 21.1.8, 6.3 MB `libnxrt.a`, link/start `nxrt_linux_link_check` (ABI 3), and pass 61/61 CTest groups (including the SDL fallback group). | `runtime/CMakeLists.txt`, `runtime/src/platform/posix/`, `runtime/src/services/audio_sdl.cpp`, `runtime/scripts/build_linux.sh` |
 | 5 | Graphics shell | `nxrt_gfx`: SDL3 window/input, Vulkan 1.3, NVN front end, ImGui overlay; DLSS/FFX/XeSS optional; Win32 display helper | SDL3 + Vulkan on Linux; vendor SDK paths off; SDL X11/Wayland surface; POSIX diagnostics | **Native runtime-verified on Arch.** The Vulkan renderer presented gameplay frames during the native Linux session. Cross-vendor driver coverage and broad performance comparisons remain incomplete. | `runtime/cmake/gfx.cmake`, `runtime/cmake/gfx_deps.cmake`, `runtime/src/gfx/` |
 | 6 | Native audio | XAudio2 sink and WASAPI device enumeration | SDL3 audio (PipeWire/PulseAudio/ALSA selected by SDL) behind `AudioSink`; device enumeration through SDL | **Gameplay-verified on Arch.** SDL3 audio played during the native session at 48 kHz with zero dropped voices in the recorded test. Device hotplug, surround output and long-session behavior remain unverified. | `runtime/include/nxrt/audio_sink.h`, `runtime/src/services/audio_sink.cpp`, `audio_sdl.cpp`, `audio_devices_sdl.cpp`, `audio_out.cpp` |
-| 7 | Game executable | `game-build/weavecore`: imports six `fefw_*.lib`, compiles `weavecore_main.cpp`, compiles `res/weavecore.rc`, links with `lld-link` and Win32 link options; copies fonts/DLLs | Portable entry point using POSIX paths/threads; six ELF `.a` libraries; no `.rc`; Linux link options; same `nxrt`/game module | **Native gameplay-verified.** The Linux ELF was launched with the user's game data and reached opening cutscenes, character creator and tutorial battle. Save data was written and read back. Desktop evidence; Steam Deck gameplay is separately confirmed by a player report for the 0.1.47 release (issue #7, 18 December 2026). | `game-build/weavecore/CMakeLists.txt`, `game-build/weavecore/src/weavecore_main.cpp`, `game-build/weavecore/src/weavecore_cpu.h` |
-| 8 | Shader/assets | .NET shader harness, Ryujinx extraction, `.NET 10`; ASTC transcoder built with ISPC/CMake; ROMFS paths supplied at runtime | The native build finds the bundled `linux-x64` translator, or publishes it with `dotnet publish` from the pinned sources, runs `extract_corpus.py` over the RomFS, writes `work/shaders/programs.bin`, translates missing blocks into `work/shaders/spirv`, and validates emitted modules with `validate_cache.py`; `fefw.ini` names that cache. ASTC/BC7 sources build natively | **Native build verified with the game corpus.** The Linux translator processed the 12,088-block corpus and validated 12,009 emitted SPIR-V modules; 79 unsupported compute blocks were reported. The cache was used by the native game build. Do not infer that every shader path or vendor upscaler has been validated. | `tools/shaders/`, `apps/emblemweave/src/linux.rs`, `runtime/cmake/gfx.cmake` |
+| 7 | Game executable | `game-build/weavecore`: imports six `fortunesweave_*.lib`, compiles `weavecore_main.cpp`, compiles `res/weavecore.rc`, links with `lld-link` and Win32 link options; copies fonts/DLLs | Portable entry point using POSIX paths/threads; six ELF `.a` libraries; no `.rc`; Linux link options; same `nxrt`/game module | **Native gameplay-verified.** The Linux ELF was launched with the user's game data and reached opening cutscenes, character creator and tutorial battle. Save data was written and read back. Desktop evidence; Steam Deck gameplay is separately confirmed by a player report for the 0.1.47 release (issue #7, 18 December 2026). | `game-build/weavecore/CMakeLists.txt`, `game-build/weavecore/src/weavecore_main.cpp`, `game-build/weavecore/src/weavecore_cpu.h` |
+| 8 | Shader/assets | .NET shader harness, Ryujinx extraction, `.NET 10`; ASTC transcoder built with ISPC/CMake; ROMFS paths supplied at runtime | The native build finds the bundled `linux-x64` translator, or publishes it with `dotnet publish` from the pinned sources, runs `extract_corpus.py` over the RomFS, writes `work/shaders/programs.bin`, translates missing blocks into `work/shaders/spirv`, and validates emitted modules with `validate_cache.py`; `emblemweave.ini` names that cache. ASTC/BC7 sources build natively | **Native build verified with the game corpus.** The Linux translator processed the 12,088-block corpus and validated 12,009 emitted SPIR-V modules; 79 unsupported compute blocks were reported. The cache was used by the native game build. Do not infer that every shader path or vendor upscaler has been validated. | `tools/shaders/`, `apps/emblemweave/src/linux.rs`, `runtime/cmake/gfx.cmake` |
 | 9 | Launcher build/orchestration | Rust/egui launcher; Windows uses PowerShell, `vcvars64.bat`, CMake/Ninja/clang-cl and the Windows toolchain | Native Rust launcher; POSIX toolchain checks; `build_game.sh`; no PowerShell, `.bat` or Wine in native mode | **Native workflow verified.** The Linux launcher has built and run the game through the native build path. Toolchain availability is checked before build; packaged installations and source checkouts have different build capabilities. The Proton path remains separate. | `apps/emblemweave/src/engine.rs`, `platform.rs`, `linux.rs`, `pages/` |
-| 10 | Packaging/CI | Windows zip, PowerShell release scripts, Windows engine CI with stub `.lib` link check | `tar.gz` launcher package; native runtime CI; native recompiler/ABI CI; native game link/start CI | Linux CI builds launcher/platform/runtime, the guest ABI smoke test, and a native `fefw` with stub module tables and `--list-gpus`; the stub is not a playable game. | `.github/workflows/linux.yml`, `tools/package_linux.py`, `recomp/tests/native_guest_abi.cpp` |
+| 10 | Packaging/CI | Windows zip, PowerShell release scripts, Windows engine CI with stub `.lib` link check | `tar.gz` launcher package; native runtime CI; native recompiler/ABI CI; native game link/start CI | Linux CI builds launcher/platform/runtime, the guest ABI smoke test, and a native `weavecore` with stub module tables and `--list-gpus`; the stub is not a playable game. | `.github/workflows/linux.yml`, `tools/package_linux.py`, `recomp/tests/native_guest_abi.cpp` |
 
 ## 3. Windows-only build assumptions found
 
@@ -77,7 +77,7 @@ dropped voices in the recorded session. The no-server fallback remains covered s
 * `apps/emblemweave/src/toolchain.rs` discovers `vswhere`, Visual Studio,
   Windows SDK, `clang-cl` and `lld-link`; `engine.rs` builds PowerShell command
   lines and calls `vcvars64.bat`.
-* `game-build/weavecore/CMakeLists.txt` runs `llvm-rc`, imports `fefw_*.lib`, sets
+* `game-build/weavecore/CMakeLists.txt` runs `llvm-rc`, imports `fortunesweave_*.lib`, sets
   `CMAKE_MSVC_RUNTIME_LIBRARY`, and uses `/MAP /STACK /DEBUG /MANIFEST /OPT
   /HIGHENTROPYVA`. `game-build/weavecore/src/weavecore_main.cpp` is Win32 source.
 * `runtime/cmake/gfx.cmake` uses `/MAP`, `/DEBUG`, `/STACK`, `WIN32` launcher
@@ -101,7 +101,7 @@ dropped voices in the recorded session. The no-server fallback remains covered s
 * `NxRecomp.cmake` has a non-MSVC branch (`-O2 -w -fno-exceptions -fno-rtti
   -fno-strict-aliasing -ffp-contract=off -mcx16`), but no Linux caller selects
   it. `NX_PYTHON` still points at the Windows venv.
-* `recomp/games/fefw/link_check.cpp` already uses only portable C++ and can be
+* `recomp/games/fortunesweave/link_check.cpp` already uses only portable C++ and can be
   compiled on Linux once the six module libraries exist; its CMake flags still
   include `/w /EHs-c- /GR-`.
 
@@ -168,11 +168,11 @@ engine/weavecore/runtime/scripts/build_linux.sh --tests
 # Build only the runtime link/start smoke ELF
 engine/weavecore/runtime/scripts/build_linux.sh --no-tests
 
-# Native lifted modules, link check and fefw (user-supplied dump; lifter deps required)
-engine/weavecore/recomp/scripts/build_game.sh fefw
+# Native lifted modules, link check and weavecore (user-supplied dump; lifter deps required)
+engine/weavecore/recomp/scripts/build_game.sh fortunesweave
 
 # Libraries and link check only
-engine/weavecore/recomp/scripts/build_game.sh fefw --no-game
+engine/weavecore/recomp/scripts/build_game.sh fortunesweave --no-game
 
 # Stage and publish the translator once (needs .NET SDK 10; releases ship it)
 engine/weavecore/tools/shaders/scripts/setup_ryujinx.sh
@@ -217,7 +217,7 @@ user's dump; see [Linux status](LINUX_PORT_STATUS.md) and
   `libnxrt.a` 6.3 MB; `nxrt_linux_link_check` 3.9 MB; runtime initialization
   returned true and shutdown returned cleanly.
 * Tests: 59/59 CTest entries passed, including the portable platform self-test,
-  runtime E2E, EH, loader, IPC, services and game-core `fefw_sort`.
+  runtime E2E, EH, loader, IPC, services and game-core `fortunesweave_sort`.
 * Historical build snapshot: GCC and MSVC regression were not tested in that WSL2 pass. A separate Arch Linux
   desktop session verified native game presentation and gameplay. Steam Deck gameplay is confirmed by a player
   report for the 0.1.47 release (issue #7, 18 December 2026); cross-vendor coverage remains open. The 12,088-block

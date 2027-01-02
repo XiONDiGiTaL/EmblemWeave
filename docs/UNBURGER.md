@@ -145,7 +145,7 @@ user's extracted RomFS (`<game-dump>/romfs`).
 
 - `cargo test -p emblemweave --bin EmblemWeave -- retranslation::`: 14
   passed, 0 failed. With `EW_UNBURGER_HONORIFICS`, `EW_UNBURGER_NOHONORIFICS`
-  and `EW_FEFW_ROMFS` set, the suite covers:
+  and `EW_FORTUNESWEAVE_ROMFS` set, the suite covers:
   - each variant alone is identified, on, and produces no warning;
   - the build its patch names is the required build, and another build is
     reported with both IDs;
@@ -227,7 +227,7 @@ progress are the same in all three runs.
   `game/dump/exefs/main` hashes to the same value, so the code the build lifted
   is the patched code.
 - That build's game ran headless for 40 seconds (`weavecore.exe --headless
-  --max-seconds 40`, 12,282 frames). `fefw.log` names the mod's RomFS and reports
+  --max-seconds 40`, 12,282 frames). `weavecore.log` names the mod's RomFS and reports
   `1 installed RomFS mod(s), 521 file(s) from mods`; the same log says the mod's
   `exefs` patches are left out at run time, which is correct because the build
   applied them.

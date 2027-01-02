@@ -143,7 +143,7 @@ Opus packet: [TOC][frame(s)...]
 
 ## Configuration
 
-**nxrt.ini** (or `NXRT_*` env vars):
+**emblemweave.ini** (or `NXRT_*` env vars):
 ```ini
 [media]
 movies = host              # Enable host decoder

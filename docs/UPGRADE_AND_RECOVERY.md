@@ -15,7 +15,7 @@ This page describes the in-place updater in `apps/emblemweave/src/updater.rs` an
 
    ```text
    game-build/weavecore/build
-   game-build/fefw/build
+   game-build/weavecore/build
    work
    tools/.venv
    tools/bin
@@ -27,7 +27,7 @@ This page describes the in-place updater in `apps/emblemweave/src/updater.rs` an
    Files are replaced, never deleted. A stale file that the new release no longer ships remains; it is harmless but is
    reported by `verify_install.py` unless it is in a documented user-data/generated path.
 4. **Record the carried build.** If a play folder and an existing build are present, the updater writes `carried_by` to
-   the build's `fefw.ini` so the restarted launcher does not demand a rebuild just because the launcher version changed.
+   the build's `emblemweave.ini` so the restarted launcher does not demand a rebuild just because the launcher version changed.
    When the update installs `engine/weavecore`, startup migration points the launcher at it, preserves user data and mods,
    and removes allowlisted obsolete legacy engine files after WeaveCore is verified. The retired engine is never a launch
    fallback. See [MIGRATION.md](MIGRATION.md).
@@ -51,7 +51,7 @@ for that case.
 | `portable.txt` | Never added, removed or rewritten by the updater. |
 | Game dump / `engine/weavecore/game/` or legacy `engine/fefw-recomp/game/` | Never copied or deleted. |
 | `engine/weavecore/work/` or legacy `engine/fefw-recomp/work/` | Skipped. |
-| `engine/weavecore/game-build/weavecore/build/` or legacy `engine/fefw-recomp/game-build/fefw/build/` | Skipped; the compiled game survives in an independent install. |
+| `engine/weavecore/game-build/weavecore/build/` or legacy `engine/fefw-recomp/game-build/weavecore/build/` | Skipped; the compiled game survives in an independent install. |
 | `{data}\build\` and `{data}\cache\sccache` (RecompLauncher, 0.1.47 and later) | Not touched; the compiled game and build caches survive. |
 | `tools/.venv`, `tools/bin`, `tools/download`, fetched `third_party` | Skipped/preserved. |
 | `Old versions\` (Linux: `Old versions/`) | Kept; each update adds an incrementing `.old` launcher copy, and the newest is the restore target. |

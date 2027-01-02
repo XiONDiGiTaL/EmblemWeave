@@ -118,7 +118,7 @@ The engine's **F1** overlay holds the in-game versions of these controls. See th
 ## If something goes wrong
 
 - **The build stops:** read the failed stage in the status bar and **Diagnostics** (activity log and last task log), then open **Troubleshooter**; the log bundle is under `logs`.
-- **The game does not see a save:** close the game, open **Saves**, compare **Save folder** with **Effective (fefw.ini)**, and follow [Save recovery](SAVE_RECOVERY_GUIDE.md).
+- **The game does not see a save:** close the game, open **Saves**, compare **Save folder** with **Effective (emblemweave.ini)**, and follow [Save recovery](SAVE_RECOVERY_GUIDE.md).
 - **A setting does not apply:** check **What the game will start with**; some values need the next start. The F1 overlay and the launcher write the same keys.
 - **The launcher will not start or build:** run `EmblemWeave.exe --verify-tools` on Windows or `./EmblemWeave --verify-tools` on Linux, check **Requirements**, and read the newest log under `logs`.
 

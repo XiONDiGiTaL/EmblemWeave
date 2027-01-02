@@ -102,7 +102,7 @@ Expect this command to fail at the current blockers listed above. The next usefu
 
 1. Add Windows-GNU compiler/link flag branches and explicit system libraries instead of `#pragma comment(lib)`.
 2. Replace WRL `ComPtr` in `win_display.cpp` with a small COM pointer wrapper.
-3. Build `nxrt` and `fefw_link_check` only, with `NXRT_LIBVPX=OFF`, `NXRT_DAV1D=ON`, `NXRT_BUILD_GFX=OFF` first.
+3. Build `nxrt` and `fortunesweave_link_check` only, with `NXRT_LIBVPX=OFF`, `NXRT_DAV1D=ON`, `NXRT_BUILD_GFX=OFF` first.
 4. Then enable the graphics shell and test SDL3, Vulkan, ImGui and XAudio2.
 5. Only after a successful build, validate the actual game: title scene, audio, cutscenes, controller input, mods,
    save loading, normal shutdown and a second launch.

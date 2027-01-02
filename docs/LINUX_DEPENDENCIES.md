@@ -185,7 +185,7 @@ agent or `pkexec` is available, the launcher prints the exact command to run and
   the environment if the first caller succeeded. The lock is released automatically when its process exits.
 - Child processes are waited for; a process that runs past its time limit is killed and its pipes are closed.
 - Logs: `{data}/logs/dependencies.log` (dependency operations), `{data}/logs/update.log` (launcher updates), and the
-  engine log under `{data}/play/fefw.log`.
+  engine log under `{data}/play/weavecore.log`.
 - For RecompLauncher, `{data}` is the folder passed in `RECOMPLAUNCHER_DATA`. A fresh tarball copy becomes portable on
   first run and keeps `{data}` in `data/` beside the launcher; a mounted AppImage or unpacked AppDir always uses the
   per-user configuration folder (`~/.config/EmblemWeave` or `$XDG_CONFIG_HOME/EmblemWeave`; see the launcher's

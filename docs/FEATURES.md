@@ -200,7 +200,7 @@ All rules are evaluated against the active GPU; components without a GPU rule
   ReShade, installed, switched on, a game running and a ReShade log for this
   build. For the vendor upscalers and frame generators, **Active** means the
   component is installed, selected in Graphics, and the last game run's own
-  log (`play\fefw.log` in the launcher data folder, written by the runtime)
+  log (`play\weavecore.log` in the launcher data folder, written by the runtime)
   has a line that the backend initialized, with no later failure line for that
   backend, and the log was written after the installed files
   (`components::parse_run_log`). The lines are:
@@ -215,7 +215,7 @@ All rules are evaluated against the active GPU; components without a GPU rule
 
   The card's **Runtime verification** line quotes the last confirming or
   problem line with the log's age, or says that the log predates the installed
-  files, has no line for the backend, or that no `fefw.log` exists yet. A log
+  files, has no line for the backend, or that no `weavecore.log` exists yet. A log
   from before the installed files never marks a component Active. All other
   states stay **Enabled** (or **Installed**).
 - **Not applicable:** the platform or GPU cannot support it.
@@ -309,7 +309,7 @@ the release ids.
   rollback. NVIDIA and Intel cards are covered by hardware-rule fixtures only;
   their downloads were verified by hash, not installed on such hardware.
   Runtime verification was checked with the unit-tested log parser and with a
-  sample `fefw.log` in the development data folder, not with a new game run.
+  sample `weavecore.log` in the development data folder, not with a new game run.
 - No capability-based optimization profiles (Balanced, Performance, Visual
   Quality, Low-End, High-End) are generated on this page yet. The Graphics
   page's three presets and the Performance page's controller modes remain the

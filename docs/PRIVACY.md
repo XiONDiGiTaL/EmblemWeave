@@ -10,7 +10,7 @@ Settings, saves, mods, logs, decoded game modules, build output, and diagnostic
 reports live in the launcher's data folder. In a release zip that folder is
 `data` beside `EmblemWeave.exe`; an older profile install uses
 `%APPDATA%\EmblemWeave`. The game's own log is in the run folder
-(`data\play\fefw.log` or `%APPDATA%\EmblemWeave\play\fefw.log`).
+(`data\play\weavecore.log` or `%APPDATA%\EmblemWeave\play\weavecore.log`).
 
 The game folder you choose is only read. EmblemWeave does not upload it.
 
@@ -54,8 +54,8 @@ uploaded. The bundle can contain:
 
 - the launcher version, platform, and storage mode,
 - your launcher settings, including chosen folders and game paths,
-- recent task logs and the game's `fefw.log`, `fefw_freeze.txt`,
-  `fefw_fatal.txt`, or crash report,
+- recent task logs and the game's `weavecore.log`, `weavecore_freeze.txt`,
+  `weavecore_fatal.txt`, or crash report,
 - local Windows paths, which can include your Windows user name.
 
 If you attach a bundle to a GitHub issue, GitHub stores it under its own terms

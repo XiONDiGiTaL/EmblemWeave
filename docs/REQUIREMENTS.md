@@ -14,7 +14,7 @@ The engine builds the game's lifted code for one of three processor targets. The
 (SSE4.2 + POPCNT, with `fma`/`fmaf` as correctly rounded library calls). Sandy Bridge, Ivy Bridge and Xeon E5 v1/v2 fall in
 the `compat` group. A processor without SSE4.2, POPCNT or CMPXCHG16B (Core 2, Phenom II and older) cannot run the game: the
 launcher refuses to build for it, and an existing build moved to such a PC stops with exit code 4 and a message naming the
-missing features in `fefw_fatal.txt` instead of an illegal-instruction crash. The Diagnostics page shows the brand, the
+missing features in `weavecore_fatal.txt` instead of an illegal-instruction crash. The Diagnostics page shows the brand, the
 detected instruction sets and the target the next build will use.
 
 On Windows, release packages carry the prebuilt game runtime (`weavecore.dll`, compiled when the release was made) and the

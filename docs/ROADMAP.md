@@ -409,7 +409,7 @@ not as a guarantee.
 
 ## What is deliberately not on this list
 
-- Replacing fefw-recomp with the Rust research runtime. fefw-recomp is the
+- Replacing WeaveCore with the Rust research runtime. WeaveCore is the
   permanent primary engine; the crates remain verification and tooling.
 - Automatic application of the Low Memory profile. It stays an explicit
   recommendation with a one-press restore.

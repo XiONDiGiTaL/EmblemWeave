@@ -52,7 +52,7 @@ today comes from tests or the user's own files.
 
 ### Runtime execution model (traced in source)
 
-- **Entry and shutdown.** `game-build/weavecore/src/weavecore_main.cpp::fefw_run` registers the game, calls `nxrt::init()`
+- **Entry and shutdown.** `game-build/weavecore/src/weavecore_main.cpp::weavecore_run` registers the game, calls `nxrt::init()`
   (`src/core/runtime.cpp`), starts the NVN back end and `play::start`, maps and registers the NSO modules
   (`module_load_nso_file`, `nxmodule_register`), links or protects them, adopts the calling host thread as the
   guest main thread (`kernel::main_thread_adopt`), sets `x1` to its handle and calls `dispatch_call(ctx, entry)`.
@@ -81,7 +81,7 @@ today comes from tests or the user's own files.
   Heap views are aliases of one pagefile-backed section; `svc_memory.cpp` maps shared and transfer memory; a
   Horizon-style vm map and a write tracker sit beside the real mappings.
 - **Frame boundary and graphics.** `play::start` installs `update_hook` as an entry hook on the game's frame-update
-  function (`src/gfx/play/play.cpp`, `fefw_game` offset `gp->frame_update`). It runs on the guest main thread at a
+  function (`src/gfx/play/play.cpp`, `fortunesweave_game` offset `gp->frame_update`). It runs on the guest main thread at a
   frame boundary and pumps window events, input, settings and the overlay. NVN is an HLE front end: guest threads
   record commands into submission slots and queue them to the render thread (`src/gfx/nvn/nvn_gpu.cpp`: one
   `std::thread`, job queue, submission slots, swapchain, present). `nvn_cmdq.cpp` can add one recording worker
@@ -141,7 +141,7 @@ and checkpoint-lifted module tests, not as a production save-state path.
 | `guest.threads`: thread objects, TLS, stacks, priorities | 1 | `src/kernel/thread.cpp` (`thread_create`); `src/kernel/svc_thread.cpp` | Names, priorities, core masks, entry arguments, TLS blocks and guest stack ranges live in `KThread` and guest memory. |
 | `guest.modules`: module list and executable identity | 1 | `game-build/weavecore/src/weavecore_main.cpp`; `src/loader/module.cpp` | Bases and `NxModule` ABI are known; no ExeFS content identity is computed or stored yet. |
 | `runtime.config`: configuration and mod list | 1 | `src/diag/config.cpp`; `src/services/mods_dll.cpp`; `mod_info.cpp` | Resolved values are readable; `modapi::mod_fingerprint()` publishes a deterministic identity of the enabled mods in loader order for the snapshot gate. |
-| `game.metadata`: scene, chapter, map, playtime, frame | 1 | `games/fefw/*.cpp` (no publication path yet) | Needs a game hook that publishes a stable scene id and session playtime; slot metadata fields are never filled today. |
+| `game.metadata`: scene, chapter, map, playtime, frame | 1 | `games/fortunesweave/*.cpp` (no publication path yet) | Needs a game hook that publishes a stable scene id and session playtime; slot metadata fields are never filled today. |
 | `thread.host_stacks`: native stacks and lifted continuations | 5 | `src/kernel/thread.cpp` (`host_thread_main`); `src/platform/win32/platform_win32.cpp` and `src/platform/posix/platform_posix.cpp` (`thread_start`) | Lifted C++ calls nest on 64 MiB host stacks (128 MiB main) with return addresses and locals; copying `Ctx` and memory cannot rebuild them. |
 | `thread.sync`: wait state, events, mutex words, handle table | 3 | `src/kernel/kernel_sync.cpp`; `handles.cpp`; `kernel.h` | Waiters sit on host condition variables and mutexes with guest-memory words; a stop-the-world barrier must park every waiter and rebuild host waits. |
 | `time.clocks`: tick, timers, sleeps, frame limiter | 3 | `src/kernel/time.cpp` (`system_tick`); `kernel_sync.cpp` (`block_on_wake`); `src/gfx/frame_limiter.cpp` | The host monotonic clock feeds the guest tick; pending sleeps and pacing must be rebased from the captured tick. |
@@ -166,7 +166,7 @@ offline by default (`[net] offline = true`) and carry no state.
 - Default folder: `SaveStates/` under the launcher data folder (`%APPDATA%\EmblemWeave\SaveStates` on Windows,
   `$XDG_CONFIG_HOME/EmblemWeave/SaveStates` or `~/.config/EmblemWeave/SaveStates` on Linux). Override order:
   `NXRT_SAVE_STATE_DIR` environment variable, `storage_dir` in `save_states.ini` (`NXRT_SAVE_STATE_SETTINGS`
-  overrides that file), `[save_state] storage_dir` in `fefw.ini`, then the default. The launcher resolves the same
+  overrides that file), `[save_state] storage_dir` in `emblemweave.ini`, then the default. The launcher resolves the same
   order.
 - Slot folders `slot1`..`slot5` (the scanner takes a count, so storage is extensible): `state.ewstate`,
   `screenshot.png`, `thumbnail.jpg` (documented layout; the manager downsamples `screenshot.png` in software and
@@ -215,7 +215,7 @@ out of scope for this round.
 | `format_version` | `kManifestFormat = 1` | Must equal 1; any other value is `UnsupportedManifest`. |
 | `runtime_abi` | `kSnapshotAbi = 1` | Must equal the reader's snapshot ABI. |
 | `runtime_version` | `current_support()`: host id + build commit (`NXRT_HOST_ID`, `NXRT_BUILD_COMMIT`; `+unknown` when unset) | Exact match. |
-| `game_id` | `nxrt::game::info().id` (`fefw`) | Exact match. |
+| `game_id` | `nxrt::game::info().id` (`fortunesweave`) | Exact match; a legacy snapshot with `fefw` is accepted when the game build matches. |
 | `game_build` | `game_identity::current().build`: the authoritative 20-byte NSO build ID from the ExeFS `main` header at `0x40:0x54` (`NSO0` magic) as `nso:<40 upper hex>`; or, when `main` is not an NSO binary, the clearly labeled deterministic fingerprint `exefs-fnv1a64:<16 lowercase hex>` over the sorted ExeFS files; empty when no exefs main is configured or found (unknown). The game module lists supported build IDs and their game versions (`DB93B0125F4850601D61C3EDDE012F8EB2ECFE77` = `131072`). No game file is written. The fallback fingerprint cache is reused only when the exefs path, file list, sizes and modification times all validate. | Exact match. An empty reader `game_build` returns `GameBuildUnknown`, never a pass: unknown is not compatible. A different known build returns `GameMismatch`. |
 | `platform` | Compile target (`windows-x64`, `linux-x86_64`, ...) | Exact match. |
 | `mod_fingerprint` | `modapi::mod_fingerprint()`, format `mods:v2:<16 lowercase hex digits>`: FNV-1a 64 over the enabled mods in `installed_mods()` load order, each folder name, `emblemweave.json`/`plugin.json` contents, code tree (relative path, size and file bytes), RomFS tree (relative path, size and file bytes), every other mod-owned file outside `exefs/`, `lib/`, `romfs/` and `.emblemweave-storage/` (root or nested configuration and data files; excluding the manifests, `.emblemweave-*` launcher metadata and presentation files: images, `.md`, `.rtf`, `.pdf`) and the mod-owned `.emblemweave-storage/` tree (paths, sizes, bytes). `mods:none` when no mod is enabled; `mods:unreadable` when the walk fails. Disabled folders (leading `-` or `_`) are excluded. FNV-1a is a compatibility identifier, not cryptographic integrity protection. | Exact match, reject-only: enabling, disabling, reordering, updating, adding a mod, or changing a manifest, code library, RomFS file, any other mod configuration/data file or `.emblemweave-storage/` state by even one byte with the same size changes the fingerprint and rejects the snapshot with `ModMismatch`. There is no override path in `validate_snapshot()` / `validate_slot_state()`; a future loader must never silently restore under a different fingerprint, and any explicit override would have to be a separate, clearly labeled user action. Older `mods:<16 hex>` fingerprints never match the v2 format. |
@@ -436,7 +436,7 @@ Ordered by dependency; the execution checkpoint is the hard blocker.
    `services/game_identity.cpp`, `save_state/snapshot_format.cpp`, `mods_dll.cpp`, `mod_nxp_host.cpp`, `hooks.cpp`.
 5. **Game metadata and host-side game state (R5).** A game hook that publishes scene/chapter/map id, playtime and
    frame at the frame boundary, and a reset path for game-module statics after restore (for example the input
-   caches in `fefw_game.cpp`, `fefw_filecache.cpp`, prompt/menu state). Files: `games/fefw/*.cpp`.
+   caches in `fortunesweave_game.cpp`, `fortunesweave_filecache.cpp`, prompt/menu state). Files: `games/fortunesweave/*.cpp`.
 6. **NVN/Vulkan rebuild (R6).** Enumerate live NVN objects and guest-visible definitions (`nvn_objects.cpp`,
    `nvn_cmd_handles.cpp`, `nvn_gpu_texture.cpp`, `nvn_pipeline.cpp`), capture guest pool backing bytes, and recreate
    Vulkan pools, images, buffers, descriptors and pipelines after restore (`nvn_gpu.cpp`, `vk_device.cpp`,

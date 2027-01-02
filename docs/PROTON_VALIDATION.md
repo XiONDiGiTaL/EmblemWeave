@@ -19,7 +19,7 @@ no recorded run, so no page, note or release text may say it works.
 | Check | Status | Evidence or reason |
 |---|---|---|
 | Native Linux launcher builds and starts | **PASS** | `cargo build -p emblemweave --release`; the window opens and draws the Overview |
-| Native Linux engine builds | **PASS** | ELF 64-bit x86-64 `fefw`, built on the Linux test machine |
+| Native Linux engine builds | **PASS** | ELF 64-bit x86-64 `weavecore`, built on the Linux test machine |
 | Game builds from the provided files on Linux | **PASS** | ExeFS prepared, 12,088 shader blocks translated and validated, `result=pass` |
 | Game launches on native Linux | **PASS** | `--play` reported presented frames at 60 fps |
 | Cheats on native Linux | **PASS** | `cheat_write=yes`; the value was written and restored |
@@ -34,7 +34,7 @@ What the code does provide, and what a future run has to prove:
 
 - The launcher picks a runner in this order: `EMBLEMWEAVE_LINUX_RUNNER`, Steam's
   Proton, `umu-run`, then `wine`. This is code, not a tested result.
-- The Windows engine gets `Z:` paths for its `fefw.ini`; the native engine gets
+- The Windows engine gets `Z:` paths for its `emblemweave.ini`; the native engine gets
   plain Linux paths. This is code, not a tested result.
 - `tools/proton_validation.sh` is the harness that turns one desktop run into
   the evidence table below. It has not been run for 0.1.47.
@@ -106,16 +106,16 @@ in `launcher-runner.txt`.
 ## What the report contains
 
 `report.md` gives a verdict per check, then the evidence. The bundle
-(`<dir>.tar.gz`) holds the report, a copy of `fefw.ini`, the compressed
-`fefw.log`, the save manifests before and after with their diff, and the
+(`<dir>.tar.gz`) holds the report, a copy of `emblemweave.ini`, the compressed
+`weavecore.log`, the save manifests before and after with their diff, and the
 launcher's output.
 
 | Evidence | Pass looks like | What a pass means |
 |---|---|---|
-| `fefw.ini` | The launcher wrote it, `[fs] save_dir` points at the scratch `save/`, `[engine] built_by` names the version | Play got far enough to build the run configuration for the game |
-| `fefw.log` | A line containing `gfx: first frame presented: <W>x<H>, format <n>, present mode <name>, frame 1` | The swapchain was created and the first `vkQueuePresentKHR` succeeded: something actually appeared on screen |
+| `emblemweave.ini` | The launcher wrote it, `[fs] save_dir` points at the scratch `save/`, `[engine] built_by` names the version | Play got far enough to build the run configuration for the game |
+| `weavecore.log` | A line containing `gfx: first frame presented: <W>x<H>, format <n>, present mode <name>, frame 1` | The swapchain was created and the first `vkQueuePresentKHR` succeeded: something actually appeared on screen |
 | `save/` diff | At least one file added or changed under `data/save` | The save you made in game reached the folder the launcher manages |
-| `fefw.log` fps lines | One or more `gfx: fps …` lines | The present loop kept running rather than stalling after the first frame |
+| `weavecore.log` fps lines | One or more `gfx: fps …` lines | The present loop kept running rather than stalling after the first frame |
 
 The first-frame line is written by the present path itself, so it cannot appear
 unless a frame reached the compositor.
@@ -124,9 +124,9 @@ unless a frame reached the compositor.
 
 | What you see | Most likely cause |
 |---|---|
-| No `fefw.ini` | Play never ran: Game Setup paths wrong, or the launcher refused to start the game |
-| `fefw.ini` but no `fefw.log` | The runner started but the game did not: check `launcher-stdout.log`, prefix creation, and that `weavecore.exe` exists |
-| `fefw.log` with no first-frame line | The device or driver: look at the error lines the report lists (`device lost`, `VK_ERROR…`) |
+| No `emblemweave.ini` | Play never ran: Game Setup paths wrong, or the launcher refused to start the game |
+| `emblemweave.ini` but no `weavecore.log` | The runner started but the game did not: check `launcher-stdout.log`, prefix creation, and that `weavecore.exe` exists |
+| `weavecore.log` with no first-frame line | The device or driver: look at the error lines the report lists (`device lost`, `VK_ERROR…`) |
 | First frame but an empty save diff | Either `fs.save_dir` was not the folder the harness watched (the report says this outright), or the save did not complete before the game exited |
 
 ## What a pass does not prove
@@ -139,7 +139,7 @@ by a player report for 0.1.47 (issue #7, 18 December 2026).
 
 ## Before you attach it
 
-`fefw.ini`, `fefw.log`, `report.md` and the launcher output contain your local
+`emblemweave.ini`, `weavecore.log`, `report.md` and the launcher output contain your local
 folder paths, and the log may contain your dump's path. Read the files once
 before posting them publicly; strip anything you would rather not share, and say
 if you did.

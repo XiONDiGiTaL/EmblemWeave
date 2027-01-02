@@ -28,7 +28,7 @@ Requirements are listed under [System requirements](REQUIREMENTS.md); failures a
   its own documentation. It is built from source in this repository, not launched as an external program.
 - The launcher owns the build around it: toolchain probe, CMake cache and build folder handling, the Python decode step,
   the lift, the per-module compile and the link, plus the hook-site merge for code mods.
-- The engine's configuration (`fefw.ini`, `controls.ini`, `NXRT_*` variables) is written by the launcher's pages and
+- The engine's configuration (`emblemweave.ini`, `controls.ini`, `NXRT_*` variables) is written by the launcher's pages and
   documented in `engine/weavecore/runtime/docs/CONFIG.md`.
 - Crash reports from the engine are read back by the launcher, which shows the decoded stop, the modules and the log.
 
@@ -39,7 +39,7 @@ Requirements are listed under [System requirements](REQUIREMENTS.md); failures a
   fingerprint, and refuses to mix builds from different compilers.
 - **Three processor targets.** The lifted code is built as `v3` (AVX2 + BMI2 + FMA3), `fma` (FMA3 + AVX) or `compat`
   (SSE4.2 + POPCNT, no FMA3). `apps/emblemweave/src/cpu.rs` probes the processor and passes `WEAVECORE_CPU_VARIANT`; the engine
-  re-checks at start and writes `fefw_fatal.txt` and exit code 4 naming anything missing. Each tree contains only its own
+  re-checks at start and writes `weavecore_fatal.txt` and exit code 4 naming anything missing. Each tree contains only its own
   flags (`-mavx2 -mbmi2 -mfma -msse4.2 -mpopcnt`, `-mfma`, or neither) and compiles the stub with the matching
   `WEAVECORE_CPU_NEEDS_*_BUILD`.
 - Build folders are reused when the compiler, generator and toolchain file match, including a toolchain path spelled

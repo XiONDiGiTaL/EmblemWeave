@@ -25,7 +25,7 @@ were **not** run on a phone because no Android device was connected during this 
 | Gradle project | `android/` | AGP 8.11.1, Gradle 8.14 wrapper, `com.emblemweave.android`, minSdk 26, targetSdk 35, `arm64-v8a` only |
 | Build scripts | `scripts/android/build-deps.sh`, `build-apk.sh`, `build-game.sh`, `install-apk.sh` | Reproducible native build, launcher and game APK builds, ADB install/launch workflow (install untested: no device) |
 | Built debug APK | `android/app/build/outputs/apk/debug/app-debug.apk` | Debug-signed (APK Signature Scheme v2), 16 KB page-aligned, arm64-v8a libraries only; size recorded under section 9 after the clean milestone E build |
-| Game runtime host (milestones C/D + PC-assisted game) | `engine/weavecore/android-game/` (`com.emblemweave.game`), `scripts/android/build-game.sh` | Separate Gradle project + APK: SDL3 3.4.20 static, full `nxrt` + `nxrt_gfx` + `nxrt_game_fefw` and `libmain.so` (`SDL_main`) for `arm64-v8a`, minSdk 26, targetSdk 35. With PC-lifted sources it cross-compiles and links the six lifted modules and runs `fefw_android_main`; without them it builds the `nxrt_gfx` test scene. Source/APK/ELF verified, no device run |
+| Game runtime host (milestones C/D + PC-assisted game) | `engine/weavecore/android-game/` (`com.emblemweave.game`), `scripts/android/build-game.sh` | Separate Gradle project + APK: SDL3 3.4.20 static, full `nxrt` + `nxrt_gfx` + `nxrt_game_fortunesweave` and `libmain.so` (`SDL_main`) for `arm64-v8a`, minSdk 26, targetSdk 35. With PC-lifted sources it cross-compiles and links the six lifted modules and runs `weavecore_android_main`; without them it builds the `nxrt_gfx` test scene. Source/APK/ELF verified, no device run |
 
 `libweavecore.so` is the real `nxrt::platform` POSIX implementation compiled for Android Bionic, not a stub. The Rust
 shell `dlopen`s it by soname and shows the answer of its self-check (page size, reserve/commit/protect, clock, thread
@@ -122,7 +122,7 @@ and graphics shell (`nxrt_gfx`) cross-compile for `arm64-v8a` with NDK r28c and 
 separate `engine/weavecore/android-game/` APK (milestone C):
 
 * **Android CMake branch**: Android defaults are platform layer + graphics shell on, tests and demo executables off,
-  and the Linux link check off; `scripts/android/build-game.sh` configures `nxrt` + `nxrt_gfx` + `nxrt_game_fefw`
+  and the Linux link check off; `scripts/android/build-game.sh` configures `nxrt` + `nxrt_gfx` + `nxrt_game_fortunesweave`
   with `ANDROID_STL=c++_static` and 16 KB `LOAD` alignment. SDL3 3.4.20 is built as a static Android library from
   `sdl_deps.cmake` with OpenGL ES off and its Java sources off (the separate `android-game` project carries SDL's
   Java bridge). zstd cross-compiles with the NDK; volk loads `libvulkan.so.1` then `libvulkan.so` at run time.
@@ -134,7 +134,7 @@ separate `engine/weavecore/android-game/` APK (milestone C):
   yet), ASTC-to-BC7 (`NXRT_ASTC2BC7=OFF`; the C++ transcoder is x86/AVX2/SSE only, so ASTC textures are not
   prepared on Android), and vendor upscaler SDKs (desktop only).
 * **Game executable (updated 2026-12-31)**: the PC-assisted Android build now cross-compiles the six lifted module
-  archives for `aarch64-linux-android` and links them with `weavecore_main.cpp` and `nxrt_game_fefw` into `libmain.so`
+  archives for `aarch64-linux-android` and links them with `weavecore_main.cpp` and `nxrt_game_fortunesweave` into `libmain.so`
   (`android-game/native/CMakeLists.txt`, `scripts/android/build-game.sh`). Without generated sources the APK still
   builds the graphics-shell test scene. The lifted path is link-checked on the PC only; it has not been run on a device.
 * **Audio**: the SDL3 audio sink builds for Android (SDL selects AAudio/OpenSL ES). Background/foreground lifecycle
@@ -251,7 +251,7 @@ mapped below against what can run on Android.
 | 8 | Guest C++ compile | clang/clang++ (desktop), NDK clang (PC cross-compile) | **Blocked on device** | NDK toolchains are PC-host binaries; they do not run on Android. LLVM/Clang can be cross-built for Android arm64 (Termux proves this is possible) but is not an officially supported NDK host toolchain and is large; executing bundled compiler helpers from app storage is restricted (see below). Must be reviewed as a bundled-toolchain project: package read-only executables as native libs, embed resource headers, replace the driver script logic |
 | 9 | Archiving / linking modules | `llvm-ar`, `ld.lld`, clang driver | **Blocked on device** (same as 8) | Same bundled-toolchain question; NDK has `llvm-ar`/`lld` for PC host only |
 | 10 | Runtime and game executable | CMake + Ninja + clang + `nxrt` + `nxrt_gfx` + six module archives | **Android runtime + graphics shell + PC-assisted lifted game cross-compile (C/D); not run on device** | Android CMake branch (section 3.2), the separate `android-game` SDL3 host and `libmain.so` exist. On a PC with generated lift sources, `android-game/native/CMakeLists.txt` compiles the six modules for `aarch64-linux-android` and links `weavecore_main.cpp` into `libmain.so`. On-device lifting/compiling (milestones F/G) is still not implemented |
-| 11 | Launch and packaging | Launcher launches a `fefw` ELF on desktop | **Android-specific** | Android starts an Activity, not a console executable. The game runtime and modules must be loaded inside an app process (native libs or packaged app update). The launcher cannot exec an app-private binary |
+| 11 | Launch and packaging | Launcher launches a `weavecore` ELF on desktop | **Android-specific** | Android starts an Activity, not a console executable. The game runtime and modules must be loaded inside an app process (native libs or packaged app update). The launcher cannot exec an app-private binary |
 
 ### Android-specific compilation requirements found
 
@@ -260,11 +260,11 @@ mapped below against what can run on Android.
   `__int128` and 16-byte atomics (`__atomic_compare_exchange_n` in `recomp/include/nxrecomp/ctx.h`); on AArch64 these
   either lower to LSE/outline atomics or call `libatomic`, so the Android link must be tested with real generated
   code. `__attribute__((noescape))` is clang-only and fine.
-* **x86-64-only compiler flags and host assumptions** in `NxRecomp.cmake`, `fefw_link_check` and the game link must
+* **x86-64-only compiler flags and host assumptions** in `NxRecomp.cmake`, `fortunesweave_link_check` and the game link must
   be reviewed for a non-MSVC, non-x86 target; `build_game.sh` and `NxRecomp.cmake` currently assume a POSIX desktop
   host.
 * **No console executable model:** the finished game must be an Android Activity + native library (`arm64-v8a`),
-  not `fefw` started as a child process.
+  not `weavecore` started as a child process.
 * **Deterministic fingerprints and incremental builds** exist on desktop (build versioning, lift cache, object
   store, pipeline cache); on Android the same fingerprints can be kept if the same lift/compile steps are reproduced
   in-app. Incremental reuse is essential because full re-lifts are largest on the phone.
@@ -319,10 +319,10 @@ The PC can build Android ARM64 artifacts with the NDK toolchain: lift modules on
 NDK clang for `aarch64-linux-android`, link the runtime, and push the package to the device with ADB. This is
 **PC-assisted building** and must be labelled that way everywhere; it is not the standalone Android workflow. It is
 the recommended way to validate the Android runtime (milestones C/D/H) while F/G are unresolved. Since 2026-12-31
-this path is implemented: `android-game/native/CMakeLists.txt` compiles `work/lift/fefw/<module>` (226 generated
+this path is implemented: `android-game/native/CMakeLists.txt` compiles `work/lift/fortunesweave/<module>` (226 generated
 C++ translation units) with NDK r28c for the AArch64 baseline (no `-mcx16`, FMA/AVX flags or x86 CPUID check),
-links the six archives with `weavecore_main.cpp`/`nxrt_game_fefw` into `libmain.so`, and `main_android.cpp` locates staged
-`exefs` and `romfs`/`romfs.nup` data in app storage before entering `fefw_android_main()`. The host also retains the
+links the six archives with `weavecore_main.cpp`/`nxrt_game_fortunesweave` into `libmain.so`, and `main_android.cpp` locates staged
+`exefs` and `romfs`/`romfs.nup` data in app storage before entering `weavecore_android_main()`. The host also retains the
 test scene when no lifted sources are present. The separate game APK now packages its own import screen
 (`EmblemWeaveImportActivity`, shared `SafBridge`/`ImportRules`, native `import_android.cpp`) so it no longer depends
 on adb staging or the launcher's storage. It can pair a PC-prepared uncompressed ExeFS folder with an imported `.nup`
@@ -426,7 +426,7 @@ measured; on-device numbers must come from the S20 FE 5G (Stage 4, milestone F/J
 | --- | --- | --- |
 | Extracted dump | 252,686 files, 27.0 GiB | Measured on the user's dump |
 | Lift scale | 6 modules: `main` 90,556 functions / 6,712,465 instructions; `sdk` 45,806 / 2,120,873; `subsdk0` 1,894 / 228,919; `subsdk1` 9,796 / 601,981; `subsdk2` 1,545 / 131,391; `rtld` 44 / 2,404 | Measured on desktop Linux lifts |
-| Lifted static archives | `fefw_main` 153.9 MB, `fefw_sdk` 53.5 MB (Linux x86-64 ELF `.a`) | Measured on desktop Linux |
+| Lifted static archives | `fortunesweave_main` 153.9 MB, `fortunesweave_sdk` 53.5 MB (Linux x86-64 ELF `.a`) | Measured on desktop Linux |
 | Generated C++ sources and object files | Not measured in this audit; expect several GB (estimate) | Estimate; measure in F |
 | Free space for a staged dump + full build | Plan for at least ~2x–3x the dump (roughly 60–80 GB) unless `.nup` is read in place and zstd entries are bounded; exact figure from F | Estimate / preflight target |
 | RAM | The S20 FE 5G has 6 GB or 8 GB depending on the variant, but an app is subject to Android per-app limits, graphics memory and LMK | Device spec to record; build RSS to measure in F |
@@ -445,7 +445,7 @@ should clean or let the user clean generated intermediates.
 | A | Android architecture and feasibility audit | This document; runtime platform layer ported and compiled; pipeline audited |
 | B | Installable Rust/egui launcher APK | Source compile, native libs, debug and signed release APKs built and inspected with the official adaptive/legacy launcher icon. Installation, startup, storage probe, diagnostics and background/resume on the S20 FE 5G are **not yet verified** |
 | C | SDL3 Android Activity and Vulkan presentation | Implemented in source and packaged in the separate `com.emblemweave.game` APK: SDL3 3.4.20 static + `SDLActivity` host (`EmblemWeaveGameActivity`) + `EmblemWeaveImportActivity` launcher/import screen + `libmain.so` (PC-assisted lifted game when lift sources exist, otherwise the `nxrt_gfx` test scene); background/foreground surface + swapchain suspend/recreate, out-of-date/surface-lost handling, resize recreation, audio suspend/resume, and Android-only configurable on-screen touch controls (`TouchControlsView`/`TouchControlsConfig`/`TouchPadNative`/`touch_android.cpp`) driving an SDL virtual gamepad and hidden/detached while a physical controller is connected. ELF (16 KB aligned), APK (`zipalign -P 16`, v2 signature, arm64-v8a only), official launcher icon and DEX inspected. Installation, import screen, startup, rendering, lifecycle, audio, touch controls, controller hide/reattach and stability are **not yet verified on a device**; pipeline cache storage and in-process device-loss recovery are not implemented |
-| D | Native C++ runtime compiling for Android ARM64 | Full `nxrt` + `nxrt_gfx` + `nxrt_imgui` + SDL3 + `nxrt_game_fefw` cross-compile and link into `libmain.so` for `arm64-v8a`; the PC-assisted build also compiles the six lifted modules for the AArch64 baseline and links `weavecore_main.cpp`. Android branch excludes tests/demo executables and the Linux link check; ASTC-to-BC7, dav1d and libvpx are off. Desktop Windows `weavecore.exe` rebuild and launcher Cargo checks are separate. No runtime execution on Android yet |
+| D | Native C++ runtime compiling for Android ARM64 | Full `nxrt` + `nxrt_gfx` + `nxrt_imgui` + SDL3 + `nxrt_game_fortunesweave` cross-compile and link into `libmain.so` for `arm64-v8a`; the PC-assisted build also compiles the six lifted modules for the AArch64 baseline and links `weavecore_main.cpp`. Android branch excludes tests/demo executables and the Linux link check; ASTC-to-BC7, dav1d and libvpx are off. Desktop Windows `weavecore.exe` rebuild and launcher Cargo checks are separate. No runtime execution on Android yet |
 | E | Android storage and `.nup`/dump import | Implemented in the launcher and packaged: SAF picker bridge, persistent URI grants with release on forget/replace, seekable `.nup` descriptor with `/proc/self/fd` symlink, document-tree scan and app-private folder staging with cancel and safer replacement, URI/request-tagged folder poll results, storage preflight (folder sizes and `.nup` ExeFS + add-on working sizes, each with a 512 MiB margin) with clear errors, saved-source restore, cancellable background validation. The separate game APK now also packages its own import screen (`EmblemWeaveImportActivity`, shared `SafBridge`/`ImportRules`, native `import_android.cpp`) with `.nup` ExeFS extraction, live RomFS link, folder staging, prepared-ExeFS pairing, NSO/ExeFS/RomFS validation, saved-folder marker check and Start game gating; a ZBIC-compressed `main` is blocked until paired with a PC-prepared ExeFS. Desktop unit tests and Android compile pass; picking, provider behaviour, staging, restore, validation and Start game are **not yet verified on a device** |
 | F | Representative on-device build experiment | Not started. Gate: compile a small generated module (e.g. `rtld`) on device, measure and load it |
 | G | Complete Android game-building pipeline | Not started; only if F passes |
@@ -476,7 +476,7 @@ Verified for the milestone E snapshot (2026-12-27); later Android work through 2
   (v2 scheme), `zipalign -P 16` pass, `aapt2` badging shows `com.emblemweave.android`, minSdk 26, targetSdk 35,
   launchable `MainActivity`.
 * Milestones C/D Android build (2026-12-27): `scripts/android/build-game.sh` built `libnxrt.a`, `libnxrt_gfx.a`,
-  `libnxrt_imgui.a`, `libnxrt_game_fefw.a`, `libSDL3.a` and `libmain.so` (18,193,440 bytes) for `arm64-v8a` with
+  `libnxrt_imgui.a`, `libnxrt_game_fortunesweave.a`, `libSDL3.a` and `libmain.so` (18,193,440 bytes) for `arm64-v8a` with
   NDK r28c. `llvm-readelf` shows ELF64 AArch64, three `LOAD` segments aligned `0x4000`, exports `SDL_main`,
   `JNI_OnLoad`, `SDL_Vulkan_CreateSurface`, and NEEDED `libm.so`, `libOpenSLES.so`, `liblog.so`, `libandroid.so`,
   `libdl.so`, `libc.so` (no link-time Vulkan loader). The Android build log shows only pre-existing unused-variable
@@ -512,7 +512,7 @@ Verified for the milestone E snapshot (2026-12-27); later Android work through 2
   packaging, signing and the presence of the probe code only: no device ran the probe, its diagnostic screen, the
   disabled Start button or the native startup gate. No desktop build scripts, desktop CMake or shared runtime sources
   were changed for the probe.
-* Desktop regression after the C/D runtime edits: the Windows `fefw` target (clang-cl, Ninja) rebuilt and linked
+* Desktop regression after the C/D runtime edits: the Windows `weavecore` target (clang-cl, Ninja) rebuilt and linked
   (`weavecore.exe`, 17,260,032 bytes); `cargo check -p emblemweave --locked --all-targets` and the 22 focused launcher
   tests (`saf::tests`, `platform::tests`, `config::tests::config_round_trips`, `pickers::tests`) pass. Desktop build
   outputs and scripts are unchanged; Android outputs live under `android/`, `engine/weavecore/android-game/`,
@@ -542,7 +542,7 @@ Not verified (no Android device was connected; `adb devices` was empty):
 * Touch-control limits: no virtual rumble/haptic feedback, ZL/ZR are digital full-press triggers only, and no game
   on-screen menus beyond the touch settings dialog.
 * Any Vulkan presentation, swapchain recreation, device loss recovery, pipeline cache persistence or audio on Android.
-* Running `nxrt_game_fefw` or a lifted game on Android.
+* Running `nxrt_game_fortunesweave` or a lifted game on Android.
 * SAF picking, persistent URI access across restarts, provider document-tree traversal, seekable descriptor
   handover, folder staging/cancel, staged-folder restore, or validation on Android in either the launcher or the game
   APK. The Java bridge's worker code paths (tree walk, copy, delete, rename, live-link creation, descriptor close and

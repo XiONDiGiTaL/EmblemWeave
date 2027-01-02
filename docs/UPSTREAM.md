@@ -1,11 +1,8 @@
-# Where the engine comes from
+# Engine history and upstream attribution
 
-WeaveCore (`engine/weavecore`) is not EmblemWeave's own code. It is derived from **fefw-recomp**, the
-static recompilation of *Fire Emblem: Fortune's Weave* by
-[Goldoire](https://github.com/Goldoire/fefw-recomp) and its contributors, GPL-3.0,
-used here as the baseline engine that the launcher sets up, builds and runs.
-EmblemWeave is the launcher around it: game data handling, the recompilation
-pipeline, mods, saves, cheats, the in-game menu and the interface.
+WeaveCore (`engine/weavecore`) is the recompilation engine maintained by the EmblemWeave project. EmblemWeave is not a fork of, and does not depend on, an installed fefw-recomp engine: the launcher, recompiler, runtime, build system, packaging and release pipeline are developed and shipped together in this repository under the EmblemWeave and WeaveCore identities.
+
+The engine's code lineage began in **fefw-recomp**, the static recompilation of *Fire Emblem: Fortune's Weave* by [Goldoire](https://github.com/Goldoire/fefw-recomp) and its contributors, GPL-3.0. That original work and the later community contributions remain part of WeaveCore's history and are attributed here, in the [README](../README.md#-credits) and in [THIRD_PARTY.md](THIRD_PARTY.md). The baseline tree was brought into this repository in November 2026 and is maintained, extended, renamed and released here as WeaveCore. Legacy `fefw` and `fefw-recomp` names remain only behind documented compatibility and historical-attribution exceptions ([NAMING.md](NAMING.md)).
 
 ## The handover
 
@@ -18,8 +15,7 @@ That archive is the only known copy of the 0.2.0 package.
 
 ## What this repository keeps
 
-- **The engine** in `engine/weavecore`: the later tree Obersteinn kept, taken
-  in whole (see [What the first audit got wrong](#what-the-first-audit-got-wrong)).
+- **The engine** in `engine/weavecore`: the baseline tree brought in from the preserved 0.2.0-era sources (see [What the first audit got wrong](#what-the-first-audit-got-wrong)) and maintained here since as WeaveCore.
   It is committed here as ordinary files rather than as a submodule, since a
   submodule would point at a repository that no longer exists: a fresh clone is
   complete and needs no fetch step, and the vendored tree keeps its own
@@ -67,7 +63,7 @@ The archive was compared against this tree file by file. Every build-tool file i
 `runtime/assets/fonts/`. `weavecore_fma.c` and `weavecore.lib` are products of its release-only `WEAVECORE_RT_DLL` build, which this
 project does not use. Nothing from the package is missing here.
 
-One delta is worth recording: the package's `recomp/games/fefw/main.sites` is the only file whose contents differ from
+One delta is worth recording: the package's legacy `recomp/games/fefw/main.sites` (now `recomp/games/fortunesweave/main.sites`) is the only file whose contents differ from
 this repository's, and its three extra lines point at two features the runtime does not implement yet, a real-time map
 cursor step (`cursor_real_time`) and a stat radar chart. Copying the sites without the hooks would do nothing, so they
 wait for whoever ports those two features.

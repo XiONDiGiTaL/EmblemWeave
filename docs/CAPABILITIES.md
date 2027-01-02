@@ -2,7 +2,7 @@
 
 > **Scope:** This page describes the separate Rust research recompiler and runtime (interpreter, verification
 > layers, `ew-run`, `ew-native` and its own Win32 presenter). It is not the supported game path. The supported game
-> build uses fefw-recomp; see [ARCHITECTURE.md](ARCHITECTURE.md) and [STATUS.md](STATUS.md).
+> build uses WeaveCore; see [ARCHITECTURE.md](ARCHITECTURE.md) and [STATUS.md](STATUS.md).
 
 Technical capabilities of the research stack.
 

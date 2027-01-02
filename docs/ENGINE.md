@@ -1,6 +1,6 @@
 # Engine research and tooling
 
-EmblemWeave plays the game through **WeaveCore**, based on [fefw-recomp](https://github.com/Goldoire/fefw-recomp), its **permanent primary engine**: the
+EmblemWeave plays the game through **WeaveCore**, its **permanent primary engine** (history and attribution: [UPSTREAM.md](UPSTREAM.md)): the
 lifter, generated game code, runtime, graphics, audio and services that Build the game and Play use. EmblemWeave is the launcher
 around it, and that division does not change.
 
