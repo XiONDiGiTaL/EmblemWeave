@@ -3,6 +3,7 @@ package com.emblemweave.android;
 import android.content.Intent;
 import android.os.Bundle;
 
+import com.emblemweave.saf.SafBridge;
 import com.google.androidgamesdk.GameActivity;
 
 /**
@@ -29,7 +30,7 @@ public class MainActivity extends GameActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // Create the bridge before super.onCreate: GameActivity starts the
         // native thread there, and the Rust shell polls the bridge at startup.
-        saf = new SafBridge(this);
+        saf = new SafBridge(this, "EmblemWeave");
         super.onCreate(savedInstanceState);
     }
 

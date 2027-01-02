@@ -56,8 +56,10 @@ android {
 
     sourceSets {
         main {
+            // SafBridge and ImportRules are shared with the game APK import screen.
+            java.srcDir rootProject.file('shared/src/main/java')
             // The Rust cdylib (libemblemweave_android.so) and the NDK-built runtime
-            // bridge (libfefw_rt.so) are copied here by scripts/android/build-deps.sh.
+            // bridge (libweavecore.so) are copied here by scripts/android/build-deps.sh.
             jniLibs.srcDirs = ['src/main/jniLibs']
         }
     }

@@ -1,4 +1,5 @@
-package com.emblemweave.android;
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.emblemweave.saf;
 
 import android.app.Activity;
 import android.content.ContentResolver;
@@ -27,13 +28,12 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Storage Access Framework bridge for the Rust launcher shell.
- *
- * The Rust shell calls the embSaf* methods on MainActivity through JNI. This
- * class owns the Android side:
+ * Storage Access Framework bridge shared by the Rust launcher shell and the game APK's
+ * import screen. Both hosts poll the same JSON state directly. This class owns the
+ * Android side:
  *
  *  - ACTION_OPEN_DOCUMENT picks a .nup file and opens it as a seekable file
- *    descriptor (detached and handed to Rust, which owns and closes it);
+ *    descriptor (detached and handed to the import screen, which owns and closes it);
  *  - ACTION_OPEN_DOCUMENT_TREE picks an extracted folder; scanning reports its
  *    file count and size, and staging copies it into app-private storage with
  *    a 1 MiB stream buffer, cancel support and a partial folder removed on
@@ -41,20 +41,19 @@ import java.util.Set;
  *  - takePersistableUriPermission keeps read access across restarts where the
  *    provider allows it.
  *
- * All long work runs on a worker thread. poll() returns one JSON object that
- * the Rust side reads with serde_json.
+ * All long work runs on a worker thread. poll() returns one JSON object.
  */
-final class SafBridge {
-    static final int PICK_FILE = 0;
-    static final int PICK_FOLDER = 1;
+public final class SafBridge {
+    public static final int PICK_FILE = 0;
+    public static final int PICK_FOLDER = 1;
 
     private static final int REQUEST_PICK_FILE = 4721;
     private static final int REQUEST_PICK_FOLDER = 4722;
     private static final int COPY_BUFFER_BYTES = 1024 * 1024;
-    private static final String TAG = "EmblemWeave";
 
     private final ContentResolver resolver;
     private final Object lock = new Object();
+    private final String tag;
 
     private Activity activity;
 
@@ -87,21 +86,23 @@ final class SafBridge {
     private boolean workerActive;
     private volatile boolean cancelRequested;
 
-    SafBridge(Activity activity) {
+    /** Creates a bridge that logs under {@code logTag}. */
+    public SafBridge(Activity activity, String logTag) {
         this.activity = activity;
         this.resolver = activity.getApplicationContext().getContentResolver();
+        this.tag = logTag == null || logTag.isEmpty() ? "EmblemWeave" : logTag;
     }
 
-    void shutdown() {
+    public void shutdown() {
         cancelRequested = true;
         synchronized (lock) {
             activity = null;
         }
     }
 
-    // ---- calls from the Rust shell ------------------------------------------------------------
+    // ---- calls from the host ----------------------------------------------------------------
 
-    void pick(int kind) {
+    public void pick(int kind) {
         final Activity host;
         synchronized (lock) {
             if (workerActive) {
@@ -153,7 +154,7 @@ final class SafBridge {
         });
     }
 
-    void onActivityResult(int requestCode, int resultCode, Intent data) {
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode != REQUEST_PICK_FILE && requestCode != REQUEST_PICK_FOLDER) {
             return;
         }
@@ -190,7 +191,7 @@ final class SafBridge {
     }
 
     /** Reopens the saved .nup document after a restart. */
-    void openSavedFile(String savedUri) {
+    public void openSavedFile(String savedUri) {
         Uri picked;
         try {
             picked = Uri.parse(savedUri);
@@ -204,8 +205,8 @@ final class SafBridge {
         openFileDescriptorFor(picked, false, true);
     }
 
-    /** Marks the handed-over file descriptor as owned by Rust. */
-    void ackFile() {
+    /** Marks the handed-over file descriptor as owned by the host. */
+    public void ackFile() {
         synchronized (lock) {
             if ("file_ready".equals(state)) {
                 state = "file_taken";
@@ -214,7 +215,7 @@ final class SafBridge {
         }
     }
 
-    void scanFolder(final String folderUri) {
+    public void scanFolder(final String folderUri) {
         final Uri tree;
         try {
             tree = Uri.parse(folderUri);
@@ -274,7 +275,7 @@ final class SafBridge {
         worker.start();
     }
 
-    void stageFolder(final String folderUri, final String destPath) {
+    public void stageFolder(final String folderUri, final String destPath) {
         final Uri tree;
         final File dest;
         final File partial;
@@ -317,10 +318,10 @@ final class SafBridge {
             String failure = null;
             boolean cancelled = false;
             try {
-                if (!deleteTree(partial)) {
+                if (!ImportRules.deleteTree(partial)) {
                     throw new IOException("Could not remove the partial copy left by an earlier attempt.");
                 }
-                if (!deleteTree(backup)) {
+                if (!ImportRules.deleteTree(backup)) {
                     throw new IOException("Could not remove the backup folder left by an earlier attempt.");
                 }
                 if (!partial.mkdirs() && !partial.isDirectory()) {
@@ -328,18 +329,8 @@ final class SafBridge {
                 }
                 walkTree(tree, true, partial, stats);
                 // Keep the previous staged copy until the new one is in place.
-                boolean hadOld = dest.exists();
-                if (hadOld && !dest.renameTo(backup)) {
-                    throw new IOException("Could not move the previous staged copy aside at " + backup.getAbsolutePath() + ".");
-                }
-                if (!partial.renameTo(dest)) {
-                    if (hadOld && !backup.renameTo(dest)) {
-                        Log.w(TAG, "staged folder restore failed; previous copy remains at " + backup.getAbsolutePath());
-                    }
-                    throw new IOException("Could not move the staged folder into place at " + dest.getAbsolutePath() + ".");
-                }
-                if (hadOld && !deleteTree(backup)) {
-                    Log.w(TAG, "staged folder replaced but the old backup remains at " + backup.getAbsolutePath());
+                if (ImportRules.replaceDirectory(dest, partial, backup, "staged copy")) {
+                    Log.w(tag, "staged folder replaced but the old backup remains at " + backup.getAbsolutePath());
                 }
                 synchronized (lock) {
                     workerActive = false;
@@ -355,7 +346,7 @@ final class SafBridge {
                 failure = messageOf(e);
             }
             if (cancelled || failure != null) {
-                boolean partialRemoved = deleteTree(partial);
+                boolean partialRemoved = ImportRules.deleteTree(partial);
                 String cleanup = partialRemoved
                         ? " The partial copy was removed."
                         : " The partial copy could not be fully removed; the next staging attempt removes it.";
@@ -374,11 +365,11 @@ final class SafBridge {
         worker.start();
     }
 
-    void cancel() {
+    public void cancel() {
         cancelRequested = true;
     }
 
-    String poll() {
+    public String poll() {
         synchronized (lock) {
             JSONObject o = new JSONObject();
             put(o, "state", state);
@@ -412,13 +403,13 @@ final class SafBridge {
             return true;
         } catch (RuntimeException e) {
             // Some providers grant only this session's access. The source still
-            // works now; the shell tells the user it must be chosen again later.
+            // works now; the screen tells the user it must be chosen again later.
             return false;
         }
     }
 
     /** Releases a saved read grant; session-only or already released grants are ignored. */
-    void releasePersisted(String savedUri) {
+    public void releasePersisted(String savedUri) {
         try {
             releasePersistableQuietly(Uri.parse(savedUri));
         } catch (RuntimeException ignored) {
@@ -455,7 +446,7 @@ final class SafBridge {
             long stat = pfd.getStatSize();
             String display = queryDisplayName(picked);
             int rawFd = pfd.detachFd();
-            pfd = null; // ownership moves to the Rust shell
+            pfd = null; // ownership moves to the import screen
             synchronized (lock) {
                 uri = picked.toString();
                 name = display;
@@ -573,11 +564,7 @@ final class SafBridge {
                     stats.dirs++;
                     stack.push(new String[]{doc.id, rel});
                     if (copy) {
-                        File sub = new File(destRoot, rel);
-                        String canonical = sub.getCanonicalPath();
-                        if (!canonical.equals(rootPrefix.substring(0, rootPrefix.length() - 1)) && !canonical.startsWith(rootPrefix)) {
-                            throw new IOException("A folder entry escapes the staging folder: " + rel + ".");
-                        }
+                        File sub = stagingChild(destRoot, rootPrefix, rel, true);
                         if (!sub.isDirectory() && !sub.mkdirs()) {
                             throw new IOException("Could not create the folder " + rel + " in app storage.");
                         }
@@ -592,11 +579,7 @@ final class SafBridge {
                     }
                     publish(false, stats);
                 } else {
-                    File out = new File(destRoot, rel);
-                    String canonical = out.getCanonicalPath();
-                    if (!canonical.startsWith(rootPrefix)) {
-                        throw new IOException("A file entry escapes the staging folder: " + rel + ".");
-                    }
+                    File out = stagingChild(destRoot, rootPrefix, rel, false);
                     File parent = out.getParentFile();
                     if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
                         throw new IOException("Could not create the folder for " + rel + " in app storage.");
@@ -609,6 +592,17 @@ final class SafBridge {
                 }
             }
         }
+    }
+
+    /** Builds a child path and rejects any entry that resolves outside the staging folder. */
+    private static File stagingChild(File destRoot, String rootPrefix, String rel, boolean dir) throws IOException {
+        File child = new File(destRoot, rel);
+        String canonical = child.getCanonicalPath();
+        String root = rootPrefix.substring(0, rootPrefix.length() - 1);
+        if (!canonical.equals(root) && !canonical.startsWith(rootPrefix)) {
+            throw new IOException((dir ? "A folder" : "A file") + " entry escapes the staging folder: " + rel + ".");
+        }
+        return child;
     }
 
     private List<Doc> listChildren(Uri treeUri, String parentId) throws IOException {
@@ -724,19 +718,6 @@ final class SafBridge {
     }
 
     // ---- small helpers ------------------------------------------------------------------------
-
-    private static boolean deleteTree(File file) {
-        if (!file.exists()) {
-            return true;
-        }
-        File[] children = file.listFiles();
-        if (children != null) {
-            for (File child : children) {
-                deleteTree(child);
-            }
-        }
-        return file.delete();
-    }
 
     private static void closeQuietly(ParcelFileDescriptor pfd) {
         if (pfd != null) {
