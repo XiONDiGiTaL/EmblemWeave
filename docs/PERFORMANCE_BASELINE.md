@@ -173,14 +173,14 @@ this a synthetic component microbenchmark, not gameplay FPS.
 
 | Metric | Run 1 | Run 2 | Run 3 | Median |
 | --- | ---: | ---: | ---: | ---: |
-| Capture window (log seconds) | 44.919–74.905 | 36.418–66.420 | 36.439–66.440 | — |
-| Presents / intervals | 3140 / 3139 | 3529 / 3528 | 3556 / 3555 | — |
+| Capture window (log seconds) | 44.919–74.905 | 36.418–66.420 | 36.439–66.440 | - |
+| Presents / intervals | 3140 / 3139 | 3529 / 3528 | 3556 / 3555 | - |
 | Mean FPS | 105.28 | 117.787 | 119.156 | 117.787 |
 | 1% low FPS | 8.203 | 41.606 | 69.129 | 41.606 |
 | 0.1% low FPS | 1.936 | 9.657 | 18.227 | 9.657 |
 | Frame ms p50 / p95 | 8.333 / 8.334 | 8.333 / 8.334 | 8.333 / 8.334 | 8.333 |
 | Frame ms p99 / p99.9 | 15.081 / 249.359 | 8.497 / 25.645 | 8.396 / 15.962 | 8.497 |
-| Frame ms max | 1192.891 | 170.515 | 143.548 | — |
+| Frame ms max | 1192.891 | 170.515 | 143.548 | - |
 | Render-thread work p99 ms | 7.1 | 6.2 | 5.9 | 6.2 |
 | GPU avg / p99 / max ms | 2.579 / 3.44 / 125.14 | 2.904 / 3.48 / 11.2 | 2.731 / 3.27 / 13.46 | 2.731 |
 | GPU draws/frame | 704 | 772 | 757 | 757 |
@@ -188,10 +188,10 @@ this a synthetic component microbenchmark, not gameplay FPS.
 | Renderer replay ms/frame | 0.332 | 0.390 | 0.409 | 0.390 |
 | `nvn.rstats` replay ms / draws | 2.42 / 706 | 2.56 / 770 | 2.71 / 758 | 2.56 / 758 |
 | VRAM total peak MB | 4744.741 | 4839.731 | 4758.135 | 4758.135 |
-| Pipeline cache hits / misses | 221666 / 214 | 331625 / 92 | 339280 / 92 | — |
+| Pipeline cache hits / misses | 221666 / 214 | 331625 / 92 | 339280 / 92 | - |
 | Pipeline cache hit rate | 0.999 | 1.0 | 1.0 | 1.0 |
 | Pipeline cache created / prewarm waited | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Cache load ms (bytes) | 107.4 (39,347,876) | 107.9 (39,347,876) | 88.8 (39,347,876) | — |
+| Cache load ms (bytes) | 107.4 (39,347,876) | 107.9 (39,347,876) | 88.8 (39,347,876) | - |
 
 Run 1 started its `BENCH` window later (44.9 s; run 2/3 at 36.4 s) and contains a 1192.891 ms frame hitch. The
 median includes all three runs. Frame pacing varies with the observed Windows background load; use the per-run
@@ -243,25 +243,25 @@ Linux has no folded profile: POSIX `tt_posix.cpp`/`diag_posix.cpp` stubs disable
 
 | Metric | Run 1 | Run 2 | Run 3 | Median |
 | --- | ---: | ---: | ---: | ---: |
-| Frame range in window | 88–110 | 76–98 | 76–99 | — |
-| Presents / intervals | 23 / 22 | 23 / 22 | 24 / 23 | — |
+| Frame range in window | 88–110 | 76–98 | 76–99 | - |
+| Presents / intervals | 23 / 22 | 23 / 22 | 24 / 23 | - |
 | Mean FPS | 0.771 | 0.760 | 0.776 | 0.771 |
 | 1% low FPS | 0.702 | 0.644 | 0.705 | 0.702 |
 | 0.1% low FPS | 0.702 | 0.644 | 0.705 | 0.702 |
 | Frame ms p50 | 1290.806 | 1303.449 | 1283.928 | 1290.806 |
-| Frame ms p95 | 1412.775 | 1480.844 | 1351.877 | — |
+| Frame ms p95 | 1412.775 | 1480.844 | 1351.877 | - |
 | Frame ms p99 | 1422.292 | 1537.634 | 1403.470 | 1422.292 |
-| Frame ms max | 1424.380 | 1552.057 | 1417.863 | — |
+| Frame ms max | 1424.380 | 1552.057 | 1417.863 | - |
 | Renderer CPU ms/frame | 184.678 | 187.932 | 186.722 | 186.722 |
 | Renderer replay ms/frame | 0.919 | 0.961 | 1.031 | 0.961 |
 | `nvn.rstats` replay ms / draws | 26.99 / 359 | 13.81 / 462 | 13.08 / 462 | 13.81 / 462 |
 | GPU avg / p99 / max ms | 1053.32 / 3131.23 / 3131.23 | 1275.68 / 1509.33 / 1509.33 | 1268.70 / 1625.52 / 1625.52 | 1268.70 |
 | GPU draws/frame | 451 | 463 | 463 | 463 |
 | VRAM total peak MB | 3313.197 | 3313.197 | 3313.197 | 3313.197 |
-| Pipeline cache hits / misses | 3552 / 0 | 3504 / 0 | 3456 / 0 | — |
+| Pipeline cache hits / misses | 3552 / 0 | 3504 / 0 | 3456 / 0 | - |
 | Pipeline cache hit rate | 1.0 | 1.0 | 1.0 | 1.0 |
 | Pipeline cache created / prewarm waited | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Cache load ms (bytes) | 1.9 (32) | 2.1 (32) | 1.9 (32) | — |
+| Cache load ms (bytes) | 1.9 (32) | 2.1 (32) | 1.9 (32) | - |
 
 The window contains only 22–23 frame intervals, so the 1% and 0.1% lows both equal the slowest interval. The
 render-thread hitch windows are 0 in the report (`work_p99_ms = null`). These numbers describe llvmpipe software

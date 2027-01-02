@@ -61,6 +61,7 @@ Every top-level document in this folder, alphabetical. For task-first navigation
 | [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md) | 🐧 Linux development | Map of the native Linux build pipeline. |
 | [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md) | 🐧 Platforms | Linux AppImage dependencies and installation for players. |
 | [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md) | 🐧 Platforms | Native Linux compatibility and validation status. |
+| [MIGRATION.md](MIGRATION.md) | 🛠️ Build and development | The WeaveCore migration inventory, staged cleanup and recovery behaviour. |
 | [MINGW_FEASIBILITY.md](MINGW_FEASIBILITY.md) | 📊 Status, roadmap, and history | Historical record on removing Visual Studio and the Windows SDK. |
 | [MOD_COMPATIBILITY.md](MOD_COMPATIBILITY.md) | 🧩 Mods, patches, and cheats | Which third-party mods work, and the evidence for each. |
 | [MOD_FORMATS.md](MOD_FORMATS.md) | 🧩 Mods, patches, and cheats | How EmblemWeave recognises a mod from its contents. |
@@ -71,6 +72,7 @@ Every top-level document in this folder, alphabetical. For task-first navigation
 | [PACKAGE.md](PACKAGE.md) | 🛠️ Build and development | What the release zip contains and how it is built. |
 | [PATCHES.md](PATCHES.md) | 🧩 Mods, patches, and cheats | ExeFS code patches and when a rebuild is required. |
 | [PERFORMANCE.md](PERFORMANCE.md) | 🎮 Play and features | Measured performance, the hardware matrix, and what was not measured. |
+| [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) | 🎮 Play and features | The dated pre-change Windows and Linux benchmark baseline and its evidence. |
 | [PLATFORMS.md](PLATFORMS.md) | 🐧 Platforms | Platform support across Windows, Linux, Proton, and Android. |
 | [PORTABLE_INSTALLATION.md](PORTABLE_INSTALLATION.md) | 🚀 Start here | Folder layout, storage modes, and what to keep across updates. |
 | [PRIVACY.md](PRIVACY.md) | ⚖️ Project, legal, and security | What stays on your PC and what a report bundle contains. |

@@ -49,6 +49,7 @@ Launcher pages, in-game menus, graphics, and playback.
 | [Features](FEATURES.md) | The hardware-aware component catalog: compatibility rules, statuses, installers and the `--components` command line. |
 | [Graphics](GRAPHICS.md) | Graphics, upscaling, frame generation, and post-processing. |
 | [Performance](PERFORMANCE.md) | Measured performance, the hardware matrix, and what was not measured. |
+| [Performance baseline](PERFORMANCE_BASELINE.md) | The dated pre-change Windows and Linux benchmark baseline and its evidence. |
 | [Cinematic playback](CINEMATIC_PLAYBACK.md) | How movie playback works and where its limits are. |
 | [Screenshots](SCREENSHOTS.md) | Launcher screenshots and which captures predate later UI additions. |
 
@@ -124,6 +125,7 @@ Source builds, architecture, testing, packaging, and internal references.
 | [Lift caching](LIFT_CACHING.md) | How the lift cache is keyed and invalidated. |
 | [Toolchain management](TOOLCHAIN_MANAGEMENT.md) | How build tools are discovered, provisioned, and verified. |
 | [Package](PACKAGE.md) | What the release zip contains and how it is built. |
+| [Migration](MIGRATION.md) | The WeaveCore migration inventory, staged cleanup and recovery behaviour. |
 | [Gameplay testing](GAMEPLAY_TESTING.md) | The repeatable gameplay regression checklist. |
 | [QA regression suite](QA_REGRESSION_SUITE.md) | Real-gameplay regression tests and how to run them. |
 
