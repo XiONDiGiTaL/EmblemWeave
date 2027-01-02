@@ -1,5 +1,7 @@
 # Native Linux build and validation
 
+> **Read this if** you are building the native Linux launcher or engine yourself. For how the pipeline fits together, see [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md); for player installation, see [LINUX_DEPENDENCIES.md](LINUX_DEPENDENCIES.md).
+
 This page provides developer build commands for the native Linux launcher and engine. Use a writable build directory outside the source tree. The support and validation boundaries are summarized in [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md); the stage-by-stage dependency map is [LINUX_BUILD_PIPELINE.md](LINUX_BUILD_PIPELINE.md).
 
 ## 1. Host requirements

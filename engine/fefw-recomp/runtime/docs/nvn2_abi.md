@@ -84,18 +84,18 @@ min = bytes the sdk itself touches or clears (safe for the back end to use); max
 | NVNprogram | 0x80 (NX game) | 0xA0 | 0xC0 (grew) | InitializeFromBuilder writes +0x98; program at +0x48, next field at +0x108 (0x17A9768) |
 | NVNsync | 0x40 | 0x20 | **0x40** | wrapper: sync at +0x10, flag at +0x50; arrays stride 0x40 (0x17B1F9C) |
 | NVNcommandBuffer | 0xA0 | 0xB0 | 0xC0 (grew) | Initialize clears exactly 0xB0; wrapper stores its pointer at +0xD0 with the command buffer at +0x10 (0x11448B0) |
-| NVNevent / NVNeventBuilder | 0x40 / 0x20 | 0x28 / 0x10 | – | sdk only (game does not use events) |
-| state objects (blend 8, channel mask 4, colour 4, depth-stencil 8, multisample 0x18, polygon 4, vertex stream 8) | same | same | – | sdk getters/setters; vertex attrib state is **4** (game arrays stride 4) |
-| NVNcopyRegion | 0x18 | 0x18 | – | copy procs read six u32 |
+| NVNevent / NVNeventBuilder | 0x40 / 0x20 | 0x28 / 0x10 | - | sdk only (game does not use events) |
+| state objects (blend 8, channel mask 4, colour 4, depth-stencil 8, multisample 0x18, polygon 4, vertex stream 8) | same | same | - | sdk getters/setters; vertex attrib state is **4** (game arrays stride 4) |
+| NVNcopyRegion | 0x18 | 0x18 | - | copy procs read six u32 |
 | NVNshaderData | 0x10 | **0x10** | | `{u64 code GPU address, const void* control}` |
-| NVNshaderDataExt (new) | – | **0x18** | | `{code, control, u64 extra}` (SetShadersExt) |
-| NVNprogramBuilder (new) | – | 0x64 | – | SetDefaults writes to +0x64: shaders count/ptr +0x28/+0x30, RT modules +0x38/+0x40, subroutine linkage +0x48/+0x50 |
-| NVNdeviceCommandBuffer (new) | – | 0x30 | – | SetDefaults clears +8..+0x30 |
-| NVNdeviceMessageBuffer (new) | – | 0x28 | – | SetDefaults clears +8..+0x28 |
-| NVNdirtyTileMapParameters (new) | – | 0x74 | – | getters to +0x74 |
-| NVNdlssNetwork (new) | – | **0x220** | – | Initialize memsets exactly 0x220 (*inferred* = sizeof) |
-| NVNdlssNetworkBuilder (new) | – | 0xB8 | – | texture IDs at +0x38, 128 bytes |
-| NVNdlssParameters (new) | – | 0xC0 | – | SetDefaults writes to +0xC0 |
+| NVNshaderDataExt (new) | - | **0x18** | | `{code, control, u64 extra}` (SetShadersExt) |
+| NVNprogramBuilder (new) | - | 0x64 | - | SetDefaults writes to +0x64: shaders count/ptr +0x28/+0x30, RT modules +0x38/+0x40, subroutine linkage +0x48/+0x50 |
+| NVNdeviceCommandBuffer (new) | - | 0x30 | - | SetDefaults clears +8..+0x30 |
+| NVNdeviceMessageBuffer (new) | - | 0x28 | - | SetDefaults clears +8..+0x28 |
+| NVNdirtyTileMapParameters (new) | - | 0x74 | - | getters to +0x74 |
+| NVNdlssNetwork (new) | - | **0x220** | - | Initialize memsets exactly 0x220 (*inferred* = sizeof) |
+| NVNdlssNetworkBuilder (new) | - | 0xB8 | - | texture IDs at +0x38, 128 bytes |
+| NVNdlssParameters (new) | - | 0xC0 | - | SetDefaults writes to +0xC0 |
 
 Acceleration structures are not objects: they are memory the game sizes with `DeviceCalculateAccelerationStructureMemoryRequirements` and passes as addresses.
 

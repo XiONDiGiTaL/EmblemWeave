@@ -1,5 +1,7 @@
 # Android feasibility audit and port plan
 
+> **Historical decision record (reviewed 2027-01-01).** This page records the analysis and decision at the time it was written. Current status lives in [STATUS.md](STATUS.md), [PLATFORMS.md](PLATFORMS.md), and [ROADMAP.md](ROADMAP.md); where this page and those disagree, those win.
+
 **Date:** 2026-12-27 (milestone A deliverable, updated with milestones B, C/D and E).
 **Reference device (current assignment, 2026-12-31):** Samsung Galaxy S20 FE 5G (Snapdragon or Exynos variant to
 detect over ADB), Android ARM64 (`arm64-v8a`), native `.apk`. The original 2026-12-27 audit targeted the S23 Ultra;

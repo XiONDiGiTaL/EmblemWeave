@@ -1,5 +1,7 @@
 # Cheats
 
+> **Read this if** you want to use cheats: what each one does and where it lives. For how cheats are implemented, see [CHEAT_SYSTEM.md](CHEAT_SYSTEM.md).
+
 See [CHEAT_SYSTEM.md](CHEAT_SYSTEM.md) for the current architecture, unit identification rules, persistent enforcement,
 configuration files, cheat states, conflicts, supported cheats and verified limitations. This page keeps the historical
 inventory and verification record.

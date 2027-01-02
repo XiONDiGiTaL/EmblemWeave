@@ -1,5 +1,7 @@
 # Linux architecture
 
+> **Read this if** you need how the native Linux execution path works. For build commands, see [LINUX_BUILD.md](LINUX_BUILD.md); for current status, see [LINUX_PORT_STATUS.md](LINUX_PORT_STATUS.md).
+
 This page documents the implemented cross-platform architecture. It separates the native Linux execution path from
 the optional Windows-through-Proton compatibility path. Windows x86-64 and native Linux x86-64 are parallel
 distribution targets; for the next planned full release, EmblemWeave 0.1.48, the planned packages are the Windows

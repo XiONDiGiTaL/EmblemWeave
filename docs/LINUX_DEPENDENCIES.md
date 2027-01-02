@@ -1,5 +1,7 @@
 # EmblemWeave Linux dependencies and installation
 
+> **Read this if** you are installing or running the Linux AppImage as a player. For building from source, see [LINUX_BUILD.md](LINUX_BUILD.md).
+
 This document covers the Linux x86-64 AppImage, an official distribution target
 for the next planned full release, EmblemWeave 0.1.48. Linux AppImage support was
 introduced by the historical 0.1.48-beta.1 prerelease. The published example

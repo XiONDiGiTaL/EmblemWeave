@@ -1,5 +1,7 @@
 # Cheat System
 
+> **Read this if** you are working on cheat code or debugging cheat behaviour. For the player-facing cheat list, see [CHEATS.md](CHEATS.md).
+
 This document describes the implemented cheat architecture in EmblemWeave: how units are identified, how references are
 revalidated and rebound, how persistent switches are enforced, which cheats exist, how configuration and suspension are
 stored, and what remains unverified. It does not advertise cheats that the code does not implement.
